@@ -141,15 +141,32 @@ describe("patient follow-up", () => {
   it("flags a patient and time point pair used twice on the later row", () => {
     const drafts = [...followUp(), visit("P03", "D2", { full_name: "P03_D2_bis" })];
     expect(onFollowUp(checkSamples(drafts))).toEqual([
-      { severity: "error", row: 8, field: "patient_term", message: "Patient P03 already has a sample at time point D2." },
+      { severity: "error", row: 8, field: "patient_term", message: "Patient P03 already has a sample (replicate 1) at time point D2. Samples from one draw need a different Matrix or ReplicateTerm." },
     ]);
   });
   it("flags a patient and time point pair already registered in the order", () => {
     const drafts = followUp().slice(0, 4);
-    const issues = checkSamples(drafts, { existingNames: ["P05_D0", "P05_D2"], existingPairs: [{ patient: "P02", timePoint: "D2" }, { patient: "P05", timePoint: "D0" }, { patient: null, timePoint: "D0" }] });
+    const issues = checkSamples(drafts, { existingNames: ["P05_D0", "P05_D2"], existingPairs: [{ patient: "P02", timePoint: "D2", replicate: "1" }, { patient: "P05", timePoint: "D0", replicate: "1" }, { patient: null, timePoint: "D0" }] });
     expect(onFollowUp(issues)).toEqual([
-      { severity: "error", row: 3, field: "patient_term", message: "Patient P02 already has a registered sample at time point D2 in this order." },
+      { severity: "error", row: 3, field: "patient_term", message: "Patient P02 already has a registered sample (replicate 1) at time point D2 in this order." },
     ]);
+  });
+  it("accepts several samples from one blood draw when their matrix or replicate differs", () => {
+    const drafts = [...followUp(),
+      visit("P01", "D0", { full_name: "P01_D0_neut", matrix: "Neutrophils" }), visit("P01", "D0", { full_name: "P01_D0_mono", matrix: "Monocytes" }),
+      visit("P02", "D0", { full_name: "P02_D0_neut_1", matrix: "Neutrophils", replicate_term: "1" }), visit("P02", "D0", { full_name: "P02_D0_neut_2", matrix: "Neutrophils", replicate_term: "2" })];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([]);
+  });
+  it("flags the same sample type and replicate twice for one patient and day", () => {
+    const drafts = [...followUp(), visit("P01", "D0", { full_name: "P01_D0_neut", matrix: "Neutrophils", replicate_term: "1" }), visit("P01", "D0", { full_name: "P01_D0_neut_b", matrix: "neutrophils", replicate_term: "1" })];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([
+      { severity: "error", row: 9, field: "patient_term", message: "Patient P01 already has a neutrophils sample (replicate 1) at time point D0. Samples from one draw need a different Matrix or ReplicateTerm." },
+    ]);
+  });
+  it("matches a registered sample by matrix and replicate too", () => {
+    const drafts = [visit("P01", "D0", { matrix: "Plasma" }), visit("P01", "D2", { matrix: "Plasma" })];
+    const issues = checkSamples(drafts, { existingPairs: [{ patient: "P01", timePoint: "D0", matrix: "Neutrophils", replicate: "1" }, { patient: "P01", timePoint: "D2", matrix: "plasma", replicate: "1" }] });
+    expect(onFollowUp(issues).map(issue => [issue.row, issue.message])).toEqual([[1, "Patient P01 already has a registered Plasma sample (replicate 1) at time point D2 in this order."]]);
   });
   it("does not pair rows whose patient or time point is empty or NA", () => {
     const drafts = [

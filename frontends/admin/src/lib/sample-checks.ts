@@ -49,7 +49,8 @@ export type Severity = "error" | "warning";
 // row null: the issue is about a whole column. fix: the value a warning suggests, only when it is unambiguous.
 export type CheckIssue = { severity: Severity; row: number | null; field: SampleField; message: string; fix?: string };
 // A sample the order already has, seen as whose sample it is and when: its PatientTerm and TimePointTerm.
-export type PatientTimePair = { patient: string | null; timePoint: string | null };
+// matrix and replicate tell apart the several samples drawn from one blood draw (plasma, neutrophils…) and their replicates.
+export type PatientTimePair = { patient: string | null; timePoint: string | null; matrix?: string | null; replicate?: string | null };
 export type CheckOptions = { existingNames?: string[]; existingPairs?: PatientTimePair[]; manifest?: string[] | null };
 
 // The six columns Nexo reads from the Metadata sheet.
@@ -59,7 +60,9 @@ const groupFields: SampleField[] = ["group1_term", "group2_term"];
 const isNA = (value: string) => /^n\/?a$/i.test(value.trim());
 // A real term: written and not NA.
 const isReal = (value: string | null | undefined): value is string => !!value?.trim() && !isNA(value);
-const pairKey = (patient: string, timePoint: string) => `${patient.trim()}\u0000${timePoint.trim()}`;
+const part = (text: string | null | undefined) => (text ?? "").trim().toLowerCase();
+const pairKey = (patient: string, timePoint: string, matrix?: string | null, replicate?: string | null) =>
+  `${patient.trim()}\u0000${timePoint.trim()}\u0000${isNA(part(matrix)) ? "" : part(matrix)}\u0000${isNA(part(replicate)) ? "" : part(replicate)}`;
 const normalLabel = (value: string) => value.trim().toLowerCase().replace(/[\s_-]+/g, " ");
 
 function distance(a: string, b: string): number {
@@ -151,16 +154,19 @@ export function checkSamples(drafts: SampleDraft[], options: CheckOptions = {}):
     drafts.forEach((_, row) => { if (!value(row, "time_point_term")) issues.push({ severity: "error", row, field: "time_point_term", message: "TimePointTerm is empty in a time-course design. Write NA only if there is none." }); });
   }
 
-  // Follow-up: one sample per patient and time point, in the list (the later row is the one to fix) and in the order.
-  const registeredPairs = new Set((options.existingPairs ?? []).flatMap(({ patient, timePoint }) => isReal(patient) && isReal(timePoint) ? [pairKey(patient, timePoint)] : []));
+  // Follow-up: one sample per patient, time point, sample type (matrix) and replicate, in the list (the later row is
+  // the one to fix) and in the order. One blood draw gives several samples (plasma, neutrophils…): those differ by matrix.
+  const registeredPairs = new Set((options.existingPairs ?? []).flatMap(({ patient, timePoint, matrix, replicate }) => isReal(patient) && isReal(timePoint) ? [pairKey(patient, timePoint, matrix, replicate)] : []));
   const seenPairs = new Set<string>();
   drafts.forEach((_, row) => {
     const patient = value(row, "patient_term");
     const timePoint = value(row, "time_point_term");
     if (!isReal(patient) || !isReal(timePoint)) return;
-    const key = pairKey(patient, timePoint);
-    if (registeredPairs.has(key)) issues.push({ severity: "error", row, field: "patient_term", message: `Patient ${patient} already has a registered sample at time point ${timePoint} in this order.` });
-    else if (seenPairs.has(key)) issues.push({ severity: "error", row, field: "patient_term", message: `Patient ${patient} already has a sample at time point ${timePoint}.` });
+    const matrix = value(row, "matrix"), replicate = value(row, "replicate_term");
+    const key = pairKey(patient, timePoint, matrix, replicate);
+    const what = `${matrix && !isNA(matrix) ? `${matrix} sample` : "sample"}${replicate && !isNA(replicate) ? ` (replicate ${replicate})` : ""}`;
+    if (registeredPairs.has(key)) issues.push({ severity: "error", row, field: "patient_term", message: `Patient ${patient} already has a registered ${what} at time point ${timePoint} in this order.` });
+    else if (seenPairs.has(key)) issues.push({ severity: "error", row, field: "patient_term", message: `Patient ${patient} already has a ${what} at time point ${timePoint}. Samples from one draw need a different Matrix or ReplicateTerm.` });
     seenPairs.add(key);
   });
 
