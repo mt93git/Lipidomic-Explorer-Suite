@@ -7,6 +7,7 @@ import type { BoardDecision } from './api/decisions';
 import { App } from './ui/App';
 import { strings as s, datasetStrings as d } from './ui/strings';
 import { datasetTitle } from './ui/datasetPrepare';
+import { designOrder } from './ui/followUp';
 import { EntryBar } from './ui/entry/EntryBar';
 import { SignInScreen } from './ui/entry/SignInScreen';
 import { StartScreen } from './ui/entry/StartScreen';
@@ -29,7 +30,7 @@ type Failed = { kind: 'checkpoint' | 'dataset'; id: string };
 // `row`: the released dataset's order code and version, Prepare's title ("Prepare ORD041 · v1"); an upload has none.
 type Row = { orderCode: string; version: number };
 type Check = { name: 'check'; id: string; choices: PreparationChoices; row?: Row; settings: DatasetSettings; session: DatasetSession };
-type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row } | Check;
+type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check;
 function Boot() {
   const [session, setSession] = useState<Session | null>(null), [screen, setScreen] = useState<Screen>({ name: 'status' });
   const [message, setMessage] = useState<string>(s.loading), [error, setError] = useState(false), [failed, setFailed] = useState<Failed | null>(null);
@@ -144,8 +145,10 @@ function Boot() {
       }
       // Alone, the board's session is this one: a design confirmed on Prepare is confirmed on it too (with a sidecar, the
       // sidecar's session confirms it from the project's settings, engine.mjs open).
-      const design = settings?.design as { unit: string; type: string } | undefined;
-      if (design && !collab() && !result.session.design?.confirmed) result.session.design = await confirmDesign(result.session.sessionId, design.unit, design.type).catch(() => result.session.design);
+      // With the patient follow-up confirmed there, its time point order too (Team's longitudinal designer).
+      const design = settings?.design as { unit: string; type: string } | undefined, order = designOrder(settings);
+      if (design && !collab() && (!result.session.design?.confirmed || order && JSON.stringify(result.session.design.timepointOrder ?? []) !== JSON.stringify(order)))
+        result.session.design = await confirmDesign(result.session.sessionId, design.unit, design.type, ...(order ? [order] : [])).catch(() => result.session.design);
       if (!attempt.current()) return;
       const created = await project({ kind: 'dataset', id }, result.session, attempt.controller.signal, settings); if (!attempt.current()) return;
       setStarter(starterOpen({ kind: 'dataset', collaborating: created || !!collab(), created, reprepared: reprepared.current })); reprepared.current = false;
@@ -221,10 +224,10 @@ function Boot() {
   const step = screen.name === 'prepare' || screen.name === 'check' ? 'review' : 'data';
   return <div className="entry-page"><EntryBar step={step} account={adminDisplayName()} companion={screen.name === 'prepare' ? 'data' : screen.name === 'check' ? 'review' : 'start'}/>{
     screen.name === 'start' ? <StartScreen view={knownAdminView()} onOpenProject={id => void openProject(id)} onPrepareDataset={prepareDataset} onImportCheckpoint={importCheckpoint}/>
-    : screen.name === 'prepare' ? <PrepareScreen dataset={{ adminDatasetId: screen.id, ...screen.row }} choices={screen.choices} onCancel={() => { setError(false); setScreen({ name: 'start' }); }}
+    : screen.name === 'prepare' ? <PrepareScreen dataset={{ adminDatasetId: screen.id, ...screen.row }} choices={screen.choices} saved={screen.saved} onCancel={() => { setError(false); setScreen({ name: 'start' }); }}
         onPrepared={(settings, _sessionId, opened) => setScreen({ name: 'check', id: screen.id, choices: screen.choices, row: screen.row, settings, session: opened })}/>
     : screen.name === 'check' ? <CheckScreen sessionId={screen.session.sessionId} settings={screen.settings} adminDatasetId={screen.id} name={datasetTitle(screen.session)} onOpenCanvas={(decisions, session) => openCanvas(screen, decisions, session)}
-        onBack={() => setScreen({ name: 'prepare', id: screen.id, choices: screen.choices, row: screen.row })}/>
+        onBack={() => setScreen({ name: 'prepare', id: screen.id, choices: screen.choices, row: screen.row, saved: screen.settings })}/>
     : joining && !error ? <JoinCard settings={joining.settings} preparedBy={joining.by}/>
     : <div className="entry entry-art-matrix"><section className="picker"><h1>{s.app}</h1><p role={error ? 'alert' : 'status'}>{message}</p>
         {(error || stalled) && failed && <button onClick={() => void retry()}>{s.tryAgain}</button>}{(error || stalled) && <button onClick={() => void picker()}>{s.choose}</button>}</section></div>

@@ -482,20 +482,41 @@ api_de_state <- function(s) {
   messages <- s$bus$messages("team-canvas-de-state")
   if (length(messages)) tail(messages, 1L)[[1L]] else NULL
 }
-api_design_state <- function(s) api_read(s, list(
+# timepointOrder: Team's own time point order (shared data's saved_timepoint_order_prefs, what dragging the longitudinal
+# module's order list sets); present only once set, so a session without one answers as before.
+api_design_state <- function(s) api_read(s, c(list(
   allowed = isTRUE(s$shared$inference_allowed(FALSE)),
   unit = tryCatch(s$mock$input$guide_unit, error = function(e) NULL),
   type = tryCatch(s$mock$input$guide_design_type, error = function(e) NULL),
-  confirmed = isTRUE(tryCatch(s$mock$input$guide_design_confirm, error = function(e) FALSE))))
-api_design <- function(s, unit, type, confirm) {
+  confirmed = isTRUE(tryCatch(s$mock$input$guide_design_confirm, error = function(e) FALSE))),
+  local({ order <- api_timepoint_order_get(s); if (length(order)) list(timepointOrder = I(order)) else NULL })))
+api_timepoint_order_get <- function(s) {
+  prefs <- s$shared$saved_timepoint_order_prefs
+  if (is.function(prefs)) as.character(unlist(prefs(), use.names = FALSE)) else character()
+}
+# Nexo's Prepare follow-up (patient × time point): the confirmed labels in order, at most 50, unique, nonblank, up to 80
+# characters. Labels the data lacks are kept as Team keeps a dragged order (its designer intersects with its time points).
+api_timepoint_order_check <- function(order) {
+  if (is.list(order)) order <- if (all(vapply(order, function(x) is.character(x) && length(x) == 1L, logical(1)))) unlist(order) else NA
+  if (!is.character(order) || !length(order) || length(order) > 50L || anyNA(order) || any(!nzchar(trimws(order))) ||
+      any(nchar(order) > 80L) || anyDuplicated(order))
+    api_abort("api_bad_request", "timepointOrder must be 1 to 50 unique, nonblank time point labels (up to 80 characters).")
+  order
+}
+api_design <- function(s, unit, type, confirm, timepointOrder = NULL) {
   api_mutation(s, NULL, NULL, (function() {
   if (!is.character(unit) || length(unit) != 1L || is.na(unit) ||
       !is.character(type) || length(type) != 1L || is.na(type) ||
       !type %in% c("independent", "paired", "uncertain") ||
       !is.logical(confirm) || length(confirm) != 1L || is.na(confirm))
     api_abort("api_bad_request", "Expected unit, design type and logical confirm.")
+  order <- if (is.null(timepointOrder)) NULL else api_timepoint_order_check(timepointOrder)
+  if (!is.null(order) && !is.function(s$shared$saved_timepoint_order_prefs))
+    api_abort("api_unprocessable", "This Team version does not keep a time point order.")
   api_session_dirty(s)
   api_inputs(s, guide_unit = unit, guide_design_type = type, guide_design_confirm = confirm)
+  if (!is.null(order) && !identical(api_read(s, api_timepoint_order_get(s)), order))
+    api_read(s, s$shared$saved_timepoint_order_prefs(order))
   api_flush(s)
   c(api_design_state(s), list(deState = api_de_state(s)))
   })())

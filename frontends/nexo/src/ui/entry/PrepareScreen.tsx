@@ -4,6 +4,8 @@ import { openDatasetSession, confirmDesign, AdminSignInRequired, adminSignInUrl,
 import { datasetPreview } from '../../api/datasetSession';
 import type { DatasetPreview } from '../../api/types';
 import { prepareState, setSample, setSamples, setValue, settingsBody, canConfirm, changeCount, sampleGroups } from '../datasetPrepare';
+import { initialFollowUp, patientFields, patientStats, coverage, setDay, timepointOrder, settingsFollowUp, type SampleFields } from '../followUp';
+import { validateSavedDesign, type FollowUp } from '../../state/nexo';
 import { datasetStrings as d } from '../strings';
 import { prepareStrings as p } from './strings';
 import './entry.css';
@@ -37,16 +39,26 @@ function histogram(preview: DatasetPreview) {
   </>;
 }
 
+/** A typed day: a whole or decimal number of days in ±100 years; blank is no day; anything else is refused (undefined). */
+const typedDay = (text: string): number | null | undefined => { const t = text.trim(); if (!t) return null; const n = Number(t); return Number.isFinite(n) && Math.abs(n) <= 36500 ? n : undefined; };
+
 /** Scene 3 · Prepare the data (nexo-entry-build.md C6): the 422's samples by group and Team's settings with Team's defaults, the
  *  live preview (C3; without it the settings alone, never blocking), and "Prepare and check", which opens the prepared session,
- *  confirms the study design when both answers are given, and hands the session on (the third argument; the contract names two). */
-export function PrepareScreen({ dataset, choices, onPrepared, onCancel }: {
-  dataset: { adminDatasetId: string; orderCode?: string; version?: number }; choices: PreparationChoices;
+ *  confirms the study design when both answers are given, and hands the session on (the third argument; the contract names two).
+ *  With two or more time points in the Metadata sheet it asks the patient follow-up (ui/followUp.ts): confirmed, the design is
+ *  paired and its time point order goes to Team with the design. saved: what this Prepare confirmed (back from the check). */
+export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }: {
+  dataset: { adminDatasetId: string; orderCode?: string; version?: number }; choices: PreparationChoices; saved?: DatasetSettings;
   onPrepared: (settings: DatasetSettings, sessionId: string, session: DatasetSession) => void; onCancel: () => void;
 }) {
   const id = useId();
   const [state, setState] = useState(() => prepareState(choices)), [seed, setSeed] = useState(teamSeed);
-  const [unit, setUnit] = useState(''), [relationship, setRelationship] = useState('');
+  const savedDesign = validateSavedDesign(saved?.design), fields: SampleFields = choices.sampleFields ?? {};
+  const [unit, setUnit] = useState(savedDesign?.unit ?? ''), [relationship, setRelationship] = useState<string>(savedDesign?.type ?? '');
+  // The follow-up over every sample of the dataset (coverage counts the ticked ones); null without two time points.
+  const [followUp, setFollowUp] = useState<FollowUp | null>(() => initialFollowUp(fields, state.samples, settingsFollowUp(saved)));
+  const [followConfirmed, setFollowConfirmed] = useState(!!settingsFollowUp(saved) && !!followUp), [before, setBefore] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<DatasetPreview | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [signIn, setSignIn] = useState(false);
   const has = (name: string) => state.fields.some(f => f.name === name), value = (name: string) => state.values[name];
@@ -74,8 +86,9 @@ export function PrepareScreen({ dataset, choices, onPrepared, onCancel }: {
       let session = result.session;
       // Optional here: a refused design is asked again on the Canvas. A confirmed one travels in the settings, so the
       // board's own session (the sidecar's, or one prepared again) confirms it too.
-      if (unit && relationship) session = await confirmDesign(session.sessionId, unit, relationship).then(design => ({ ...session, design }), () => session);
-      const design = unit && relationship && session.design?.confirmed ? { design: { unit, type: relationship, confirmed: true } } : {};
+      const follow = followConfirmed && followUp && relationship === 'paired' ? followUp : undefined;
+      if (unit && relationship) session = await confirmDesign(session.sessionId, unit, relationship, ...(follow ? [timepointOrder(follow)] : [])).then(design => ({ ...session, design }), () => session);
+      const design = unit && relationship && session.design?.confirmed ? { design: { unit, type: relationship, confirmed: true, ...(follow && { followUp: follow }) } } : {};
       onPrepared({ ...body, ...design }, session.sessionId, session);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); setSignIn(e instanceof AdminSignInRequired); }
     finally { setBusy(false); }
@@ -88,6 +101,15 @@ export function PrepareScreen({ dataset, choices, onPrepared, onCancel }: {
   };
   const check = (name: keyof typeof p & string) => has(name) && <label className="ck" key={name}><input type="checkbox" checked={!!value(name)} onChange={e => setState(prev => setValue(prev, name, e.target.checked))}/><span>{p[name] as string}</span></label>;
   const changed = (className: string) => <p className={className}>{changes ? <>{p.changes(changes)}<button type="button" className="link" onClick={reset}>{p.reset}</button></> : p.defaults}</p>;
+  // Confirming the follow-up sets the relationship to paired (undo puts back the one before); choosing independent undoes it.
+  const confirmFollowUp = (on: boolean) => { setFollowConfirmed(on); if (on) { setBefore(relationship); setRelationship('paired'); } else setRelationship(before); };
+  const chooseRelationship = (value: string) => { setRelationship(value); if (value !== 'paired') setFollowConfirmed(false); };
+  const commitDay = (label: string) => {
+    const text = drafts[label]; if (text === undefined) return;
+    const day = typedDay(text); setDrafts(prev => { const { [label]: _gone, ...rest } = prev; return rest; });
+    if (day !== undefined) setFollowUp(prev => prev && { ...prev, timepoints: setDay(prev.timepoints, label, day) });
+  };
+  const stats = followUp && patientStats(fields, followUp.patientField, state.selected), cover = followUp && coverage(fields, followUp, state.selected);
   const scopeWords = p.scope[String(value('detectionScope'))] ?? String(value('detectionScope'));
   const facts: [string, string][] = [
     [p.factSamples, `${state.selected.length} of ${state.samples.length}${groups.length > 1 ? ` · ${groups.map(([g, names]) => `${names.filter(ticked).length} ${g}`).join(' · ')}` : ''}`],
@@ -96,7 +118,8 @@ export function PrepareScreen({ dataset, choices, onPrepared, onCancel }: {
     [p.factMissing, preview ? `${p.missingCount(preview.missing.values, preview.missing.cells)} · ${p.handling(!!value('useImputation'), !!value('imputeRemainingNAtoZero'))}`
       : p.handling(!!value('useImputation'), !!value('imputeRemainingNAtoZero')).replace(/^./, c => c.toUpperCase())],
     [p.factNormalization, p.method[String(value('normalizationMethod'))] ?? String(value('normalizationMethod'))],
-    [p.factDesign, unit && relationship ? `${unit} · ${p.relationships[relationship].toLowerCase()}` : p.designNotSet]
+    [p.factDesign, unit && relationship ? `${unit} · ${p.relationships[relationship].toLowerCase()}` : p.designNotSet],
+    ...cover ? [[p.factFollowUp, followConfirmed ? p.coverage(cover.patients, cover.timepoints, cover.missing) : p.followUpNotSet] as [string, string]] : []
   ];
   const name = dataset.orderCode && dataset.version !== undefined ? d.projectTitle(dataset.orderCode, dataset.version) : null;
   return <div className="entry entry-step">
@@ -126,10 +149,26 @@ export function PrepareScreen({ dataset, choices, onPrepared, onCancel }: {
               <label className="switch"><input type="checkbox" role="switch" checked={!!value('useImputation')} aria-describedby={`${id}-qrilc`} onChange={e => setState(prev => setValue(prev, 'useImputation', e.target.checked))}/><span>{p.qrilc}</span></label>
               <p className="help" id={`${id}-qrilc`}>{p.qrilcHelp}</p></div></div>}
             {has('normalizationMethod') && <div className="frow"><div><h2>{p.normalization}</h2><p>{p.normalizationHelp}</p></div><div className="ctl">{segment('normalizationMethod', p.method, p.normalizationLabel)}</div></div>}
+            {followUp && stats && cover && <div className="frow followup" role="group" aria-labelledby={`${id}-followup`}><div><h2 id={`${id}-followup`}>{p.followUp}</h2><p>{p.followUpHelp}</p></div><div className="ctl">
+              <div className="pair">
+                <label>{p.patient}<select className="input" value={followUp.patientField} onChange={e => setFollowUp(prev => prev && { ...prev, patientField: e.target.value })}>{patientFields(fields).map(f => <option key={f}>{f}</option>)}</select></label>
+                <p className="help patients" aria-live="polite">{p.patients(stats.patients, stats.followed)}</p>
+              </div>
+              <table className="mini times"><thead><tr>{p.timeHead.map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>
+                <tbody>{followUp.timepoints.map(t => <tr key={t.label}><td>{t.label}</td><td>
+                  <input className="input day" type="number" step="any" inputMode="decimal" aria-label={p.dayLabel(t.label)} value={drafts[t.label] ?? (t.day === null ? '' : String(t.day))}
+                    onChange={e => { const text = e.target.value; setDrafts(prev => ({ ...prev, [t.label]: text })); }} onBlur={() => commitDay(t.label)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitDay(t.label); } }}/></td></tr>)}</tbody></table>
+              <p className="help">{p.dayHelp}</p>
+              <p className="coverage" aria-live="polite">{p.coverage(cover.patients, cover.timepoints, cover.missing)}</p>
+              {followConfirmed ? <p className="msg ok confirmed">{p.followUpConfirmed} <button type="button" className="link" onClick={() => confirmFollowUp(false)}>{p.undo}</button></p>
+                : <button type="button" className="btn secondary" onClick={() => confirmFollowUp(true)}>{p.confirmFollowUp}</button>}
+              {followConfirmed && !unit && <p className="help">{p.followUpUnit}</p>}
+            </div></div>}
             <div className="frow"><div><h2>{p.design}</h2><p>{p.designHelp}</p></div><div className="ctl">
               <div className="pair">
                 <label>{p.unit}<select className="input" value={unit} onChange={e => setUnit(e.target.value)}><option value="">{p.chooseUnit}</option>{p.units.map(u => <option key={u}>{u}</option>)}</select></label>
-                <label>{p.relationship}<select className="input" value={relationship} onChange={e => setRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+                <label>{p.relationship}<select className="input" value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
               </div>
               <p className="help">{p.designNote}</p></div></div>
             <details className="more"><summary>{p.more} <span>{moreChanges ? p.moreChanged(moreChanges) : p.moreDefault}</span></summary><div className="in">

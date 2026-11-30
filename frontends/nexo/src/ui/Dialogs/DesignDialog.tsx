@@ -22,9 +22,11 @@ export function DesignDialog({ sessionId, onConfirmed, onClose, saved }: {
   async function confirm() {
     setBusy(true); setError('');
     try {
-      const design = await confirmDesign(sessionId, unit, type);
+      // A saved patient follow-up (Prepare) stays with a paired design, its time point order confirmed with it.
+      const followUp = type === 'paired' ? saved?.followUp : undefined;
+      const design = await confirmDesign(sessionId, unit, type, ...(followUp ? [followUp.timepoints.map(t => t.label)] : []));
       // Kept in Nexo's member, so whoever reopens the checkpoint is offered this design (not confirmed for them).
-      if (type === 'independent' || type === 'paired') handle?.saveDesign?.({ unit, type });
+      if (type === 'independent' || type === 'paired') handle?.saveDesign?.({ unit, type, ...(followUp && { followUp }) });
       ui({ design }); onConfirmed(design); window.dispatchEvent(new CustomEvent('nexo-design-confirmed')); onClose();
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }

@@ -1,9 +1,22 @@
 import type { DatasetPreview, DatasetPreviewRequest, DatasetSettings, PreparationChoice, PreparationChoices } from '../api/types';
 /** A released Admin dataset the mock serves; its samples are those of tests/dual-ui's synthetic dataset v1 workbook. */
-export interface MockDataset { adminDatasetId: string; orderCode: string; version: number; sha256: string; samples: string[]; lipids: number }
+export interface MockDataset { adminDatasetId: string; orderCode: string; version: number; sha256: string; samples: string[]; lipids: number;
+  /** The Metadata sheet's Group1 by sample (default: the name without its replicate number) and its other mapped fields (the 422's sampleFields). */
+  groups?: Record<string, string>; fields?: Record<string, Record<string, string>> }
+// A synthetic patient follow-up (Prepare's follow-up block): 8 patients (4 per arm) at BL, Day 28, D7 and Relapse, in that
+// workbook order; P04 missed D7 and P07 missed Relapse. Not listed on Start: opened with ?dataset=<id>.
+const followUpVisits = (['BL', 'Day 28', 'D7', 'Relapse'] as const).flatMap(tp => Array.from({ length: 8 }, (_, i) => ({ patient: `P0${i + 1}`, tp, arm: i < 4 ? 'Treated' : 'Placebo' })))
+  .filter(v => !(v.patient === 'P04' && v.tp === 'D7') && !(v.patient === 'P07' && v.tp === 'Relapse'));
+const followUpName = (v: { patient: string; tp: string }) => `${v.patient}_${v.tp.replace(/\s+/g, '')}`;
 export const mockDatasets: MockDataset[] = [{
   adminDatasetId: '3f6c1e2a-7b4d-4a8e-9c01-5d2f8e7a0041', orderCode: 'ORD041', version: 1, sha256: '41'.repeat(32),
   samples: ['Control_1', 'Control_2', 'Control_3', 'Treated_1', 'Treated_2', 'Treated_3'], lipids: 76
+}, {
+  adminDatasetId: '7d2b9c4e-1a3f-4e6d-8b05-2c9f6a1e0058', orderCode: 'ORD058', version: 1, sha256: '58'.repeat(32),
+  samples: followUpVisits.map(followUpName), lipids: 64,
+  groups: Object.fromEntries(followUpVisits.map(v => [followUpName(v), v.arm])),
+  fields: { PatientNumber: Object.fromEntries(followUpVisits.map(v => [followUpName(v), v.patient])), TimePoint: Object.fromEntries(followUpVisits.map(v => [followUpName(v), v.tp])),
+    Group2: Object.fromEntries(followUpVisits.map(v => [followUpName(v), 'Plasma'])) }
 }];
 // An uploaded workbook (upload-<uuid>, C5) opens as the first synthetic dataset.
 export const mockDatasetRecord = (adminDatasetId: string) => mockDatasets.find(d => d.adminDatasetId === adminDatasetId)
@@ -27,7 +40,8 @@ export function mockDatasetChoices(dataset: MockDataset, settings?: DatasetSetti
   if (!given('samples')) missing.push({ name: 'samples', label: 'Samples', kind: 'samples', choices: [...dataset.samples], teamControlDefault: [...dataset.samples] });
   for (const [name, choice] of Object.entries(mockRequiredSettings)) if (!given(name)) missing.push({ name, ...structuredClone(choice) });
   if (!missing.length) return null;
-  return { error: 'unprocessable', reason: 'preparation_choices_required', message: `Team asks for these preparation choices: ${missing.map(m => m.name).join(', ')}`, missing, availableSamples: [...dataset.samples], sampleGroups: Object.fromEntries(dataset.samples.map(s => [s, group(s)])) };
+  return { error: 'unprocessable', reason: 'preparation_choices_required', message: `Team asks for these preparation choices: ${missing.map(m => m.name).join(', ')}`, missing, availableSamples: [...dataset.samples], sampleGroups: Object.fromEntries(dataset.samples.map(s => [s, dataset.groups?.[s] ?? group(s)])),
+    ...(dataset.fields && { sampleFields: structuredClone(dataset.fields) }) };
 }
 /** Team's own check of the samples (api_dataset_choices): unique Abundance columns, at least one. */
 export function mockDatasetSamples(dataset: MockDataset, settings: DatasetSettings): string[] {

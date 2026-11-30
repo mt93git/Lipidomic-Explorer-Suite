@@ -24,6 +24,11 @@ describe('reopenSession', () => {
     expect(api.updateCard).toHaveBeenCalledWith('s2', 'tcinstance_v0_pca', {top_n:10});
     expect(api.createCard).toHaveBeenCalledTimes(1);
   });
+  it('confirms the design again with its time point order (patient follow-up)', async () => {
+    api.openSession.mockResolvedValue({sessionId:'s2', canvas:{nodes:[]}});
+    await reopenSession('s1', {checkpoint:'ck', design:{allowed:true, unit:'Human', type:'paired', confirmed:true, timepointOrder:['BL', 'D7', 'D28']}, nodes:[], nexoInputs:() => undefined});
+    expect(api.confirmDesign).toHaveBeenCalledWith('s2', 'Human', 'paired', ['BL', 'D7', 'D28']);
+  });
   it('does not confirm an unconfirmed design; a card error is not fatal, a new loss is', async () => {
     api.openSession.mockResolvedValue({sessionId:'s2', canvas:{nodes:[]}});
     api.createCard.mockRejectedValueOnce(new Error('Unknown source'));
