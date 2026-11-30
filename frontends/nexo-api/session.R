@@ -461,7 +461,7 @@ api_session_open <- function(zip) {
   s$instance_sources <- new.env(parent = emptyenv())
   s$created <- s$last_used <- Sys.time()
   if (exists("api_cohort_restore", mode = "function")) api_cohort_restore(s, zip)
-  if (exists("api_nexo_read", mode = "function")) s$nexo <- api_nexo_read(zip)
+  if (exists("api_nexo_read", mode = "function")) { s$nexo <- api_nexo_read(zip); api_nexo_cards_open(s) }
   s$engineRevision <- 0L
   s$openedSha256 <- s$sha256
   success <- TRUE

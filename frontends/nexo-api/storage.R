@@ -107,10 +107,19 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
   s$lineage <- id
   s
 }
-api_canvas_current <- function(s) api_read(s, s$domain$userData$team_canvas_export())
+# Team's validated board with the cards only Nexo draws back in place (nexo_store.R api_canvas_split).
+api_canvas_current <- function(s) {
+  state <- api_read(s, s$domain$userData$team_canvas_export())
+  if (is.null(state) && length(s$nexo_cards)) state <- list(version = "1", libraryHidden = FALSE, nodes = list())
+  api_canvas_join(state, s$nexo_cards)
+}
 api_canvas_validate <- function(s, token, state) {
   if (!is.character(token) || length(token) != 1L || is.na(token) ||
       !grepl("^[A-Za-z0-9_.:-]{1,160}$", token)) api_abort("api_bad_request", "Invalid canvas checkpoint token.")
+  # Team validates the board without the cards it does not list; those get Team's checks one by one (nexo_store.R).
+  split <- api_canvas_split(state); state <- split$state
+  cards <- tryCatch(api_nexo_cards_check(split$cards, state), error = identity)
+  if (inherits(cards, "error")) return(list(ok = FALSE, message = conditionMessage(cards), state = api_canvas_current(s)))
   started <- Sys.time()
   # Remove old acknowledgements for this token: retries must receive a fresh ACK,
   # even when the bounded bus log rolls over during the flush.
@@ -124,6 +133,7 @@ api_canvas_validate <- function(s, token, state) {
   accepted <- api_read(s, s$domain$userData$team_canvas_acked_token())
   ok <- isTRUE(reply$ok) && identical(accepted, token) &&
     as.numeric(difftime(Sys.time(), started, units = "secs")) < 120
+  if (ok) s$nexo_cards <- cards
   current <- api_canvas_current(s)
   if (ok) s$canvas <- current
   list(ok = ok, message = if (ok || !isTRUE(reply$ok)) reply$message else
