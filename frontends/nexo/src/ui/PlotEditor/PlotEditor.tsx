@@ -41,7 +41,9 @@ export default function PlotEditor(p:PlotEditorProps){
   const legend=hasLegendEntries(p.figure.data as Parameters<typeof hasLegendEntries>[0]);
   const orientation=orientationSupported(p.figure);
   const section=(id:Parameters<typeof isOpen>[0],summary:string|undefined,body:ReactNode)=><StyleSection id={id} summary={summary} isOpen={isOpen(id)} onToggle={toggle}>{body}</StyleSection>;
-  const shown=p.traces.filter((t,i)=>!p.editor.traces?.some(e=>e.index===i&&e.hidden)&&t.visible!==false).length;
+  // The count leaves out legend proxies drawn with data (meta.teamLegendProxy), which the series list does not show.
+  const listed=p.traces.map((t,i)=>({t,i})).filter(({t})=>!t.meta?.teamLegendProxy);
+  const shown=listed.filter(({t,i})=>!p.editor.traces?.some(e=>e.index===i&&e.hidden)&&t.visible!==false).length;
   return <div className="plot-editor">
     <Toolbar {...p}/>
     <p className="style-note">{is.styleNote}</p>
@@ -50,7 +52,7 @@ export default function PlotEditor(p:PlotEditorProps){
     {section('text',textSummary(p),<Typography {...p} nexo={nexo}/>)}
     {cartesian&&section('axes',axesSummary(p.nexoStyle),<><AxisSection {...p} nexo={nexo} axis="xaxis"/><AxisSection {...p} nexo={nexo} axis="yaxis"/></>)}
     {legend&&section('legend',legendSummary(p),<Legend {...p} nexo={nexo}/>)}
-    {section('points',is.summaryShown(shown,p.traces.length,!!p.editor.groupEllipses),<><Conditions {...p}/><Series {...p}/>{nexo&&<LineDashes figure={styled} nexo={nexo}/>}</>)}
+    {section('points',is.summaryShown(shown,listed.length,!!p.editor.groupEllipses),<><Conditions {...p}/><Series {...p}/>{nexo&&<LineDashes figure={styled} nexo={nexo}/>}</>)}
     {section('annotations',is.summaryAnnotations(annotationCount(p)),<Annotations {...p} nexo={nexo}/>)}
     {(p.sizeFields||nexo||orientation)&&section('size',p.sizeSummary,<>{p.sizeFields}{nexo&&<fieldset className="style-subgroup"><legend>{is.margins}</legend><NexoMargins nexo={nexo}/></fieldset>}
       {orientation&&<button type="button" aria-pressed={!!p.editor.swapAxes} onClick={()=>p.onChange({type:'swapAxes'})}>{is.orientation}</button>}</>)}
