@@ -43,7 +43,7 @@ import { validate as validateTabs, setActive as setActiveTab, serialize as seria
 import { fitScale, revealCamera, revealAddedCamera, type Cam } from './canvas/reveal';
 import { focusCamera, FOCUS_BELOW } from './canvas/focus';
 import { titleEditCommand } from './canvas/titleEdit';
-import { overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
+import { boardCamera, overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
 import { adminSignInUrl, adminUserId } from './api/adminToken';
 import { minimapVisible, remoteViewports, type RemoteViewport } from './canvas/minimap';
 import { dropWorldPoint, type DropPoint } from './canvas/drop';
@@ -537,7 +537,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     if (!visible.length) return;
     const x = Math.min(...visible.map(c => c.node.x)), y = Math.min(...visible.map(c => c.node.y));
     const w = Math.max(...visible.map(c => c.node.x + c.node.width)) - x, h = Math.max(...visible.map(c => c.node.y + c.node.height)) - y;
-    const next = overviewCamera({ width: vp.clientWidth, height: vp.clientHeight }, { x, y, width: w, height: h });
+    const next = boardCamera({ width: vp.clientWidth, height: vp.clientHeight }, { x, y, width: w, height: h });
     camera.scale = next.scale; camera.x = next.x; camera.y = next.y; draw();
   }
   // Wave 2 library/canvas: fit only the selection into the unobscured viewport.

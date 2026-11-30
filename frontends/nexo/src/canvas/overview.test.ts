@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { overviewCamera, refitOnResize, ZOOM_MIN } from './overview';
+import { BOARD_MARGIN_PX, boardCamera, overviewCamera, refitOnResize, ZOOM_MIN } from './overview';
 const view = { width: 1200, height: 800 };
 const centre = (cam: { x: number; y: number; scale: number }, b: { x: number; y: number; width: number; height: number }) =>
   [cam.x + (b.x + b.width / 2) * cam.scale, cam.y + (b.y + b.height / 2) * cam.scale];
@@ -47,5 +47,27 @@ describe('refitOnResize (the opening fit through a resize)', () => {
   });
   it('a board not fitted yet waits for its opening fit', () => {
     expect(refitOnResize(null, { x: 24, y: 24, scale: 1 }, { width: 390, height: 844 })).toBe(false);
+  });
+});
+// Review 2026-11-30: Fit centred the board, so a wide band of empty space opened on its left and top, space where no card
+// can go (cards stay at x, y >= 0). Fit and the opening view now put the board's corner (0, 0) one A4 page margin
+// from the view's top-left corner, the same margin as the report's A4 pages (34 pt), not more and not less.
+describe('boardCamera (Fit and the opening view)', () => {
+  const M = BOARD_MARGIN_PX;
+  it('uses the A4 page margin of the report (34 pt)', () => { expect(M).toBeCloseTo(34 * 96 / 72, 6); });
+  it('a board that fits stays at 100 % with its corner one margin from the top-left, not centred', () => {
+    const cam = boardCamera(view, { x: 40, y: 40, width: 600, height: 300 });
+    expect(cam.scale).toBe(1); expect(cam.x).toBeCloseTo(M, 6); expect(cam.y).toBeCloseTo(M, 6);
+  });
+  it('a large board scales down so every card fits with one margin on each side, anchored top-left', () => {
+    const b = { x: 24, y: 40, width: 5000, height: 3000 }, cam = boardCamera(view, b);
+    expect(cam.scale).toBeCloseTo(Math.min(1, view.width / (b.x + b.width + 2 * M), view.height / (b.y + b.height + 2 * M)), 6);
+    expect(cam.x).toBeCloseTo(M * cam.scale, 6); expect(cam.y).toBeCloseTo(M * cam.scale, 6);
+    expect(cam.x + (b.x + b.width) * cam.scale).toBeLessThanOrEqual(view.width - M * cam.scale + 1e-6);
+    expect(cam.y + (b.y + b.height) * cam.scale).toBeLessThanOrEqual(view.height - M * cam.scale + 1e-6);
+  });
+  it('a legacy card left of or above the origin stays in view, the margin outside it', () => {
+    const b = { x: -300, y: -200, width: 800, height: 400 }, cam = boardCamera(view, b);
+    expect(cam.x + b.x * cam.scale).toBeCloseTo(M * cam.scale, 6); expect(cam.y + b.y * cam.scale).toBeCloseTo(M * cam.scale, 6);
   });
 });
