@@ -10,6 +10,8 @@ import { ClientOrderDetail } from "@/components/client-order-detail";
 import { LabDeliverables } from "@/components/deliverables";
 import { listClientDeliverables, listOrderDeliverables } from "@/lib/data/deliverables";
 import { clientNexoAccess } from "@/lib/data/clients";
+import { getOrderStudy } from "@/lib/data/studies";
+import { OrderStudyLine } from "@/components/order-study";
 
 // Lab staff open any order with the lab's detail; a client request still waiting gets the accept/decline panel instead
 // of the next gate. A client user gets the client view (six steps, no gate checks, batches or staff names) and opens
@@ -36,9 +38,11 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
   const found = await getOrder(code);
   if (!found) notFound();
   const panels = isPending(found.order) ? await listPanels() : [];
-  const [{ answered, deliverable }, files] = await Promise.all([searchParams, listOrderDeliverables(code)]);
   const pending = isPending(found.order);
-  return <OrderDetail order={found.order} client={found.client} audience={session.view} example={session.mock} panels={panels} accepted={answered === "accepted"}>
+  // The follow-up study line (0043) once the request is accepted; a failed read leaves it out rather than the page.
+  const [{ answered, deliverable }, files, study] = await Promise.all([searchParams, listOrderDeliverables(code), pending ? null : getOrderStudy(code).catch(() => null)]);
+  return <OrderDetail order={found.order} client={found.client} audience={session.view} example={session.mock} panels={panels} accepted={answered === "accepted"}
+    study={study && <OrderStudyLine code={code} value={study} />}>
     {(!pending || files.items.length > 0) && <LabDeliverables code={code} items={files.items} dataset={files.dataset} open={files.open} notice={deliverable} example={session.mock}
       released={Boolean(found.order.released)} />}
   </OrderDetail>;

@@ -329,3 +329,10 @@ progress::-webkit-progress-value { background: var(--blue); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
 }
+
+/* Follow-up study line in Order facts (0043). */
+.study-line { margin: 10px 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: var(--text-sm); }
+.study-line p { margin: 0 0 4px; }
+.study-line summary { cursor: pointer; }
+.study-line .record-form { margin-top: 10px; }
+.link-like { color: var(--blue); text-decoration: underline; }

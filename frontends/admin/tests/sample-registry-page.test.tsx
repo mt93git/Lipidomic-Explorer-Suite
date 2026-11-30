@@ -67,6 +67,12 @@ describe("sample registry page", () => {
     expect(screen.getByText("next 4")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Registered samples" })).toBeInTheDocument();
   });
+  it("after a save in a follow-up study, the banner says how many samples were linked to visits and how many have no day", async () => {
+    vi.mocked(getRegistryOrder).mockResolvedValue({ order: { ...order, stage: 2 }, shipment, samples: [] });
+    render(await page({ order: "ORD042", saved: "4", linked: "3", visits: "2", noday: "1", nopatient: "0" }));
+    expect(screen.getByRole("status")).toHaveTextContent("3 samples linked to 2 visits · 1 without a day");
+    expect(screen.getByRole("status")).not.toHaveTextContent("without a patient");
+  });
   it("keeps the plain heading and no paste box when the order's registry is closed", async () => {
     vi.mocked(getRegistryOrder).mockResolvedValue({ order: { ...order, stage: 4 }, shipment, samples: [] });
     render(await page({ order: "ORD042" }));
