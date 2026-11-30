@@ -3,7 +3,8 @@ import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
-import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Study, type VisitReport } from "../study";
+import { assignVisits, demoStudyDrawsWithoutDay, demoStudySamples, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
+import { demoOverview, markDemoAtlas, type DerivedSample, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -133,4 +134,89 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
   const result = assignVisits(state, studyId, await demoOrderSamples(code), () => crypto.randomUUID());
   await writeDemoStudies(result.state);
   return result.report;
+}
+
+// ---------------------------------------------------------------- study pages (phase 2C)
+// A study's patients, visits and the samples of its orders (and of its visits), with their Behaviour Atlas mark
+// (admin.sample_destination, 0044). Read for the coverage matrix, the patient page and the order's Atlas codes.
+
+type PatientRow = { id: string; study_id: string; code: string; status: Patient["status"]; disease_category: string | null };
+type VisitRow = { id: string; patient_id: string; day: number; label: string | null };
+type SampleRow = { id: string; sample_code: string; order_id: string; matrix: string | null; visit_id: string | null; patient_term: string | null; time_point_term: string | null };
+const SAMPLE_COLUMNS = "id, sample_code, order_id, matrix, visit_id, patient_term, time_point_term";
+
+// The demo's samples the study pages can show: the synthetic study's, then this browser's registered ones.
+async function demoPool(): Promise<PoolSample[]> {
+  const seeded = [...Object.values(demoStudySamples).flat(), ...demoStudyDrawsWithoutDay]
+    .map(item => ({ code: item.code, orderCode: item.code.replace(/-S\d+$/, ""), matrix: item.matrix, patient_term: item.patient_term, time_point_term: item.time_point_term }));
+  const registered = (await readDemoState()).samples
+    .map(item => ({ code: item.code, orderCode: item.orderCode, matrix: item.matrix, patient_term: item.patient_term, time_point_term: item.time_point_term }));
+  const codes = new Set(registered.map(item => item.code));
+  return [...seeded.filter(item => !codes.has(item.code)), ...registered];
+}
+
+export async function getStudyOverview(code: string): Promise<StudyOverview | null> {
+  if (!live()) return demoOverview(await demoState(), code, await demoPool());
+  const db = await admin();
+  const found = await db.from("study").select("id, client_id, code, title").eq("code", code.toUpperCase()).maybeSingle();
+  if (found.error) throw refusal(found.error);
+  if (!found.data) return null;
+  const study = toStudy(found.data as StudyRow);
+  const [patientRows, orderRows] = await Promise.all([
+    db.from("patient").select("id, study_id, code, status, disease_category").eq("study_id", study.id).is("archived_at", null).order("code"),
+    db.from("order").select("id, code").eq("study_id", study.id),
+  ]);
+  if (patientRows.error) throw refusal(patientRows.error);
+  if (orderRows.error) throw refusal(orderRows.error);
+  const patients: Patient[] = ((patientRows.data ?? []) as PatientRow[])
+    .map(row => ({ id: row.id, studyId: row.study_id, code: row.code, status: row.status, diseaseCategory: row.disease_category }));
+  const visitRows = patients.length
+    ? await db.from("visit").select("id, patient_id, day, label").in("patient_id", patients.map(item => item.id)).is("archived_at", null)
+    : { data: [], error: null };
+  if (visitRows.error) throw refusal(visitRows.error);
+  const visits: Visit[] = ((visitRows.data ?? []) as VisitRow[]).map(row => ({ id: row.id, patientId: row.patient_id, day: row.day, label: row.label }));
+  const orders = new Map(((orderRows.data ?? []) as { id: string; code: string }[]).map(row => [row.id, row.code]));
+  // The study's orders' samples, and the samples of its visits that sit in an order since taken out of the study.
+  const [byOrder, byVisit] = await Promise.all([
+    orders.size ? db.from("sample").select(SAMPLE_COLUMNS).in("order_id", [...orders.keys()]).is("archived_at", null) : { data: [], error: null },
+    visits.length ? db.from("sample").select(SAMPLE_COLUMNS).in("visit_id", visits.map(item => item.id)).is("archived_at", null) : { data: [], error: null },
+  ]);
+  if (byOrder.error) throw refusal(byOrder.error);
+  if (byVisit.error) throw refusal(byVisit.error);
+  const rows = new Map<string, SampleRow>();
+  for (const row of [...(byOrder.data ?? []), ...(byVisit.data ?? [])] as SampleRow[]) rows.set(row.id, row);
+  const missing = [...new Set([...rows.values()].map(row => row.order_id).filter(id => !orders.has(id)))];
+  if (missing.length) {
+    const extra = await db.from("order").select("id, code").in("id", missing);
+    if (extra.error) throw refusal(extra.error);
+    for (const row of (extra.data ?? []) as { id: string; code: string }[]) orders.set(row.id, row.code);
+  }
+  const marks = rows.size
+    ? await db.from("sample_destination").select("sample_id").in("sample_id", [...rows.keys()]).eq("destination", "behaviour_atlas").is("unmarked_at", null)
+    : { data: [], error: null };
+  if (marks.error) throw refusal(marks.error);
+  const marked = new Set(((marks.data ?? []) as { sample_id: string }[]).map(row => row.sample_id));
+  const visitIds = new Set(visits.map(item => item.id));
+  const samples: DerivedSample[] = [...rows.values()].map(row => ({
+    code: row.sample_code, orderCode: orders.get(row.order_id) ?? "", matrix: row.matrix, visitId: row.visit_id && visitIds.has(row.visit_id) ? row.visit_id : null,
+    patientTerm: row.patient_term, timePointTerm: row.time_point_term, atlas: marked.has(row.id),
+  }));
+  return { study, patients, visits, samples };
+}
+
+// Mark a sample as going to the Behaviour Atlas, or unmark it (admin.set_sample_destination; lab writers). The
+// database refuses a sample whose visit gives no valid Atlas code, as the demo does here.
+export async function setAtlasMark(sampleCode: string, on: boolean): Promise<void> {
+  if (live()) {
+    const db = await admin();
+    const found = await db.from("sample").select("id").eq("sample_code", sampleCode).maybeSingle();
+    if (found.error) throw refusal(found.error);
+    if (!found.data) throw new DataError(`Sample ${sampleCode} was not found.`);
+    const { error } = await db.rpc("set_sample_destination", { p_sample_id: (found.data as { id: string }).id, p_destination: "behaviour_atlas", p_on: on });
+    if (error) throw refusal(error);
+    return;
+  }
+  const result = markDemoAtlas(await demoState(), sampleCode, on);
+  if ("error" in result) throw new DataError(result.error);
+  await writeDemoStudies(result.state);
 }

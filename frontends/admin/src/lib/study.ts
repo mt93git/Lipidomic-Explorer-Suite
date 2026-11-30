@@ -12,8 +12,11 @@ export type VisitReport = {
   linked: number; visits: number; patientsCreated: number; visitsCreated: number;
   withoutDay: { sampleCode: string; timePointTerm: string | null }[]; withoutPatient: string[];
 };
-// The demo's records. orderStudy: order code → study id; sampleVisit: sample code → visit id.
-export type DemoStudyState = { studies: Study[]; patients: Patient[]; visits: Visit[]; orderStudy: Record<string, string>; sampleVisit: Record<string, string> };
+// The demo's records. orderStudy: order code → study id; sampleVisit: sample code → visit id; atlas: the sample codes
+// marked as going to the Behaviour Atlas (0044; absent in a state saved before it).
+export type DemoStudyState = {
+  studies: Study[]; patients: Patient[]; visits: Visit[]; orderStudy: Record<string, string>; sampleVisit: Record<string, string>; atlas?: string[];
+};
 export type StudySample = { code: string; sampleNumber: number; patient_term: string | null; time_point_term: string | null };
 
 export const emptyStudyState = (): DemoStudyState => ({ studies: [], patients: [], visits: [], orderStudy: {}, sampleVisit: {} });
@@ -111,11 +114,17 @@ function demoSamples(orderCode: string, days: number[]): DemoStudySample[] {
   return rows;
 }
 export const demoStudySamples: Record<string, DemoStudySample[]> = { ORD044: demoSamples("ORD044", [0, 7]), ORD057: demoSamples("ORD057", [14]) };
+// One more draw of ORD057 whose time point gives no day ("Crisis"): on no visit, counted under the matrix.
+export const demoStudyDrawsWithoutDay: DemoStudySample[] = [
+  { code: "ORD057-S009", sampleNumber: 9, patient_term: "SYN-003", time_point_term: "Crisis", matrix: "plasma" },
+];
+// Two plasma samples go to the Behaviour Atlas: SYN-001's baseline (SYN-001-D0) and SYN-002's day 7 (SYN-002-D7).
+export const demoAtlasSamples = ["ORD044-S001", "ORD044-S007"];
 
 export function seedDemoStudies(): DemoStudyState {
   let state: DemoStudyState = { ...emptyStudyState(), studies: [DEMO_STUDY], orderStudy: { ORD044: DEMO_STUDY.id, ORD057: DEMO_STUDY.id } };
   let n = 0;
   const nextId = () => `example-study-record-${++n}`;
   for (const samples of Object.values(demoStudySamples)) state = assignVisits(state, DEMO_STUDY.id, samples, nextId).state;
-  return state;
+  return { ...state, atlas: [...demoAtlasSamples] };
 }
