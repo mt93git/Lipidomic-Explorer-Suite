@@ -64,7 +64,9 @@ set_input(pca, picker, colour); api_flush(s)
 if (!identical(api_read(s, s$mock$input[[paste0(pca, "-", picker)]]), colour)) stop("FAIL the QC picker input was not set")
 after <- draw(pca)
 if (!identical(print_of(before), print_of(after))) stop("FAIL QC: the copy's ", picker, " changed its PCA (expected Team to ignore it)")
-if (isTRUE(has_colour(after, colour))) stop("FAIL QC: the PCA shows ", colour, " after the copy's picker")
+# CI run 115 (2026-11-30): with before and after identical, an anti-aliased edge of the session colour was already
+# within +-12 of the test colour in `before`. Only a pixel that the picker brought in counts.
+if (isTRUE(has_colour(after, colour)) && !isTRUE(has_colour(before, colour))) stop("FAIL QC: the PCA shows ", colour, " after the copy's picker")
 set_input(pca, "useShapes", TRUE); api_flush(s)
 shaped <- draw(pca)
 shape_levels <- sort(names(api_read(s, s$shared$shape_maps())[[api_read(s, s$mock$input[[paste0(pca, "-shapeGrouping")]]) %||% "Group2"]]))
