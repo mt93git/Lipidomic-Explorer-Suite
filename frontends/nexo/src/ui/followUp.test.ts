@@ -1,6 +1,6 @@
 // Patient follow-up on Prepare: days parsed from time point labels, the order they give, and the coverage line.
 import { describe, expect, it } from 'vitest';
-import { parseDay, orderTimepoints, initialFollowUp, patientFields, patientStats, coverage, timepointsOf, setDay, timepointOrder } from './followUp';
+import { parseDay, orderTimepoints, initialFollowUp, patientFields, patientStats, coverage, timepointsOf, setDay, timepointOrder, undated } from './followUp';
 
 describe('parseDay', () => {
   it('reads the usual day labels', () => {
@@ -56,6 +56,10 @@ describe('time points and patients from the Metadata sheet', () => {
     expect(patientStats(fields, 'PatientNumber', ['s1', 's4', 's5'])).toEqual({ patients: 2, followed: 1 });
     expect(patientStats(fields, 'Nope', samples)).toEqual({ patients: 0, followed: 0 });
   });
+  it('several samples from one draw (plasma, neutrophils, replicates) do not make a follow-up', () => {
+    const oneDraw = { ...fields, TimePoint: Object.fromEntries(samples.map(s => [s, 'BL'])) };
+    expect(patientStats(oneDraw, 'PatientNumber', samples)).toEqual({ patients: 3, followed: 0 });
+  });
   it('starts with PatientNumber and the parsed days, or null under two time points', () => {
     expect(initialFollowUp(fields, samples)).toEqual({ patientField: 'PatientNumber', timepoints: [{ label: 'BL', day: 0 }, { label: 'D7', day: 7 }, { label: 'D14', day: 14 }] });
     expect(initialFollowUp({ ...fields, TimePoint: Object.fromEntries(samples.map(s => [s, 'BL'])) }, samples)).toBeNull();
@@ -73,12 +77,16 @@ describe('time points and patients from the Metadata sheet', () => {
 describe('coverage', () => {
   const followUp = { patientField: 'PatientNumber', timepoints: timepointsOf(fields, samples) };
   it('patients × time points with the missing visits', () => {
-    expect(coverage(fields, followUp, samples)).toEqual({ patients: 3, timepoints: 3, missing: 1 });
-    expect(coverage(fields, followUp, samples.slice(0, 6))).toEqual({ patients: 2, timepoints: 3, missing: 0 });
+    expect(coverage(fields, followUp, samples)).toEqual({ patients: 3, timepoints: 3, missing: 1, several: 0 });
+    expect(coverage(fields, followUp, samples.slice(0, 6))).toEqual({ patients: 2, timepoints: 3, missing: 0, several: 0 });
   });
-  it('two samples of one visit count once', () => {
+  it('two samples of one visit count once, and the visit is counted as having several samples', () => {
     const twice = { ...fields, TimePoint: { ...fields.TimePoint, s8: 'BL' } };
-    expect(coverage(twice, followUp, samples)).toEqual({ patients: 3, timepoints: 3, missing: 2 });
+    expect(coverage(twice, followUp, samples)).toEqual({ patients: 3, timepoints: 3, missing: 2, several: 1 });
+  });
+  it('lists the time points still without a day', () => {
+    expect(undated({ patientField: 'PatientNumber', timepoints: [{ label: 'BL', day: 0 }, { label: 'Relapse', day: null }] })).toEqual(['Relapse']);
+    expect(undated(followUp)).toEqual([]);
   });
   it('the order sent to the API is the labels in order', () => {
     expect(timepointOrder(followUp)).toEqual(['BL', 'D7', 'D14']);

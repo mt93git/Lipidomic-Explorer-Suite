@@ -38,9 +38,10 @@ export const prepareStrings = {
   designNotSet: 'Not set · needed before statistics',
   // Patient follow-up (ui/followUp.ts): shown when the samples have two or more time points.
   followUp: 'Follow-up', followUpHelp: 'Patients sampled at several time points.', patient: 'Patient',
-  patients: (n: number, followed: number) => `${n} ${n === 1 ? 'patient' : 'patients'} · ${followed} with 2+ samples`,
+  patients: (n: number, followed: number) => `${n} ${n === 1 ? 'patient' : 'patients'} · ${followed} with 2+ time points`,
   timeHead: ['Time point', 'Day'], dayLabel: (label: string) => `Day of ${label}`, dayHelp: 'Read from the label when it names a day; type the others. The order follows the day.',
-  coverage: (patients: number, timepoints: number, missing: number) => `${patients} ${patients === 1 ? 'patient' : 'patients'} × ${timepoints} time points · ${missing ? `${missing} missing ${missing === 1 ? 'visit' : 'visits'}` : 'no missing visits'}`,
+  coverage: (patients: number, timepoints: number, missing: number, several = 0) => `${patients} ${patients === 1 ? 'patient' : 'patients'} × ${timepoints} time points · ${missing ? `${missing} missing ${missing === 1 ? 'visit' : 'visits'}` : 'no missing visits'}${several ? ` · ${several} ${several === 1 ? 'visit has' : 'visits have'} several samples` : ''}`,
+  undated: (labels: string[]) => `${labels.join(', ')} ${labels.length === 1 ? 'has' : 'have'} no day and ${labels.length === 1 ? 'keeps its' : 'keep their'} place in the order.`,
   confirmFollowUp: 'Confirm follow-up', followUpConfirmed: 'Follow-up confirmed · relationship set to matched or repeated', undo: 'Undo',
   followUpUnit: 'Choose the experimental unit below to finish the design.', factFollowUp: 'Follow-up', followUpNotSet: 'Not confirmed',
   noPatientField: 'No metadata field names the patient.',

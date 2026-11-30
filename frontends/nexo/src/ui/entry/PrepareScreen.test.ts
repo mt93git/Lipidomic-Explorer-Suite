@@ -180,10 +180,11 @@ describe('patient follow-up', () => {
     expect(tree.some(e => e.type === 'h2' && text(e) === 'Follow-up')).toBe(true);
     expect(input(tree, 'Patient').props.value).toBe('PatientNumber');
     expect(elements(input(tree, 'Patient').props.children).filter(e => e.type === 'option').map(text)).toEqual(['PatientNumber', 'Replicate']);
-    expect(text(tree.find(e => e.props?.className === 'help patients'))).toBe('3 patients · 3 with 2+ samples');
+    expect(text(tree.find(e => e.props?.className === 'help patients'))).toBe('3 patients · 3 with 2+ time points');
     expect(rows(tree)).toEqual([['BL', '0'], ['D7', '7'], ['Day 28', '28'], ['Relapse', '']]);
     expect(text(tree.find(e => e.props?.className === 'coverage'))).toBe('3 patients × 4 time points · 1 missing visit');
     expect(fact(tree, 'Follow-up')).toBe('Not confirmed');
+    expect(text(tree.find(e => e.props?.className === 'help undated'))).toBe('Relapse has no day and keeps its place in the order.');
   });
   it('a typed day moves the time point to its place once entered', () => {
     dayInput(draw(), 'Relapse').props.onChange({ target: { value: '14' } });
@@ -198,7 +199,7 @@ describe('patient follow-up', () => {
     input(draw(), 'P3_BL').props.onChange({ target: { checked: false } });
     expect(text(draw().find(e => e.props?.className === 'coverage'))).toBe('3 patients × 4 time points · 2 missing visits');
     input(draw(), 'Patient').props.onChange({ target: { value: 'Replicate' } });
-    expect(text(draw().find(e => e.props?.className === 'coverage'))).toBe('1 patient × 4 time points · no missing visits');
+    expect(text(draw().find(e => e.props?.className === 'coverage'))).toBe('1 patient × 4 time points · no missing visits · 4 visits have several samples');
   });
   it('confirming sets the relationship to paired; undo puts it back; independent undoes it', () => {
     input(draw(), 'Sample relationship').props.onChange({ target: { value: 'independent' } });

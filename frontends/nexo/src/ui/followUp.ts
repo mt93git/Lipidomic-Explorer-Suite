@@ -32,11 +32,18 @@ export function patientFields(fields: SampleFields): string[] {
   const names = Object.keys(fields).filter(f => f !== TIME_FIELD && Object.values(fields[f] ?? {}).some(v => typeof v === 'string' && v.trim() !== ''));
   return [...names.filter(f => f === PATIENT_FIELD), ...names.filter(f => f !== PATIENT_FIELD)];
 }
-/** How many patients, and how many of them have two or more samples. */
+/** How many patients, and how many of them were sampled at two or more time points. Several samples from one draw
+ *  (plasma, neutrophils, replicates) share a time point, so they do not count as a follow-up. */
 export function patientStats(fields: SampleFields, field: string, samples: readonly string[]): { patients: number; followed: number } {
-  const counts = new Map<string, number>();
-  for (const p of valuesOf(fields, field, samples)) counts.set(p, (counts.get(p) ?? 0) + 1);
-  return { patients: counts.size, followed: [...counts.values()].filter(n => n >= 2).length };
+  const times = new Map<string, Set<string>>();
+  for (const s of samples) {
+    const p = fields[field]?.[s];
+    if (typeof p !== 'string' || !p.trim()) continue;
+    const seen = times.get(p) ?? new Set<string>();
+    seen.add(fields[TIME_FIELD]?.[s] ?? '');
+    times.set(p, seen);
+  }
+  return { patients: times.size, followed: [...times.values()].filter(t => t.size >= 2).length };
 }
 /** The block's starting answer: a saved one (days kept for labels still present, unknown fields dropped) or PatientNumber
  *  and the parsed days. Null when the samples have fewer than two time points or nothing can name a patient. */
@@ -47,17 +54,19 @@ export function initialFollowUp(fields: SampleFields, samples: readonly string[]
   const timepoints = orderTimepoints([...kept, ...present.filter(t => !kept.some(k => k.label === t.label))]);
   return { patientField: saved && candidates.includes(saved.patientField) ? saved.patientField : candidates[0], timepoints };
 }
-/** Patients × time points, and how many of those visits have no sample. */
-export function coverage(fields: SampleFields, followUp: FollowUp, samples: readonly string[]): { patients: number; timepoints: number; missing: number } {
-  const labels = new Set(followUp.timepoints.map(t => t.label)), patients = new Set<string>(), visits = new Set<string>();
+/** Patients × time points, how many of those visits have no sample, and how many have several (one draw, several samples). */
+export function coverage(fields: SampleFields, followUp: FollowUp, samples: readonly string[]): { patients: number; timepoints: number; missing: number; several: number } {
+  const labels = new Set(followUp.timepoints.map(t => t.label)), patients = new Set<string>(), visits = new Map<string, number>();
   for (const s of samples) {
     const p = fields[followUp.patientField]?.[s], t = fields[TIME_FIELD]?.[s];
     if (!p?.trim()) continue;
     patients.add(p);
-    if (t !== undefined && labels.has(t)) visits.add(JSON.stringify([p, t]));
+    if (t !== undefined && labels.has(t)) { const key = JSON.stringify([p, t]); visits.set(key, (visits.get(key) ?? 0) + 1); }
   }
-  return { patients: patients.size, timepoints: labels.size, missing: patients.size * labels.size - visits.size };
+  return { patients: patients.size, timepoints: labels.size, missing: patients.size * labels.size - visits.size, several: [...visits.values()].filter(n => n > 1).length };
 }
+/** The time points still without a day: they keep their place in the order. */
+export const undated = (followUp: FollowUp): string[] => followUp.timepoints.filter(t => t.day === null).map(t => t.label);
 /** What nexo-api's POST /design timepointOrder receives: the labels, in order. */
 export const timepointOrder = (followUp: FollowUp): string[] => followUp.timepoints.map(t => t.label);
 /** The confirmed follow-up of a project's settings (meta.origin.settings.design.followUp), validated; undefined without one. */

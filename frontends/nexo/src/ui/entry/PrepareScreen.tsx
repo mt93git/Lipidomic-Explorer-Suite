@@ -4,7 +4,7 @@ import { openDatasetSession, confirmDesign, AdminSignInRequired, adminSignInUrl,
 import { datasetPreview } from '../../api/datasetSession';
 import type { DatasetPreview } from '../../api/types';
 import { prepareState, setSample, setSamples, setValue, settingsBody, canConfirm, changeCount, sampleGroups } from '../datasetPrepare';
-import { initialFollowUp, patientFields, patientStats, coverage, setDay, timepointOrder, settingsFollowUp, type SampleFields } from '../followUp';
+import { initialFollowUp, patientFields, patientStats, coverage, undated, setDay, timepointOrder, settingsFollowUp, type SampleFields } from '../followUp';
 import { validateSavedDesign, type FollowUp } from '../../state/nexo';
 import { datasetStrings as d } from '../strings';
 import { prepareStrings as p } from './strings';
@@ -160,7 +160,8 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
                     onChange={e => { const text = e.target.value; setDrafts(prev => ({ ...prev, [t.label]: text })); }} onBlur={() => commitDay(t.label)}
                     onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitDay(t.label); } }}/></td></tr>)}</tbody></table>
               <p className="help">{p.dayHelp}</p>
-              <p className="coverage" aria-live="polite">{p.coverage(cover.patients, cover.timepoints, cover.missing)}</p>
+              <p className="coverage" aria-live="polite">{p.coverage(cover.patients, cover.timepoints, cover.missing, cover.several)}</p>
+              {!followConfirmed && undated(followUp).length > 0 && <p className="help undated">{p.undated(undated(followUp))}</p>}
               {followConfirmed ? <p className="msg ok confirmed">{p.followUpConfirmed} <button type="button" className="link" onClick={() => confirmFollowUp(false)}>{p.undo}</button></p>
                 : <button type="button" className="btn secondary" onClick={() => confirmFollowUp(true)}>{p.confirmFollowUp}</button>}
               {followConfirmed && !unit && <p className="help">{p.followUpUnit}</p>}
