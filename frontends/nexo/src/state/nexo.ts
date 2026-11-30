@@ -9,7 +9,9 @@ export interface NexoShape {type:'line'|'rect';x0:number;x1:number;y0:number;y1:
 export interface NexoAnnotation {text:string;x:number;y:number;ax?:number;ay?:number;color?:string;size?:number}
 export interface NexoStyle {series?:NexoSeries[];legendOrder?:typeof legendOrders[number];shapes?:NexoShape[];annotations?:NexoAnnotation[];xaxis?:AxisStyle;yaxis?:AxisStyle;titleWeight?:'normal'|'bold';axisWeight?:'normal'|'bold';legendWeight?:'normal'|'bold';margin?:Partial<Record<'l'|'r'|'t'|'b'|'pad',number>>;
  /** F10: diverging heat scales centred on 0 (zmid); presentation only. */
- heatSymmetric?:boolean}
+ heatSymmetric?:boolean;
+ /** Patient follow-up phase 1: the significance ledger table card's p-value order (ledger/model.ts); presentation only. */
+ tableSort?:'asc'|'desc'}
 /** A fixed dashboard card (no Team instance) keeps its own Data inputs here: Team's node cannot carry them. */
 export type NexoInputs=Record<string,unknown>;
 /** actions: module buttons pressed on the card, in order (state/actions.ts; chart audit b07 F3). */
@@ -54,6 +56,7 @@ export function validateNexoStyle(value:unknown):NexoStyle {
  if(number(a.nticks,1,1000)&&Number.isInteger(a.nticks))axis.nticks=a.nticks;
  if(Object.keys(axis).length)out[key]=axis;}
  if(v.heatSymmetric===true)out.heatSymmetric=true;
+ if(v.tableSort==='asc'||v.tableSort==='desc')out.tableSort=v.tableSort;
  for(const k of ['titleWeight','axisWeight','legendWeight'] as const)if(v[k]==='normal'||v[k]==='bold')out[k]=v[k];
  const m=object(v.margin),margin:NexoStyle['margin']={};for(const k of ['l','r','t','b','pad'] as const)if(number(m[k],0,1000))margin[k]=m[k];if(Object.keys(margin).length)out.margin=margin;
  const color=(v:unknown):v is string=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);

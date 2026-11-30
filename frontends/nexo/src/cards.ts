@@ -15,6 +15,7 @@ import type {Visual} from './state/document';
 import {applyNexoStyle} from './editor/applyNexoStyle';
 import {applyEditor, withTeamFont} from './editor/applyEditor';
 import {figure as gcFigure,stateFrom as gcState,type GcMessage} from './groupComparison/model';
+import {ledgerFigure,ledgerTable,type LedgerTable} from './ledger/model';
 import { renderCard, updateCard, sendCardEvent, getPlot, inputsFor, confirmGroupComparison, violinStatistics, type Figure, type Node, type PlotId, type PlotResult, type Session } from './api';
 import type { RenderKind } from './api/types';
 import { cardInstanceId, fixedInstanceId } from './api/instance';
@@ -63,8 +64,9 @@ export function plotlyReady(): Promise<Plotly> {
 let snapshotQueue: Promise<unknown> = Promise.resolve();
 /** `groupComparison`: the html Group comparison card, drawn live from its JSON message (src/groupComparison/model.ts). */
 /** `network`: Team's visNetwork, drawn live with Team's vis-network; frozen, it is the image of what was drawn. */
-export interface Renderer { kind: 'plotly' | 'image'; groupComparison?: true; network?: true }
-const renderers: Record<RenderKind, Renderer> = {plotly:{kind:'plotly'}, png:{kind:'image'}, visnetwork:{kind:'image', network:true}, html:{kind:'plotly', groupComparison:true}};
+/** `table`: a table card (the longitudinal significance ledger), drawn live as a Plotly table from its rows (src/ledger/model.ts). */
+export interface Renderer { kind: 'plotly' | 'image'; groupComparison?: true; network?: true; table?: true }
+export const renderers: Record<RenderKind, Renderer> = {plotly:{kind:'plotly'}, png:{kind:'image'}, visnetwork:{kind:'image', network:true}, html:{kind:'plotly', groupComparison:true}, table:{kind:'plotly', table:true}};
 /** The comparison is held back until its reference group is confirmed on the card. */
 class NeedsConfirmation extends Error { constructor(readonly token: string | undefined) { super('Confirm the reference group to compute the comparison.'); } }
 type ScreenBox = Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>;
@@ -131,6 +133,7 @@ export class Card {
   private resizeTimer = 0;
   private renderer: Renderer;
   private gcMessage?: GcMessage;
+  private ledger?: LedgerTable;
   constructor(readonly node: Node, private session: Session, private changed: () => void, kind: RenderKind = 'plotly', private restoring = false) {
     this.offAnalysis = onAnalysisChange(session.sessionId, () => {
       if (this.node.finished || this.node.kind !== 'plot' || this.disposed) return;
@@ -602,9 +605,14 @@ export class Card {
       if (message.requiresConfirmation) throw new NeedsConfirmation(message.confirmationToken);
       this.gcMessage = message; return {figure:this.gcFigure(), provenance:result.provenance};
     });
+    if (this.renderer.table) return this.fetchMessage().then(result => {
+      this.ledger = ledgerTable(result.figure); return {figure:this.tableFigure(), provenance:result.provenance};
+    });
     return Promise.all([this.fetchMessage(), this.describe()]).then(([result]) => ({...result, figure: withTeamFont(result.figure as import('./editor/applyEditor').Figure) as unknown as Figure}));
   }
   private gcFigure(): Figure { return withTeamFont(gcFigure(gcState(this.gcMessage!, (this.node.visual as Visual | undefined)?.groupComparison), Math.round(this.node.width)) as unknown as import('./editor/applyEditor').Figure) as unknown as Figure; }
+  /** The ledger rows in the p order chosen on the card (Nexo's own style, tableSort), else Team's opening order. */
+  private tableFigure(): Figure { return withTeamFont(ledgerFigure(this.ledger!, this.nexoStyle?.tableSort ?? this.ledger!.sort?.direction ?? 'asc', Math.round(this.node.width)) as unknown as import('./editor/applyEditor').Figure) as unknown as Figure; }
   private fetchMessage(options?: RequestOptions): Promise<PlotResult> {
     const plot = this.node.id.match(/results_dashboard-plot_(pca|violin|dist|comp|heat)/)?.[1] as PlotId | undefined;
     const instance = this.instanceId();
@@ -715,6 +723,7 @@ export class Card {
   }
   async refreshEditor() {
     if(this.renderer.groupComparison && this.gcMessage && !this.node.finished)this.figure=this.gcFigure();
+    if(this.renderer.table && this.ledger && !this.node.finished)this.figure=this.tableFigure();
     if(!this.figure || this.disposed || this.node.finished)return;
     this.rendering++;
     const Plotly=await plotlyReady().catch(()=>undefined);

@@ -873,6 +873,24 @@
       "description": "Compare available metrics over time."
     },
     {
+      "id": "longitudinal_tab-ledger_table",
+      "family": "longitudinal_tab",
+      "output": "ledger_table",
+      "render": "table",
+      "needs": "time",
+      "allowedInputs": [],
+      "defaults": {},
+      "tabs": {},
+      "shownBy": {},
+      "defaultSize": {
+        "width": 620,
+        "height": 720
+      },
+      "label": "Time course · significance ledger",
+      "group": "Longitudinal",
+      "description": "The longitudinal module's paired results for each metric and designed transition, sortable by p."
+    },
+    {
       "id": "pathway_tab-pathwayPlot",
       "family": "pathway_tab",
       "output": "pathwayPlot",

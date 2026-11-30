@@ -22,6 +22,7 @@ import { collab } from './collab/mode';
 import type { IntentKind } from './collab/intents';
 import { mockPng } from './mock/png';
 import { confirmedMessage, unconfirmedMessage } from './groupComparison/fixture';
+import { mockLedger } from './ledger/fixture';
 import { mockPcaScore, mockPcaScoreFigure } from './mock/pcaScore';
 import { mockCompanionAsk } from './mock/companion';
 import type { Catalog, CardResult, CardUpdate, CardRender, DatasetOpen, DatasetSession, DatasetSettings, Design, Inputs, Node, Session, PlotResult } from './api/types';
@@ -364,6 +365,7 @@ const renderCardRoute = sessionRoute('renderCard', (id: string, instance: string
   const refused = mockRenderRefusal(card.source); if (refused) throw new Error(refused);
   // NEXO-P2: Team draws the Structure figures as Plotly charts; Remodeling shifts shows Team's hint until its analysis runs.
   if (/^structural_(grid_)?tab-/.test(card.source)) { const shown = card.source === 'structural_tab-summaryPlot' && !mockPressed.get(`${id}/${instance}`)?.has('runAnalysis') ? {label:MOCK_STRUCTURAL_PLACEHOLDER} : mockComputedLabel(card.source, entry.label, card.inputs, instance); mockCounters.labels[instance] = shown.label; return {render:card.render, figure:mockStructureFigure(card.source, shown.label), provenance:{mock:true}}; }
+  if (card.render === 'table') return {render:card.render, figure:mockLedger(), provenance:{mock:true}};
   if (card.render === 'png') { const shown = mockComputedLabel(card.source, entry.label, card.inputs, instance, sessionPaletteFamily(card.source) ? mockPaletteOverride(id, 'Control') : undefined); mockCounters.labels[instance] = shown.label; (mockCounters.pngRenders ??= []).push({instance,width,height,dpr}); return {blob:await mockPng(shown.label,width,height,shown.fill,dpr), revision:'1'}; }
   if (/3dPlot$/.test(card.source)) return {render:card.render, figure:mockScene3d(entry.label), provenance:{mock:true}};
   if (card.source === 'results_dashboard-plot_pcascore') return {render:card.render, figure:mockPcaScoreFigure(card.inputs), provenance:{mock:true}};

@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {violinStatistics,type Node,type ViolinPolicy,type ViolinReply} from '../../api';
 import {cardInstanceId} from '../../api/instance';
 import {GroupComparisonSection} from './GroupComparisonSection';
+import {LedgerSection,LEDGER_SOURCE} from './LedgerSection';
 import {PcaScoreSection,hasPcaScore} from './PcaScoreSection';
 import type {CanvasHandle} from '../../canvas/handle';
 import type {Statistics} from '../../state/document';
@@ -63,6 +64,7 @@ export function StatisticsTab({node,handle}:{node:Node;handle:CanvasHandle}){
  const pairs:Pair[]=(description?.groups??[]).flatMap((g,i,groups)=>groups.slice(i+1).map(h=>({a:g.group,b:h.group})));
  const baseline = applied??sanitizeSettings({...DEFAULT_SETTINGS,comparisons:pairs,effect:'hedges_g'});
  if(hasPcaScore(source))return <PcaScoreSection node={current} source={source} handle={handle}/>;
+ if(source===LEDGER_SOURCE)return <LedgerSection node={current} handle={handle}/>;
  if(source?.includes('group_comparison'))return <GroupComparisonSection node={current} handle={handle} instanceId={node.instance?.instanceId??instanceId}/>;
  if(!eligible)return <><p>Statistics are available for independent violin copies.</p>{message&&<p role="alert">{message}</p>}</>;
  const status=result&&(reply?.status==='unchanged'||reply?.status==='invalidated')?statusFor({...reply,matchesCurrent:(reply.dataFingerprint??reply.result?.dataFingerprint)===result.dataFingerprint},changedBy):result?statusFor(reply??{status:'ok'}):reply?.status==='ok'?statusFor(null):statusFor(reply,changedBy);

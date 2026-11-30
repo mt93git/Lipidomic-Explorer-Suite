@@ -62,6 +62,7 @@
   "longitudinal_tab-index_plot": "nx-line",
   "longitudinal_tab-struct_plot": "nx-line",
   "longitudinal_tab-allmetrics_plot": "nx-line-multi",
+  "longitudinal_tab-ledger_table": "nx-matrix",
   "pathway_tab-pathwayPlot": "nx-pathway",
   "pathway_tab-pathwayVisNetwork": "nx-network",
   "cellular_org_tab-stressPlot": "nx-strip",
