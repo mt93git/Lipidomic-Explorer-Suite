@@ -19,12 +19,23 @@ export interface NexoNode {style?:NexoStyle;inputs?:NexoInputs;actions?:string[]
 /** Steph review rows 2/12: the study design the author confirmed, kept so a reopen can offer it when the session does not
  *  come back confirmed (production's restore re-applies the archived design inputs; the mock does not). Never confirmed
  *  from here by itself: the user confirms. */
-export interface SavedDesign {unit:string;type:'independent'|'paired'}
+export interface SavedDesign {unit:string;type:'independent'|'paired';followUp?:FollowUp}
+/** Patient follow-up confirmed on Prepare (ui/followUp.ts): the Metadata field naming the patient and the time points in
+ *  order, each with its day (null: not given). Bounded: at most 50 time points, labels and field names up to 80 characters. */
+export interface FollowUpTimepoint {label:string;day:number|null}
+export interface FollowUp {patientField:string;timepoints:FollowUpTimepoint[]}
+const label=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=80;
+export function validateFollowUp(value:unknown):FollowUp|undefined{
+ const v=object(value);if(!label(v.patientField)||!Array.isArray(v.timepoints)||v.timepoints.length<2||v.timepoints.length>50)return undefined;
+ const timepoints:FollowUpTimepoint[]=[];
+ for(const raw of v.timepoints){const t=object(raw);if(!label(t.label)||timepoints.some(x=>x.label===t.label)||t.day!==null&&!number(t.day,-36500,36500))return undefined;timepoints.push({label:t.label,day:t.day as number|null});}
+ return {patientField:v.patientField,timepoints};
+}
 /** starter: the new board was given its starter cards (ui/starterCanvas.ts); never given them again. */
 export interface Nexo {version:1;nodes:Record<string,NexoNode>;design?:SavedDesign;starter?:true}
 export function validateSavedDesign(value:unknown):SavedDesign|undefined{
  const v=object(value);if(typeof v.unit!=='string'||!v.unit.trim()||v.unit.length>80||(v.type!=='independent'&&v.type!=='paired'))return undefined;
- return {unit:v.unit,type:v.type};
+ const followUp=validateFollowUp(v.followUp);return {unit:v.unit,type:v.type,...followUp&&{followUp}};
 }
 export function withSavedDesign(nexo:Nexo|undefined,design:SavedDesign):Nexo{const next=validateNexo(nexo),clean=validateSavedDesign(design);if(clean)next.design=clean;return next;}
 const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};

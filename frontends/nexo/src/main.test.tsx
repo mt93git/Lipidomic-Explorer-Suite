@@ -311,6 +311,34 @@ test('alone, a board session prepared again confirms the design the settings car
   await vi.waitFor(() => expect(shown(screens.App)?.props.session.design.confirmed).toBe(true));
   expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-again', 'Animal', 'paired');
 });
+// Patient follow-up: the time point order confirmed on Prepare travels in settings.design.followUp and is confirmed with it.
+const followUp = { patientField: 'PatientNumber', timepoints: [{ label: 'BL', day: 0 }, { label: 'D7', day: 7 }, { label: 'D28', day: 28 }] };
+test('alone, a board session prepared again confirms the follow-up\'s time point order with the design', async () => {
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  edge.confirmDesign.mockResolvedValue({ allowed: true, unit: 'Human', type: 'paired', confirmed: true, timepointOrder: ['BL', 'D7', 'D28'] });
+  await newDataset();
+  const again = { ...preparedSession, sessionId: 'synthetic-again', design: { allowed: false, unit: null, type: null, confirmed: false }, dataset: { ...preparedSession.dataset, settings: { ...prepared, samples: ['A'] } } };
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, unit: 'Human', type: 'paired', confirmed: true } });
+  shown(screens.CheckScreen)!.props.onOpenCanvas([{ sample: 'B', choice: 'exclude' }], again);
+  await vi.waitFor(() => expect(shown(screens.App)?.props.session.design.timepointOrder).toEqual(['BL', 'D7', 'D28']));
+  expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-again', 'Human', 'paired', ['BL', 'D7', 'D28']);
+});
+test('a board session already holding the follow-up\'s order is not asked again', async () => {
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  await newDataset();
+  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, unit: 'Human', type: 'paired', confirmed: true, timepointOrder: ['BL', 'D7', 'D28'] } });
+  shown(screens.CheckScreen)!.props.onOpenCanvas([]);
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(edge.confirmDesign).not.toHaveBeenCalled();
+});
+test('back from the check, Prepare gets the settings it confirmed (the follow-up comes back)', async () => {
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  await newDataset();
+  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, unit: 'Human', type: 'paired', confirmed: true } });
+  shown(screens.CheckScreen)!.props.onBack();
+  await vi.waitFor(() => expect(shown(screens.PrepareScreen)?.props.saved).toEqual({ ...prepared, design }));
+});
 test('a board session Prepare confirmed the design on is not asked again', async () => {
   const design = { unit: 'Animal', type: 'paired', confirmed: true };
   await newDataset();

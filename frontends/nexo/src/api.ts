@@ -248,12 +248,15 @@ export const openDatasetSession = (adminDatasetId: string, settings?: DatasetSet
 }) : enqueue(() => { signal?.throwIfAborted(); return sendDataset(settings ? { adminDatasetId, settings } : { adminDatasetId }, signal); })
   .then((result): DatasetOpen => result.status === 'ready' ? { status: 'ready', session: opened(result.session) } : result);
 // NEXO-P6 item 3: the design gates Team's statistics (FLA significance brackets, p-values): every card redraws, as on an analysis change.
-export const confirmDesign = (id: string, unit: string, type: string): Promise<Design> => (collab()
-  ? viaIntent('design', {}, {unit, type}, () => sessionRoute('joinDesign', (id: string) => mock ? enqueue(async () => structuredClone(mockSession(id).design!)) : request<Session>(`${path(id)}/join`).then(value => value.design!))(id))
-  : confirmDesignRoute(id, unit, type)).then(design => { invalidateAnalysis(id); return design; });
-const confirmDesignRoute = sessionRoute('confirmDesign', (id: string, unit: string, type: string): Promise<Design> => mock ? enqueue(async () => {
-  const design: Design = {allowed:type === 'independent', unit, type, confirmed:true, ...(prefetchMock.timePoints ? {timePointsReady:true} : {})}; mockSession(id).design = design; return design;
-}) : request<Design & {deState?: unknown}>(`${path(id)}/design`, {unit, type, confirm:true}).then(value => withTimePoints(value, value.deState)));
+/** timepointOrder: the follow-up's time points in order (Prepare, ui/followUp.ts), Team's time point order for its
+ *  longitudinal designer (nexo-api POST /design timepointOrder); absent leaves the session's order as it is. */
+export const confirmDesign = (id: string, unit: string, type: string, timepointOrder?: string[]): Promise<Design> => (collab()
+  ? viaIntent('design', {}, {unit, type, ...(timepointOrder?.length ? {timepointOrder} : {})}, () => sessionRoute('joinDesign', (id: string) => mock ? enqueue(async () => structuredClone(mockSession(id).design!)) : request<Session>(`${path(id)}/join`).then(value => value.design!))(id))
+  : confirmDesignRoute(id, unit, type, timepointOrder)).then(design => { invalidateAnalysis(id); return design; });
+const confirmDesignRoute = sessionRoute('confirmDesign', (id: string, unit: string, type: string, timepointOrder?: string[]): Promise<Design> => mock ? enqueue(async () => {
+  const kept = timepointOrder?.length ? [...timepointOrder] : mockSession(id).design?.timepointOrder;
+  const design: Design = {allowed:type === 'independent', unit, type, confirmed:true, ...(prefetchMock.timePoints ? {timePointsReady:true} : {}), ...(kept ? {timepointOrder:kept} : {})}; mockSession(id).design = design; return design;
+}) : request<Design & {deState?: unknown}>(`${path(id)}/design`, {unit, type, confirm:true, ...(timepointOrder?.length ? {timepointOrder} : {})}).then(value => withTimePoints(value, value.deState)));
 // As the server: a new card carries every input of its schema (Team seeds them), not only the catalog defaults.
 const schemaDefaults = (source: string): Inputs => Object.fromEntries(schemaFor(source).controls.filter(c => c.default !== undefined && !c.computed).map(c => [c.id, c.default as Inputs[string]]));
 const newInstanceId = () => `tcinstance_${Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2,'0')).join('')}`;

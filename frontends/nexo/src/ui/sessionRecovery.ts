@@ -35,7 +35,7 @@ export async function reopenSession(lost: string, ctx: RecoveryContext): Promise
   } else throw new SessionLostError();
   const next = opened.sessionId;
   const design = ctx.design;
-  if (design?.confirmed && design.unit && design.type) await confirmDesign(next, design.unit, design.type);
+  if (design?.confirmed && design.unit && design.type) await confirmDesign(next, design.unit, design.type, ...(design.timepointOrder?.length ? [design.timepointOrder] : []));
   await replayHeldEdits(lost, next);
   const known = new Map((opened.canvas?.nodes ?? []).filter(n => n.instance).map(n => [cardInstanceId(n), n.instance!.inputs ?? {}]));
   const guard = (error: unknown) => { if (error instanceof SessionLostError || isSessionLost(error)) throw error; };
