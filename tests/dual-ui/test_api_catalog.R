@@ -40,7 +40,7 @@ local({
   stopifnot(length(entries) == length(ids), !anyDuplicated(actual), setequal(actual, ids),
     !"export_studio-studio_preview_plot" %in% actual)
   for (entry in entries) {
-    stopifnot(entry$render %in% c("plotly", "png", "visnetwork", "html"),
+    stopifnot(entry$render %in% c("plotly", "png", "visnetwork", "html", "table"),
       all(names(entry$defaults) %in% entry$allowedInputs), nzchar(entry$label), nzchar(entry$description),
       nzchar(entry$group), !is.null(team_plot_instance_source(entry$id)))
     if (entry$family == "results_dashboard") stopifnot(entry$render == "plotly")

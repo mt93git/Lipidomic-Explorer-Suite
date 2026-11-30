@@ -228,7 +228,14 @@ api_card_downloads <- function(s, instanceId) {
   registry <- s$mock$.__enclos_env__$private$file_generators
   registered <- vapply(listed, function(x)
     isTRUE(tryCatch(registry$has(s$mock$ns(paste0(prefix, x$id))), error = function(e) FALSE)), logical(1))
-  list(downloads = unname(listed[registered]))
+  listed <- listed[registered]
+  # A table card (the longitudinal Significance Ledger) keeps the module's data files only: on that tab the module's
+  # plot PDF has no plot to draw (activePlotReactive() is NULL there), its CSV writes the table.
+  if (identical(card$render, "table")) listed <- Filter(function(x) {
+    name <- tryCatch(api_read(s, registry$get(s$mock$ns(paste0(prefix, x$id)))$filename()), error = function(e) "")
+    tolower(tools::file_ext(name)) %in% c("csv", "tsv", "xlsx")
+  }, listed)
+  list(downloads = unname(listed))
 }
 api_download_type <- function(name) {
   ext <- tolower(tools::file_ext(name))

@@ -75,6 +75,13 @@ api_bus <- function() {
     if (length(values)) b$choices[[id]] <- list(values = values, labels = labels, selected = NULL)
     invisible(NULL)
   }
+  # The data a card's DT table registers for its browser (DT::renderDT keeps the rows behind a data URL;
+  # MockShinySession$registerDataObj is a no-op), by output id: the rows of a table card (cards.R api_card_render).
+  b$tables <- list()
+  b$table_data <- function(name, data) {
+    if (is.character(name) && length(name) == 1L && startsWith(name, "tcinstance_") && is.data.frame(data)) b$tables[[name]] <- data
+    invisible(NULL)
+  }
   b$echo <- function(id, message) {
     if (is.character(message$options) && length(message$options) == 1L) {
       parsed <- api_option_values(message$options)
@@ -258,6 +265,7 @@ api_domain <- function(mock, bus) {
   mock$sendCustomMessage <- function(type, message) bus$push(type, message)
   mock$sendInputMessage <- function(inputId, message) bus$echo(inputId, message)
   mock$sendModal <- function(type, message) bus$send_modal(type, message)
+  mock$registerDataObj <- function(name, data, filterFunc) { bus$table_data(name, data); invisible(NULL) }
   wrap <- function(parent, nsf) proxy(parent, input = parent$input, output = parent$output,
     sendCustomMessage = function(type, message) bus$push(type, message),
     sendInputMessage = function(inputId, message) bus$echo(nsf(inputId), message),

@@ -9,7 +9,9 @@ const generate: RunNeed = {
   reason: 'The time points are there. Time courses are built only on request: choose “Generate analysis” on this card (the module’s “Generate Analysis”, also in Data & settings).'
 };
 const byOutput: Record<string, RunNeed> = {
-  macroclass_plot: generate, subclass_plot: generate, index_plot: generate, struct_plot: generate, allmetrics_plot: generate
+  macroclass_plot: generate, subclass_plot: generate, index_plot: generate, struct_plot: generate, allmetrics_plot: generate,
+  // The significance ledger reads the same designed time courses (ledgerData, longitudinal_design on Generate Analysis).
+  ledger_table: generate
 };
 /** FIX-PROD-H 1: a refusal (422) that carries the module's own sentence (Team's BQC placeholder); not a silent req() stop. */
 export function refusalMessage(error: unknown): string | undefined {

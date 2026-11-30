@@ -9,10 +9,10 @@ export const normaliseTab = (name: string): string => OLD_NAMES[name] ?? name;
 const LEGACY = /^results_dashboard-plot_(pca|violin|dist|comp|heat)$/;
 /** The module output a card draws; legacy dashboard nodes carry it as their id. */
 export const statsSource = (node: Pick<Node, 'id' | 'instance'>): string | undefined => node.instance?.source ?? (LEGACY.test(node.id) ? node.id : undefined);
-/** PCA and PCA score, group comparison and independent violin copies have a Stats tab. */
+/** PCA and PCA score, group comparison, independent violin copies and the significance ledger (its p order) have a Stats tab. */
 export function hasStatistics(node: Pick<Node, 'id' | 'instance'>): boolean {
   const source = statsSource(node);
-  return hasPcaScore(source) || !!source?.includes('group_comparison') || source === 'results_dashboard-plot_violin';
+  return hasPcaScore(source) || !!source?.includes('group_comparison') || source === 'results_dashboard-plot_violin' || source === 'longitudinal_tab-ledger_table';
 }
 export function tabsFor(node: Pick<Node, 'id' | 'instance' | 'kind' | 'finished'>): InspectorTab[] {
   if (node.kind === 'illustration') return ['Style', 'Export'];

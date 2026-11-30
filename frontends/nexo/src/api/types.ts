@@ -1,4 +1,4 @@
-export type RenderKind = 'plotly' | 'png' | 'visnetwork' | 'html';
+export type RenderKind = 'plotly' | 'png' | 'visnetwork' | 'html' | 'table';
 export type Inputs = Record<string, unknown>;
 export interface Design { allowed: boolean; unit: string | null; type: string | null; confirmed: boolean; timePointsReady?: boolean }
 export interface CatalogEntry { id: string; family: string; output: string; render: RenderKind; needs: 'de' | 'time' | null; allowedInputs: string[]; inputs?: SchemaControl[]; defaults: Inputs; tabs: Inputs; shownBy: Inputs; defaultSize: {width:number; height:number}; /** The input holding the module's own plot height (catalog.R heightInput). */ heightInput?: string; /** Chart audit b12: the Plotly event source whose clicks Team observes (catalog.R clickSource; plotlyClick.ts). */ clickSource?: string; label: string; group: string; description: string }
