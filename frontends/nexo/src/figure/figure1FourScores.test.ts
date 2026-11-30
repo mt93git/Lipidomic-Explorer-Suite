@@ -15,7 +15,7 @@ const figures:Record<string,Figure>={
  pca:{data:groups.map((g,i)=>({type:'scatter',mode:'markers',name:g,x:[i],y:[i],marker:{color:colour(i)}})),layout:{}},
  ...Object.fromEntries(Object.entries(sets).map(([k,v])=>[k,score(v)])),
  c1:{data:['SM','LPC','PE'].map((c,i)=>({type:'bar',name:c,x:groups,y:groups.map(()=>10),marker:{color:colour(i)}})),layout:{}},
- c2:{data:['PG','CE','PC'].map((c,i)=>({type:'bar',name:c,x:groups,y:groups.map(()=>10),marker:{color:colour(i)}})),layout:{}},
+ c2:{data:['PG','CE','PC','PS','PA','LPE','PI','CL','LACCER','LPA','LPG','GLCCER'].map((c,i)=>({type:'bar',name:c,x:groups,y:groups.map(()=>10),marker:{color:colour(i)}})),layout:{}},
  heat:{data:[{type:'heatmap',x:groups,y:['L1','L2'],z:[groups.map(()=>0),groups.map(()=>1)]}],layout:{}},
  v:{data:groups.map((g,i)=>({type:'violin',name:g,x:[g,g],y:[i,i+1],fillcolor:colour(i)})),layout:{title:{text:'PC 30:0'}}}};
 const labels:Record<string,string>={b1:'E. coli live vs dead',b2:'S. aureus live vs dead',b3:'Bacteria vs their TLR agonist',b4:'Apoptotic Jurkat vs dead bacteria'};
@@ -38,6 +38,14 @@ describe('Figure 1 panel B with four PCA score cards',()=>{
   expect(titles).toEqual(Object.values(labels));
   // The legend names all four comparisons.
   for(const l of Object.values(labels))expect(page.caption!.paragraphs.join(' ')).toContain(l);
+  // Staging export 2026-11-30: with B in two rows, C is shorter and the minor-classes legend ran down into E. Each
+  // C legend stays within its own plot's height (more columns, smaller text if it must).
+  for(const id of ['c1','c2']){const item=page.items.find(i=>i.node?.id===id)!,l=page.legends!.find(x=>x.nodeId===id)!;
+   expect(l.y+l.height).toBeLessThanOrEqual(item.y+item.height+1e-6);expect(l.fontSize).toBeGreaterThanOrEqual(5);}
+  const eTop=Math.min(...page.items.filter(i=>/^v/.test(i.node?.id??'')).map(i=>i.y));
+  for(const l of page.legends!.filter(x=>/^c/.test(x.nodeId)))expect(l.y+l.height).toBeLessThanOrEqual(eTop);
+  // The comparisons are not PCA clusters: the legend says "one plot per comparison".
+  expect(page.caption!.paragraphs.join(' ')).toMatch(/one plot per comparison/);expect(page.caption!.paragraphs.join(' ')).not.toMatch(/PCA cluster/);
   // Row 2 (C and D) starts below the whole of B.
   const below=page.items.filter(i=>['c1','heat'].includes(i.node?.id??''));for(const i of below)expect(i.y).toBeGreaterThanOrEqual(b[3].y+b[3].height-1e-6);
  });
