@@ -1,0 +1,8 @@
+FullName	Group1Term	Group2Term	ReplicateTerm	PatientTerm	TimePointTerm
+P01_D0	Control	Plasma	1	P01	D0
+P01_D7	Control	Plasma	1	P01	D7
+P01_D7_repeat	Control	Plasma	1	P01	D7
+Unassigned_D1	Control	Plasma	2		D1
+P05_D0	Treated	Plasma	1	P05	D0
+P05_Day7	Treated	Plasma	1	P05	Day 7
+P08_D1	Treated	Plasma	4	P08	D1
