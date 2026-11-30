@@ -31,7 +31,8 @@ describe('Figure 1 legends show every entry',()=>{
 
 });
 describe('Figure 1 panel B keeps only significant brackets',()=>{
- const pairs=[['Group A','Group B','*'],['Group A','Group C','ns'],['Group B','Group C','***'],['Group A','Group D','ns']];
+ // Every pair, as Team draws them (a bracket per tested pair; review 2026-11-30: only some pairs means "Compare against").
+ const pairs=[['Group A','Group B','*'],['Group A','Group C','ns'],['Group B','Group C','***'],['Group A','Group D','ns'],['Group B','Group D','ns'],['Group C','Group D','ns']];
  const lev=['Group A','Group B','Group C','Group D'];
  const score=(stars:string[][]):Figure=>({data:lev.map((g,i)=>({type:'box',name:g,x:[g,g],y:[i,i+1],marker:{color:'#111111'}})),layout:{yaxis:{range:[-1,20]},
   shapes:stars.map(([a,b],i)=>{const x1=lev.indexOf(a),x2=lev.indexOf(b),y0=4+.6*i,y1=y0+.1;return {type:'path',path:`M ${x1},${y0} L ${x1},${y1} L ${x2},${y1} L ${x2},${y0}`,line:{color:'#000000'}};}),
@@ -45,7 +46,7 @@ describe('Figure 1 panel B keeps only significant brackets',()=>{
   expect(b.layout.yaxis.range[1]).toBeGreaterThan(top);expect(b.layout.yaxis.range[1]).toBeLessThan(20);
  });
  it('gives every group the same letter when no pair is significant',()=>{
-  const b=figure1Figure('pcascore',score(pairs.filter(p=>p[2]==='ns')),colours,groups,{width:260,height:150});
+  const b=figure1Figure('pcascore',score(pairs.map(([a,b])=>[a,b,'ns'])),colours,groups,{width:260,height:150});
   expect(b.layout.annotations.map((a:{text:string})=>a.text)).toEqual(['a','a','a','a']);expect(b.layout.shapes).toEqual([]);expect(b.layout.yaxis.range[1]).toBeLessThan(5);
  });
 });

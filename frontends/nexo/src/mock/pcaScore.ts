@@ -7,6 +7,7 @@ const colours = ['#BCD8EC', '#FFCBE1', '#D6E5BD'];
 export const mockPcaScoreControls = (): SchemaControl[] => [
   {id:'pcs_pc', type:'select', label:'Principal component', options:['PC1','PC2','PC3','PC4','PC5'].map(v => ({value:v, label:v})), default:'PC1', group:'PCA score analysis'},
   {id:'pcs_groups', type:'checkboxgroup', label:'Groups to compare', options:mockPcaGroups.map(v => ({value:v, label:v})), default:mockPcaGroups, multiple:true, group:'PCA score analysis'},
+  {id:'pcs_ref', type:'checkboxgroup', label:'Compare against (optional)', options:mockPcaGroups.map(v => ({value:v, label:v})), default:[], multiple:true, group:'PCA score analysis'},
   {id:'pcs_test', type:'select', label:'Tests', options:[{value:'rank', label:'Kruskal-Wallis + Mann-Whitney U (rank-based)'}, {value:'param', label:'One-way ANOVA + Welch t-test'}], default:'rank', group:'PCA score analysis'},
   {id:'pcs_corr', type:'select', label:'Multiple-testing correction', options:[{value:'BH', label:'Benjamini-Hochberg (FDR)'}, {value:'holm', label:'Holm'}, {value:'bonferroni', label:'Bonferroni'}, {value:'none', label:'None (unadjusted)'}], default:'BH', group:'PCA score analysis'},
 ] as SchemaControl[];

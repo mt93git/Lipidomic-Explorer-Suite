@@ -8,12 +8,12 @@ import { hasPcaScore, pcaScoreSchema, plotsOnCanvas } from './PcaScoreSection';
 // boxplot with the group table is a canvas card of its own (results_dashboard-plot_pcascore, www/team/js/canvas.js addPcaScore).
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules(); });
 const schema = (): CardSchema => ({
-  controls: ['color_by', 'pca_transform', 'pca_scale', 'violin_lipid', 'pcs_pc', 'pcs_groups', 'pcs_test', 'pcs_corr'].map(id => ({ id, type: 'select', label: id, group: id.startsWith('pcs_') ? 'PCA score analysis' : undefined })),
+  controls: ['color_by', 'pca_transform', 'pca_scale', 'violin_lipid', 'pcs_pc', 'pcs_groups', 'pcs_ref', 'pcs_test', 'pcs_corr'].map(id => ({ id, type: 'select', label: id, group: id.startsWith('pcs_') ? 'PCA score analysis' : undefined })),
   actions: ['heat_reset'], actionControls: [{ id: 'heat_reset', label: 'Reset', tab: 'Heatmap' }], tabs: {},
 });
 it('the Statistics tab offers Team\'s four PCA score controls, in Team\'s order, and no module button', () => {
   const shown = pcaScoreSchema(schema());
-  expect(shown.controls.map(c => c.id)).toEqual(['pcs_pc', 'pcs_groups', 'pcs_test', 'pcs_corr']);
+  expect(shown.controls.map(c => c.id)).toEqual(['pcs_pc', 'pcs_groups', 'pcs_ref', 'pcs_test', 'pcs_corr']);
   expect(shown.actionControls).toEqual([]);
 });
 it('PCA and PCA score cards carry it; Plot on canvas sits on the PCA card only', () => {
