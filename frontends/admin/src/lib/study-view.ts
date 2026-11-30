@@ -1,7 +1,7 @@
 // What the study pages show (phase 2C): the Behaviour Atlas code of a draw, the study's coverage matrix (patients ×
 // days) and one patient's timeline of visits. Pure functions over a StudyOverview; the data layer (data/studies.ts)
 // reads it from the database or the demo store. The Atlas mark itself is admin.sample_destination (0044).
-import { visitDay, type DemoStudyState, type Patient, type Study, type Visit } from "./study";
+import { demoStudyDrawsWithoutDay, demoStudySamples, visitDay, type DemoStudyState, type Patient, type Study, type Visit } from "./study";
 
 // One sample of the study's orders (a derived sample: plasma, neutrophils...) and the visit (draw) it came from.
 export type DerivedSample = {
@@ -92,6 +92,10 @@ export const statusLabel = (status: Patient["status"]) => status === "complete" 
 
 // A demo sample the study pages can show: the synthetic study's samples and the ones this browser registered.
 export type PoolSample = { code: string; orderCode: string; matrix: string | null; patient_term: string | null; time_point_term: string | null };
+
+// The synthetic study's samples (STD001), with their order and matrix.
+export const demoStudyPool = (): PoolSample[] => [...Object.values(demoStudySamples).flat(), ...demoStudyDrawsWithoutDay]
+  .map(item => ({ code: item.code, orderCode: item.code.replace(/-S\d+$/, ""), matrix: item.matrix, patient_term: item.patient_term, time_point_term: item.time_point_term }));
 
 // The overview of one study over the demo's records; null when the demo has no study with that code.
 export function demoOverview(state: DemoStudyState, code: string, pool: PoolSample[]): StudyOverview | null {

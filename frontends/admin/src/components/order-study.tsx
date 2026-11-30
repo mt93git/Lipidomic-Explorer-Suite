@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { addToStudyAction, type StudyState } from "@/app/(workspace)/orders/[code]/actions";
+import Link from "@/components/app-link";
 import { FormAlert } from "@/components/error-summary";
 import { plural } from "@/lib/samples";
 import type { Study } from "@/lib/study";
@@ -15,7 +16,7 @@ export function OrderStudyLine({ code, value }: { code: string; value: Value }) 
   const { study, choices, linked } = value;
   if (study) {
     return <div className="study-line" role="group" aria-label="Study">
-      <p><strong>Study:</strong> <span className="mono">{study.code}</span> · {study.title}</p>
+      <p><strong>Study:</strong> <Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</p>
       {linked.samples > 0 && <p className="muted"><small>{plural(linked.samples, "sample")} linked to {plural(linked.visits, "visit")}</small></p>}
     </div>;
   }

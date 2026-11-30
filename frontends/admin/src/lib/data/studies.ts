@@ -3,8 +3,8 @@ import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
-import { assignVisits, demoStudyDrawsWithoutDay, demoStudySamples, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
-import { demoOverview, markDemoAtlas, type DerivedSample, type PoolSample, type StudyOverview } from "../study-view";
+import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
+import { demoOverview, demoStudyPool, markDemoAtlas, type DerivedSample, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -147,8 +147,7 @@ const SAMPLE_COLUMNS = "id, sample_code, order_id, matrix, visit_id, patient_ter
 
 // The demo's samples the study pages can show: the synthetic study's, then this browser's registered ones.
 async function demoPool(): Promise<PoolSample[]> {
-  const seeded = [...Object.values(demoStudySamples).flat(), ...demoStudyDrawsWithoutDay]
-    .map(item => ({ code: item.code, orderCode: item.code.replace(/-S\d+$/, ""), matrix: item.matrix, patient_term: item.patient_term, time_point_term: item.time_point_term }));
+  const seeded = demoStudyPool();
   const registered = (await readDemoState()).samples
     .map(item => ({ code: item.code, orderCode: item.orderCode, matrix: item.matrix, patient_term: item.patient_term, time_point_term: item.time_point_term }));
   const codes = new Set(registered.map(item => item.code));

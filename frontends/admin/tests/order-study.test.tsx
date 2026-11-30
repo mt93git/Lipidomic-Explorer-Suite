@@ -23,6 +23,7 @@ describe("order page: the order's follow-up study", () => {
     const line = screen.getByRole("group", { name: "Study" });
     expect(line).toHaveTextContent("Study: STD001 · Synthetic follow-up study");
     expect(line).toHaveTextContent("16 samples linked to 8 visits");
+    expect(within(line).getByRole("link", { name: "STD001" })).toHaveAttribute("href", "/studies/STD001");
     expect(within(line).queryByRole("form")).toBeNull();
   });
 });
