@@ -94,7 +94,8 @@ export default async function SampleRegistryPage({ searchParams }: { searchParam
   if (detail && open) return <>
     <section className="registry-screen" aria-label="Samples to register">
       <SampleRegistryGrid key={`${detail.order.code}-${detail.samples.length}`} order={detail.order} shipmentId={detail.shipment?.id ?? null} prefill={prefill}
-        existingNames={detail.samples.map(sample => sample.full_name)} nextSampleNumber={Math.max(0, ...detail.samples.map(sample => sample.sampleNumber)) + 1}
+        existingNames={detail.samples.map(sample => sample.full_name)} existingPairs={detail.samples.map(sample => ({ patient: sample.patient_term, timePoint: sample.time_point_term, matrix: sample.matrix, replicate: sample.replicate_term }))}
+        nextSampleNumber={Math.max(0, ...detail.samples.map(sample => sample.sampleNumber)) + 1}
         eyebrow={<div className="eyebrow registry-eyebrow"><span><Link href="/pipeline">Lab work / Pipeline</Link> / Sample registry</span>{changeOrder}</div>}>
         {banners}
         {facts}
