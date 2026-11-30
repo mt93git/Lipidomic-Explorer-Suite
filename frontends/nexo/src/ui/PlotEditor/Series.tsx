@@ -10,8 +10,9 @@ export default function Series(p:PlotEditorProps){const source=baselineOf(p.figu
   const outlinesOn=p.editor.groupEllipses===true,outlinesAvailable=ellipseSeries(source).length>0;return <>
   <div className="plot-editor-series-actions"><button type="button" aria-pressed={outlinesOn} data-group-outlines="true" disabled={!outlinesAvailable&&!outlinesOn} title={outlinesAvailable||outlinesOn?'Draw a dotted 95% ellipse around the points of each group, in the colour of its markers. Presentation only: no values or statistics change.':'Group outlines need a scatter plot with at least 3 points per group.'} onClick={()=>p.onChange({type:'groupEllipses',value:!outlinesOn})}>Group outlines: {outlinesOn?'On':'Off'}</button>
   <button type="button" onClick={()=>p.onChange({type:'traces',patches:(p.editor.traces??[]).map(t=>({...t,hidden:false}))})}>Show all series</button></div><p>Visibility changes whole identified series and their companion layers. At least one scientific series must remain visible.</p>{p.traces.map((t,index)=>{
-  // Team 01dd860d: helper traces (meta.teamNoEdit) and traces with no data (legend proxies: all-null x and y) are not listed.
-  if(t.meta?.teamNoEdit||(t.type!=='heatmap'&&Array.isArray(t.x)&&t.x.length&&t.x.every((v:unknown)=>v==null)&&(!Array.isArray(t.y)||t.y.every((v:unknown)=>v==null))))return null;
+  // Team 01dd860d: helper traces (meta.teamNoEdit) and traces with no data (legend proxies: all-null x and y) are not listed;
+  // neither is a legend proxy drawn with data (meta.teamLegendProxy: the PCA score table dots), which follows its series.
+  if(t.meta?.teamNoEdit||t.meta?.teamLegendProxy||(t.type!=='heatmap'&&Array.isArray(t.x)&&t.x.length&&t.x.every((v:unknown)=>v==null)&&(!Array.isArray(t.y)||t.y.every((v:unknown)=>v==null))))return null;
   const caps=seriesCapabilities(t),key=sourceKey(source.data[index]??t,source.data),patch=p.editor.traces?.find(t=>t.index===index),bar=['bar','histogram'].includes(t.type),border=bar?'marker.line':'line',fill=bar?'marker.color':'fillcolor';
   // Per-point sizes (Team ba774a0e): one proportional slider, shown at the mean of the series' own sizes.
   const sizes:unknown[]|undefined=Array.isArray(source.data[index]?.marker?.size)&&source.data[index].marker.size.length?source.data[index].marker.size:undefined;
