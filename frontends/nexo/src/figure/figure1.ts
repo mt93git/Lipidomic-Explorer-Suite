@@ -17,9 +17,11 @@ export function figure1Panels(nodes:Node[]):Panel[]{
  for(const role of ROLES){const found=nodes.filter(n=>roleOf(n)===role).slice(0,MAX_CARDS[role]??1);if(found.length)panels.push({letter:String.fromCharCode(65+panels.length),role,nodes:found});}
  return panels;
 }
-/** Cards per panel: E's violins in a 2 × 2 block, B one PCA score card per PCA cluster side by side, C two composition
- *  cards (for example major and minor classes) one above the other. */
-const MAX_CARDS:Partial<Record<Role,number>>={violin:4,pcascore:3,comp:2};
+/** Cards per panel: E's violins in a 2 × 2 block, B up to four PCA score cards (one per comparison: side by side up to
+ *  three, 2 × 2 for four), C two composition cards (for example major and minor classes) one above the other. */
+const MAX_CARDS:Partial<Record<Role,number>>={violin:4,pcascore:4,comp:2};
+/** The least height (points) of each plot when B holds four score cards in two rows. */
+const B_GRID_MIN=110;
 /** The height (CSS px) a card's name takes above its plot when a panel has several cards. */
 export const SUBTITLE_PX=14;
 export interface Slot {role:Role;nodeId:string;letter?:string;x:number;y:number;width:number;height:number}
@@ -37,9 +39,11 @@ const marginsPt=(r:keyof typeof PANEL_MARGINS)=>{const m=PANEL_MARGINS[r];return
 export function figure1Geometry(panels:Panel[],reserve=0,top=MARGIN,legends:{a?:{width:number;height:number};c?:{width:number;height:number}}={}):Slot[]{
  const W=A4[0]-2*MARGIN,H=A4[1]-top-MARGIN-reserve,cw=(W-GUTTER)/2,left=MARGIN,right=MARGIN+cw+GUTTER;
  const has=(r:Role)=>panels.find(p=>p.role===r),slots:Slot[]=[];
- // A panel's cards share its box: side by side (B) or one above the other (C), the letter on the first.
- const put=(p:Panel|undefined,x:number,y:number,width:number,height:number,stack=false)=>{if(!p)return;const k=p.nodes.length,w=stack?width:(width-(k-1)*SUB_GAP)/k,h=stack?(height-(k-1)*SUB_GAP)/k:height;
-  p.nodes.forEach((n,i)=>slots.push({role:p.role,nodeId:n.id,letter:i?undefined:p.letter,x:stack?x:x+i*(w+SUB_GAP),y:stack?y+i*(h+SUB_GAP):y,width:w,height:h}));};
+ // A panel's cards share its box: side by side (B up to three), 2 × 2 (B with four) or one above the other (C); the
+ // letter on the first.
+ const put=(p:Panel|undefined,x:number,y:number,width:number,height:number,stack=false)=>{if(!p)return;const k=p.nodes.length,cols=stack?1:k>3?2:k,rows=Math.ceil(k/cols);
+  const w=(width-(cols-1)*SUB_GAP)/cols,h=(height-(rows-1)*SUB_GAP)/rows;
+  p.nodes.forEach((n,i)=>slots.push({role:p.role,nodeId:n.id,letter:i?undefined:p.letter,x:x+(i%cols)*(w+SUB_GAP),y:y+Math.floor(i/cols)*(h+SUB_GAP),width:w,height:h}));};
  const pca=has('pca'),score=has('pcascore'),comp=has('comp'),heat=has('heat'),violin=has('violin'),row1=!!(pca||score);
  const none={width:0,height:0},aLegend=pca?legends.a??none:none,cLegend=comp?legends.c??none:none;
  const eRows=violin?(violin.nodes.length>2?2:1):0,cellW=(cw-GUTTER)/2;let sE=cellW-LETTER_PAD-marginsPt('violin').w;
@@ -48,12 +52,17 @@ export function figure1Geometry(panels:Panel[],reserve=0,top=MARGIN,legends:{a?:
  let cH=comp?cK*Math.max(cEach,cLegend.height)+(cK-1)*SUB_GAP:0;
  const below=()=>(comp?cH+GUTTER:0)+(violin?eH()+GUTTER:0);
  const aMax=pca?Math.max(cw-LETTER_PAD-aLegend.width-marginsPt('pca').w+marginsPt('pca').h,aLegend.height):cw-LETTER_PAD-marginsPt('pcascore').w+marginsPt('pcascore').h;
- let r1=row1?(comp||violin?H-below():aMax):0;
+ // Four score cards in B need two rows of readable height: row 1 grows to fit them.
+ const bNeed=score&&score.nodes.length>3?2*B_GRID_MIN+SUB_GAP:0,rowMax=Math.max(aMax,bNeed);
+ let r1=row1?(comp||violin?H-below():rowMax):0;
  // A at least MIN_SIDE square: E gives up height first (its violins stay square, smaller).
  const aSide=()=>r1-marginsPt(pca?'pca':'pcascore').h;
  if(row1&&violin&&aSide()<MIN_SIDE){sE=Math.max(MIN_E_SIDE,sE-(MIN_SIDE-aSide())/eRows);r1=H-below();}
+ // Four score cards: C's bars give up height first (each keeps 40 pt of bars), then E's violins.
+ if(row1&&r1<bNeed&&comp){const floor=cK*(40+marginsPt('comp').h+(cK>1?SUBTITLE_PX*PT:0))+(cK-1)*SUB_GAP;cH=Math.max(floor,cH-(bNeed-r1));r1=H-below();}
+ if(row1&&r1<bNeed&&violin){sE=Math.max(MIN_E_SIDE,sE-(bNeed-r1)/eRows);r1=H-below();}
  // More room than a square A needs: C's bars (else E's row) take it.
- if(row1&&r1>aMax){if(comp)cH+=r1-aMax;r1=aMax;}
+ if(row1&&r1>rowMax){if(comp)cH+=r1-rowMax;r1=rowMax;}
  if(!row1&&comp)cH=Math.max(cH,H-(violin?eH()+GUTTER:0));
  put(pca,left,top,cw,r1);put(score,right,top,cw,r1);
  const by=top+(row1?r1+GUTTER:0);put(comp,left,by,cw,cH,true);put(heat,right,by,cw,top+H-by);
