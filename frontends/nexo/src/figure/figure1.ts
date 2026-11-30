@@ -163,7 +163,7 @@ function sentence(panel:Panel,sources:Map<string,PanelSource>):string{
  if(panel.role==='pcascore'){const pc=String(inputs.pcs_pc??(/PC\d+/.exec(title('yaxis'))?.[0]??'PC')),[omni,pair]=TESTS[String(inputs.pcs_test??'rank')]??TESTS.rank,corr=CORRECTIONS[String(inputs.pcs_corr??'BH')]??String(inputs.pcs_corr);
   // One card per PCA cluster: each card's name and the groups it compares.
   const each=panel.nodes.length>1?panel.nodes.map(n=>{const g=sources.get(n.id)?.figure;return `${n.label} (${g?categories({data:g.data.filter(t=>t.xaxis!=='x2'&&!t.meta?.teamLegendProxy),layout:g.layout}).join(', '):''})`;}).join('; '):'';
-  return lead+`${pc} scores by group (box plots with every sample)${each?`, one plot per PCA cluster, each comparing only its own groups: ${each}`:''}; ${omni} across groups and ${pair} on each pair with ${corr} correction; groups that share a letter do not differ (adjusted p ≥ 0.05), groups with no letter in common do (adjusted p < 0.05).`;}
+  return lead+`${pc} scores by group (box plots with every sample)${each?`, one plot per comparison, each comparing only its own groups: ${each}`:''}; ${omni} across groups and ${pair} on each pair with ${corr} correction; groups that share a letter do not differ (adjusted p ≥ 0.05), groups with no letter in common do (adjusted p < 0.05).`;}
  const shown=(g?:Figure)=>g?.data.filter(t=>t.type==='bar'&&t.visible!==false).length;
  if(panel.role==='comp'&&panel.nodes.length>1)return lead+`Lipid composition: mean share of signal by lipid class in each group, in ${panel.nodes.length} stacked-bar plots, each normalised to 100% of its own classes: ${panel.nodes.map(n=>`${n.label} (${shown(sources.get(n.id)?.figure)??0} classes)`).join('; ')}; dots mark the groups, coloured as in A.`;
  if(panel.role==='comp'){const classes=shown(f);return lead+`Lipid composition: mean share of signal by lipid class in each group (stacked bars${classes?`, ${classes} classes`:''}); dots mark the groups, coloured as in A.`;}
@@ -206,7 +206,7 @@ export async function figure1Page(nodes:Node[],options:{source:(n:Node)=>Promise
  const pcaSlot=slots.find(s=>s.role==='pca'),compSlots=slots.filter(s=>s.role==='comp');
  const legend=pcaSlot&&pcaGroups&&aLegend?sideLegend(pcaSlot.nodeId,pcaSlot.x+pcaSlot.width,pcaSlot.y+Math.max(0,(pcaSlot.height-aLegend.height)/2),pcaGroups,cw*.5):undefined;
  // One class legend per C card, on the right of its own bars.
- const compLegends=new Map(compSlots.flatMap(c=>{const f=sources.get(c.nodeId)?.figure;return f?[[c.nodeId,sideLegend(c.nodeId,c.x+c.width,c.y,classesOf(f),cw*.45)] as const]:[];}));
+ const compLegends=new Map(compSlots.flatMap(c=>{const f=sources.get(c.nodeId)?.figure;return f?[[c.nodeId,sideLegend(c.nodeId,c.x+c.width,c.y,classesOf(f),cw*.45,c.height)] as const]:[];}));
  const legends=[legend,...compLegends.values()].filter((l):l is PanelLegend=>!!l);
  const multi=(r:Role)=>(panels.find(p=>p.role===r)?.nodes.length??0)>1;
  const items:Positioned[]=[];
@@ -276,13 +276,16 @@ export function pcaLegend(slot:{nodeId:string;x:number;y:number;width:number;hei
  return {...best!,y,entries:best!.entries.map(e=>({...e,y:y+e.y}))};
 }
 
-/** A legend the page draws on the right of a panel (C's classes): columns top to bottom, as many as needed to stay
- *  within the panel's height share, at most `maxWidth` wide; 6 pt text on 8.5 pt rows. `x` is the panel's right edge. */
-export function sideLegend(nodeId:string,x:number,y:number,entries:{label:string;color:string}[],maxWidth:number):PanelLegend{
- const fontSize=6,dot=fontSize*.8,rowHeight=fontSize+2.5,colWidth=(ls:{label:string}[])=>dot+4+Math.max(0,...ls.map(l=>l.label.length))*fontSize*.55+8;
- let k=1;for(;k<4;k++){const rows=Math.ceil(entries.length/k),cols=Array.from({length:k+1},(_,c)=>entries.slice(c*Math.ceil(entries.length/(k+1)),(c+1)*Math.ceil(entries.length/(k+1)))).filter(c=>c.length);
-  if(rows<=12||cols.reduce((s,c)=>s+colWidth(c),0)>maxWidth)break;}
- const rows=Math.ceil(entries.length/k),cols=Array.from({length:k},(_,c)=>entries.slice(c*rows,(c+1)*rows)).filter(c=>c.length),width=cols.reduce((s,c)=>s+colWidth(c),0);
- const placed:PanelLegend['entries']=[];let cx=x-width;cols.forEach(col=>{col.forEach((e,r)=>placed.push({...e,x:cx,y:y+2+r*rowHeight+rowHeight/2}));cx+=colWidth(col);});
- return {nodeId,x:x-width,y,width,height:rows*rowHeight+4,fontSize,rowHeight,dot,entries:placed};
+/** A legend the page draws on the right of a panel (C's classes): columns top to bottom, at most `maxWidth` wide. Without
+ *  `maxHeight`, as few columns as keep 12 rows or fewer; with it, as few columns as keep the legend within that height,
+ *  the text going from 6 pt down to 5 pt only when four columns are not enough. `x` is the panel's right edge. */
+export function sideLegend(nodeId:string,x:number,y:number,entries:{label:string;color:string}[],maxWidth:number,maxHeight?:number):PanelLegend{
+ const plan=(fontSize:number,k:number)=>{const dot=fontSize*.8,rowHeight=fontSize+2.5,colWidth=(ls:{label:string}[])=>dot+4+Math.max(0,...ls.map(l=>l.label.length))*fontSize*.55+8;
+  const rows=Math.ceil(entries.length/k),cols=Array.from({length:k},(_,c)=>entries.slice(c*rows,(c+1)*rows)).filter(c=>c.length);
+  return {fontSize,dot,rowHeight,colWidth,rows,cols,width:cols.reduce((s,c)=>s+colWidth(c),0),height:rows*rowHeight+4};};
+ let best=plan(6,1);
+ if(maxHeight===undefined){for(let k=2;k<=4&&best.rows>12;k++){const p=plan(6,k);if(p.width>maxWidth)break;best=p;}}
+ else search:for(const fontSize of [6,5.5,5])for(let k=1;k<=4;k++){const p=plan(fontSize,k);if(p.width>maxWidth&&k>1)break;best=p;if(p.height<=maxHeight)break search;}
+ const placed:PanelLegend['entries']=[];let cx=x-best.width;best.cols.forEach(col=>{col.forEach((e,r)=>placed.push({...e,x:cx,y:y+2+r*best.rowHeight+best.rowHeight/2}));cx+=best.colWidth(col);});
+ return {nodeId,x:x-best.width,y,width:best.width,height:best.height,fontSize:best.fontSize,rowHeight:best.rowHeight,dot:best.dot,entries:placed};
 }
