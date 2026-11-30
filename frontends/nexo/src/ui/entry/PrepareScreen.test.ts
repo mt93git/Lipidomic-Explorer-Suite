@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactElement } from 'react';
 import type { PreparationChoices } from '../../api/types';
 // React's hooks as plain state, so the page is called as a function and its tree read (the Share.test.tsx pattern).
@@ -157,4 +157,89 @@ it('Cancel goes back without preparing', () => {
   byText(render(), 'button', 'Cancel').props.onClick();
   expect(cancelled).toHaveBeenCalledTimes(1);
   expect(edge.openDatasetSession).not.toHaveBeenCalled();
+});
+
+// Patient follow-up: a synthetic 3-patient study at BL, Day 28, D7 and Relapse (workbook order); P3 missed D7.
+describe('patient follow-up', () => {
+  const visits = (['BL', 'Day 28', 'D7', 'Relapse'] as const).flatMap(tp => ['P1', 'P2', 'P3'].map(p => ({ p, tp }))).filter(v => !(v.p === 'P3' && v.tp === 'D7'));
+  const names = visits.map(v => `${v.p}_${v.tp.replace(' ', '')}`);
+  const follow: PreparationChoices = { ...choices, missing: [{ ...choices.missing[0], choices: names, teamControlDefault: names }, ...choices.missing.slice(1)], availableSamples: names,
+    sampleGroups: Object.fromEntries(names.map(n => [n, 'Treated'])),
+    sampleFields: { PatientNumber: Object.fromEntries(visits.map((v, i) => [names[i], v.p])), TimePoint: Object.fromEntries(visits.map((v, i) => [names[i], v.tp])), Replicate: Object.fromEntries(names.map(n => [n, '1'])) } };
+  const draw = (saved?: Record<string, unknown>) => { hooks.cursor = 0; hooks.effects = []; return elements(PrepareScreen({ dataset, choices: follow, saved: saved as never, onPrepared: prepared, onCancel: cancelled })); };
+  const rows = (tree: ReactElement<any>[]) => tree.filter(e => e.type === 'tr' && e.key !== null && tree.some(t => t.type === 'tbody')).map(r => [text(r.props.children[0]), elements(r).find(e => e.type === 'input')!.props.value]);
+  const fact = (tree: ReactElement<any>[], term: string) => text(tree.find(e => e.type === 'div' && e.key === term)?.props.children[1]);
+  const dayInput = (tree: ReactElement<any>[], label: string) => tree.find(e => e.type === 'input' && e.props['aria-label'] === `Day of ${label}`)!;
+  const order = ['BL', 'D7', 'Day 28', 'Relapse'];
+
+  it('is not asked without two time points', () => {
+    expect(render().some(e => e.type === 'h2' && text(e) === 'Follow-up')).toBe(false);
+  });
+  it('shows the patient field, the time points by parsed day and the coverage', () => {
+    const tree = draw();
+    expect(tree.some(e => e.type === 'h2' && text(e) === 'Follow-up')).toBe(true);
+    expect(input(tree, 'Patient').props.value).toBe('PatientNumber');
+    expect(elements(input(tree, 'Patient').props.children).filter(e => e.type === 'option').map(text)).toEqual(['PatientNumber', 'Replicate']);
+    expect(text(tree.find(e => e.props?.className === 'help patients'))).toBe('3 patients · 3 with 2+ time points');
+    expect(rows(tree)).toEqual([['BL', '0'], ['D7', '7'], ['Day 28', '28'], ['Relapse', '']]);
+    expect(text(tree.find(e => e.props?.className === 'coverage'))).toBe('3 patients × 4 time points · 1 missing visit');
+    expect(fact(tree, 'Follow-up')).toBe('Not confirmed');
+    expect(text(tree.find(e => e.props?.className === 'help undated'))).toBe('Relapse has no day and keeps its place in the order.');
+  });
+  it('a typed day moves the time point to its place once entered', () => {
+    dayInput(draw(), 'Relapse').props.onChange({ target: { value: '14' } });
+    expect(rows(draw())).toEqual([['BL', '0'], ['D7', '7'], ['Day 28', '28'], ['Relapse', '14']]);
+    dayInput(draw(), 'Relapse').props.onBlur();
+    expect(rows(draw())).toEqual([['BL', '0'], ['D7', '7'], ['Relapse', '14'], ['Day 28', '28']]);
+    dayInput(draw(), 'Relapse').props.onChange({ target: { value: 'soon' } });
+    dayInput(draw(), 'Relapse').props.onKeyDown({ key: 'Enter', preventDefault() {} });
+    expect(rows(draw())).toEqual([['BL', '0'], ['D7', '7'], ['Relapse', '14'], ['Day 28', '28']]);
+  });
+  it('the coverage follows the ticked samples and the patient field', () => {
+    input(draw(), 'P3_BL').props.onChange({ target: { checked: false } });
+    expect(text(draw().find(e => e.props?.className === 'coverage'))).toBe('3 patients × 4 time points · 2 missing visits');
+    input(draw(), 'Patient').props.onChange({ target: { value: 'Replicate' } });
+    expect(text(draw().find(e => e.props?.className === 'coverage'))).toBe('1 patient × 4 time points · no missing visits · 4 visits have several samples');
+  });
+  it('confirming sets the relationship to paired; undo puts it back; independent undoes it', () => {
+    input(draw(), 'Sample relationship').props.onChange({ target: { value: 'independent' } });
+    byText(draw(), 'button', 'Confirm follow-up').props.onClick();
+    let tree = draw();
+    expect(input(tree, 'Sample relationship').props.value).toBe('paired');
+    expect(fact(tree, 'Follow-up')).toBe('3 patients × 4 time points · 1 missing visit');
+    expect(text(tree.find(e => e.props?.className === 'msg ok confirmed'))).toContain('Follow-up confirmed');
+    byText(tree, 'button', 'Undo').props.onClick();
+    tree = draw();
+    expect(input(tree, 'Sample relationship').props.value).toBe('independent');
+    expect(fact(tree, 'Follow-up')).toBe('Not confirmed');
+    byText(tree, 'button', 'Confirm follow-up').props.onClick();
+    input(draw(), 'Sample relationship').props.onChange({ target: { value: 'independent' } });
+    expect(fact(draw(), 'Follow-up')).toBe('Not confirmed');
+  });
+  it('confirmed, the design goes to Team with the time point order and travels in the settings', async () => {
+    edge.confirmDesign.mockResolvedValue({ allowed: true, unit: 'Human', type: 'paired', confirmed: true, timepointOrder: order });
+    byText(draw(), 'button', 'Confirm follow-up').props.onClick();
+    expect(draw().some(e => e.type === 'p' && text(e) === 'Choose the experimental unit below to finish the design.')).toBe(true);
+    input(draw(), 'Experimental unit').props.onChange({ target: { value: 'Human' } });
+    await submit(draw());
+    expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-session', 'Human', 'paired', order);
+    const followUp = { patientField: 'PatientNumber', timepoints: [{ label: 'BL', day: 0 }, { label: 'D7', day: 7 }, { label: 'Day 28', day: 28 }, { label: 'Relapse', day: null }] };
+    expect(prepared).toHaveBeenCalledWith(expect.objectContaining({ design: { unit: 'Human', type: 'paired', confirmed: true, followUp } }), 'synthetic-session', expect.anything());
+  });
+  it('not confirmed, the design goes as before without an order', async () => {
+    edge.confirmDesign.mockResolvedValue({ allowed: true, unit: 'Human', type: 'paired', confirmed: true });
+    input(draw(), 'Experimental unit').props.onChange({ target: { value: 'Human' } });
+    input(draw(), 'Sample relationship').props.onChange({ target: { value: 'paired' } });
+    await submit(draw());
+    expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-session', 'Human', 'paired');
+    expect(prepared).toHaveBeenCalledWith(expect.objectContaining({ design: { unit: 'Human', type: 'paired', confirmed: true } }), 'synthetic-session', expect.anything());
+  });
+  it('comes back as confirmed, with its days, from the settings Prepare handed on', () => {
+    const followUp = { patientField: 'PatientNumber', timepoints: [{ label: 'BL', day: 0 }, { label: 'D7', day: 7 }, { label: 'Relapse', day: 14 }, { label: 'Day 28', day: 28 }] };
+    const tree = draw({ samples: names, design: { unit: 'Human', type: 'paired', confirmed: true, followUp } });
+    expect(rows(tree)).toEqual([['BL', '0'], ['D7', '7'], ['Relapse', '14'], ['Day 28', '28']]);
+    expect(input(tree, 'Experimental unit').props.value).toBe('Human');
+    expect(input(tree, 'Sample relationship').props.value).toBe('paired');
+    expect(fact(tree, 'Follow-up')).toBe('3 patients × 4 time points · 1 missing visit');
+  });
 });

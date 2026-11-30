@@ -89,6 +89,11 @@ api_dataset_choices <- function(dataset, settings) {
   if (length(missing)) {
     groups <- if ("Group1" %in% names(dataset$snapshot$mappings))
       list(sampleGroups = as.list(stats::setNames(dataset$snapshot$data$Group1Term, dataset$samples))) else list()
+    # Nexo's Prepare asks the patient follow-up from these (PatientNumber, TimePoint, ...): each mapped field but
+    # Group1 (sampleGroups), by sample, as the Metadata sheet gives it. Read only; Team's mapping is unchanged.
+    fields <- setdiff(names(dataset$snapshot$mappings), "Group1")
+    if (length(fields)) groups$sampleFields <- stats::setNames(lapply(fields, function(f)
+      as.list(stats::setNames(as.character(dataset$snapshot$data[[dataset$snapshot$mappings[[f]]]]), dataset$samples))), fields)
     do.call(api_dataset_fail, c(list("preparation_choices_required", paste("Team asks for these preparation choices:",
       paste(vapply(missing, `[[`, character(1), "name"), collapse = ", ")),
       missing = missing, availableSamples = I(dataset$samples)), groups))

@@ -225,7 +225,7 @@ function(id, req, res) api_exclusive(res, id = id, {
 #* @post /api/v1/sessions/<id>/design
 function(id, req, res) api_exclusive(res, id = id, {
   s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
-  api_mutation(s, req, res, api_design(s, body$unit, body$type, body$confirm), handle = api_handle)
+  api_mutation(s, req, res, api_design(s, body$unit, body$type, body$confirm, body$timepointOrder), handle = api_handle)
 })
 
 #* Shared analysis settings (Team's sidebar: Run comparison and global filters)
