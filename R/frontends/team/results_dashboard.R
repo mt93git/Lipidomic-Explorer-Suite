@@ -255,6 +255,7 @@ rd_pca_score_ui <- function(ns) {
     p(class = "rd-card-sub", "Tests whether the sample scores on one principal component differ between groups. The PCA itself is not changed."),
     selectInput(ns("pcs_pc"), "Principal component", c("PC1", "PC2", "PC3", "PC4", "PC5"), selectize = FALSE),
     checkboxGroupInput(ns("pcs_groups"), "Groups to compare", choices = character()),
+    checkboxGroupInput(ns("pcs_ref"), "Compare against (optional)", choices = character()),
     selectInput(ns("pcs_test"), "Tests", c("Kruskal-Wallis + Mann-Whitney U (rank-based)" = "rank", "One-way ANOVA + Welch t-test" = "param"), selectize = FALSE),
     selectInput(ns("pcs_corr"), "Multiple-testing correction", c("Benjamini-Hochberg (FDR)" = "BH", "Holm" = "holm", "Bonferroni" = "bonferroni", "None (unadjusted)" = "none"), selectize = FALSE),
     tags$button(type = "button", class = "btn btn-sm btn-primary rd-pcs-plot-btn", `data-pcs-plot` = "1", "Plot on canvas"),
@@ -284,7 +285,10 @@ rd_pca_score_stars <- function(p) {
 rd_pca_score_fmt <- function(p) {
   ifelse(is.na(p), "NA", ifelse(p < 0.0001, "< 0.0001", formatC(p, digits = 2, format = "fg", flag = "#")))
 }
-rd_pca_score_stats <- function(score, group, test = c("rank", "param"), correction = c("BH", "holm", "bonferroni", "none")) {
+# `reference` ("Compare against", pcs_ref): when it names some but not all tested groups, only the pairs between a
+# reference group and a non-reference group are tested, and the correction runs over those pairs only. The omnibus test
+# still covers every tested group. With no usable reference, every pair is tested as before.
+rd_pca_score_stats <- function(score, group, test = c("rank", "param"), correction = c("BH", "holm", "bonferroni", "none"), reference = NULL) {
   test <- match.arg(test); correction <- match.arg(correction)
   group <- as.character(group); lev <- unique(group)
   keep <- is.finite(score); score <- score[keep]; group <- group[keep]
@@ -304,6 +308,8 @@ rd_pca_score_stats <- function(score, group, test = c("rank", "param"), correcti
     }
   }
   prs <- if (length(tested) >= 2L) utils::combn(tested, 2L, simplify = FALSE) else list()
+  ref <- intersect(tested, as.character(reference %||% character()))
+  if (length(ref) && length(ref) < length(tested)) prs <- Filter(function(pr) xor(pr[1] %in% ref, pr[2] %in% ref), prs) else ref <- character()
   rows <- lapply(prs, function(pr) {
     a <- score[group == pr[1]]; b <- score[group == pr[2]]
     p <- tryCatch(if (identical(test, "rank")) suppressWarnings(stats::wilcox.test(a, b, exact = FALSE)$p.value) else stats::t.test(a, b)$p.value, error = function(e) NA_real_)
@@ -312,7 +318,7 @@ rd_pca_score_stats <- function(score, group, test = c("rank", "param"), correcti
   pairs <- if (length(rows)) do.call(rbind, rows) else data.frame(A = character(), B = character(), p_raw = numeric(), stringsAsFactors = FALSE)
   pairs$p_adj <- if (nrow(pairs)) stats::p.adjust(pairs$p_raw, method = correction) else numeric()
   pairs$stars <- rd_pca_score_stars(pairs$p_adj)
-  list(n = n, median = med, tested = tested, skipped = skipped, omnibus = omni, pairs = pairs, test = test, correction = correction)
+  list(n = n, median = med, tested = tested, skipped = skipped, omnibus = omni, pairs = pairs, test = test, correction = correction, reference = ref)
 }
 # Where the PCA score card's group table goes (paper units): the header row, the row step and the table's domain
 # c(0, domain), with the plot above it. Up to four groups keep the original layout (header 0.215, step 0.052,
@@ -792,6 +798,7 @@ results_dashboard_module_server <- function(input, output, session, shared_data)
   # ---- PCA score analysis (Statistics tab) ---------------------------------------
   observe({
     si <- sample_info()
+    updateCheckboxGroupInput(session, "pcs_ref", choices = si$levels, selected = intersect(si$levels, isolate(input$pcs_ref)), inline = FALSE)
     updateCheckboxGroupInput(session, "pcs_groups", choices = si$levels, selected = { keep <- intersect(si$levels, isolate(input$pcs_groups)); if (length(keep) >= 2L) keep else si$levels }, inline = FALSE)
   })
   pcs_result <- reactive({
@@ -801,7 +808,8 @@ results_dashboard_module_server <- function(input, output, session, shared_data)
     chosen <- intersect(si$levels, input$pcs_groups %||% si$levels)
     validate(need(length(chosen) >= 2L, "Choose at least two groups."))
     grp <- as.character(si$group); sc <- unname(d$pc$x[, k]); keepg <- grp %in% chosen
-    res <- rd_pca_score_stats(sc[keepg], grp[keepg], test = input$pcs_test %||% "rank", correction = input$pcs_corr %||% "BH")
+    res <- rd_pca_score_stats(sc[keepg], grp[keepg], test = input$pcs_test %||% "rank", correction = input$pcs_corr %||% "BH",
+      reference = intersect(chosen, input$pcs_ref %||% character()))
     validate(need(length(res$tested) >= 2L, "At least two chosen groups need two or more samples."))
     list(res = res, k = k, ve = d$ve[k], score = sc[keepg], group = grp[keepg], sample = names(d$pc$x[, k])[keepg],
          levels = chosen, colors = si$colors)
@@ -816,7 +824,8 @@ results_dashboard_module_server <- function(input, output, session, shared_data)
     verdict <- function(p) if (is.na(p)) "not computed" else if (p < 0.05) "significant" else if (p < 0.10) "borderline" else "not significant"
     lines <- c("Statistical tests performed:",
       if (!is.null(res$omnibus)) sprintf("1. %s across all %d groups at once: p = %s (%s).", res$omnibus$name, length(res$tested), rd_pca_score_fmt(res$omnibus$p), if (res$omnibus$p < 0.05) "the groups differ" else "no evidence that the groups differ"),
-      sprintf("%s. %s on each pair of groups (%d comparison%s).", if (!is.null(res$omnibus)) "2" else "1", if (rank) "Mann-Whitney U (normal approximation)" else "Welch t-test", nrow(pr), if (nrow(pr) == 1L) "" else "s"),
+      sprintf("%s. %s on %s (%d comparison%s).", if (!is.null(res$omnibus)) "2" else "1", if (rank) "Mann-Whitney U (normal approximation)" else "Welch t-test",
+        if (length(res$reference)) sprintf("each group against %s", paste(res$reference, collapse = ", ")) else "each pair of groups", nrow(pr), if (nrow(pr) == 1L) "" else "s"),
       if (identical(res$correction, "none")) "No multiple-testing correction was applied; p-values are unadjusted." else sprintf("%s correction across the %d pairwise comparison%s.", corr, nrow(pr), if (nrow(pr) == 1L) "" else "s"))
     cmp <- sprintf("%s vs %s: %sp = %s (%s) %s", pr$A, pr$B, if (identical(res$correction, "none")) "" else "adjusted ", rd_pca_score_fmt(pr$p_adj), vapply(pr$p_adj, verdict, ""), pr$stars)
     note <- if (length(res$skipped)) sprintf("Not tested (fewer than 2 samples): %s.", paste(res$skipped, collapse = ", "))

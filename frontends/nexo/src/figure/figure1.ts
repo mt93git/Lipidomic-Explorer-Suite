@@ -163,7 +163,12 @@ function sentence(panel:Panel,sources:Map<string,PanelSource>):string{
  if(panel.role==='pcascore'){const pc=String(inputs.pcs_pc??(/PC\d+/.exec(title('yaxis'))?.[0]??'PC')),[omni,pair]=TESTS[String(inputs.pcs_test??'rank')]??TESTS.rank,corr=CORRECTIONS[String(inputs.pcs_corr??'BH')]??String(inputs.pcs_corr);
   // One card per PCA cluster: each card's name and the groups it compares.
   const each=panel.nodes.length>1?panel.nodes.map(n=>{const g=sources.get(n.id)?.figure;return `${n.label} (${g?categories({data:g.data.filter(t=>t.xaxis!=='x2'&&!t.meta?.teamLegendProxy),layout:g.layout}).join(', '):''})`;}).join('; '):'';
-  return lead+`${pc} scores by group (box plots with every sample)${each?`, one plot per comparison, each comparing only its own groups: ${each}`:''}; ${omni} across groups and ${pair} on each pair with ${corr} correction; groups that share a letter do not differ (adjusted p ≥ 0.05), groups with no letter in common do (adjusted p < 0.05).`;}
+  // "Compare against" (pcs_ref) on any of the panel's cards: only some pairs are tested, drawn as brackets.
+  const refs=panel.nodes.map(n=>{const r=(sources.get(n.id)?.inputs??n.instance?.inputs??{}).pcs_ref;return Array.isArray(r)?r.map(String):[];});
+  const against=refs.some(r=>r.length)?[...new Set(refs.flat())]:[];
+  const pairs=against.length?`${pair} of each group against ${against.join(', ')}`:`${pair} on each pair`;
+  const reading=against.length?'brackets mark the tested pairs that differ (adjusted * p < 0.05, ** p < 0.01, *** p < 0.001)':'groups that share a letter do not differ (adjusted p ≥ 0.05), groups with no letter in common do (adjusted p < 0.05)';
+  return lead+`${pc} scores by group (box plots with every sample)${each?`, one plot per comparison, each comparing only its own groups: ${each}`:''}; ${omni} across groups and ${pairs} with ${corr} correction; ${reading}.`;}
  const shown=(g?:Figure)=>g?.data.filter(t=>t.type==='bar'&&t.visible!==false).length;
  if(panel.role==='comp'&&panel.nodes.length>1)return lead+`Lipid composition: mean share of signal by lipid class in each group, in ${panel.nodes.length} stacked-bar plots, each normalised to 100% of its own classes: ${panel.nodes.map(n=>`${n.label} (${shown(sources.get(n.id)?.figure)??0} classes)`).join('; ')}; dots mark the groups, coloured as in A.`;
  if(panel.role==='comp'){const classes=shown(f);return lead+`Lipid composition: mean share of signal by lipid class in each group (stacked bars${classes?`, ${classes} classes`:''}); dots mark the groups, coloured as in A.`;}
@@ -233,6 +238,18 @@ export function compactLetters(groups:string[],significant:string[][]):Map<strin
  const letter=(i:number)=>i<26?String.fromCharCode(97+i):String.fromCharCode(65+i-26);
  return new Map(groups.map(g=>[g,columns.map((c,i)=>c.has(g)?letter(i):'').join('')]));
 }
+/** Panel B with only some pairs tested: the significant brackets (stars), stacked again from the data top, the y range
+ *  tightened to them. */
+function significantOnly(data:PlotObject[],layout:PlotObject,labels:PlotObject[],brackets:PlotObject[],others:PlotObject[],rest:PlotObject[],nums:(p:string)=>number[]){
+ const used=new Set<PlotObject>(),kept:{a:PlotObject;s:PlotObject}[]=[];
+ for(const a of labels){const s=brackets.filter(s=>!used.has(s)&&Math.abs((nums(s.path)[0]+nums(s.path)[4])/2-Number(a.x))<1e-6).sort((x,y)=>Math.abs(nums(x.path)[3]-Number(a.y))-Math.abs(nums(y.path)[3]-Number(a.y)))[0];
+  if(!s)continue;used.add(s);if(!/^ns$/i.test(plain(String(a.text??''))))kept.push({a,s});}
+ const ys=data.flatMap(t=>Array.isArray(t.y)?t.y.filter((v:unknown)=>typeof v==='number'&&Number.isFinite(v)):[]) as number[];
+ if(!ys.length){layout.annotations=[...others,...kept.map(k=>k.a)];layout.shapes=[...rest,...kept.map(k=>k.s)];return;}
+ const lo=Math.min(...ys),hi=Math.max(...ys),span=Math.max(hi-lo,1e-9),step=Math.min(.17,1.4/Math.max(1,kept.length));let top=hi+span*.05;const shapes:PlotObject[]=[],annotations:PlotObject[]=[];
+ kept.forEach(({a,s},j)=>{const y0=hi+span*(.06+step*j),y1=y0+span*.03;top=y1+span*.12;const v=nums(s.path);annotations.push({...a,y:y1,yanchor:'bottom',font:{...(a.font??{}),size:10,color:'#000000'}});shapes.push({...s,path:`M ${v[0]},${y0} L ${v[0]},${y1} L ${v[4]},${y1} L ${v[4]},${y0}`});});
+ layout.annotations=[...others,...annotations];layout.shapes=[...rest,...shapes];layout.yaxis={...layout.yaxis,range:[lo-span*.05,top],autorange:false};
+}
 /** Panel B: the card's pair brackets read as significant or not (ns), drawn as one row of compact letters above the
  *  boxes instead; the y range tightened to them. The card is unchanged; this is the Figure 1 drawing only. */
 function significanceLetters(data:PlotObject[],layout:PlotObject){
@@ -247,6 +264,9 @@ function significanceLetters(data:PlotObject[],layout:PlotObject){
  for(const a of labels){const near=brackets.filter((s:PlotObject)=>!used.has(s)&&Math.abs((nums(s.path)[0]+nums(s.path)[4])/2-Number(a.x))<1e-6).sort((x:PlotObject,y:PlotObject)=>Math.abs(nums(x.path)[3]-Number(a.y))-Math.abs(nums(y.path)[3]-Number(a.y)))[0];
   if(!near)continue;used.add(near);const v=nums(near.path),g=[lev[Math.round(v[0])],lev[Math.round(v[4])]];
   if(g[0]!==undefined&&g[1]!==undefined&&!/^ns$/i.test(plain(String(a.text??''))))significant.push(g);}
+ // Only some pairs tested ("Compare against"): letters would claim equalities nobody tested; keep the significant
+ // tested pairs as brackets instead.
+ if(brackets.length&&brackets.length<lev.length*(lev.length-1)/2){significantOnly(data,layout,labels,brackets,others,rest,nums);return;}
  const letters=compactLetters(lev,significant);
  const ys=data.flatMap(t=>Array.isArray(t.y)?t.y.filter((v:unknown)=>typeof v==='number'&&Number.isFinite(v)):[]) as number[];
  layout.shapes=rest;

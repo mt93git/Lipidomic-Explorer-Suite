@@ -11,11 +11,12 @@ import { schemaCache as cache, cacheInputs } from './schemaCache';
 // PCA card and of its PCA score card, as Team's inspector does (www/team/js/canvas_inspector.js). Its controls are the
 // card's own inputs (PATCH .../cards/<id>) and the report follows them (GET .../pca-score). Since Team 8e2f5c07 there is
 // no Run: the PCA card's "Plot on canvas" adds the boxplot and the group table as a PCA score card (canvas.js addPcaScore).
-const INPUTS = ['pcs_pc', 'pcs_groups', 'pcs_test', 'pcs_corr'];
+// pcs_ref ("Compare against"): test only each group against the chosen reference groups (results_dashboard.R).
+const INPUTS = ['pcs_pc', 'pcs_groups', 'pcs_ref', 'pcs_test', 'pcs_corr'];
 export const hasPcaScore = (source: string | undefined) => source === 'results_dashboard-plot_pca' || source === 'results_dashboard-plot_pcascore';
 /** Team hides the button on the PCA score card itself (dashboard.css .is-score-card). */
 export const plotsOnCanvas = (source: string | undefined) => source === 'results_dashboard-plot_pca';
-/** Team's four controls, in Team's order: nothing else of the dashboard module. */
+/** Team's PCA score controls, in Team's order: nothing else of the dashboard module. */
 export function pcaScoreSchema(schema: CardSchema): CardSchema {
   return {...schema, controls: INPUTS.flatMap(id => schema.controls.filter(c => c.id === id)), actionControls: []};
 }
