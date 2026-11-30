@@ -19,7 +19,7 @@ const figures:Record<string,Figure>={
  heat:{data:[{type:'heatmap',x:groups,y:['L1','L2'],z:[groups.map(()=>0),groups.map(()=>1)]}],layout:{}},
  v:{data:groups.map((g,i)=>({type:'violin',name:g,x:[g,g],y:[i,i+1],fillcolor:colour(i)})),layout:{title:{text:'PC 30:0'}}}};
 const cards=[node('pca','results_dashboard-plot_pca','Principal components'),
- node('b1','results_dashboard-plot_pcascore','Top-left cluster'),node('b2','results_dashboard-plot_pcascore','Top-right cluster'),node('b3','results_dashboard-plot_pcascore','Bottom cluster'),node('b4','results_dashboard-plot_pcascore','PCA score analysis'),
+ node('b1','results_dashboard-plot_pcascore','Top-left cluster'),node('b2','results_dashboard-plot_pcascore','Top-right cluster'),node('b3','results_dashboard-plot_pcascore','Bottom cluster'),
  node('c1','results_dashboard-plot_comp','Major lipid classes'),node('c2','results_dashboard-plot_comp','Minor lipid classes'),node('c3','results_dashboard-plot_comp','Composition overview'),
  node('heat','results_dashboard-plot_heat','Abundance heatmap'),...[1,2,3,4].map(i=>node(`v${i}`,'results_dashboard-plot_violin',`Feature ${i}`))];
 async function build(){
@@ -30,9 +30,11 @@ async function build(){
 }
 const cw=(A4[0]-68-12)/2;
 describe('Figure 1 with several B and C cards',()=>{
- it('takes up to three PCA score cards for B and two composition cards for C, in canvas order',()=>{
-  const p=figure1Panels(cards);
-  expect(p.find(x=>x.role==='pcascore')!.nodes.map(n=>n.id)).toEqual(['b1','b2','b3']);
+ // Review 2026-11-30: B takes up to four PCA score cards (one per comparison), laid out 2 × 2 (figure1FourScores.test.ts).
+ it('takes up to four PCA score cards for B and two composition cards for C, in canvas order',()=>{
+  const extra=[node('b4','results_dashboard-plot_pcascore','PCA score analysis'),node('b5','results_dashboard-plot_pcascore','Fifth comparison')];
+  const p=figure1Panels([...cards,...extra]);
+  expect(p.find(x=>x.role==='pcascore')!.nodes.map(n=>n.id)).toEqual(['b1','b2','b3','b4']);
   expect(p.find(x=>x.role==='comp')!.nodes.map(n=>n.id)).toEqual(['c1','c2']);
   expect(p.map(x=>x.letter)).toEqual(['A','B','C','D','E']);
  });
