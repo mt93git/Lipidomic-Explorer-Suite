@@ -223,9 +223,11 @@ export function applyEditor(figure:Figure,editor:Editor|undefined,options:{publi
     if(supportsHeatScale(source)&&p.scaleLow&&p.scaleMid&&p.scaleHigh){t.colorscale=[[0,p.scaleLow],[0.5,p.scaleMid],[1,p.scaleHigh]];t.autocolorscale=false;}
   });
   if(s.groupEllipses===true)groupOutlines(out,original);
-  // A round legend proxy (meta.teamLegendProxy, Team 01dd860d) takes the marker color of the series in its legend group.
+  // A round legend proxy (meta.teamLegendProxy, Team 01dd860d) takes the colour of the series in its legend group: a box
+  // or violin series' fill (the colour the group is seen in; its sample markers may be white), else its marker colour.
   for(const proxy of out.data.filter(t=>t.meta?.teamLegendProxy)){const series=out.data.find(t=>t!==proxy&&!t.meta?.teamLegendProxy&&t.legendgroup&&t.legendgroup===proxy.legendgroup);
-    const c=Array.isArray(series?.marker?.color)?series.marker.color[0]:series?.marker?.color;if(typeof c==='string')writePath(proxy,'marker.color',c);}
+    const fill=(series?.type==='box'||series?.type==='violin')&&typeof series.fillcolor==='string'?series.fillcolor:undefined;
+    const c=fill??(Array.isArray(series?.marker?.color)?series.marker.color[0]:series?.marker?.color);if(typeof c==='string')writePath(proxy,'marker.color',c);}
   for(const [k,v] of Object.entries(s.layout??{}))writePath(out.layout,k,k.endsWith('title.text')&&typeof v==='string'?safeText(v):v);
   // A 3D scene ignores plot_bgcolor: "Plot background" (the area behind the data) is the scene's bgcolor there.
   const bg=s.layout?.plot_bgcolor;
