@@ -8,13 +8,26 @@ api_upload_choice <- function(name, label, choices) {
   api_dataset_fail("upload_choices_required", "Choose how to read this workbook.",
     missing = list(list(name = name, label = label, choices = I(choices))))
 }
+# The one option named as in the standard Admin/Team workbook (case and spaces ignored), or NULL.
+api_upload_standard <- function(options, standard) {
+  hit <- options[tolower(trimws(options)) %in% tolower(standard)]
+  if (length(hit) == 1L) hit[[1L]] else NULL
+}
 api_upload_read <- function(path, name, choices, metadata_file = NULL) {
+  # A choice the caller did not send is read from its standard name when there is one (`detected`) and
+  # asked otherwise. One 422 returns both, so a standard workbook is confirmed in one step, not asked.
+  asked <- list()
+  ask <- function(key, label, options, detected = NULL) {
+    asked[[length(asked) + 1L]] <<- c(list(name = key, label = label, choices = I(options)), if (!is.null(detected)) list(detected = detected))
+    detected
+  }
+  settle <- function() if (length(asked)) api_dataset_fail("upload_choices_required", "Choose how to read this workbook.", missing = asked)
   tryCatch({
     sheets <- team_sheet_list(path, name)
     sheet <- choices$sheet
     if (is.null(sheet)) {
-      if (length(sheets) > 1L) api_upload_choice("sheet", "Abundance worksheet", c(sheets, "__all__"))
-      sheet <- sheets[[1L]]
+      sheet <- if (length(sheets) > 1L) ask("sheet", "Abundance worksheet", c(sheets, "__all__"), api_upload_standard(sheets, "Abundance")) else sheets[[1L]]
+      if (is.null(sheet)) settle()
     }
     if (!sheet %in% c(sheets, "__all__")) stop("Choose an existing worksheet.")
     input <- path; input_name <- name
@@ -34,7 +47,10 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
     mappings <- character()
     meta_sheet <- choices$metadataSheet
     if (!is.null(metadata_file)) meta_sheet <- "__file__"
-    if (is.null(meta_sheet)) api_upload_choice("metadataSheet", "Sample labels worksheet", c(sheets, "__none__"))
+    if (is.null(meta_sheet)) {
+      meta_sheet <- ask("metadataSheet", "Sample labels worksheet", c(sheets, "__none__"), api_upload_standard(setdiff(sheets, sheet), "Metadata"))
+      if (is.null(meta_sheet)) settle()
+    }
     if (meta_sheet != "__none__") {
       if (is.null(metadata_file) && !meta_sheet %in% sheets) stop("Choose an existing worksheet.")
       meta_path <- tempfile(fileext = ".xlsx"); on.exit(unlink(meta_path), add = TRUE)
@@ -44,25 +60,45 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
         openxlsx::saveWorkbook(wb, meta_path, overwrite = TRUE)
         meta <- team_read_sample_metadata_file(meta_path, "labels.xlsx")
       } else meta <- team_read_sample_metadata_file(metadata_file$path, metadata_file$name)
-      if (is.null(choices$idColumn)) api_upload_choice("idColumn", "Column containing sample identifier", names(meta))
-      p <- preview_sample_metadata_match(meta, choices$idColumn, ids)
+      id_column <- choices$idColumn
+      if (is.null(id_column)) {
+        guess <- api_upload_standard(names(meta), "FullName")
+        if (!is.null(guess) && !isTRUE(preview_sample_metadata_match(meta, guess, ids)$valid)) guess <- NULL
+        id_column <- ask("idColumn", "Column containing sample identifier", names(meta), guess)
+        if (is.null(id_column)) settle()
+      }
+      p <- preview_sample_metadata_match(meta, id_column, ids)
       if (!p$valid) stop("Resolve duplicate, blank, and unmatched sample identifiers before confirming.")
       metadata <- p$matched
       mappings <- unlist(choices$mappings %||% list(), use.names = TRUE)
       if (is.null(choices$mappings)) {
         labels <- c(Group1 = "Condition / Group 1", Group2 = "Tissue / Group 2", Replicate = "Replicate",
           PatientNumber = "Donor / Patient number", TimePoint = "Time point")
-        for (field in names(api_dataset_mappings)) {
-          key <- paste0("map", field)
-          if (is.null(choices[[key]])) api_upload_choice(key, labels[[field]], c("__none__", setdiff(names(meta), choices$idColumn)))
-          if (choices[[key]] != "__none__") mappings[[field]] <- choices[[key]]
+        fields <- stats::setNames(names(api_dataset_mappings), names(api_dataset_mappings))
+        free <- setdiff(names(meta), id_column)
+        given <- lapply(fields, function(field) choices[[paste0("map", field)]])
+        # Team refuses a design column with blanks: an empty standard column reads as none, a partly blank one is asked.
+        guess <- lapply(fields, function(field) {
+          column <- if (is.null(given[[field]])) api_upload_standard(free, c(api_dataset_mappings[[field]], field))
+          blank <- if (!is.null(column)) api_dataset_blank(as.character(meta[[column]]))
+          if (is.null(column) || !any(blank)) column else if (all(blank)) structure("__none__", column = column)
+        })
+        # A field without a standard column is asked only while some column is still unclaimed.
+        left <- setdiff(free, c(unlist(given), unlist(lapply(guess, function(g) attr(g, "column") %||% g))))
+        for (field in fields) {
+          value <- given[[field]]
+          if (is.null(value)) value <- if (is.null(guess[[field]]) && !length(left)) "__none__" else
+            ask(paste0("map", field), labels[[field]], c("__none__", free), as.vector(guess[[field]]))
+          if (!is.null(value) && value != "__none__") mappings[[field]] <- value
         }
       }
+      settle()
       if (anyDuplicated(unname(mappings))) stop("A metadata column can map to only one design field.")
       merge_confirmed_sample_metadata(data.frame(FullName = ids), metadata, mappings)
     }
+    settle()
     # Encode the confirmed import as the existing v1 transport. Values come from Team,
-    # and only explicitly mapped design fields are included; no design is inferred.
+    # and only design fields the caller sent or confirmed are included; no design is inferred.
     canonical <- data.frame(FullName = ids, stringsAsFactors = FALSE)
     for (field in names(api_dataset_mappings)) canonical[[api_dataset_mappings[[field]]]] <-
       if (field %in% names(mappings)) metadata[[mappings[[field]]]] else rep("", length(ids))
