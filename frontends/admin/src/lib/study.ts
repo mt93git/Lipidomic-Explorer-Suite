@@ -24,6 +24,7 @@ export type VisitReport = {
 // metadata source and its sync state (0047).
 export type DemoStudyState = {
   studies: Study[]; patients: Patient[]; visits: Visit[]; orderStudy: Record<string, string>; sampleVisit: Record<string, string>; atlas?: string[];
+  atlasUnmarked?: string[];
   sources?: Record<string, DemoClinicalSource>;
   // 0048: the study datasets this browser published (absent: only the synthetic STD001 v1).
   studyDatasets?: DemoStudyDataset[];

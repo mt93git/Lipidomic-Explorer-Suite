@@ -47,6 +47,17 @@ describe("patient page", () => {
     expect(within(screen.getByRole("heading", { name: "D0 · BL" }).closest("li")!).getAllByRole("button", { pressed: true })[0]).toBeEnabled();
   });
 
+  it("shows read-only movie counts for the draw and its marked sample", () => {
+    render(<PatientTimeline overview={overview("SYN-002")} movieCounts={{ "SYN-002-D7": 2, "SYN-002-D14": 0 }} />);
+    const draw = (day: string) => screen.getByRole("heading", { name: day }).parentElement;
+    expect(draw("D7")).toHaveTextContent("Atlas code SYN-002-D7 · 2 movies");
+    const mark = screen.getByRole("form", { name: "Atlas mark of ORD044-S007" });
+    expect(within(mark).getByText("2 movies")).toBeVisible();
+    expect(within(mark).getByRole("button", { name: "Goes to the Atlas · SYN-002-D7" })).toBeEnabled();
+    expect(within(screen.getByRole("form", { name: "Atlas mark of ORD044-S008" })).queryByText(/movies/)).toBeNull();
+    expect(draw("D14")).toHaveTextContent("Atlas code SYN-002-D14 · 0 movies");
+  });
+
   it("is null for another client's pseudonym", () => {
     expect(demoPatientOverview(seedDemoStudies(), { id: "example-atlas", name: "Example Atlas" }, "SYN-001", demoStudyPool())).toBeNull();
   });
