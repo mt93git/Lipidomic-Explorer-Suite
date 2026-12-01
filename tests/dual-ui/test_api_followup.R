@@ -1,4 +1,7 @@
 # Follow-up science and JSON contract through the real Plumber router.
+if (!requireNamespace("plumber", quietly = TRUE)) {
+  cat("SKIP test_api_followup: package plumber not installed\n"); quit(status = 0)
+}
 source("frontends/nexo-api/engine.R")
 source("tests/dual-ui/fixtures/followup_prepared_synthetic.R")
 Sys.unsetenv("LIPIDOMIC_ADMIN_REQUIRE_USER")
