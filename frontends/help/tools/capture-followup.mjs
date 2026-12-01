@@ -8,7 +8,7 @@
 //   (cd frontends/nexo && sh scripts/vendor-plotly.sh && VITE_API_MOCK=1 npx vite --port 3120)         → :3120/nexo/
 // Usage: node tools/capture-followup.mjs /path/to/evidence /path/to/node_modules   (any node_modules with Playwright)
 // HELP_ADMIN_URL and HELP_NEXO_URL override the two addresses. HELP_PARTS records only some parts, for example
-// HELP_PARTS=analyses (the follow-up cards, Nexo only); the default is admin,nexo,analyses.
+// HELP_PARTS=analyses (the follow-up cards, Nexo only); design records the Canvas study design. Upload uses its own HTTP mock (see below).
 import { createRequire } from 'node:module';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,7 @@ const nexo = (process.env.HELP_NEXO_URL || 'http://localhost:3120/nexo/').replac
 const followUpV1 = '7d2b9c4e-1a3f-4e6d-8b05-2c9f6a1e0058'; // frontends/nexo/src/mock/dataset.ts
 const DESKTOP = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 const recorded = [];
-const parts = new Set((process.env.HELP_PARTS || 'admin,nexo,analyses').split(','));
+const parts = new Set((process.env.HELP_PARTS || 'admin,nexo,analyses,design').split(','));
 
 await rm(evidence, { recursive: true, force: true });
 for (const folder of ['desktop', 'mobile']) await mkdir(join(evidence, folder), { recursive: true });
@@ -184,6 +184,32 @@ try {
     await board.getByRole('button', { name: 'Fewer tips' }).click().catch(() => undefined);
     await board.waitForTimeout(1500);
     await shot(board, 'nexo-followup-canvas', analysis('Canvas: the new-visits notice and the Day and Patient controls'));
+    await board.close();
+  }
+
+  if (parts.has('design')) {
+    const board = await browser.newPage({ viewport: DESKTOP });
+    await openFollowUpCanvas(board);
+    const settings = board.getByRole('button', { name: 'Analysis settings', exact: true });
+    const openSettings = async () => {
+      if (!(await settings.isVisible())) await board.getByRole('button', { name: 'Canvas tools' }).click();
+      await settings.click();
+    };
+    await openSettings();
+    const sheet = board.getByRole('dialog', { name: 'Analysis settings' });
+    await sheet.getByText('Paired (same patient over time) · Human').waitFor();
+    await shot(board, 'nexo-study-design-settings', analysis('Analysis settings: the current paired design'));
+    await sheet.getByRole('button', { name: 'Study design…' }).click();
+    const dialog = board.getByRole('dialog', { name: 'Confirm study design' });
+    await dialog.getByLabel('Sample relationship').selectOption('independent');
+    await shot(board, 'nexo-study-design-dialog', analysis('Study design: choosing independent units'), { clip: around('dialog[open]') });
+    await dialog.getByRole('button', { name: 'Confirm study design' }).click();
+    await openSettings();
+    await sheet.getByText('Independent experimental units · Human').waitFor();
+    await sheet.getByRole('button', { name: 'Study design…' }).click();
+    await dialog.getByLabel('Sample relationship').selectOption({ label: 'Paired (same patient over time)' });
+    await dialog.getByRole('button', { name: 'Confirm study design' }).click();
+    await board.getByRole('combobox', { name: 'Day' }).waitFor();
     await board.close();
   }
 

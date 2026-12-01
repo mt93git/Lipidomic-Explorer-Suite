@@ -1497,7 +1497,7 @@
           "notes": [
             "The bottom bar says “All settings are Team’s defaults.” until you change one; then it counts your changes, and **Reset** puts Team’s defaults back.",
             "**More settings** holds the rarer choices: **Leave out lipids never detected in the selected samples**, **For each file, set entirely missing lipids to zero**, **Replace remaining missing values with zero** and the **Imputation seed**.",
-            "The study design is never guessed for you. You can also confirm it later on the Canvas.",
+            "Check any suggested design before you confirm it. You can also [change the study design](#analysis/nexo-study-design) on the Canvas.",
             "What you choose here is what everyone on the board sees.",
             "**Cancel**, or **‹ Start** at the top, leaves without preparing anything.",
             "The bar at the top shows the steps **Data**, **Review** (current here) and **Canvas**, and on the right your name with the account menu: press the person icon, then **Sign out**."
@@ -1591,6 +1591,41 @@
               "file": "nexo-board",
               "caption": "The lab’s new board: an empty Canvas with the **Plot library** open.",
               "alt": "The Nexo Canvas for ORD714 · v1, from Admin: the Data, Review and Canvas tabs, a green Live pill, Share and the account icon; the toolbar with Targeted lipids, Analysis settings, + Add plot, Comment, Tidy up, Undo, Redo, Draft, Figure page and Export figure; the band 32 lipids · 3 samples, Prepared by Riley Chen (demo) · settings and the Draft hint; the Plot library listing its plot groups; and an empty canvas with Add plot and Open library (L). On a phone the library covers most of the canvas."
+            }
+          ]
+        },
+        {
+          "slug": "nexo-study-design",
+          "title": "Change the study design",
+          "what": "**Analysis settings** shows the current study design and experimental unit for the board.",
+          "who": [
+            "lab-owner",
+            "lab-admin",
+            "operator",
+            "client-admin",
+            "requester",
+            "viewer"
+          ],
+          "whoNote": "Anyone who can edit the board.",
+          "when": "When you want to check or change the design after preparing the data.",
+          "steps": [
+            "On the Canvas, open **Analysis settings**. If the toolbar is narrow, look under **⋯**.",
+            "Read the current design under **Study design**. Press **Study design…** to reopen the dialog.",
+            "Under **Sample relationship**, choose **Independent experimental units** for separate units, or **Paired (same patient over time)** for repeat visits. Press **Confirm study design**."
+          ],
+          "notes": [
+            "Switching to Independent keeps the patient field, visit order and days you confirmed in Prepare. Switch back to Paired to use them again."
+          ],
+          "shots": [
+            {
+              "file": "nexo-study-design-settings",
+              "caption": "This board uses a paired design with Human as the experimental unit.",
+              "alt": "Analysis settings shows Paired (same patient over time) · Human beside the Study design… button."
+            },
+            {
+              "file": "nexo-study-design-dialog",
+              "caption": "Choose the sample relationship, then press **Confirm study design**.",
+              "alt": "The Confirm study design dialog with Human as the experimental unit and Independent experimental units selected under Sample relationship."
             }
           ]
         },
@@ -1851,7 +1886,7 @@
           "title": "Analyse a follow-up dataset in Nexo",
           "keywords": [
             "follow-up",
-            "paired",
+            "paired design",
             "time point",
             "day",
             "patient",
@@ -1884,7 +1919,7 @@
           "notes": [
             "The paired design is a suggestion: check it. Paired means the same patient was measured more than once, which changes which tests are valid.",
             "**Redraw plots with version N** keeps your plots, study design, analysis settings, targeted lipids and colours, and draws them on the new version. Nothing changes until you press it.",
-            "On a reopened board Nexo may ask you to **Confirm study design** again before differential plots.",
+            "On a reopened board Nexo may ask you to **Confirm study design** again before differential plots. To revisit it yourself, see [Change the study design](#analysis/nexo-study-design).",
             "To compare the visits, add the follow-up cards: see [Compare visits in Nexo](#followup/nexo-followup-analyses)."
           ],
           "shots": [
