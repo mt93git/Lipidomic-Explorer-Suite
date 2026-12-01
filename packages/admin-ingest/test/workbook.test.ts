@@ -53,6 +53,16 @@ describe('buildDatasetV1', () => {
     expect(String(values.filters)).toContain('Unknown');
     expect(JSON.parse(String(values.signatures))).toEqual(provenance.signatures);
   });
+  it('appends extra Provenance rows after the standard ones and refuses one that reuses a standard key', async () => {
+    const extra: [string, string | number][] = [['study_code', 'STD001'], ['study_version', 2], ['study_sources', JSON.stringify([{ orderCode: 'ORD044' }])]];
+    const book = await read(await buildDatasetV1(classified(), { headerMode: 'sampleName', provenance: { ...provenance, extra } }));
+    const keys: unknown[] = [];
+    book.getWorksheet('Provenance')!.eachRow((row, i) => { if (i > 1) keys.push(row.getCell(1).value); });
+    expect(keys.slice(0, 2)).toEqual(['dataset_format', 'dataset_version']);
+    expect(keys.slice(-3)).toEqual(['study_code', 'study_version', 'study_sources']);
+    expect(book.getWorksheet('Provenance')!.getRow(keys.length + 1).values).toEqual([, 'study_sources', '[{"orderCode":"ORD044"}]']);
+    await expect(buildDatasetV1(classified(), { headerMode: 'sampleName', provenance: { ...provenance, extra: [['dataset_format', 2]] } })).rejects.toThrow(/dataset_format/);
+  });
   it('renames included sample headers via metadata and aligns the six metadata columns', async () => {
     const book = await read(await buildDatasetV1(classified(), { metadata: [...metadata].reverse(), headerMode: 'fullName', provenance }));
     expect(book.getWorksheet('Abundance')!.getRow(1).values).toEqual([,'Lipid','Group_1','Group_2','Group_3']);
