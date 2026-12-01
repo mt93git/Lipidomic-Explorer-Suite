@@ -2,7 +2,8 @@
 
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { receiveTube } from "@/lib/data/study-intake";
-import { MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
+import { getEnvironment } from "@/lib/environment";
+import { labelVisionEnabled, MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
 import { parsePatientId } from "@/lib/sample-label";
 import { tubeMessage } from "@/lib/study-intake";
@@ -38,11 +39,13 @@ export async function receiveTubeAction(input: { client: string; order: string |
 
 // "Take photo" (only shown when lib/label-vision.ts is configured: a local model or the OpenAI API): the photo is read in
 // memory by the vision model and only the text it read comes back, to go through the same confirm step. Nothing of the photo is kept or logged.
+// The demo without a vision model reads every photo as the example patient SYN-001 and sends the photo nowhere.
 export async function readLabelPhotoAction(form: FormData): Promise<{ text: string } | { error: string }> {
   await staff();
   const image = form.get("image");
   if (!(image instanceof Blob) || !image.size) return { error: "Choose a photo of the label." };
   if (image.size > MAX_PHOTO_BYTES) return { error: "The photo must be 5 MB at most." };
+  if (getEnvironment().mock && !labelVisionEnabled()) return { text: "SYN-001" };
   const result = await readLabelPhoto({ bytes: new Uint8Array(await image.arrayBuffer()), type: image.type });
   return "error" in result ? { error: result.error } : { text: result.text };
 }

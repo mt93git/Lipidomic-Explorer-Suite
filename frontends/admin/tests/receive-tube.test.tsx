@@ -5,11 +5,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { receiveTubeAction } from "@/app/(workspace)/receive/actions";
-import ReceivePage from "@/app/(workspace)/receive/page";
+import { readLabelPhotoAction, receiveTubeAction } from "@/app/(workspace)/receive/actions";
 import ReceiveTubeRedirect from "@/app/(workspace)/studies/[code]/receive/page";
 import StudyPage from "@/app/(workspace)/studies/[code]/page";
 import { ReceiveTube } from "@/components/receive-tube";
+import { ReceiveTubePanel } from "@/components/receive-tube-panel";
 import { getClientIntake } from "@/lib/data/study-intake";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
@@ -175,10 +175,12 @@ describe("study page", () => {
 
 describe("Photo (optional)", () => {
   it("is shown only when the server has a vision model (a local URL or an OpenAI key, and a model); what it read goes to the same confirm step", async () => {
-    const takePhoto = async (env: Record<string, string>) => {
+    const intake = await intakeOf();
+    const takePhoto = async (env: Record<string, string>, mock = false) => {
       for (const name of ["LABEL_VISION_URL", "LABEL_VISION_API_KEY", "LABEL_VISION_MODEL"]) vi.stubEnv(name, env[name] ?? "");
-      const view = render(await ReceivePage({ searchParams: Promise.resolve({ client: "example-cedar" }) }));
-      expect(screen.getByRole("heading", { name: "Receive a tube" })).toBeVisible();
+      vi.mocked(getEnvironment).mockReturnValue({ mock, url: "", anonKey: "" });
+      const view = render(<ReceiveTubePanel intake={intake} />);
+      expect(screen.getByRole("heading", { name: "Tube label" })).toBeVisible();
       const shown = screen.queryByRole("button", { name: "Photo (optional)" }) !== null;
       view.unmount();
       return shown;
@@ -190,6 +192,7 @@ describe("Photo (optional)", () => {
     expect(await takePhoto({ LABEL_VISION_URL: "http://127.0.0.1:9/v1/chat/completions", LABEL_VISION_MODEL: "synthetic-vision" })).toBe(true);
     expect(await takePhoto({ LABEL_VISION_API_KEY: "fake", LABEL_VISION_MODEL: "synthetic-vision" })).toBe(true);
     vi.unstubAllEnvs();
+    vi.mocked(getEnvironment).mockReturnValue({ mock: true, url: "", anonKey: "" });
 
     const readPhoto = vi.fn().mockResolvedValue({ text: "Yale-012" });
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={vi.fn()} readPhoto={readPhoto} />);
@@ -197,5 +200,18 @@ describe("Photo (optional)", () => {
     expect(await screen.findByText("Patient Yale-012")).toBeVisible();
     expect(screen.getByLabelText("Day of the visit")).toBeVisible();
     expect((readPhoto.mock.calls[0][0] as FormData).get("image")).toBeInstanceOf(File);
+  });
+
+  it("the demo shows it without a vision model and reads every photo as an example ID, sending it nowhere", async () => {
+    for (const name of ["LABEL_VISION_URL", "LABEL_VISION_API_KEY", "LABEL_VISION_MODEL"]) vi.stubEnv(name, "");
+    const fetch = vi.spyOn(globalThis, "fetch");
+    render(<ReceiveTubePanel intake={await intakeOf()} />);
+    expect(screen.getByRole("button", { name: "Use this ID" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Photo (optional)" })).toBeVisible();
+    const form = new FormData();
+    form.set("image", new File([new Uint8Array([1, 2, 3])], "label.jpg", { type: "image/jpeg" }));
+    expect(await readLabelPhotoAction(form)).toEqual({ text: "SYN-001" });
+    expect(fetch).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 });
