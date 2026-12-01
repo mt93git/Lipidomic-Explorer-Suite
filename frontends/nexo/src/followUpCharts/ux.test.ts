@@ -87,8 +87,17 @@ it('highlights the canvas patient on the paired card instead of ignoring the len
   const dots = view.figure.data.filter(t => t.mode === 'markers');
   for (const trace of dots) expect(trace.marker.opacity).toEqual(trace.y.map((p: string) => p === 'P03' ? 1 : .3));
   expect(view.figure.data.map(t => t.x)).toEqual(figure.data.map(t => t.x));
-  expect(pairedLens(figure, {patient:'P99'}, .3)).toMatchObject({figure, caption:''});
   expect(pairedLens(figure, {}, .3)).toMatchObject({figure, caption:''});
+});
+
+it('says on the paired card when the canvas patient has no pair at this visit', () => {
+  // A patient missing this visit (or the baseline): every pair stays as drawn and a lens note says why, like the volcano's.
+  const figure = pairedChange(pairsFor(points, 'BL', 'Day 28'), rows.find(r => r.feature === feature && r.timepoint === 'Day 28'), true, 't', 'BL', 'Day 28', '#141b24');
+  const view = pairedLens(figure, {patient:'P99', day:'Day 28'}, .3);
+  expect(view.caption).toBe('');
+  expect(view.figure.data).toEqual(figure.data);
+  expect(notes(view.figure)).toContain('P99 has no pair at this visit (Patient lens not applied)');
+  expect(view.figure.layout.margin.t).toBeGreaterThan(figure.layout.margin.t);
   expect(notes(pairedChange([], undefined, true, 't', 'BL', 'D7', '#141b24'))).toContain('No complete pairs at this visit');
 });
 

@@ -3,7 +3,7 @@ import type { Figure } from '../editor/applyEditor';
 import { DIRECTION_COLORS } from '../ledger/model';
 import type { FollowUpSelection } from '../followUpView/model';
 import { testName } from './model';
-import { empty, subtitle } from './frame';
+import { empty, subtitle, withLensNotes } from './frame';
 
 export function pairsFor(points: TrajectoryPoint[], reference: string, timepoint: string) {
   const baseline = new Map(points.filter(p => p.timepoint === reference).map(p => [p.patient,p.value]));
@@ -31,11 +31,12 @@ export function pairedChange(pairs: ReturnType<typeof pairsFor>, row: ChangeRow|
 }
 
 /** The canvas Patient lens on the paired card: the chosen patient's pair stays, the others take the lens's muted opacity.
- *  A patient without a pair at this visit leaves the figure as it is. */
+ *  A patient without a pair at this visit leaves every pair as drawn, and a lens note under the subtitle says why. */
 export function pairedLens(figure: Figure, selection: FollowUpSelection, muted: number): {figure: Figure; showsAllDays: boolean; caption: string} {
   const patient = selection.patient;
   const paired = !!patient && figure.data.some(t => t.mode === 'lines' && t.y?.[0] === patient);
-  if (!paired) return {figure, showsAllDays:false, caption:''};
+  if (!patient) return {figure, showsAllDays:false, caption:''};
+  if (!paired) return {figure:withLensNotes(figure, [patient + ' has no pair at this visit (Patient lens not applied)']), showsAllDays:false, caption:''};
   const opacity = (p: unknown) => p === patient ? 1 : muted;
   return {figure:{layout:figure.layout, data:figure.data.map(t => t.mode === 'lines' ? {...t,opacity:opacity(t.y[0])}
     : {...t,marker:{...t.marker,opacity:(t.y as unknown[]).map(opacity)}})}, showsAllDays:false, caption:'Patient ' + patient + ' highlighted'};
