@@ -80,7 +80,7 @@ function EmptyCanvas({ handle }: { handle: CanvasHandle | null }) {
 const collabDot=(engine:string,text:string)=>engine?'collab':/^(Connecting|Syncing|Reconnecting)/.test(text)?'saving':/^(Offline|Signed out)/.test(text)?'paused':text.startsWith('Engine busy')?'dirty':text.startsWith('Live')?'saved':'collab';
 /** `notice`: shown in the status band (a dataset board's BoardNotice, main.tsx). `starter`: how main.tsx opened the board;
  *  a new project's empty canvas, once Data and Review are done, opens with its starter cards (starterCanvas.ts). */
-export function App({ session, title, notice, starter = 'none' }: { session: Session; title?: string; notice?: ReactNode; starter?: StarterOpen }) {
+export function App({ session, title, notice, starter = 'none', followUp }: { session: Session; followUp?: import('../followUpView/preference').CanvasFollowUp; title?: string; notice?: ReactNode; starter?: StarterOpen }) {
   const host = useRef<HTMLDivElement>(null), mounted = useRef(false), [ready, setReady] = useState(false);
   useSyncExternalStore(subscribeRole, currentRole, currentRole);
   const state = useShell(), readOnly = isReadOnly();
@@ -125,7 +125,7 @@ export function App({ session, title, notice, starter = 'none' }: { session: Ses
     // (on a desktop that can edit), since adding a plot is the only thing to do there.
     ui({ design: session.design, libraryOpen: !readOnly && !matchMedia('(max-width: 600px)').matches && !session.canvas.nodes.length && !seeding });
     Object.assign(session.canvas, { tabs: tabs.serialize(store.get().tabs, session.canvas.nodes.map(n => n.id)) });
-    const canvasHandle = checkpointHandle(mountCanvas(host.current!, session, { shellOwnsLibrary: true, shellOwnsInspector: true }));
+    const canvasHandle = checkpointHandle(mountCanvas(host.current!, session, { shellOwnsLibrary: true, shellOwnsInspector: true, followUp }));
     setHandle(canvasHandle);
     // The starter cards go in through the same add as the library's (the API creates each one).
     if (seeding) void seedStarter(canvasHandle, getCatalog).catch(error => notifyFailure(s.failAddPlot, error));

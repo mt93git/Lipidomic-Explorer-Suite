@@ -1,3 +1,4 @@
+import { viewFigure, type FollowUpIndex, type FollowUpSelection } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
 // Card chrome above the plot: the 36 px header (bottom border included) and the card's 1 px top and bottom
@@ -325,6 +326,43 @@ export class Card {
     const key = JSON.stringify(this.cardShown() ?? null); if (key === this.shownKey) return; this.shownKey = key;
     window.dispatchEvent(new CustomEvent('nexo-card-status', { detail: { id: this.node.id } }));
   }
+  private followUp?: FollowUpIndex;
+  private followUpSelection: FollowUpSelection = {};
+  private followUpNote = document.createElement('span');
+
+  setFollowUpView(index: FollowUpIndex, selection: FollowUpSelection) {
+    if (this.node.kind !== 'plot') return;
+    const previous = this.followUpSelection;
+    this.followUp = index;
+    this.followUpSelection = selection;
+    this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!this.figure && this.view().showsAllDays));
+    if (this.renderKind !== 'plotly' || previous.day === selection.day) return;
+    if (this.figure && this.view(selection.day ? selection : previous).showsAllDays) return;
+    this.png = undefined; this.pngFor = undefined;
+    const tier = this.current;
+    if (tier === 'live' || tier === 'frozen') {
+      this.current = undefined;
+      this.setTier(tier, true);
+    }
+  }
+
+  private showFollowUpNote(show: boolean) {
+    if (!show) { this.followUpNote.remove(); return; }
+    this.followUpNote.className = 'card-follow-up-note';
+    this.followUpNote.textContent = 'Shows all days';
+    if (!this.followUpNote.isConnected) this.el.append(this.followUpNote);
+  }
+
+  private view(selection = this.followUpSelection, figure = this.edited()) {
+    return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection);
+  }
+
+  private displayFigure() {
+    const viewed = this.view();
+    this.showFollowUpNote(viewed.showsAllDays);
+    return viewed.figure;
+  }
+
   async finish() {
     if(this.node.finished)return this.node.finished;
     const statisticsBusy=()=>!!document.querySelector('#inspector [data-statistics-status]')?.textContent?.includes('Checking or computing statistics');
@@ -347,7 +385,7 @@ export class Card {
       if(this.renderer.kind==='plotly') {
         const Plotly=await plotlyReady().catch(()=>{throw new Error(messages.notReady);});
         let gd=this.plot;
-        if(!gd || this.teamPreview) {
+        if(!gd || this.teamPreview || this.followUpSelection.day) {
           if(!this.figure)this.figure=(await this.fetchFigure().catch(()=>{throw new Error(messages.notReady);})).figure;
           temporary=document.createElement('div');
           Object.assign(temporary.style,{position:'fixed',left:'-10000px',top:'0',width:`${this.node.width}px`,height:`${this.node.height-CARD_CHROME}px`});
@@ -383,6 +421,7 @@ export class Card {
     const current=this.current;this.current=undefined;
     if(!this.node.finished)this.setStatus('current');
     this.el.classList.toggle('card-finished',!!this.node.finished);
+    if (this.node.finished) this.showFollowUpNote(!!this.followUpSelection.day && this.node.kind==='plot');
     const finish=this.el.querySelector<HTMLButtonElement>('.card-menu button');
     if(finish)finish.textContent=this.node.kind==='illustration'?'Edit illustration':this.node.finished?'Edit figure':'Finish plot';
     this.syncStatus();if(current)this.setTier(current);
@@ -642,7 +681,7 @@ export class Card {
       const [result, Plotly] = await Promise.all([this.fetchFigure(), plotlyReady()]);
       if (revision !== this.revision) return;
       this.figure = result.figure;
-      const edited = this.edited(), parked = this.parked; this.parked = undefined;
+      const edited = this.displayFigure(), parked = this.parked; this.parked = undefined;
       // A parked 3D plot draws again in its own WebGL context: react takes the figure as newPlot would (camera included).
       const reuse = parked && hasGl3d(edited);
       if (parked && !reuse) purgePlot(Plotly, parked);
@@ -677,7 +716,7 @@ export class Card {
       const [result, Plotly] = await Promise.all([figure, plotlyReady()]);
       if (revision !== this.revision || this.disposed) return;
       this.figure = result.figure;
-      const width = Math.round(this.node.width), height = this.node.height - CARD_CHROME, edited = this.edited();
+      const width = Math.round(this.node.width), height = this.node.height - CARD_CHROME, edited = this.displayFigure();
       // toImage on the figure draws into Plotly's own hidden clone and removes it. Violins are fitted and their statistics
       // placed on a drawn plot (its calcdata and axis: violinSpan.ts, placeStatistics), and a Composition overview needs a
       // drawn plot for its legend (bindCompositionLegend), so those are drawn off screen first.

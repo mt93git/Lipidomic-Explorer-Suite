@@ -7,6 +7,8 @@ export interface CanvasHandle {
   exitFigureMode():void;
   readonly figureMode:boolean;
   figureLayer():HTMLElement;
+  followUpView?(): { index: import('../followUpView/model').FollowUpIndex; selection: import('../followUpView/model').FollowUpSelection } | undefined;
+  setFollowUpView?(selection: import('../followUpView/model').FollowUpSelection): void;
   snapshotState?: () => import("../state/document").CanvasState;
   figureOf(id:string): import('../editor/applyEditor').Figure | undefined;
   /** A card's current figure (or image) for the report, fetched by the card itself whatever its zoom tier. */
