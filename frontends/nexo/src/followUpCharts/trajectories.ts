@@ -50,7 +50,7 @@ export function trajectories(info: FollowUpInfo, points: TrajectoryPoint[], rows
   const undated = visits.filter(v => v.day === null && points.some(p => p.timepoint === v.label)).map(v => v.label);
   const notes = [...(undated.length ? [key('Dashed: ' + undated.join(', ') + (undated.length > 1 ? ' have' : ' has') + ' no day, drawn after the last dated visit')] : []),
     ...(!points.length ? [empty('No values for this feature')] : [])];
-  return {data,layout:{margin:{l:64,r:18,t:24,b:58}, legend:{font:{size:10},title:{text:'Patient',font:{size:10}}}, annotations:notes,
+  return {data,layout:{margin:{l:64,r:18,t:24,b:58}, legend:{font:{size:10},...(mode === 'value' && {title:{text:'Patient',font:{size:10}}})}, annotations:notes,
     xaxis:{title:'Visit (day)',tickmode:'array',tickvals:xs,ticktext:visits.map(v => v.label)},
     yaxis:{title:mode === 'change' ? 'Change from baseline (log2)' : 'Value (log2)'}}};
 }

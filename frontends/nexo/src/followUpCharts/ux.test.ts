@@ -69,6 +69,8 @@ it('explains the dashed segment to an undated visit and titles the patient legen
   const figure = trajectories(info, points, [], 'value', {}, '#141b24');
   expect(notes(figure)).toContain('Dashed: Relapse has no day, drawn after the last dated visit');
   expect(figure.layout.legend.title.text).toBe('Patient');
+  // With the mean ± SD entry first, a 'Patient' heading would sit over it: change mode has none.
+  expect(trajectories(info, points, rows.filter(r => r.feature === feature), 'change', {}, '#141b24').layout.legend.title).toBeUndefined();
   const dated = {...info, timepoints:info.timepoints.filter(v => v.day !== null)};
   expect(notes(trajectories(dated, points.filter(p => p.timepoint !== 'Relapse'), [], 'value', {}, '#141b24'))).toEqual([]);
   expect(notes(trajectories(info, [], [], 'value', {}, '#141b24'))).toContain('No values for this feature');
