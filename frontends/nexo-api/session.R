@@ -83,17 +83,19 @@ api_bus <- function() {
     invisible(NULL)
   }
   b$echo <- function(id, message) {
+    parsed <- NULL
     if (is.character(message$options) && length(message$options) == 1L) {
       parsed <- api_option_values(message$options)
       if (length(parsed$values)) b$choices[[id]] <- parsed
     }
     key <- intersect(c("value", "selected"), names(message))
     if (length(key)) b$queue[[id]] <- list(value = message[[key[[1L]]]])
+    # Shiny replaces checkbox options with the checked states from the new markup.
+    else if (isTRUE(parsed$checkboxgroup)) b$queue[[id]] <- list(value = parsed$selected)
     # updateSelectInput(choices = ...) without a value: the browser replaces the
     # <option>s and the <select> settles on the option marked selected, else the
     # first one, then reports that value. Server-side selectize (url) is not echoed.
-    else if (is.character(message$options) && length(message$options) == 1L)
-      b$queue[[id]] <- list(options = api_option_values(message$options))
+    else if (!is.null(parsed)) b$queue[[id]] <- list(options = parsed)
     invisible(NULL)
   }
   b$drain_echo <- function(mock) {
@@ -144,6 +146,8 @@ api_option_values <- function(html) {
     labels <- vapply(boxes, function(b) trimws(xml2::xml_text(xml2::xml_parent(b))), character(1))
     labels[!nzchar(labels)] <- values[!nzchar(labels)]
     selected <- values[!is.na(xml2::xml_attr(boxes, "checked"))]
+    if (any(xml2::xml_attr(boxes, "type") == "checkbox"))
+      return(list(values = values, labels = labels, selected = selected, checkboxgroup = TRUE))
   }
   list(values = values, labels = labels, selected = if (length(selected)) selected[[1L]] else NULL)
 }
