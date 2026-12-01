@@ -18,14 +18,17 @@ it('follows a non-reference canvas day or uses the latest dated visit, and respe
   expect(selectedDay(visits,'BL',options,'Relapse')).toBe('Relapse');
   expect(selectedDay(visits,'BL',{...options,timepoint:'D7'},'Relapse')).toBe('D7');
 });
-it('draws API changes on the selected significance axis, with q-based colours and up to ten labels', () => {
+it('draws API changes on the selected significance axis, with q-based colours and labels on highlighted or top points', () => {
   const data = Array.from({length:12}, (_,i) => ({...base,feature:'PC '+i,p:0.001+i/100,q:0.02+i/100}));
-  const trace = volcano([...data,rows[2]],{...options,axis:'p'},true,'D7').data[0];
+  const figure = volcano([...data,rows[2]],{...options,axis:'p'},true,'D7'), trace = figure.data[0];
   expect(trace.x).toHaveLength(12);
   expect(trace.y[0]).toBe(3);
   expect(trace.marker.color[0]).toBe('#FC4E2A');
   expect(trace.marker.color.at(-1)).not.toBe('#FC4E2A');
-  expect(trace.text.filter(Boolean)).toHaveLength(10);
+  const labelled = figure.layout.annotations.filter((a: {xref?:string}) => a.xref === 'x').map((a: {text:string}) => a.text);
+  const highlighted = data.filter(r => r.q <= options.q).map(r => r.feature);
+  expect(labelled.length).toBeGreaterThan(0);
+  for (const text of labelled) expect([...highlighted,'PC 0','PC 1','PC 2']).toContain(text);
 });
 it('keeps low-pair changes in the ranked view with the inference gate off', () => {
   const trace = volcano(rows,options,false,'D7').data[0];

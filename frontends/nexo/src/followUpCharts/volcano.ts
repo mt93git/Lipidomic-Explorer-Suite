@@ -3,6 +3,10 @@ import type { ChangeRow } from '../api/followUp';
 import type { Figure } from '../editor/applyEditor';
 import { testName, type ChartOptions } from './model';
 import { empty, subtitle } from './frame';
+import { LABEL_FONT, PLOT_AREA, placeLabels } from './labels';
+
+/** Besides the highlighted points, the most significant few are labelled too. */
+const TOP_LABELS = 3;
 
 export function volcano(rows: ChangeRow[], options: ChartOptions, inference: boolean, day: string): Figure {
   const {axis} = options;
@@ -16,19 +20,29 @@ export function volcano(rows: ChangeRow[], options: ChartOptions, inference: boo
   const step = Math.max(1,Math.ceil(max/5)), top = (Math.ceil(max/step)+1)*step;
   const ticks = Array.from({length:top/step+1},(_,i)=>i*step);
   const overflow = log.includes(Infinity) ? {tickmode:'array',tickvals:ticks,ticktext:ticks.map(t=>t===top ? '∞' : String(t))} : {};
+  const ys = log.map(y => Number.isFinite(y) ? y : top);
+  // Fixed ranges (symmetric change, significance from zero) put each point at a known pixel, so its label can be placed
+  // clear of the others: the highlighted points and the top few, most significant first; a label with no room is left out.
+  const xMax = Math.max(options.change, ...points.map(r => Math.abs(r.meanChange!))) * 1.15 || 1;
+  const yMax = Math.max(...ys, 0) * 1.12 || 1;
+  const pixel = (r: ChangeRow, i: number) => ({x:(r.meanChange! + xMax) / (2 * xMax) * PLOT_AREA.width,
+    y:PLOT_AREA.height * (1 - ys[i] / yMax), text:r.feature});
+  const labels = !inference ? [] : placeLabels(points.map(pixel), points.flatMap((r,i) => significant(r) || i < TOP_LABELS ? [i] : []), PLOT_AREA)
+    .map(({index,dx,dy}) => ({x:points[index].meanChange, y:ys[index], xref:'x', yref:'y', text:points[index].feature,
+      showarrow:true, ax:dx, ay:dy, arrowhead:0, arrowwidth:1, arrowcolor:LEDGER_GREY, standoff:4, font:{size:LABEL_FONT}}));
   return { data:[{
-    type:'scatter',mode:inference ? 'markers+text' : 'markers', x:points.map(r => r.meanChange),
-    y:inference ? log.map(y => Number.isFinite(y) ? y : top) : points.map(r => r.feature),
-    text:points.map((r,i) => inference && i < 10 ? r.feature : ''), textposition:points.map((_,i) => i % 2 ? 'bottom center' : 'top center'),
+    type:'scatter',mode:'markers', x:points.map(r => r.meanChange),
+    y:inference ? ys : points.map(r => r.feature),
     marker:{color:colours,size:8}, cliponaxis:false,
     customdata:points.map(r => [r.feature,r.class,r.p ?? '—',r.q ?? '—',r.nPairs]),
     hovertemplate:'%{customdata[0]} · %{customdata[1]}<br>Change %{x}<br>p %{customdata[2]} · q %{customdata[3]}<br>Pairs %{customdata[4]}<extra></extra>',
-  }],layout:{ showlegend:false, margin:{l:70,r:35,t:50,b:56}, xaxis:{title:{text:'Mean change (log2)'},automargin:true},
-    yaxis:inference ? {title:{text:'−log10(' + axis + ')'},rangemode:'tozero',...overflow} : {type:'category',autorange:'reversed',automargin:true},
+  }],layout:{ showlegend:false, margin:{l:70,r:35,t:50,b:56}, xaxis:{title:{text:'Mean change (log2)'},automargin:true,
+    ...(inference && {range:[-xMax,xMax]})},
+    yaxis:inference ? {title:{text:'−log10(' + axis + ')'},range:[0,yMax],...overflow} : {type:'category',autorange:'reversed',automargin:true},
     // The highlight thresholds the inspector sets: |change| on both sides, and the q cut-off on the q axis.
     shapes:inference ? [...[-options.change,options.change].map(x => guide({x0:x,x1:x,xref:'x',y0:0,y1:1,yref:'paper'})),
       ...(axis === 'q' && options.q > 0 ? [guide({x0:0,x1:1,xref:'paper',y0:-Math.log10(options.q),y1:-Math.log10(options.q),yref:'y'})] : [])] : [],
     annotations:[subtitle(inference ? testName(options.test) + ' · coloured when q ≤ ' + options.q + ' and |change| ≥ ' + options.change
-      : 'Statistics are off for this design'), ...(!points.length ? [empty('No paired results for this visit')] : [])] } };
+      : 'Statistics are off for this design'), ...labels, ...(!points.length ? [empty('No paired results for this visit')] : [])] } };
 }
 const guide = (at: object) => ({type:'line', layer:'below', line:{color:LEDGER_GREY,width:1,dash:'dot'}, ...at});
