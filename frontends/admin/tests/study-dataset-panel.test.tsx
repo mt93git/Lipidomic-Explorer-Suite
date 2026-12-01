@@ -80,6 +80,21 @@ describe("Study dataset panel (demo STD001)", () => {
     expect(screen.getByTestId("study-dataset-plan")).toHaveTextContent("v2 adds ORD057 v1; it keeps every sample of v1.");
   });
 
+  it("on a phone the versions table scrolls inside its own focusable region, with a hint and the version pinned", async () => {
+    // At 390 px the region is the positioned scroll box (.grid-scroll) that also holds the visually hidden Actions
+    // header, so nothing in the table widens the page.
+    render(<StudyDatasetPanel view={(await getStudyDatasets("STD001"))!} nexoUrl="https://nexo.example.test" />);
+    const region = screen.getByRole("region", { name: "STD001 study dataset versions (scrolls)" });
+    expect(region).toHaveClass("grid-scroll");
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region.parentElement).toHaveClass("grid-frame");
+    const table = within(region).getByRole("table", { name: "STD001 study dataset versions" });
+    expect(within(table).getByRole("columnheader", { name: "Actions" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Version" })).toHaveClass("pinned");
+    expect(within(screen.getByTestId("study-dataset-v1")).getAllByRole("cell")[0]).toHaveClass("pinned");
+    expect(region.parentElement!.querySelector(".grid-hint")).toHaveTextContent("↔ 4 more columns · Version stays pinned");
+  });
+
   it("publishing v2 records it with who published it; the workbook holds both orders with PatientTerm/TimePointTerm; then nothing is new", async () => {
     const form = new FormData();
     form.set("code", "STD001");

@@ -1,5 +1,4 @@
 /* Follow-up study pages (phase 2C): the coverage matrix and a patient's timeline. */
-.scroll { overflow-x: auto; }
 .matrix td { min-width: 120px; }
 .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
 .chip { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; font-size: var(--text-xs); border: 1px solid #a8c2d7; border-radius: 12px; background: var(--tint); color: var(--blue); white-space: nowrap; }

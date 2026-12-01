@@ -17,12 +17,13 @@ export function StudyDatasetPanel({ view, nexoUrl = process.env.NEXT_PUBLIC_NEXO
     <div className="eyebrow">Nexo</div><h2 id="study-dataset-title">Study dataset</h2>
     <p>One workbook with every released order dataset of {study.code}, with each sample&apos;s patient and day for Nexo&apos;s follow-up. Each version only adds: it keeps every sample of the one before.</p>
     {versions.length
-      ? <div style={{ overflowX: "auto" }}><table className="registry-table" aria-label={`${study.code} study dataset versions`}>
-        <thead><tr><th scope="col">Version</th><th scope="col">Published</th><th scope="col">Order datasets</th><th scope="col">Samples</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+      ? <div className="grid-frame"><div className="grid-scroll" role="region" aria-label={`${study.code} study dataset versions (scrolls)`} tabIndex={0}>
+        <table className="registry-table" aria-label={`${study.code} study dataset versions`}>
+        <thead><tr><th scope="col" className="pinned">Version</th><th scope="col">Published</th><th scope="col">Order datasets</th><th scope="col">Samples</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>{versions.map(item => {
           const nexo = nexoDatasetLink(nexoUrl, { id: item.id, status: item.status === "released" ? "released" : "withdrawn" }, true);
           return <tr key={item.id} data-testid={`study-dataset-v${item.version}`}>
-            <td className="mono">v{item.version}{item.status === "withdrawn" && <> · Withdrawn</>}</td>
+            <td className="mono pinned">v{item.version}{item.status === "withdrawn" && <> · Withdrawn</>}</td>
             <td>{formatLabInstant(item.releasedAt)}{item.releasedBy ? ` by ${item.releasedBy}` : ""}</td>
             <td className="mono">{item.sources.map(sourceLabel).join(", ")}</td>
             <td>{item.samples ?? "–"}</td>
@@ -32,7 +33,7 @@ export function StudyDatasetPanel({ view, nexoUrl = process.env.NEXT_PUBLIC_NEXO
             </td>
           </tr>;
         })}</tbody>
-      </table></div>
+      </table></div><p className="grid-hint">↔ 4 more columns · Version stays pinned</p></div>
       : <p className="muted">No version published yet.</p>}
     {view.canPublish
       ? <ActionForm action={publishStudyDatasetAction} submit={`Publish version ${plan.version}`} pendingLabel="Publishing…" disabled={!plan.enabled}>
