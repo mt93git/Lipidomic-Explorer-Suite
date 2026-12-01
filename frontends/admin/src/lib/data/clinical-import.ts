@@ -1,5 +1,4 @@
 import "server-only";
-import { readFile } from "node:fs/promises";
 import { applyRowsFrom, parseClinicalSheet, planClinicalImport, type ApplyRow, type ClinicalPreview, type PendingVisit, type StoredPatient } from "../clinical-sheet";
 import { MAX_WORKBOOK_BYTES, readWorkbookTable, sha256 } from "../clinical-workbook";
 import { demoOrders } from "../demo";
@@ -11,27 +10,19 @@ import type { DemoStudyState, Patient } from "../study";
 import { readDemoState, writeDemoStudies } from "./demo-store";
 import { adminDb, demoStudyState, liveStudy, refusal } from "./study-intake";
 
-// The clinical workbook import (0045) for /studies/[code]/clinical and the hourly check. The workbook (a paste, an
-// uploaded .xlsx or the file at CLINICAL_WORKBOOK_PATH) is read in memory and dropped; parseClinicalSheet keeps the
+// The clinical workbook import (0045) for /studies/[code]/clinical and the hourly sync (data/clinical-sync.ts). The
+// workbook (a paste, an uploaded .xlsx, or the bytes the sync read through the RTX browser) is read in memory and dropped; parseClinicalSheet keeps the
 // approved allowlist, and the order received dates it needs to date a pending visit are handed to it in memory too.
 // Only the preview (allowlisted values, counts, header names) leaves this module. Live: reads through the signed-in
 // user's client (RLS) and writes only through admin.apply_clinical; demo: this browser's demo store.
 const live = () => !getEnvironment().mock;
 
-export type WorkbookSource = { kind: "paste"; text: string } | { kind: "xlsx"; bytes: Uint8Array } | { kind: "server" };
+export type WorkbookSource = { kind: "paste"; text: string } | { kind: "xlsx"; bytes: Uint8Array };
 export type ClinicalSnapshot = { study: { id: string; code: string; title: string }; stored: StoredPatient[]; pending: PendingVisit[] };
 export type ApplyResult = { patientsUpdated: number; visitsDated: number; timesSet: number; conflicts: number; complete: number; unknown: number };
 
-// The configured workbook for the hourly check and the page's "Use the workbook on the server": a path and the study it
-// belongs to (CLINICAL_WORKBOOK_STUDY, a study code); null when not set.
-export function serverWorkbook(env: Record<string, string | undefined> = process.env): { path: string; study: string } | null {
-  const path = env.CLINICAL_WORKBOOK_PATH?.trim();
-  const study = env.CLINICAL_WORKBOOK_STUDY?.trim();
-  return path && study && /^STD\d{3,}$/.test(study) ? { path, study } : null;
-}
-
 // The lab's calendar day of an instant (YYYY-MM-DD), in memory only.
-const labDate = (iso: string | null | undefined) => iso ? new Intl.DateTimeFormat("en-CA", { timeZone: LAB_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso)) : null;
+export const labDate = (iso: string | null | undefined) => iso ? new Intl.DateTimeFormat("en-CA", { timeZone: LAB_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso)) : null;
 
 // ---------------------------------------------------------------- snapshots
 
@@ -40,7 +31,7 @@ type PatientRow = { id: string; code: string; status: string; disease_category: 
 type VisitRow = { id: string; patient_id: string; day: number | null; collection_time: string | null; order_id: string | null };
 type Db = Awaited<ReturnType<typeof adminDb>>;
 
-function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[], visits: (VisitRow & { receivedOn: string | null })[]): Pick<ClinicalSnapshot, "stored" | "pending"> {
+export function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[], visits: (VisitRow & { receivedOn: string | null })[]): Pick<ClinicalSnapshot, "stored" | "pending"> {
   const stored = patients.map(({ id, code, status, ...fields }) => ({
     code, complete: status === "complete", ...fields,
     visits: visits.filter(visit => visit.patient_id === id).map(visit => ({ id: visit.id, day: visit.day, collection_time: visit.collection_time })),
@@ -53,7 +44,20 @@ function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[], visit
 }
 
 // Live: the study's patients and visits, and for each pending visit its order's received date (the newest shipment).
-// db may be the user's client (RLS) or the service client (the hourly check).
+// Through the signed-in user's client (RLS).
+// What admin.clinical_sync_snapshot (0046) returns for the hourly sync, which runs as the service role (no SELECT on
+// these tables): the same snapshot, plus the client's name for the email.
+export type SyncSnapshotRow = {
+  study: { id: string; client_id: string; code: string; title: string }; client_name: string;
+  patients: PatientRow[]; visits: (VisitRow & { received_at: string | null })[];
+};
+export function snapshotFromSync(row: SyncSnapshotRow): ClinicalSnapshot & { clientId: string; clientName: string } {
+  return {
+    study: { id: row.study.id, code: row.study.code, title: row.study.title }, clientId: row.study.client_id, clientName: row.client_name,
+    ...snapshotOf(row.patients, row.visits.map(({ received_at, ...visit }) => ({ ...visit, receivedOn: labDate(received_at) }))),
+  };
+}
+
 export async function liveSnapshot(db: Db, code: string): Promise<ClinicalSnapshot | null> {
   const study = await liveStudy(db, code);
   if (!study) return null;
@@ -110,13 +114,7 @@ export async function clinicalSnapshot(code: string): Promise<ClinicalSnapshot |
 // The workbook's cells, in memory, and the SHA-256 of what was read (the file's bytes, or the pasted text).
 export async function readSource(source: WorkbookSource): Promise<{ table: string | Awaited<ReturnType<typeof readWorkbookTable>>; sha256: string }> {
   if (source.kind === "paste") return { table: source.text, sha256: sha256(source.text) };
-  let bytes: Uint8Array;
-  if (source.kind === "xlsx") bytes = source.bytes;
-  else {
-    const configured = serverWorkbook();
-    if (!configured) throw new DataError("No workbook is configured on this server (CLINICAL_WORKBOOK_PATH).");
-    try { bytes = await readFile(configured.path); } catch { throw new DataError("The workbook on the server could not be read."); }
-  }
+  const bytes = source.bytes;
   if (bytes.byteLength > MAX_WORKBOOK_BYTES) throw new DataError("The workbook must be 5 MB at most.");
   try {
     return { table: await readWorkbookTable(bytes), sha256: sha256(bytes) };
@@ -132,7 +130,6 @@ export function previewFor(table: Awaited<ReturnType<typeof readSource>>["table"
 }
 
 export async function previewClinical(code: string, source: WorkbookSource): Promise<{ preview: ClinicalPreview; sha256: string } | { error: string }> {
-  if (source.kind === "server" && serverWorkbook()?.study !== code) return { error: `The workbook on the server belongs to another study.` };
   const snapshot = await clinicalSnapshot(code);
   if (!snapshot) throw new DataError(`Study ${code} was not found.`);
   const read = await readSource(source);

@@ -8,17 +8,18 @@ type PreviewState = { ok: true; preview: ClinicalPreview; sha256: string } | { o
 type ApplyState = { ok: true; message: string } | { ok: false; error: string };
 type Props = {
   study: string;
-  serverWorkbook: boolean;
+  // This study's workbook is synced every hour from the RTX browser (CLINICAL_WORKBOOK_STUDY): this form is the fallback.
+  synced: boolean;
   preview: (form: FormData) => Promise<PreviewState>;
   apply: (input: { study: string; rows: unknown; sha256: string | null }) => Promise<ApplyState>;
 };
 
 const fieldName = (field: string) => PATIENT_FIELD_NAMES[field as PatientField] ?? field.replace(/_/g, " ").replace(/^./, first => first.toUpperCase());
 
-// The clinical workbook import: upload the .xlsx (or paste its rows, or use the workbook on the server), see what would
+// The clinical workbook import: upload the .xlsx (or paste its rows; the fallback when the hourly sync cannot read it), see what would
 // change — "N patients updated, M visits get a day, K conflicts" — then Apply. Conflicts are never applied: a stored
 // value stays as it is. The preview holds only the approved fields; the page never shows a dropped column's values.
-export function ClinicalImport({ study, serverWorkbook, preview, apply }: Props) {
+export function ClinicalImport({ study, synced, preview, apply }: Props) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [applied, setApplied] = useState<ApplyState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,6 +52,7 @@ export function ClinicalImport({ study, serverWorkbook, preview, apply }: Props)
   const ready = state?.ok ? state : null;
   const nothing = ready && !(ready.preview.patientsUpdated + ready.preview.visitsDated + ready.preview.timesSet + ready.preview.complete);
   return <div className="record-form">
+    {synced && <p className="field-hint">This study&apos;s workbook is synced automatically every hour from the lab&apos;s signed-in browser: non-conflicting values are applied and lab staff get an email with any conflicts. Upload or paste it here only when the sync cannot read it.</p>}
     <form className="record-form" onSubmit={submit} aria-label="Clinical workbook">
       <div className="field">
         <label className="field-label" htmlFor="clinical-workbook-file">Workbook (.xlsx)</label>
@@ -63,7 +65,6 @@ export function ClinicalImport({ study, serverWorkbook, preview, apply }: Props)
       </div>
       <div className="form-row">
         <button className="button" disabled={busy}>{busy ? "Reading…" : "Preview"}</button>
-        {serverWorkbook && <button className="button secondary" name="source" value="server" disabled={busy}>Preview the workbook on the server</button>}
       </div>
     </form>
 

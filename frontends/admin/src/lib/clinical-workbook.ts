@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import type { Cell } from "./clinical-sheet";
 
-// The clinicians' .xlsx, read in memory: the bytes come from an upload (or the file at CLINICAL_WORKBOOK_PATH for the
-// hourly check) and are dropped after reading; nothing is written to disk, the database, storage or a log. Only the
+// The clinicians' .xlsx, read in memory: the bytes come from an upload (or from the RTX browser for the hourly sync,
+// lib/workbook-cdp.ts) and are dropped after reading; nothing is written to disk, the database, storage or a log. Only the
 // cell values go to parseClinicalSheet, which keeps the approved allowlist. Of the file itself only its SHA-256 is kept
 // (admin.clinical_workbook), to tell whether it changed.
 export const MAX_WORKBOOK_BYTES = 5 * 1024 * 1024;
@@ -24,8 +24,9 @@ function cellValue(value: ExcelJS.CellValue): Cell {
 }
 
 // The rows of the sheet that has a Patient ID header in its first ten rows (else the first sheet), as plain cells.
-export async function readWorkbookTable(bytes: Uint8Array): Promise<Cell[][]> {
-  if (bytes.byteLength > MAX_WORKBOOK_BYTES) throw new Error("The workbook must be 5 MB at most.");
+// max: 5 MB for an upload; the sync allows the 20 MB its page script accepts.
+export async function readWorkbookTable(bytes: Uint8Array, max = MAX_WORKBOOK_BYTES): Promise<Cell[][]> {
+  if (bytes.byteLength > max) throw new Error(`The workbook must be ${max / 1024 / 1024} MB at most.`);
   const workbook = new ExcelJS.Workbook();
   try {
     await workbook.xlsx.load(Buffer.from(bytes) as unknown as ExcelJS.Buffer);

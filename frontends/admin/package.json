@@ -10,7 +10,8 @@
     "test:watch": "vitest",
     "e2e": "playwright test",
     "lint": "eslint . --max-warnings=0",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sync:clinical-workbook": "vite-node --config scripts/script.config.mjs scripts/sync-clinical-workbook.ts"
   },
   "engines": {
     "node": ">=22.0.0"

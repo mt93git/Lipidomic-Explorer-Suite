@@ -19,7 +19,7 @@ async function staff() {
   return session;
 }
 
-// Preview: an uploaded .xlsx, a paste from Excel, or the workbook on the server. Read in memory and dropped; only the
+// Preview: an uploaded .xlsx or a paste from Excel (the fallback to the hourly sync). Read in memory and dropped; only the
 // preview (allowlisted values, counts, header names) comes back.
 export async function previewClinicalAction(form: FormData): Promise<PreviewState> {
   await staff();
@@ -31,8 +31,7 @@ export async function previewClinicalAction(form: FormData): Promise<PreviewStat
   if (file instanceof Blob && file.size > 0) {
     if (file.size > MAX_WORKBOOK_BYTES) return { ok: false, error: "The workbook must be 5 MB at most." };
     source = { kind: "xlsx", bytes: new Uint8Array(await file.arrayBuffer()) };
-  } else if (form.get("source") === "server") source = { kind: "server" };
-  else if (text.trim()) {
+  } else if (text.trim()) {
     if (text.length > MAX_PASTE) return { ok: false, error: "The paste is too long (2 MB at most)." };
     source = { kind: "paste", text };
   } else return { ok: false, error: "Upload the workbook (.xlsx) or paste its rows, with the header row." };

@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { ClinicalImport } from "@/components/clinical-import";
 import { PATIENT_FIELD_NAMES } from "@/lib/clinical-sheet";
-import { clinicalSnapshot, serverWorkbook } from "@/lib/data/clinical-import";
+import { clinicalSnapshot } from "@/lib/data/clinical-import";
+import { syncStudyCode } from "@/lib/data/clinical-sync";
 import { requireWorkspace } from "@/lib/session";
 import { applyClinicalAction, previewClinicalAction } from "./actions";
 
@@ -28,7 +29,7 @@ export default async function ClinicalWorkbookPage({ params }: { params: Promise
     <section className="panel" aria-labelledby="clinical-title">
       <div className="eyebrow">{snapshot.study.title} · {complete} of {snapshot.stored.length} patients complete · {snapshot.pending.length} visits with day pending</div>
       <h2 id="clinical-title">Preview, then apply</h2>
-      <ClinicalImport study={snapshot.study.code} serverWorkbook={serverWorkbook()?.study === snapshot.study.code} preview={previewClinicalAction} apply={applyClinicalAction} />
+      <ClinicalImport study={snapshot.study.code} synced={syncStudyCode() === snapshot.study.code} preview={previewClinicalAction} apply={applyClinicalAction} />
     </section>
   </>;
 }
