@@ -33,7 +33,7 @@ export const ALL_TABLES = [
   'name_map', 'dataset', 'signature', 'audit_event', 'job', 'release_policy', 'invitation', 'shipping_instructions', 'access_request', 'deliverable',
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
-  'client_clinical_source', 'client_clinical_sync',
+  'client_clinical_source', 'client_clinical_sync', 'study_dataset',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -167,6 +167,10 @@ async function seedAll(db) {
     await q("INSERT INTO admin.dataset(id, client_id, order_id, result_file_id, version, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes) VALUES ($1, $2, $3, $4, 1, 'datasets/x.xlsx', $5, $6, 100, $7, 50)", [id(b + 9), c, id(b + 1), id(405), 'b'.repeat(64), '9'.repeat(64), '7'.repeat(64)]);
     await q("INSERT INTO admin.signature(id, client_id, dataset_id, user_id, role) VALUES ($1, $2, $3, $4, 'prepared'), ($5, $2, $3, $6, 'reviewed')", [id(b + 10), c, id(b + 9), U.owner, id(b + 12), U.admin]);
     await q("UPDATE admin.dataset SET status = 'released' WHERE id = $1", [id(b + 9)]);
+    // 0048: the study's v1 workbook (id k21), combining that released dataset (as the migration owner; the app goes
+    // through admin.publish_study_dataset). No object is seeded at its path.
+    await q("INSERT INTO admin.study_dataset(id, client_id, study_id, version, storage_path, sha256, source_dataset_ids, sample_count, lipid_count, released_by) SELECT $1, $2, s.id, 1, admin.study_dataset_path($2, s.code, $4, 1), $4, ARRAY[$5::uuid], 2, 10, $6 FROM admin.study s WHERE s.id = $3",
+      [id(b + 21), c, id(b + 15), String(k + 2).repeat(64), id(b + 9), U.operator]);
     // A report the lab shared with the client for that release (0021). The object itself is not seeded.
     await q("INSERT INTO admin.deliverable(id, client_id, order_id, dataset_id, title, kind, file_name, content_type, size_bytes, sha256, storage_path, visible_to_client, added_by) VALUES ($1, $2, $3, $4, 'Study report', 'report', 'report.pdf', 'application/pdf', 1000, $5, $6, true, $7)",
       [id(b + 13), c, id(b + 1), id(b + 9), String(k).repeat(64), `${c}/ORD00${k}/deliverables/${String(k).repeat(64)}/report.pdf`, U.operator]);

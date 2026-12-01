@@ -67,6 +67,9 @@ export async function buildDatasetV1(classified: ClassifiedSciex, options: Build
     ['sample_header_mapping', JSON.stringify(classified.samples.map((s,i) => ({ sampleName: s.name, header: headers[i] })))],
     ['qc_injection_types', JSON.stringify(classified.qcInjections.samples)],
   ];
-  for (const entry of entries) provenance.addRow(entry);
+  for (const [key] of options.provenance.extra ?? []) {
+    if (!key.trim() || entries.some(([standard]) => standard === key)) throw new Error(`Provenance extra key "${key}" is empty or standard.`);
+  }
+  for (const entry of [...entries, ...(options.provenance.extra ?? [])]) provenance.addRow([...entry]);
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }

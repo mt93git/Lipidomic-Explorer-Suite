@@ -73,6 +73,45 @@ the workbook are never copied into tables; the workbook the two people signed is
   Withdrawn/superseded → no link. vitest for the visibility rule; extend `e2e/release.spec.ts` to assert
   the link after release (no new spec).
 
+## Study datasets (0048, 2026-11-30)
+
+A follow-up study gets **one workbook that grows by versions**, which Nexo opens like any Admin dataset (same link
+`<NEXT_PUBLIC_NEXO_URL>/?dataset=<id>`, same API path, no R change).
+
+- **What a version holds.** v1 = the released, current datasets of the study's orders at that time; v(N+1) = the
+  study's released, current order datasets again. A version only adds: it must keep every order of vN (an order whose
+  dataset was superseded comes in with its newer version, and `study_sources` names the version it replaces). No new
+  signatures: every source is already a signed release; `released_by` records who published.
+- **Database.** `admin.study_dataset` (one row per version: `source_dataset_ids`, `storage_path`, `sha256`, counts,
+  `status` `released`/`withdrawn`), written only by `admin.publish_study_dataset` (lab writers) and
+  `admin.withdraw_study_dataset` (an eligible release signer). `admin.nexo_dataset` and `admin.nexo_dataset_for_caller`
+  also return a released, unwithdrawn study dataset none of whose sources was withdrawn, with the same columns
+  (`order_code` = the study code, e.g. `STD001`; `version` = its version) and grants; `admin.is_nexo_object` lets
+  `nexo_reader` download its `storage_path` only. Order datasets get exactly the rows they got before (proved in
+  `db/admin/test/study_dataset.test.js` by comparing every answer before and after 0048). Nexo's title becomes
+  `STD001 · v2`.
+- **Workbook.** `frontends/admin/src/lib/study-dataset-build.ts`, written by the same `buildDatasetV1` as every order
+  dataset, stored at `admin-files/<client>/<STDnnn>/study-datasets/<sha256>/study-dataset-v<N>.xlsx`:
+  - Abundance and Internal_Standards: the union of lipids (first seen first), every source's sample columns; a lipid an
+    order did not measure is empty for its samples. QC_Injections: every source's QC columns, named `<order>/<name>`.
+  - Metadata keeps **exactly the six columns** Nexo's reader accepts (`api_dataset_read` refuses any other set). The
+    follow-up fields go where Nexo already reads them: `PatientTerm` = the patient pseudonym of the sample's visit
+    (Nexo: **PatientNumber**), `TimePointTerm` = `D<day>` (Nexo: **TimePoint**); both empty for a sample without a
+    visit, `TimePointTerm` empty while the visit's day is pending. Group1/Group2/Replicate stay as each source wrote them.
+  - **Batch** (Admin's batch of the sample's injections, else the order code) and **SourceOrder** are per sample in
+    Provenance `study_samples` (JSON), because a seventh Metadata column would make Nexo refuse the workbook. Provenance
+    also has `study_code`, `study_version` and `study_sources` (each source's order, dataset id, version, sha256, sample
+    count, what it replaces); `dataset_version` is `STD001 v2` and `source_txt_sha256` is the digest of the
+    `study_sources` text.
+- **Not published when Nexo could not open it.** Nexo (like Team) refuses a design column that is empty for some samples
+  only, so a version where PatientNumber or TimePoint (or a group column) is empty for part of the samples is refused
+  with the samples named; link them to a visit, or give the day, and publish again.
+- **Admin.** The study page's **Study dataset** panel (lab staff): versions (`vN · date · orders · samples`, Open in
+  Nexo, Download) and **Publish version N+1**, enabled only when a released order dataset is not in the latest version
+  (it says which orders it adds or updates). Demo: STD001 shows v1 (ORD044) and publishes v2 (adds ORD057).
+- Not done: Nexo's landing list (`admin.nexo_datasets_for_caller`) still lists order datasets only; a study dataset
+  opens from Admin's link.
+
 ## Practice
 
 TDD (red first), one integration test at the real boundary, one E2E per flow, Pareto, no speculative

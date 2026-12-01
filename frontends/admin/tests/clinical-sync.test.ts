@@ -228,4 +228,14 @@ describe("the client's sync status line", () => {
     expect(syncStatusLine({ ...on, checkedAt: "2026-11-30T19:00:00Z", syncAppliedAt: "2026-11-30T19:00:02Z" })).toBe("Synced automatically every hour · last sync Nov 30, 2026, 14:00 EST · changes applied");
     expect(syncStatusLine({ ...on, checkedAt: "2026-11-30T20:00:00Z", syncAppliedAt: "2026-11-30T19:00:02Z" })).toBe("Synced automatically every hour · last sync Nov 30, 2026, 15:00 EST · no change");
   });
+
+  it("names the latest successful sync, never an older one, comparing instants rather than text", () => {
+    const SOURCE = { clientId: A, kind: "hospital_workbook" as const, site: SOURCES[0].site, fileId: SOURCES[0].file_id, enabled: true, setAt: null };
+    const line = (checkedAt: string, syncAppliedAt: string | null) => statusLine({ source: SOURCE, refusedSince: null, checkedAt, syncAppliedAt }, formatLabInstant);
+    // The run that applied the workbook ended after the recorded check: its time is the last sync.
+    expect(line("2026-11-30T19:00:00Z", "2026-11-30T20:00:02Z")).toBe("Synced automatically every hour · last sync Nov 30, 2026, 15:00 EST · changes applied");
+    // The same instants written with other offsets (the database's session zone): no change since 15:00:00.
+    expect(line("2026-11-30T15:00:00-05:00", "2026-11-30T19:30:00Z")).toBe("Synced automatically every hour · last sync Nov 30, 2026, 15:00 EST · no change");
+    expect(line("2026-11-30T20:00:00+00:00", "2026-11-30T15:00:01-05:00")).toBe("Synced automatically every hour · last sync Nov 30, 2026, 15:00 EST · changes applied");
+  });
 });
