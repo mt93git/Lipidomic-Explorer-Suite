@@ -12,6 +12,7 @@ import {applyNexoStatistics as applyStatisticsToFigure, placeStatistics} from '.
 import { describesGroups } from './statistics/result';
 import { imageHeightFor } from './canvas/plotHeight';
 import type {Visual} from './state/document';
+import { connectPatientVisits, hasVisitScores, scoreVisitMap } from './editor/patientVisits';
 import {applyNexoStyle} from './editor/applyNexoStyle';
 import {applyEditor, withTeamFont} from './editor/applyEditor';
 import {figure as gcFigure,stateFrom as gcState,type GcMessage} from './groupComparison/model';
@@ -81,6 +82,7 @@ export type { CardStatus };
 export type CardAction = 'edit' | 'inspect' | 'duplicate' | 'finish' | 'data' | 'copy' | 'copyplot' | 'move' | 'remove' | 'design' | 'enlarge';
 export class Card {
   teamPreview=false;
+  followUp?:import('./state/nexo').FollowUp;
   nexoStyle?:import('./state/nexo').NexoStyle;
   /** Inputs of a fixed dashboard card as last read from Nexo's member (undo detection). */
   fixedInputs?:Record<string,unknown>;
@@ -352,7 +354,7 @@ export class Card {
           temporary=document.createElement('div');
           Object.assign(temporary.style,{position:'fixed',left:'-10000px',top:'0',width:`${this.node.width}px`,height:`${this.node.height-CARD_CHROME}px`});
           document.body.append(temporary);gd=temporary;
-          const edited=applyStatisticsToFigure(this.styled(applyEditor(this.figure as import('./editor/applyEditor').Figure,(this.node.visual as Visual|undefined)?.editor),true),this.node.statistics,this.described);
+          const edited=applyStatisticsToFigure(this.styled(this.figure as import('./editor/applyEditor').Figure,true),this.node.statistics,this.described);
           await Plotly.newPlot(gd,structuredClone(edited.data),{...structuredClone(edited.layout),width:this.node.width,height:this.node.height-CARD_CHROME},{displayModeBar:false});
           await fitViolins(Plotly,gd); await placeStatistics(Plotly, gd, this.node.statistics, this.described);
           await bindCompositionLegend(Plotly,gd);
@@ -627,12 +629,19 @@ export class Card {
     }
     return pending;
   }
-  private styled(figure:import('./editor/applyEditor').Figure,includeNexo=!this.teamPreview) {
+  private styled(source:import('./editor/applyEditor').Figure,includeNexo:boolean) {
+    const figure = applyEditor(source, (this.node.visual as Visual | undefined)?.editor);
     if(!includeNexo){this.el.querySelector('.nexo-style-error')?.remove();return figure;}
-    try { const styled=applyNexoStyle(figure,this.nexoStyle);this.el.querySelector('.nexo-style-error')?.remove();return styled; }
+    try {
+      const styled = applyNexoStyle(figure, this.nexoStyle);
+      this.el.querySelector('.nexo-style-error')?.remove();
+      if (this.nexoStyle?.connectPatientVisits && this.followUp && hasVisitScores(source, this.followUp))
+        return connectPatientVisits(styled, scoreVisitMap(this.followUp));
+      return styled;
+    }
     catch(error){let reason=this.el.querySelector<HTMLElement>('.nexo-style-error');if(!reason){reason=document.createElement('p');reason.className='nexo-style-error';reason.setAttribute('role','alert');this.el.append(reason);}reason.textContent=error instanceof Error?error.message:String(error);return figure;}
   }
-  private edited(figure: unknown = this.figure, includeNexo = !this.teamPreview) { return applyStatisticsToFigure(this.styled(applyEditor(figure as import('./editor/applyEditor').Figure, (this.node.visual as Visual | undefined)?.editor), includeNexo),this.node.statistics,this.described); }
+  private edited(figure: unknown = this.figure, includeNexo = !this.teamPreview) { return applyStatisticsToFigure(this.styled(figure as import('./editor/applyEditor').Figure, includeNexo),this.node.statistics,this.described); }
   private async live(revision: number) {
     this.rendering++;
     this.showLoading();
@@ -728,7 +737,7 @@ export class Card {
     this.rendering++;
     const Plotly=await plotlyReady().catch(()=>undefined);
     if(!Plotly || this.disposed){this.rendering--;this.syncStatus();return;}
-    const figure=applyStatisticsToFigure(this.styled(applyEditor(this.figure as import('./editor/applyEditor').Figure,(this.node.visual as Visual | undefined)?.editor)),this.node.statistics,this.described);
+    const figure=applyStatisticsToFigure(this.styled(this.figure as import('./editor/applyEditor').Figure,!this.teamPreview),this.node.statistics,this.described);
     const el=this.plot??document.createElement('div');
     const temporary=!this.plot;
     if(temporary)this.body.append(el);

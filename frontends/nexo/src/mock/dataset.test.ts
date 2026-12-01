@@ -41,4 +41,8 @@ it('serves identifiable score points for the selected follow-up samples in 2D an
     expect(traces[0].x).toHaveLength(2);
     if (source.includes('3d')) expect(traces[0].z).toHaveLength(2);
   }
+  const state = {version:'1', nodes:[], libraryHidden:false, document:null};
+  const ack = await api.validateCanvas(result.session.sessionId, 'score-test', state);
+  const saved = await api.saveCheckpoint(result.session.sessionId, 'Synthetic follow-up', {token:'score-test',state:ack.state});
+  expect(await api.openSession(saved.id)).toMatchObject({samples:result.session.samples,lipids:result.session.lipids});
 });

@@ -73,3 +73,12 @@ export const timepointOrder = (followUp: FollowUp): string[] => followUp.timepoi
 export const settingsFollowUp = (settings?: Record<string, unknown>): FollowUp | undefined => validateSavedDesign(settings?.design)?.followUp;
 /** Its time point order, for confirmDesign on a reopen. */
 export const designOrder = (settings?: Record<string, unknown>): string[] | undefined => { const f = settingsFollowUp(settings); return f && timepointOrder(f); };
+
+/** Only the two confirmed metadata values of selected samples travel with a checkpoint. */
+export function withVisitSamples(followUp: FollowUp, fields: SampleFields, selected: readonly string[]): FollowUp {
+  const samples: NonNullable<FollowUp['samples']> = Object.fromEntries(selected.flatMap(sample => {
+    const patient = fields[followUp.patientField]?.[sample], timepoint = fields[TIME_FIELD]?.[sample];
+    return patient?.trim() && timepoint ? [[sample, [patient, timepoint]]] : [];
+  }));
+  return { ...followUp, samples };
+}

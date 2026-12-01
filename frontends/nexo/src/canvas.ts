@@ -9,7 +9,7 @@ import {dataUrl,list as illustrationAssets} from './illustrations/assets';
 import type {Visual} from './state/document';
 import {setAppearance} from './state/visualCommands';
 import { availability, availabilityReasons, groupCatalog, renderKindFor, newCardSize, pcaScoreCard } from './catalog';
-import { nexoSource } from './pcaDesign';
+import { nexoSource, scoreFollowUp } from './pcaDesign';
 import { clickSourceFor } from './plotlyClick';
 import { place } from './place';
 import { Card } from './cards';
@@ -257,6 +257,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       const resized = c.node.width !== n.width || c.node.height !== n.height;
       const statisticsChanged = JSON.stringify(c.node.statistics)!==JSON.stringify(n.statistics);
       const nexo=doc.nexo.nodes[n.id]?.style;
+      const followUp = scoreFollowUp(n.instance?.source ?? n.id, doc.nexo.design);
+      const visitsChanged = nexo?.connectPatientVisits && c.followUp !== followUp && JSON.stringify(c.followUp) !== JSON.stringify(followUp);
+      c.followUp = followUp;
       const nexoChanged=JSON.stringify(c.nexoStyle)!==JSON.stringify(nexo)||c.teamPreview!==teamView.has(n.id);c.nexoStyle=nexo;c.teamPreview=teamView.has(n.id);
       let badge=c.el.querySelector<HTMLElement>('.nexo-style-badge');if(doc.nexo.nodes[n.id]?.style){if(!badge){badge=document.createElement('span');badge.className='nexo-style-badge';badge.textContent=s.nexoBadge;c.el.querySelector('header')?.append(badge);}badge.hidden=teamView.has(n.id);}else badge?.remove();
       const edited = JSON.stringify((c.node.visual as Visual | undefined)?.editor)!==JSON.stringify((n.visual as Visual | undefined)?.editor);
@@ -280,7 +283,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
         sentComputed.set(n.id, key); }
       if(snapshotChanged)c.refreshSnapshot();
       c.el.style.background = (n.visual as Visual | undefined)?.background ?? '';
-      if(nexoChanged || edited || statisticsChanged || comparisonChanged) void c.refreshEditor(); geometry(c, n);
+      if(visitsChanged || nexoChanged || edited || statisticsChanged || comparisonChanged) void c.refreshEditor(); geometry(c, n);
       c.setDesignRequired(needsStudyDesign(n, catalog, session.design));
       autoRun(c, n);
       c.updateTitle(); c.el.setAttribute('aria-label', n.label);

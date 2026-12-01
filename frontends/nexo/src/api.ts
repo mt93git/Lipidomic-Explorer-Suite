@@ -203,7 +203,8 @@ export const openSession = (checkpointId: string, signal?: AbortSignal): Promise
   if (sessionMock.failReopen) throw new Error('The analysis could not be reopened (mock).');
   if (!checkpointRecords().some(c => c.id === checkpointId)) throw new Error('Unknown checkpoint');
   const value = structuredClone(session) as Session;
-  Object.assign(value, {dataset:checkpointDataset(checkpointId)});
+  const dataset = checkpointDataset(checkpointId), study = dataset && mockDatasetRecord(dataset.adminDatasetId);
+  if (study && dataset?.settings) Object.assign(value, {dataset}, mockPreparedCounts(study, dataset.settings));
   value.canvas = checkpointCanvas(checkpointId) ?? value.canvas; value.nexo=checkpointNexo(checkpointId)??null;
   // Mock only: localStorage nexo.mock.nearLimit=1 opens a checkpoint whose project records are near Team's limit.
   if (globalThis.localStorage?.getItem('nexo.mock.nearLimit') === '1') value.near_limit = true;

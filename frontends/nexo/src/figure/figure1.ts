@@ -76,7 +76,7 @@ const plain=(s:string)=>s.replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/
 /** Group → colour of the session palette, as the cards carry it: the PCA scores first, then violins and the score boxes. */
 export function groupColours(f:{pca?:Figure;violin?:Figure[];pcascore?:Figure}):Map<string,string>{
  const map=new Map<string,string>();
- const take=(fig:Figure|undefined,colour:(t:PlotObject)=>unknown)=>{for(const t of fig?.data??[]){if(t.meta?.teamLegendProxy||t.xaxis==='x2')continue;const g=conditionOf(t),c=hex(colour(t));if(g&&c&&!map.has(g))map.set(g,c);}};
+ const take=(fig:Figure|undefined,colour:(t:PlotObject)=>unknown)=>{for(const t of fig?.data??[]){if(t.meta?.teamLegendProxy||t.meta?.nexoPatientVisits||t.xaxis==='x2')continue;const g=conditionOf(t),c=hex(colour(t));if(g&&c&&!map.has(g))map.set(g,c);}};
  take(f.pca,t=>t.marker?.color);for(const v of f.violin??[])take(v,t=>t.fillcolor??t.line?.color);take(f.pcascore,t=>t.marker?.color??t.fillcolor);
  return map;
 }
@@ -117,7 +117,7 @@ export function figure1Figure(role:Role,source:Figure,colours:Map<string,string>
  const groupDots=(groups:string[])=>({tickmode:'array',tickvals:groups,ticktext:groups.map(g=>colours.has(g)?dot(colours.get(g)!):g),tickangle:0,tickfont:{size:14,color:'#000000'},title:{text:''}});
  const ordered=(groups:string[])=>[...order.filter(g=>groups.includes(g)),...groups.filter(g=>!order.includes(g))];
  // Panel A: the page draws the group legend on the right of the plot; markers at size 9.
- if(role==='pca'){delete layout.title;layout.showlegend=false;for(const t of data)if(t.marker&&(t.type??'scatter')==='scatter')t.marker={...t.marker,size:PCA_MARKER_PX,line:{...(t.marker.line??{}),width:.5}};fix('pca');}
+ if(role==='pca'){delete layout.title;layout.showlegend=false;for(const t of data)if(!t.meta?.nexoPatientVisits&&t.marker&&(t.type??'scatter')==='scatter')t.marker={...t.marker,size:PCA_MARKER_PX,line:{...(t.marker.line??{}),width:.5}};fix('pca');}
  if(role==='pcascore'){delete layout.title;layout.showlegend=false;const g=ordered(categories({data,layout})),{w}=fix('pcascore',opts.title?0:undefined);
   // Several B plots side by side are narrow: the y title keeps only the component (its variance is on A's axis).
   if(opts.title){const pc=/PC\d+/.exec(textOf(layout.yaxis?.title))?.[0];if(pc)layout.yaxis={...layout.yaxis,title:{text:`${pc} score`,font:{size:8}}};}layout.xaxis={...layout.xaxis,type:'category',categoryorder:'array',categoryarray:g,...names(g,w)};}

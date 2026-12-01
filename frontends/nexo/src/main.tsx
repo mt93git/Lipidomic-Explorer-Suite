@@ -7,7 +7,8 @@ import type { BoardDecision } from './api/decisions';
 import { App } from './ui/App';
 import { strings as s, datasetStrings as d } from './ui/strings';
 import { datasetTitle } from './ui/datasetPrepare';
-import { designOrder } from './ui/followUp';
+import { designOrder, withVisitSamples } from './ui/followUp';
+import { validateSavedDesign, withSavedDesign } from './state/nexo';
 import { EntryBar } from './ui/entry/EntryBar';
 import { SignInScreen } from './ui/entry/SignInScreen';
 import { StartScreen } from './ui/entry/StartScreen';
@@ -132,7 +133,7 @@ function Boot() {
   // Without settings the API answers with the choices to ask (422): the Prepare screen. With them it opens the prepared session
   // (or takes the one Prepare already opened), creates the project on a first open and shows the board. Failures are thrown.
   // `by`: a joiner's board, prepared by that person (the join card while it opens).
-  async function requestDataset(id: string, settings?: DatasetSettings, opened?: DatasetSession, by?: string) {
+  async function requestDataset(id: string, settings?: DatasetSettings, opened?: DatasetSession, by?: string, choices?: PreparationChoices) {
     const attempt = begin({ kind: 'dataset', id }, settings && !opened ? d.preparing : d.opening);
     setJoining(by && settings ? { settings, by } : undefined);
     try {
@@ -150,6 +151,17 @@ function Boot() {
       if (design && !collab() && (!result.session.design?.confirmed || order && JSON.stringify(result.session.design.timepointOrder ?? []) !== JSON.stringify(order)))
         result.session.design = await confirmDesign(result.session.sessionId, design.unit, design.type, ...(order ? [order] : [])).catch(() => result.session.design);
       if (!attempt.current()) return;
+      const saved = validateSavedDesign(result.session.nexo?.design ?? settings?.design);
+      if (saved?.type === 'paired' && saved.followUp && settings && !result.session.nexo?.design?.followUp?.samples) {
+        // A project link skips Prepare. Read the same metadata choices for that dataset.
+        if (!choices && !saved.followUp.samples) {
+          const metadata = await openDatasetSession(id, undefined, attempt.controller.signal).catch(() => undefined);
+          if (!attempt.current()) return;
+          if (metadata?.status === 'choices') choices = metadata.choices;
+        }
+        const followUp = choices?.sampleFields ? withVisitSamples(saved.followUp, choices.sampleFields, settings.samples) : saved.followUp;
+        result.session.nexo = withSavedDesign(result.session.nexo ?? undefined, { ...saved, followUp });
+      }
       const created = await project({ kind: 'dataset', id }, result.session, attempt.controller.signal, settings); if (!attempt.current()) return;
       setStarter(starterOpen({ kind: 'dataset', collaborating: created || !!collab(), created, reprepared: reprepared.current })); reprepared.current = false;
       const name = datasetTitle(result.session); if (name) document.title = name; setTitle(name); setPrepared(settings);
@@ -165,7 +177,7 @@ function Boot() {
   // "Open the Canvas": the decisions travel in the project's settings (C3); an exclusion was prepared again on the check
   // (CheckScreen rerun), whose session the board opens on.
   function openCanvas(check: Check, decisions: OutlierDecision[], session?: DatasetSession) {
-    void requestDataset(check.id, boardSettings(check.settings, decisions, session), session ?? check.session).catch(fail);
+    void requestDataset(check.id, boardSettings(check.settings, decisions, session), session ?? check.session, undefined, check.choices).catch(fail);
   }
   // Who decides a flagged sample on the board (ENTRY-8's rule, the sidecar's PUT decisions checks the same): lab staff, or
   // a client member whose client prepares, with an editor or owner role on a shared board.

@@ -43,3 +43,9 @@ export function withOurPcaDesign<T extends Saved>(state: T): T {
   const document = state.document && { ...state.document, items: state.document.items.map(item => item.type === 'figure' ? { ...item, nodeId: rename(item.nodeId) } : item) };
   return { ...state, nodes, tabs, document };
 }
+
+/** Editable per-sample score scatters. Loadings identify lipids, and the single-PC analysis is a boxplot. */
+export function scoreFollowUp(source: string, design?: import('./state/nexo').SavedDesign) {
+  if (design?.type === 'paired' && design.followUp?.samples &&
+      (nexoSource(source) === 'results_dashboard-plot_pca' || source === 'qc_pca_tab-pca3dPlot')) return design.followUp;
+}

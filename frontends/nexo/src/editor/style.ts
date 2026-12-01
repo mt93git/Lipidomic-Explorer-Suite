@@ -8,7 +8,7 @@ type FigureOf = (id: string) => Figure | undefined;
 import type { NexoStyle } from '../state/nexo';
 /** Nexo-only style that makes sense on another kind of chart: no per-series patches, no data-anchored marks. */
 function portableNexoStyle(style: NexoStyle): NexoStyle {
-  const { series: _s, shapes: _sh, annotations: _a, legendOrder: _l, ...rest } = structuredClone(style);
+  const { series: _s, shapes: _sh, connectPatientVisits: _visits, annotations: _a, legendOrder: _l, ...rest } = structuredClone(style);
   return rest;
 }
 const editable = (n: Node, figureOf: FigureOf) => n.kind === 'plot' && !n.finished && !!figureOf(n.id);
