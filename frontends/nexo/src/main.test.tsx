@@ -579,3 +579,21 @@ test('a saved checkpoint opened against a newer release keeps its original sessi
   expect(edge.openDatasetSession).toHaveBeenCalledWith('v2', undefined, expect.any(AbortSignal));
   expect(edge.fetch).not.toHaveBeenCalled();
 });
+
+// A reopened checkpoint (an autosave too) titles the board with its dataset ("ORD058 · v1"), as a dataset open does.
+test('a reopened checkpoint names the board with its dataset', async () => {
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=synthetic-autosave'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  const title = { value: '' };
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } }, set title(v: string) { title.value = v; }, get title() { return title.value; } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const receipt = { adminDatasetId: 'synthetic-dataset', orderCode: 'ORD058', version: 1, settings: { samples: ['P01_BL'] } };
+  edge.openSession.mockResolvedValue({ sessionId: 'reopened', nexo: { version: 1, nodes: {}, dataset: receipt }, canvas: { nodes: [] } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(shown(screens.App)!.props.title).toBe('ORD058 · v1');
+  expect(title.value).toBe('ORD058 · v1');
+});
