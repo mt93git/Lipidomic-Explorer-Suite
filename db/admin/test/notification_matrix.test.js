@@ -60,6 +60,8 @@ describe('0036: definitions and grants', () => {
     expect(await rules()).toEqual([
       { kind: 'access_requested', lab_roles: ['owner', 'admin', 'operator'], step_owner: false, client_admin: false, requester: false, days: null },
       { kind: 'batch_acquired', lab_roles: ['operator'], step_owner: false, client_admin: false, requester: true, days: null },
+      // 0045: the clinical workbook check, lab only.
+      { kind: 'clinical_workbook_changed', lab_roles: ['admin', 'operator'], step_owner: false, client_admin: false, requester: false, days: null },
       { kind: 'dataset_released', lab_roles: ['operator'], step_owner: false, client_admin: true, requester: true, days: null },
       { kind: 'gate_failed', lab_roles: [], step_owner: true, client_admin: false, requester: false, days: null },
       { kind: 'order_requested', lab_roles: ['owner', 'admin', 'operator'], step_owner: false, client_admin: false, requester: false, days: null },
@@ -74,7 +76,7 @@ describe('0036: the matrix', () => {
   test('lab staff read it, client people and a lab Member do not', async () => {
     for (const who of [U.owner, U.admin, U.operator]) {
       await as(db, who);
-      expect((await rules()).length, who).toBe(8);
+      expect((await rules()).length, who).toBe(9); // 8, plus 0045's clinical_workbook_changed
     }
     for (const who of [U.member, U.aAdmin, U.aReq]) {
       await as(db, who);
