@@ -49,7 +49,9 @@ export function createVersions({ db, engine, connected }) {
       const { checkpointId: _previous, ...dataset } = meta.get('origin') ?? {};
       meta.set('origin', { ...dataset, checkpointId: version.checkpoint_id });
       const design = opened.design;
-      if (design) meta.set('design', { unit: design.unit, type: design.type, confirmed: design.confirmed === true });
+      const followUp = design?.followUp ?? opened.nexo?.design?.followUp;
+      if (design) meta.set('design', { unit: design.unit, type: design.type, confirmed: design.confirmed === true,
+        ...(followUp && { followUp }) });
       else meta.delete('design');
       for (const key of ['analysis', 'cohort', 'palette']) meta.delete(key);
       meta.set('savedAt', Date.now());

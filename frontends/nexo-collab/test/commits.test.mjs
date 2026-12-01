@@ -239,6 +239,18 @@ test('a design intent confirms the design in R and records it for recovery and t
   assert.deepEqual(doc.getMap('nexo').get('design'), { unit: 'sample', type: 'independent' });
 });
 
+test('confirming paired design replays the board follow-up when R needs it again', async t => {
+  const { r, doc, send } = await setup(t);
+  const followUp = { patientField: 'PatientNumber', timepoints: [{ label: 'D0', day: 0 }, { label: 'D7', day: 8 }],
+    samples: { P01_D0: ['P01', 'D0'], P01_D7: ['P01', 'D7'] } };
+  doc.getMap('nexo').set('design', { unit: 'Human', type: 'independent', followUp });
+  r.replies.push({ headers: revision(2), body: { unit: 'Human', type: 'paired', confirmed: true } });
+  const payload = { unit: 'Human', type: 'paired', timepointOrder: ['D0', 'D7'] };
+  await send({ intentId: 'i-1', kind: 'design', target: {}, payload });
+  assert.deepEqual(r.calls.at(-1).body, { ...payload, confirm: true, followUp });
+  assert.deepEqual(doc.getMap('nexo').get('design'), { unit: 'Human', type: 'paired', followUp });
+});
+
 test('an analysis intent patches R and keeps every analysis setting changed so far', async t => {
   const { r, doc, send } = await setup(t);
   doc.getMap('meta').set('analysis', { inputs: { fdr: 0.1 } });

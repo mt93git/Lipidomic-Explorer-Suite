@@ -64,7 +64,15 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
         });
         const shared = structuredClone(nexo.toJSON()) as Nexo;
         const nexoNodes = liveMember(shared).nodes ?? {};
-        const design = shared.design ?? state.nexo?.design, starter = shared.starter ?? state.nexo?.starter;
+        const previousDesign = state.nexo?.design;
+        const design = shared.design ?? (tr?.changed.get(nexo as never)?.has('design') ? undefined : previousDesign);
+        // Older dataset projects can still read the visit map from their workbook on open.
+        if (design?.followUp && !design.followUp.samples && previousDesign?.followUp?.samples &&
+            design.followUp.patientField === previousDesign.followUp.patientField &&
+            same(design.followUp.timepoints, previousDesign.followUp.timepoints)) {
+          design.followUp.samples = previousDesign.followUp.samples;
+        }
+        const starter = shared.starter ?? state.nexo?.starter;
         const board = { ...state, libraryHidden: canvas.get('libraryHidden') as boolean, nodes: next,
           document: figure.size ? structuredClone(figure.toJSON()) as import('../state/document').Document : null,
           nexo: { version: 1 as const, nodes: nexoNodes, ...(design !== undefined ? { design } : {}), ...(starter === true ? { starter } : {}) } };

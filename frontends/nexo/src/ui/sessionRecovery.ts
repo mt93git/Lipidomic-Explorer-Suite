@@ -43,7 +43,9 @@ export async function reopenSession(lost: string, ctx: RecoveryContext): Promise
 export async function restoreDesign(opened: Session, design: Design | undefined) {
   if (design?.confirmed && design.unit && design.type) {
     const order = design.type === 'independent' ? undefined : design.timepointOrder;
-    opened.design = await confirmDesign(opened.sessionId, design.unit, design.type, ...(order?.length ? [order] : []));
+    opened.design = design.followUp && design.type === 'paired'
+      ? await confirmDesign(opened.sessionId, design.unit, design.type, order, design.followUp)
+      : await confirmDesign(opened.sessionId, design.unit, design.type, ...(order?.length ? [order] : []));
   }
 }
 

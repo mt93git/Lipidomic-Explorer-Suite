@@ -42,10 +42,10 @@ router <- plumber::pr_set_serializer(plumber::plumb(file.path(api_run_dir, "plum
   plumber::serializer_unboxed_json(null = "null", na = "null", digits = NA))
 setwd(root)
 router <- plumber::pr_hook(router, "preroute", function() setwd(root))
-call <- function(id, suffix = "", body = NULL) {
+call <- function(id, suffix = "", body = NULL, route = "followup") {
   req <- new.env()
   req$REQUEST_METHOD <- if (is.null(body)) "GET" else "POST"
-  req$PATH_INFO <- paste0("/api/v1/sessions/", id, "/followup", suffix)
+  req$PATH_INFO <- paste0("/api/v1/sessions/", id, "/", route, suffix)
   req$QUERY_STRING <- ""
   payload <- raw()
   if (!is.null(body)) {
@@ -247,7 +247,7 @@ stopifnot(empty_pair$nPairs == 0L, is.null(empty_pair$meanChange), is.null(empty
 cat("PASS 422/404 errors, unavailable without follow-up, and null statistics for zero pairs\n")
 
 # Exercise the production accessors and paired gate with the existing synthetic workbook.
-rm(list = c(s$sessionId, without$sessionId), envir = api_sessions)
+rm(list = c(s$sessionId, without$sessionId, grouped$sessionId), envir = api_sessions)
 Sys.setenv(LIPIDOMIC_INTERFACE = "team", LIPIDOMIC_STORAGE = "files", LIPIDOMIC_HOSTED = "1",
   LIPIDOMIC_TEAM_WORKSPACE = "1", LIPIDOMIC_ALLOW_DEPENDENCY_INSTALL = "0")
 Sys.unsetenv(c("LIPIDOMIC_AUTH_URL", "LIPIDOMIC_REST_URL", "LIPIDOMIC_STORAGE_URL", "LIPIDOMIC_COMPANION_ENV"))
@@ -262,7 +262,19 @@ local({
   status <- ok(call(real$sessionId))
   stopifnot(isTRUE(status$available), identical(status$inference, FALSE), status$patients == 8L,
     identical(status$reference, "D0"), identical(field(status$timepoints, "patients"), list(8L, 8L, 7L, 7L)))
-  invisible(api_design(real, "Human", "paired", TRUE))
+  meta <- as.data.frame(readxl::read_excel(file, sheet = "Metadata"))
+  order <- c("D0", "D1", "D7", "D3")
+  follow_up <- list(patientField = "PatientNumber",
+    timepoints = unname(Map(function(label, day) list(label = label, day = day), order, c(0, 1, 8, 9))),
+    samples = stats::setNames(Map(list, meta$PatientTerm, meta$TimePointTerm), meta$FullName))
+  confirmation <- ok(call(real$sessionId, body = list(unit = "Human", type = "paired", confirm = TRUE,
+    timepointOrder = order, followUp = follow_up), route = "design"))
+  stopifnot(identical(api_nexo_json(real$nexo$design$followUp), api_nexo_json(follow_up)),
+    identical(api_nexo_json(confirmation$followUp), api_nexo_json(follow_up)),
+    identical(as.character(api_design_state(real)$timepointOrder), order))
+  status <- ok(call(real$sessionId))
+  stopifnot(identical(unlist(field(status$timepoints, "label"), use.names = FALSE), order),
+    identical(as.numeric(unlist(field(status$timepoints, "day"))), c(0, 1, 8, 9)))
   stopifnot(isTRUE(ok(call(real$sessionId))$inference))
   result <- ok(call(real$sessionId, "/change", list(level = "class", reference = "D0", test = "t")))
   stopifnot(length(result$rows) > 0L, all(unlist(field(result$rows, "nPairs")) >= 7L))
@@ -272,7 +284,6 @@ local({
     identical(features("category"), c("GL", "GP", "SP")))
   # The PC class recomputed from Team's prepared matrix: log2(sum of the PC lipids + 1), paired against D0.
   prepared <- api_read(real, real$shared$data_processed_allow_missing())
-  meta <- as.data.frame(readxl::read_excel(file, sheet = "Metadata"))
   in_pc <- grepl("^PC[( ]", prepared$Lipid_Name)
   value <- log2(colSums(as.matrix(prepared[in_pc, meta$FullName]), na.rm = TRUE) + 1)
   visit <- tapply(value, list(meta$PatientTerm, meta$TimePointTerm), mean)
@@ -281,5 +292,15 @@ local({
   pc7 <- row(result, "PC", "D7")
   stopifnot(sum(in_pc) == 5L, pc7$class == "PC", pc7$nPairs == length(d))
   equal(pc7$meanChange, mean(d))
-  cat("PASS Team-prepared follow-up workbook and real paired-design gate\n")
+
+  checkpoints <- tempfile("follow-up-checkpoints-"); dir.create(checkpoints)
+  Sys.setenv(LIPIDOMIC_API_CHECKPOINT_DIR = checkpoints)
+  on.exit(unlink(checkpoints, recursive = TRUE), add = TRUE)
+  saved <- api_checkpoint_save(real, "Synthetic follow-up", list(token = "followup", state = real$canvas), collab = TRUE)
+  restored <- api_checkpoint_session(saved$id, collab = list(project = "synthetic-project", workspace = api_workspace()))
+  on.exit(api_session_close(restored), add = TRUE)
+  stopifnot(identical(api_nexo_json(restored$nexo$design), api_nexo_json(real$nexo$design)),
+    identical(as.character(api_design_state(restored)$timepointOrder), order),
+    isTRUE(api_design_state(restored)$confirmed), identical(api_design_state(restored)$type, "paired"))
+  cat("PASS Team-prepared follow-up workbook, paired-design gate and shared checkpoint round trip\n")
 })

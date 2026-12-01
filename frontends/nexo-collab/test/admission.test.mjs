@@ -175,6 +175,17 @@ test('editor moving a node is accepted', async t => {
   assert.equal(node(await serverState(t, server)).get('x'), 99);
 });
 
+test('an editor can add and undo the first PCA visit style', async t => {
+  const server = await serve(t, { seed: doc => doc.getMap('nexo').set('nodes', new Y.Map()) });
+  const editor = await join(t, server, 'token-staff');
+  const styles = doc => doc.getMap('nexo').get('nodes');
+  assert.deepEqual(await editor.edit(doc => styles(doc).set('n1', new Y.Map([['style', { connectPatientVisits: true }]]))),
+    { saved: true, refused: undefined });
+  assert.deepEqual(styles(await serverState(t, server)).get('n1').get('style'), { connectPatientVisits: true });
+  assert.deepEqual(await editor.edit(doc => styles(doc).delete('n1')), { saved: true, refused: undefined });
+  assert.equal(styles(await serverState(t, server)).has('n1'), false);
+});
+
 test('editor writing meta.session is refused', async t => {
   const server = await serve(t);
   const editor = await join(t, server, 'token-staff');

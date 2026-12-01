@@ -490,6 +490,10 @@ api_de_state <- function(s) {
   messages <- s$bus$messages("team-canvas-de-state")
   if (length(messages)) tail(messages, 1L)[[1L]] else NULL
 }
+api_saved_followup <- function(s) {
+  design <- s$nexo$design
+  if (is.list(design) && is.list(design$followUp)) design$followUp
+}
 # timepointOrder: Team's own time point order (shared data's saved_timepoint_order_prefs, what dragging the longitudinal
 # module's order list sets); present only once set, so a session without one answers as before.
 api_design_state <- function(s) api_read(s, c(list(
@@ -497,7 +501,8 @@ api_design_state <- function(s) api_read(s, c(list(
   unit = tryCatch(s$mock$input$guide_unit, error = function(e) NULL),
   type = tryCatch(s$mock$input$guide_design_type, error = function(e) NULL),
   confirmed = isTRUE(tryCatch(s$mock$input$guide_design_confirm, error = function(e) FALSE))),
-  local({ order <- api_timepoint_order_get(s); if (length(order)) list(timepointOrder = I(order)) else NULL })))
+  local({ order <- api_timepoint_order_get(s); if (length(order)) list(timepointOrder = I(order)) else NULL }),
+  local({ followup <- api_saved_followup(s); if (!is.null(followup)) list(followUp = followup) })))
 api_timepoint_order_get <- function(s) {
   prefs <- s$shared$saved_timepoint_order_prefs
   if (is.function(prefs)) as.character(unlist(prefs(), use.names = FALSE)) else character()
@@ -511,7 +516,7 @@ api_timepoint_order_check <- function(order) {
     api_abort("api_bad_request", "timepointOrder must be 1 to 50 unique, nonblank time point labels (up to 80 characters).")
   order
 }
-api_design <- function(s, unit, type, confirm, timepointOrder = NULL) {
+api_design <- function(s, unit, type, confirm, timepointOrder = NULL, followUp = NULL) {
   api_mutation(s, NULL, NULL, (function() {
   if (!is.character(unit) || length(unit) != 1L || is.na(unit) ||
       !is.character(type) || length(type) != 1L || is.na(type) ||
@@ -519,6 +524,27 @@ api_design <- function(s, unit, type, confirm, timepointOrder = NULL) {
       !is.logical(confirm) || length(confirm) != 1L || is.na(confirm))
     api_abort("api_bad_request", "Expected unit, design type and logical confirm.")
   order <- if (is.null(timepointOrder)) NULL else api_timepoint_order_check(timepointOrder)
+  nexo <- s$nexo
+  saved_followup <- api_saved_followup(s)
+  if (!is.null(followUp)) {
+    if (!isTRUE(confirm) || type != "paired" || !is.list(followUp) ||
+        !is.character(followUp$patientField) || length(followUp$patientField) != 1L ||
+        is.na(followUp$patientField) || !nzchar(trimws(followUp$patientField)) || nchar(followUp$patientField) > 80L ||
+        !is.list(followUp$timepoints) || length(followUp$timepoints) < 2L ||
+        !all(vapply(followUp$timepoints, function(point) is.list(point) && "day" %in% names(point) &&
+          (is.null(point$day) || (is.numeric(point$day) && length(point$day) == 1L &&
+            is.finite(point$day) && abs(point$day) <= 36500)), logical(1))))
+      api_abort("api_bad_request", "Expected confirmed paired follow-up metadata.")
+    labels <- api_timepoint_order_check(lapply(followUp$timepoints, `[[`, "label"))
+    if (!is.null(order) && !identical(order, labels)) api_abort("api_bad_request", "Follow-up visit orders disagree.")
+    order <- labels
+  }
+  followUp <- followUp %||% saved_followup
+  if (!is.null(followUp)) {
+    nexo <- nexo %||% list(version = 1L, nodes = list())
+    nexo$design <- list(unit = unit, type = type, confirmed = confirm, followUp = followUp)
+    nexo <- api_nexo_check(nexo)
+  }
   if (!is.null(order) && !is.function(s$shared$saved_timepoint_order_prefs))
     api_abort("api_unprocessable", "This Team version does not keep a time point order.")
   api_session_dirty(s)
@@ -526,6 +552,7 @@ api_design <- function(s, unit, type, confirm, timepointOrder = NULL) {
   if (!is.null(order) && !identical(api_read(s, api_timepoint_order_get(s)), order))
     api_read(s, s$shared$saved_timepoint_order_prefs(order))
   api_flush(s)
+  s$nexo <- nexo
   c(api_design_state(s), list(deState = api_de_state(s)))
   })())
 }

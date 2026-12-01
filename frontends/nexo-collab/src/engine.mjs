@@ -69,9 +69,15 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     const opened = await call(state, checkpointId ? '/sessions' : '/datasets/sessions', body);
     if (!opened) return;
     const prefix = `/sessions/${encodeURIComponent(opened.sessionId)}`;
-    // A design confirmed on the board, else the one confirmed on Prepare (a dataset's settings), else a checkpoint's.
-    const design = meta.get('design') ?? origin.settings?.design ?? state.doc.getMap('nexo').get('design');
-    if (design?.confirmed) await call(state, `${prefix}/design`, { unit: design.unit, type: design.type, confirm: true });
+    const board = state.doc.getMap('nexo');
+    // A restored checkpoint supplies its own design. Dataset opens also replay a later board confirmation.
+    const design = meta.get('design') ?? (checkpointId ? opened.nexo?.design : (settings ?? origin.settings)?.design);
+    const followUp = design?.type === 'paired' ? design.followUp : undefined;
+    const confirmed = design?.confirmed || (followUp && opened.design?.confirmed);
+    if (confirmed) {
+      await call(state, `${prefix}/design`, { unit: design.unit, type: design.type, confirm: true,
+        ...(followUp && { timepointOrder: followUp.timepoints.map(point => point.label), followUp }) });
+    }
     for (const [key, method] of [['analysis', 'PATCH'], ['cohort', 'PUT'], ['palette', 'PATCH']]) {
       if (meta.has(key)) await call(state, `${prefix}/${key}`, meta.get(key), method);
     }
@@ -90,6 +96,7 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       if (opened.canvas && !state.doc.getMap('canvas').has('version')) {
         replaceBoard(state.doc, opened.canvas, opened.nexo ?? { version: 1, nodes: {} });
       }
+      if (confirmed && followUp) board.set('design', { unit: design.unit, type: design.type, confirmed: true, followUp });
       write(state, { session: { id: opened.sessionId, generation: opened.generation }, engineRevision: state.revision, engineStatus: 'ready', engineQueue: state.queued ?? 0 }); // a crash may have left a count
     }, 'server');
   }

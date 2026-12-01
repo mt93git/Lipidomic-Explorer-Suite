@@ -16,8 +16,8 @@ export function followUpIndex(followUp: FollowUp, fields: SampleFields, sampleId
   const samples = new Map<string, { patient?: string; day?: string }>();
   const patients = new Set<string>();
   for (const id of sampleIds) {
-    const patient = fields[followUp.patientField]?.[id];
-    const day = fields[TIME_FIELD]?.[id];
+    const patient = followUp.samples?.[id]?.[0] ?? fields[followUp.patientField]?.[id];
+    const day = followUp.samples?.[id]?.[1] ?? fields[TIME_FIELD]?.[id];
     const visit = {
       ...(groups?.[id] && {group:groups[id]}),
       ...(typeof patient === 'string' && patient.trim() && { patient }),

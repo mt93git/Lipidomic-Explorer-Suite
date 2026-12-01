@@ -86,6 +86,30 @@ test('a dataset project confirms the study design its settings carry before any 
   assert.deepEqual(r.calls[design]?.body, { unit: 'Animal', type: 'paired', confirm: true });
   assert.ok(design < r.calls.findIndex(c => c.path.endsWith('/cards')));
 });
+test('a collaborator opens the same confirmed follow-up and visit map after engine recovery', async t => {
+  const timepoints = [{ label: 'D0', day: 0 }, { label: 'D1', day: 1 }, { label: 'D3', day: 4 }, { label: 'D7', day: 8 }];
+  const samples = Object.fromEntries(Array.from({ length: 8 }, (_, i) => `P0${i + 1}`).flatMap(patient =>
+    timepoints.map(({ label }) => [`${patient}_${label}`, [patient, label]])));
+  const followUp = { patientField: 'PatientNumber', timepoints, samples };
+  const ownerDesign = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  const origin = { adminDatasetId: 'synthetic-follow-up', settings: { samples: Object.keys(samples), design: ownerDesign } };
+  const { r, doc, engine } = await setup(t, origin);
+
+  await engine.connect(doc, 'owner');
+  engine.disconnect('project');
+  const shared = new Y.Doc();
+  Y.applyUpdate(shared, Y.encodeStateAsUpdate(doc));
+  r.replies.push({ status: 409, body: { error: 'session_lost' } });
+  await engine.connect(shared, 'collaborator');
+
+  const confirmations = r.calls.filter(call => call.path.endsWith('/design'));
+  assert.equal(confirmations.length, 2);
+  for (const { body } of confirmations) assert.deepEqual(body, {
+    unit: ownerDesign.unit, type: ownerDesign.type, confirm: true,
+    timepointOrder: timepoints.map(point => point.label), followUp,
+  });
+  assert.deepEqual(shared.getMap('nexo').get('design'), ownerDesign);
+});
 test('a design confirmed later on the board wins over the one in the settings', async t => {
   const origin = { adminDatasetId: 'synthetic-dataset', settings: { samples: ['sample'], design: { unit: 'Animal', type: 'paired', confirmed: true } } };
   const { r, doc, engine } = await setup(t, origin);
