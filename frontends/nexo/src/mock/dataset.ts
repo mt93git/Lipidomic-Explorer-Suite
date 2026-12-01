@@ -88,3 +88,21 @@ function detection(dataset: MockDataset, body: DatasetPreviewRequest): DatasetPr
   const missing = histogram.reduce((sum, h) => sum + (h.kept + h.leftOut) * (n - h.detectedIn), 0);
   return { kept: dataset.lipids - leftOut.length, total: dataset.lipids, leftOut, histogram, samples: n, missing: { values: missing, cells: dataset.lipids * n } };
 }
+
+/** Synthetic point coordinates for the follow-up dataset's PCA fixture. */
+export function mockFollowUpPca(figure: import('../editor/applyEditor').Figure, adminDatasetId?: string, settings?: DatasetSettings) {
+  const dataset = adminDatasetId && mockDatasetRecord(adminDatasetId);
+  if (!dataset || !dataset.fields) return figure;
+  const treatments = settings?.outlierTreatments as Record<string, string> | undefined;
+  const selected = new Set((settings?.samples ?? dataset.samples).filter(id => treatments?.[id] !== 'remove'));
+  return { ...figure, data: figure.data.map((trace, groupIndex) => {
+    const visits = followUpVisits.filter(v => v.arm === (groupIndex === 0 ? 'Treated' : 'Placebo') && selected.has(followUpName(v)));
+    return {
+      ...trace, name: groupIndex === 0 ? 'Treated' : 'Placebo',
+      x: visits.map(v => groupIndex * 4 - 2.5 + (Number(v.patient[2]) - 1) % 4 * 0.45 + v.tp.length * 0.24),
+      y: visits.map(v => (Number(v.patient[2]) - 1) % 4 * 0.37 + ['BL', 'D7', 'Day 28', 'Relapse'].indexOf(v.tp) * 0.6),
+      text: visits.map(v => `Sample: ${followUpName(v)}`), hoverinfo: 'text+x+y',
+      marker: { ...trace.marker, size: 10 },
+    };
+  }) };
+}

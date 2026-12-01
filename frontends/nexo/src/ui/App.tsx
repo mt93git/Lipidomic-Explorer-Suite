@@ -86,7 +86,7 @@ function EmptyCanvas({ handle }: { handle: CanvasHandle | null }) {
 const collabDot=(engine:string,text:string)=>engine?'collab':/^(Connecting|Syncing|Reconnecting)/.test(text)?'saving':/^(Offline|Signed out)/.test(text)?'paused':text.startsWith('Engine busy')?'dirty':text.startsWith('Live')?'saved':'collab';
 /** `notice`: shown in the status band (a dataset board's BoardNotice, main.tsx). `starter`: how main.tsx opened the board;
  *  a new project's empty canvas, once Data and Review are done, opens with its starter cards (starterCanvas.ts). */
-export function App({ session, title, notice, datasetUpdate, starter = 'none' }: { session: Session; datasetUpdate?: DatasetUpdate; title?: string; notice?: ReactNode; starter?: StarterOpen }) {
+export function App({ session, title, notice, datasetUpdate, starter = 'none', followUp }: { session: Session; datasetUpdate?: DatasetUpdate; followUp?: import('../followUpView/preference').CanvasFollowUp; title?: string; notice?: ReactNode; starter?: StarterOpen }) {
   const host = useRef<HTMLDivElement>(null), mounted = useRef(false), [ready, setReady] = useState(false);
   useSyncExternalStore(subscribeRole, currentRole, currentRole);
   const state = useShell(), readOnly = isReadOnly();
@@ -173,7 +173,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none' }:
     // (on a desktop that can edit), since adding a plot is the only thing to do there.
     ui({ design: session.design, libraryOpen: !readOnly && !matchMedia('(max-width: 600px)').matches && !session.canvas.nodes.length && !seeding });
     Object.assign(session.canvas, { tabs: tabs.serialize(store.get().tabs, session.canvas.nodes.map(n => n.id)) });
-    const canvasHandle = checkpointHandle(mountCanvas(host.current!, session, { shellOwnsLibrary: true, shellOwnsInspector: true }));
+    const canvasHandle = checkpointHandle(mountCanvas(host.current!, session, { shellOwnsLibrary: true, shellOwnsInspector: true, followUp }));
     setHandle(canvasHandle);
     // The starter cards go in through the same add as the library's (the API creates each one).
     if (seeding) void seedStarter(canvasHandle, getCatalog).catch(error => notifyFailure(s.failAddPlot, error));
@@ -193,8 +193,17 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none' }:
     const off = canvasHandle.onChange(selection);
     const shellSubscription = store.subscribe(v => v.ui.inspectorOpen, isOpen => { if (!isOpen && previous) closed = true; if (isOpen) closed = false; });
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],dialog,[role=dialog]')) return;
-      if (document.querySelector('.menu-wrap .menu,.card-menu:not([hidden])')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement;
+      if (target.closest('dialog,[role=dialog]') || document.querySelector('.menu-wrap .menu,.card-menu:not([hidden])')) return;
+      const followUp = canvasHandle.followUpView?.();
+      if (followUp?.selection.patient && (target.closest('.follow-up-control') || !target.closest('input,textarea,select,[contenteditable]'))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        canvasHandle.setFollowUpView?.({ ...followUp.selection, patient: undefined });
+        return;
+      }
+      if (target.closest('input,textarea,select,[contenteditable]')) return;
       if (store.get().ui.inspectorOpen) { event.stopImmediatePropagation(); event.preventDefault(); ui({inspectorOpen:false}); }
       else if (store.get().ui.libraryOpen) { event.stopImmediatePropagation(); event.preventDefault(); ui({libraryOpen:false}); viewport?.focus({preventScroll:true}); }
     };

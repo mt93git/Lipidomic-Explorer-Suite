@@ -1,6 +1,7 @@
 import { Icon } from './Icon';
 import { CanvasHandleContext, tabsBridges } from '../canvas/handle';
 import { exportPage } from '../figure/exportPage';
+import { FollowUpControls } from './FollowUpControls';
 import { ReportButton } from './ReportButton';
 import { exportCanvasReport, type ReportInfo } from './reportExport';
 import { initialDocument, syncDocument } from '../figure/model';
@@ -45,7 +46,7 @@ export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAna
   const pageExport = async (kind:'svg'|'pdf'|'print') => {
     if (!handle) return;
     const nodes = handle.getSession().canvas.nodes, saved = (tabsBridges.get(handle)?.document() as {document?:Document|null}|undefined)?.document;
-    try { await exportPage(kind, saved ?? syncDocument(initialDocument(), nodes), nodes); } catch (error) { notifyFailure(s.failPage, error); }
+    try { await exportPage(kind, saved ?? syncDocument(initialDocument(), nodes), nodes, handle.presentedPlot); } catch (error) { notifyFailure(s.failPage, error); }
   };
   // The report: title block + Figure 1 + the figure page, A4.
   const reportButton = <ReportButton disabled={!handle} onExport={() => exportCanvasReport(handle, report)} onFail={notifyFailure}/>;
@@ -67,6 +68,7 @@ export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAna
     {!collapsed.includes('analysis') && analysis}
     {!collapsed.includes('add') && add}{comment}{!collapsed.includes('arrange') && tidy}{!collapsed.includes('history') && history}
     {!collapsed.includes('add') && <span className="draft">{handle?.figureMode ? s.figurePage : pending ? p.draftPending(pending) : s.draft}</span>}{!collapsed.includes('figure') && <>{figure}{reportButton}</>}
+    <FollowUpControls {...handle?.followUpView?.()} onChange={selection => handle?.setFollowUpView?.(selection)}/>
     {!collapsed.includes('export') && <Menu label={s.export} caret>{exports}</Menu>}
     <Menu label={s.more} name={s.tools}>{collapsed.includes('figure') && <>{figure}{reportButton}</>}{collapsed.includes('analysis') && analysis}{collapsed.includes('add') && add}{collapsed.includes('arrange') && tidy}{collapsed.includes('history') && history}{collapsed.includes('export') && exports}
       {!readOnly && <><button disabled={!handle || !clipboard()} title={clipboard() ? undefined : s.pasteEmpty} onClick={() => void handle?.paste().catch(error => notifyFailure(s.failPaste, error))}>{s.paste}</button><button onClick={() => setRemoving(true)}>{s.removeAll}</button>
