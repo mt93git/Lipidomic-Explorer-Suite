@@ -30,12 +30,15 @@ export type SyncState = { source: ClinicalSource | null; checkedAt: string | nul
 
 // "Synced automatically every hour · last sync Nov 30, 2026, 14:00 EST · no change", "Automatic sync: not set up yet",
 // "Automatic sync: off", or "Automatic sync stopped: sign in again in the RTX browser" while the browser's session is
-// refused. A run that applied the workbook stamps checked_at just before applied_at. when: formats an instant.
+// refused. A run that applied the workbook stamps checked_at just before applied_at, so the last sync is the later of the
+// two; they are compared as instants (the database may write them with other offsets). when: formats an instant.
 export function syncStatusLine(state: SyncState, when: (iso: string) => string): string {
   if (!state.source) return "Automatic sync: not set up yet";
   if (!state.source.enabled) return "Automatic sync: off";
   if (state.refusedSince) return "Automatic sync stopped: sign in again in the RTX browser";
   if (!state.checkedAt) return "Synced automatically every hour · no sync yet";
-  const result = state.syncAppliedAt && state.syncAppliedAt >= state.checkedAt ? "changes applied" : "no change";
-  return `Synced automatically every hour · last sync ${when(state.checkedAt)} · ${result}`;
+  const checked = Date.parse(state.checkedAt);
+  const applied = state.syncAppliedAt ? Date.parse(state.syncAppliedAt) : NaN;
+  const changed = applied >= checked;
+  return `Synced automatically every hour · last sync ${when(changed ? state.syncAppliedAt! : state.checkedAt)} · ${changed ? "changes applied" : "no change"}`;
 }
