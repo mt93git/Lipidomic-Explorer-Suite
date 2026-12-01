@@ -8,8 +8,6 @@ type PreviewState = { ok: true; preview: ClinicalPreview; sha256: string } | { o
 type ApplyState = { ok: true; message: string } | { ok: false; error: string };
 type Props = {
   study: string;
-  // This study's workbook is synced every hour from the RTX browser (CLINICAL_WORKBOOK_STUDY): this form is the fallback.
-  synced: boolean;
   preview: (form: FormData) => Promise<PreviewState>;
   apply: (input: { study: string; rows: unknown; sha256: string | null }) => Promise<ApplyState>;
 };
@@ -19,7 +17,7 @@ const fieldName = (field: string) => PATIENT_FIELD_NAMES[field as PatientField] 
 // The clinical workbook import: upload the .xlsx (or paste its rows; the fallback when the hourly sync cannot read it), see what would
 // change — "N patients updated, M visits get a day, K conflicts" — then Apply. Conflicts are never applied: a stored
 // value stays as it is. The preview holds only the approved fields; the page never shows a dropped column's values.
-export function ClinicalImport({ study, synced, preview, apply }: Props) {
+export function ClinicalImport({ study, preview, apply }: Props) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [applied, setApplied] = useState<ApplyState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,7 +50,6 @@ export function ClinicalImport({ study, synced, preview, apply }: Props) {
   const ready = state?.ok ? state : null;
   const nothing = ready && !(ready.preview.patientsUpdated + ready.preview.visitsDated + ready.preview.timesSet + ready.preview.complete);
   return <div className="record-form">
-    {synced && <p className="field-hint">This study&apos;s workbook is synced automatically every hour from the lab&apos;s signed-in browser: non-conflicting values are applied and lab staff get an email with any conflicts. Upload or paste it here only when the sync cannot read it.</p>}
     <form className="record-form" onSubmit={submit} aria-label="Clinical workbook">
       <div className="field">
         <label className="field-label" htmlFor="clinical-workbook-file">Workbook (.xlsx)</label>
@@ -85,6 +82,7 @@ export function ClinicalImport({ study, synced, preview, apply }: Props) {
           <td className="mono">{conflict.patient}</td><td>{fieldName(conflict.field)}</td><td>{conflict.values?.join(" / ") ?? "—"}</td><td>{conflict.message}</td>
         </tr>)}</tbody>
       </table>}
+      {ready.preview.conflicts.length > 0 && <p className="field-hint">Fix it in the hospital workbook; the next sync picks it up.</p>}
       {ready.preview.unknownPatients.length > 0 && <p className="field-hint">Not in this study (nothing is created from the workbook): {ready.preview.unknownPatients.join(", ")}.</p>}
       {ready.preview.dateColumns.length > 0 && <p className="field-hint">Dates used only to count days, never kept: {ready.preview.dateColumns.join(", ")}.</p>}
       {ready.preview.ignoredColumns.length > 0 && <p className="field-hint">{ready.preview.ignoredColumns.length} {ready.preview.ignoredColumns.length === 1 ? "column" : "columns"} ignored on purpose (never read): {ready.preview.ignoredColumns.join(", ")}.</p>}

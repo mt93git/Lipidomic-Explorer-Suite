@@ -2,11 +2,13 @@ import "server-only";
 import { PATIENT_FIELD_NAMES, type ClinicalConflict, type PatientField } from "../clinical-sheet";
 import { readWorkbookTable, sha256 } from "../clinical-workbook";
 import { getEnvironment } from "../environment";
+import { formatLabInstant } from "../lab-time";
 import type { NotificationEvent } from "../notifications";
 import { createServiceClient } from "../supabase/service";
 import { ChromeUnreachable, fetchWorkbookBytes, MAX_SYNC_BYTES, SessionRefused } from "../workbook-cdp";
 import { previewFor, snapshotFromSync, type SyncSnapshotRow } from "./clinical-import";
 import { notifyNow } from "./notifications";
+import { adminDb, refusal } from "./study-intake";
 
 // The automatic clinical workbook sync (0046), one pass: run hourly on the RTX by scripts/sync-clinical-workbook.ts, or
 // by POST /api/cron/clinical-workbook. It reads the workbook through the RTX's signed-in Chrome (lib/workbook-cdp.ts),
@@ -37,6 +39,42 @@ export type SyncDeps = {
 export function syncStudyCode(env: Env = process.env): string | null {
   const code = env.CLINICAL_WORKBOOK_STUDY?.trim().toUpperCase();
   return code && /^STD\d{3,}$/.test(code) ? code : null;
+}
+
+// ---------------------------------------------------------------- the workbook page's status line
+
+// What the clinical workbook page says about the sync: configured (this study's sync env is set, live mode), and from
+// admin.clinical_workbook_sync / admin.clinical_workbook (lab staff read both): the last good read, since when the
+// browser's session is refused, and the last workbook applied by the sync (applied_by NULL).
+export type SyncState = { configured: boolean; checkedAt: string | null; refusedSince: string | null; syncAppliedAt: string | null };
+
+export function syncConfigured(code: string, env: Env = process.env): boolean {
+  return !getEnvironment().mock && syncStudyCode(env) === code && Boolean(env.CLINICAL_WORKBOOK_FILE_ID?.trim()) && Boolean(env.CLINICAL_WORKBOOK_SITE?.trim());
+}
+
+export async function clinicalSyncState(study: { id: string; code: string }): Promise<SyncState> {
+  const off: SyncState = { configured: false, checkedAt: null, refusedSince: null, syncAppliedAt: null };
+  if (!syncConfigured(study.code)) return off;
+  const db = await adminDb();
+  const [sync, applied] = await Promise.all([
+    db.from("clinical_workbook_sync").select("checked_at, refused_since").eq("study_id", study.id).maybeSingle(),
+    db.from("clinical_workbook").select("applied_at").eq("study_id", study.id).is("applied_by", null).not("applied_at", "is", null).order("applied_at", { ascending: false }).limit(1),
+  ]);
+  if (sync.error) throw refusal(sync.error);
+  if (applied.error) throw refusal(applied.error);
+  const row = sync.data as { checked_at: string | null; refused_since: string | null } | null;
+  return { configured: true, checkedAt: row?.checked_at ?? null, refusedSince: row?.refused_since ?? null, syncAppliedAt: (applied.data as { applied_at: string }[] | null)?.[0]?.applied_at ?? null };
+}
+
+// "Synced automatically every hour · last sync Nov 30, 2026, 14:00 EST · no change", "Automatic sync: not set up yet",
+// or "Automatic sync stopped: sign in again in the RTX browser" while the browser's session is refused. A run that
+// applied the workbook stamps checked_at just before applied_at.
+export function syncStatusLine(state: SyncState): string {
+  if (!state.configured) return "Automatic sync: not set up yet";
+  if (state.refusedSince) return "Automatic sync stopped: sign in again in the RTX browser";
+  if (!state.checkedAt) return "Synced automatically every hour · no sync yet";
+  const result = state.syncAppliedAt && state.syncAppliedAt >= state.checkedAt ? "changes applied" : "no change";
+  return `Synced automatically every hour · last sync ${formatLabInstant(state.checkedAt)} · ${result}`;
 }
 
 const short = (sha: string) => sha.slice(0, 12);

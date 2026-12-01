@@ -5,7 +5,7 @@
 // announced once; Chrome unreachable says so. No cell value reaches a log line. Synthetic data only.
 import ExcelJS from "exceljs";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { syncOnce, type SyncLine } from "@/lib/data/clinical-sync";
+import { syncOnce, syncStatusLine, type SyncLine } from "@/lib/data/clinical-sync";
 import { getEnvironment } from "@/lib/environment";
 import { buildMessage, type NotificationEvent } from "@/lib/notifications";
 import { ChromeUnreachable, fetchWorkbookBytes, SessionRefused, workbookCdpConfig, workbookScript } from "@/lib/workbook-cdp";
@@ -175,5 +175,15 @@ describe("the workbook through the RTX's Chrome (fake CDP: no browser, no networ
     await expect(fetchWorkbookBytes(cdpEnv, fakeChrome([{ type: "page", url: "https://login.example.test/" }], {}))).rejects.toBeInstanceOf(SessionRefused);
     await expect(fetchWorkbookBytes(cdpEnv, fakeChrome([tab], { status: 413 }))).rejects.toThrow(/20 MB/);
     await expect(fetchWorkbookBytes(cdpEnv, { fetch: (async () => { throw new TypeError("connect refused"); }) as unknown as typeof fetch })).rejects.toBeInstanceOf(ChromeUnreachable);
+  });
+});
+
+describe("the workbook page's status line", () => {
+  it("says whether the sync is set up, stopped on a refused session, or when it last ran and what it did", () => {
+    const on = { configured: true, refusedSince: null };
+    expect(syncStatusLine({ configured: false, checkedAt: null, refusedSince: null, syncAppliedAt: null })).toBe("Automatic sync: not set up yet");
+    expect(syncStatusLine({ ...on, refusedSince: "2026-11-30T15:00:00Z", checkedAt: "2026-11-30T13:00:00Z", syncAppliedAt: null })).toBe("Automatic sync stopped: sign in again in the RTX browser");
+    expect(syncStatusLine({ ...on, checkedAt: "2026-11-30T19:00:00Z", syncAppliedAt: "2026-11-30T19:00:02Z" })).toBe("Synced automatically every hour · last sync Nov 30, 2026, 14:00 EST · changes applied");
+    expect(syncStatusLine({ ...on, checkedAt: "2026-11-30T20:00:00Z", syncAppliedAt: "2026-11-30T19:00:02Z" })).toBe("Synced automatically every hour · last sync Nov 30, 2026, 15:00 EST · no change");
   });
 });
