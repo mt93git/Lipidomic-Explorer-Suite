@@ -1,3 +1,4 @@
+import { savedDataset, type SavedDataset } from './savedDataset';
 import type {Command} from './commands';
 import {MARKER_SYMBOLS} from '../editor/editorState';
 export interface AxisStyle {min?:number;max?:number;type?:'linear'|'log';tickformat?:string;dtick?:number;nticks?:number}
@@ -32,7 +33,7 @@ export function validateFollowUp(value:unknown):FollowUp|undefined{
  return {patientField:v.patientField,timepoints};
 }
 /** starter: the new board was given its starter cards (ui/starterCanvas.ts); never given them again. */
-export interface Nexo {version:1;nodes:Record<string,NexoNode>;design?:SavedDesign;starter?:true}
+export interface Nexo {version:1;nodes:Record<string,NexoNode>;dataset?:SavedDataset;design?:SavedDesign;starter?:true}
 export function validateSavedDesign(value:unknown):SavedDesign|undefined{
  const v=object(value);if(typeof v.unit!=='string'||!v.unit.trim()||v.unit.length>80||(v.type!=='independent'&&v.type!=='paired'))return undefined;
  const followUp=validateFollowUp(v.followUp);return {unit:v.unit,type:v.type,...followUp&&{followUp}};
@@ -88,6 +89,7 @@ export function validateNexo(value:unknown,ids?:readonly string[]):Nexo {
  const out:Nexo={version:1,nodes:{}};try{if(new TextEncoder().encode(JSON.stringify(value)).length>2*1024**2)return out;}catch{return out;}
  const v=object(value);if(v.version!==1)return out;
  for(const [id,node] of Object.entries(object(v.nodes))){if(ids&&!ids.includes(id)||id==='__proto__'||id==='constructor')continue;const clean=validateNexoNode(node);if(clean)out.nodes[id]=clean;}
+ const dataset=savedDataset(v.dataset);if(dataset)out.dataset=dataset;
  const design=validateSavedDesign(v.design);if(design)out.design=design;if(v.starter===true)out.starter=true;return out;
 }
 /** Same bounds as Team's instance inputs: a plain object, at most 250 keys and 512 KiB. */

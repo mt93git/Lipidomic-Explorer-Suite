@@ -203,6 +203,8 @@ export const openSession = (checkpointId: string, signal?: AbortSignal): Promise
   if (!checkpointRecords().some(c => c.id === checkpointId)) throw new Error('Unknown checkpoint');
   const value = structuredClone(session) as Session;
   value.canvas = checkpointCanvas(checkpointId) ?? value.canvas; value.nexo=checkpointNexo(checkpointId)??null;
+  const receipt = value.nexo?.dataset, record = receipt && mockDatasetRecord(receipt.adminDatasetId);
+  if (receipt && record) Object.assign(value, mockPreparedCounts(record, receipt.settings), { dataset: receipt });
   // Mock only: localStorage nexo.mock.nearLimit=1 opens a checkpoint whose project records are near Team's limit.
   if (globalThis.localStorage?.getItem('nexo.mock.nearLimit') === '1') value.near_limit = true;
   value.sessionId = crypto.randomUUID(); value.design = {allowed:false, unit:null, type:null, confirmed:false}; value.deState = null;

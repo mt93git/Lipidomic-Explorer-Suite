@@ -43,3 +43,7 @@
  .status-band .board-notice:has(.notice-banner) .notice-chip{display:none}
  .status-band{position:relative}.status-band .board-notice{position:static}
  .status-band .notice-card{left:12px;right:12px;width:auto;top:calc(100% + 6px)}}
+
+.status-band:has(.version-notice){height:auto;min-height:var(--bar-status);flex-wrap:wrap;padding-block:var(--space-1)}
+.status-band .version-notice .notice-banner{flex-wrap:wrap}
+.status-band .version-notice .notice-banner>span{white-space:normal}

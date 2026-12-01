@@ -1,4 +1,4 @@
-import { openSession, openDatasetSession, confirmDesign, createCard, updateCard, replayActions, replayHeldEdits, isSessionLost, SessionLostError, type Design, type Inputs, type Node, type DatasetSettings } from '../api';
+import { openSession, openDatasetSession, confirmDesign, createCard, updateCard, replayActions, replayHeldEdits, isSessionLost, SessionLostError, type Design, type Session, type Inputs, type Node, type DatasetSettings } from '../api';
 import { cardInstanceId } from '../api/instance';
 import { replayRecorded } from '../state/actions';
 
@@ -33,12 +33,21 @@ export async function reopenSession(lost: string, ctx: RecoveryContext): Promise
     if (result.status !== 'ready') throw new SessionLostError();
     opened = result.session;
   } else throw new SessionLostError();
+  await restoreDesign(opened, ctx.design);
+  await replayHeldEdits(lost, opened.sessionId);
+  await restoreSessionCards(opened, ctx);
+  return opened.sessionId;
+}
+
+export async function restoreDesign(opened: Session, design: Design | undefined) {
+  if (design?.confirmed && design.unit && design.type)
+    opened.design = await confirmDesign(opened.sessionId, design.unit, design.type, ...(design.timepointOrder?.length ? [design.timepointOrder] : []));
+}
+
+export async function restoreSessionCards(opened: Session, ctx: Pick<RecoveryContext, 'nodes' | 'nexoInputs' | 'nexoActions'>, strict = false) {
   const next = opened.sessionId;
-  const design = ctx.design;
-  if (design?.confirmed && design.unit && design.type) await confirmDesign(next, design.unit, design.type, ...(design.timepointOrder?.length ? [design.timepointOrder] : []));
-  await replayHeldEdits(lost, next);
   const known = new Map((opened.canvas?.nodes ?? []).filter(n => n.instance).map(n => [cardInstanceId(n), n.instance!.inputs ?? {}]));
-  const guard = (error: unknown) => { if (error instanceof SessionLostError || isSessionLost(error)) throw error; };
+  const guard = (error: unknown) => { if (strict || error instanceof SessionLostError || isSessionLost(error)) throw error; };
   for (const node of ctx.nodes) {
     if (node.kind !== 'plot') continue;
     const instance = cardInstanceId(node), member = ctx.nexoInputs(node.id);
@@ -50,8 +59,10 @@ export async function reopenSession(lost: string, ctx: RecoveryContext): Promise
       }
       if (member && Object.keys(member).length) await updateCard(next, instance, member as Inputs);
       const pressed = ctx.nexoActions?.(node.id) ?? [];
-      if (pressed.length) await replayRecorded(node.id, pressed, actions => replayActions(next, instance, actions), error => error instanceof SessionLostError || isSessionLost(error));
+      if (pressed.length) {
+        const failed = await replayRecorded(node.id, pressed, actions => replayActions(next, instance, actions), error => strict || error instanceof SessionLostError || isSessionLost(error));
+        if (strict && failed.length) throw new Error(`Could not replay ${failed.join(', ')} on ${node.label}.`);
+      }
     } catch (error) { guard(error); }
   }
-  return next;
 }
