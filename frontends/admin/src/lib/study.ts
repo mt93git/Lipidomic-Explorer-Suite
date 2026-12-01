@@ -5,8 +5,14 @@ import { dayLabel } from "./sample-checks";
 import { plural } from "./samples";
 
 export type Study = { id: string; clientId: string; code: string; title: string };
-export type Patient = { id: string; studyId: string; code: string; status: "pending_clinical" | "complete"; diseaseCategory: string | null };
-export type Visit = { id: string; patientId: string; day: number; label: string | null };
+export type Patient = { id: string; studyId: string; code: string; status: "pending_clinical" | "complete"; diseaseCategory: string | null } & Partial<PatientClinical>;
+// 0045: day null is "Day pending" (a tube received before its day is known); orderCode: the order it arrived with.
+export type Visit = { id: string; patientId: string; day: number | null; label: string | null; orderCode?: string | null; collectionTime?: string | null };
+// 0045: the approved clinical fields besides disease_category (age 90 = 90 or older).
+export type PatientClinical = {
+  diagnosis: string | null; age: number | null; sex: "female" | "male" | "other" | null; hospitalized: boolean | null;
+  careLevel: string | null; diedInHospital: boolean | null; daysToDischarge: number | null;
+};
 // What admin.assign_order_visits returns (camelCase): the order's samples now linked and their distinct visits.
 export type VisitReport = {
   linked: number; visits: number; patientsCreated: number; visitsCreated: number;

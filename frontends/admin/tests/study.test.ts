@@ -45,7 +45,7 @@ describe("demo study", () => {
     expect(seed.studies).toEqual([{ id: "example-study-1", clientId: "example-cedar", code: "STD001", title: "Synthetic follow-up study" }]);
     expect(Object.entries(seed.orderStudy)).toEqual([["ORD044", "example-study-1"], ["ORD057", "example-study-1"]]);
     expect(seed.patients.map(patient => patient.code)).toEqual(["SYN-001", "SYN-002", "SYN-003", "SYN-004"]);
-    expect([...new Set(seed.visits.map(visit => visit.day))].sort((a, b) => a - b)).toEqual([0, 7, 14]);
+    expect([...new Set(seed.visits.map(visit => visit.day))].sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([0, 7, 14]);
     expect(seed.visits).toHaveLength(12);
     const all = Object.values(demoStudySamples).flat();
     expect(all).toHaveLength(24);

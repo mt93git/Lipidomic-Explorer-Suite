@@ -4,10 +4,20 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
 
 // Reads a tube label by camera (the browser's BarcodeDetector, when it has one) or by typing/pasting, then always shows
-// what was read with Confirm / Edit before the caller gets it.
+// what was read with Confirm / Edit before the caller gets it. The confirm step has a day picker: the label's day, else
+// the caller's suggestion (suggestDay: the patient's next day), else empty; or "Day pending" (day null).
 // Privacy: the camera frame is read in the browser only. The detector looks at the live <video>; no frame is drawn,
 // stored or uploaded, the camera is stopped as soon as a code is read, and this component makes no network call
 // (tests/label-capture.test.tsx checks the source for upload APIs).
+
+// What Confirm hands over: the label with the day picked (null = Day pending).
+export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null };
+export type DaySuggestion = { day: number | null; note: string };
+type Props = {
+  onConfirm: (label: ConfirmedLabel) => void;
+  suggestDay?: (patient: string) => DaySuggestion;
+};
+const DAY_TEXT = /^-?\d{1,5}$/;
 
 type DetectedBarcode = { rawValue: string };
 type BarcodeDetectorLike = { detect(source: HTMLVideoElement): Promise<DetectedBarcode[]> };
@@ -20,9 +30,12 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
   return (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
 }
 
-export function LabelCapture({ onConfirm }: { onConfirm: (label: SampleLabel) => void }) {
+export function LabelCapture({ onConfirm, suggestDay }: Props) {
   const [text, setText] = useState("");
-  const [review, setReview] = useState<SampleLabel | null>(null);
+  const [review, setReviewState] = useState<SampleLabel | null>(null);
+  const [dayText, setDayText] = useState("");
+  const [pending, setPending] = useState(false);
+  const [dayError, setDayError] = useState<string | null>(null);
   const [nearMisses, setNearMisses] = useState<LabelNearMiss[]>([]);
   const [formats, setFormats] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -31,6 +44,17 @@ export function LabelCapture({ onConfirm }: { onConfirm: (label: SampleLabel) =>
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const cancelled = useRef(false);
+
+  // A label to confirm: the day field starts at the label's day, else the suggestion for that patient, else empty.
+  function setReview(label: SampleLabel | null) {
+    setReviewState(label);
+    setPending(false);
+    setDayError(null);
+    if (!label) return;
+    const day = label.day ?? suggestDay?.(label.patient).day ?? null;
+    setDayText(day === null ? "" : String(day));
+  }
+  const suggestion = review && review.day === undefined ? suggestDay?.(review.patient) ?? null : null;
 
   // Feature check after mount (no window on the server): the Scan button only appears when it can work.
   useEffect(() => {
@@ -89,12 +113,31 @@ export function LabelCapture({ onConfirm }: { onConfirm: (label: SampleLabel) =>
     read(text);
   }
 
+  function confirm(label: SampleLabel) {
+    const day = pending ? null : dayText.trim();
+    if (day !== null && !DAY_TEXT.test(day)) { setDayError("Enter the study day (a whole number) or choose Day pending."); return; }
+    const confirmedLabel: ConfirmedLabel = { ...label, day: day === null ? null : Number(day) };
+    onConfirm(confirmedLabel);
+    setConfirmed(`${formatSampleLabel(confirmedLabel)}${day === null ? " · Day pending" : ""}`);
+    setReview(null);
+    setText("");
+    setNearMisses([]);
+  }
+
   if (review) return <div className="record-form" aria-live="polite">
     <p className="field-label">Read from the label</p>
     <p><strong>{formatSampleLabel(review)}</strong></p>
     <small className="field-hint">Label text: <span className="mono">{review.raw}</span></small>
+    <div className="field">
+      <label className="field-label" htmlFor="label-capture-day">Study day</label>
+      <input id="label-capture-day" type="number" inputMode="numeric" step={1} value={pending ? "" : dayText} disabled={pending}
+        onChange={event => { setDayText(event.target.value); setDayError(null); }} aria-describedby="label-capture-day-hint" />
+      <small className="field-hint" id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.note ?? "Enter the day of this draw."}</small>
+      <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={pending} onChange={event => { setPending(event.target.checked); setDayError(null); }} /> Day pending (the clinical workbook gives it later)</label>
+      {dayError && <p className="field-error" role="alert">{dayError}</p>}
+    </div>
     <div className="form-row">
-      <button type="button" className="button" onClick={() => { onConfirm(review); setConfirmed(formatSampleLabel(review)); setReview(null); setText(""); setNearMisses([]); }}>Confirm</button>
+      <button type="button" className="button" onClick={() => confirm(review)}>Confirm</button>
       <button type="button" className="button secondary" onClick={() => { setText(review.raw); setReview(null); }}>Edit</button>
     </div>
   </div>;
@@ -103,8 +146,8 @@ export function LabelCapture({ onConfirm }: { onConfirm: (label: SampleLabel) =>
     {confirmed && <p className="notice success" role="status">{confirmed}</p>}
     <div className="field">
       <label className="field-label" htmlFor="label-capture-text">Label text</label>
-      <input id="label-capture-text" className="mono" autoComplete="off" value={text} onChange={event => setText(event.target.value)} placeholder="e.g. Yale-003-D5" />
-      <small className="field-hint">{formats.length ? "Scan the tube label or type it." : "Type or paste the tube label."}</small>
+      <input id="label-capture-text" className="mono" autoComplete="off" value={text} onChange={event => setText(event.target.value)} placeholder="e.g. Yale-012" />
+      <small className="field-hint">{formats.length ? "Scan the tube label or type the patient ID." : "Type or paste the patient ID on the tube."}</small>
     </div>
     {nearMisses.length > 0 && <ul className="notice" aria-live="polite">
       {nearMisses.map(miss => <li key={miss.message}>{miss.message}
