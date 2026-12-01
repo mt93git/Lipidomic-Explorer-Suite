@@ -1,4 +1,5 @@
 import type { Node } from '../api';
+import { followUpEntry, ownedPlotId } from '../followUpCharts/catalog';
 import type { Rect } from '../tiers';
 import { snap } from './snap';
 /** Pointer is a screen-space delta from pointerdown. */
@@ -16,6 +17,11 @@ export function keyboardNudge(key: string, shift: boolean, alt: boolean) {
   return { dx: key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0, dy: key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0, resize: shift };
 }
 export function duplicateNode(node: Node): Node {
+  const own = followUpEntry(node.id);
+  if (own) {
+    const {instance: _instance, ...copy} = structuredClone(node);
+    return {...copy,id:ownedPlotId(own),x:copy.x+24,y:copy.y+24};
+  }
   const instanceId = 'tcinstance_' + Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2,'0')).join('');
   const copy = structuredClone(node), source = node.instance?.source ?? node.id;
   const output = node.id.replace(/^tcinstance_[0-9a-f]{12}-/, '').replace(/^.*-plot_/, 'plot_');

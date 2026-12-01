@@ -15,7 +15,7 @@ const features = {class:['PC','PE'], subclass:['Ether PC','Diacyl PE'], lipid:['
 const provenance: FollowUpProvenance = {source:'nexo-api follow-up', revision:'mock-followup-1', scale:'log2'};
 export function mockDesign(session: Session) {
   const available = (session.dataset ?? session.nexo?.dataset)?.adminDatasetId === mockDatasets[1].adminDatasetId;
-  const design = session.nexo?.design ?? session.dataset?.settings?.design as Session['design'];
+  const design = session.design?.confirmed ? session.design : session.nexo?.design ?? session.dataset?.settings?.design as Session['design'];
   return {available, inference: available && design?.type === 'paired'};
 }
 export function mockFollowUp(available: boolean, inference: boolean): FollowUpInfo {

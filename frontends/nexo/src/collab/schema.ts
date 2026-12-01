@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import type { CanvasState, Document, Node } from '../state/document';
 import { validate, type TabState } from '../state/tabs';
+import { splitFollowUpPlots } from '../followUpCharts/checkpoint';
 import type { Nexo, NexoNode } from '../state/nexo';
 
 type State = Pick<CanvasState, 'version' | 'libraryHidden' | 'nodes' | 'document'>;
@@ -30,6 +31,10 @@ export const tabMap = (tab: TabState['tabs'][number]) => new Y.Map<unknown>([['i
  *  `canvas.order` array, so every peer reads the nodes in one order. Every root value is a map key, so two
  *  concurrent writers of a whole board leave one copy (last writer per key), never two. */
 export function toDoc(state: State, tabs: TabState, nexo: Nexo, doc = new Y.Doc(), origin: unknown = null): Y.Doc {
+ const packed = splitFollowUpPlots({...state,tabs},nexo);
+ if (packed.member !== nexo) {
+   state = packed.state; tabs = validate(packed.state.tabs,state.nodes.map(n => n.id)); nexo = packed.member!;
+ }
  doc.transact(() => {
   const canvas = doc.getMap('canvas');
   canvas.set('version', state.version);

@@ -3,7 +3,8 @@ import { hiddenFromNexo, nexoSource } from './pcaDesign';
 export const groupOrder = ['Dashboard', 'Quality check', 'Composition', 'Differential', 'Heatmaps', 'Structure', 'Group comparison', 'Distributions & ratios', 'Longitudinal', 'Pathways', 'Cellular organization', 'Cell comparisons', 'Export studio'];
 // The Library never offers the QC PCA cards: Nexo shows the dashboard scores and loadings cards (pcaDesign.ts).
 export function groupCatalog(outputs: CatalogEntry[]) {
-  return groupOrder.map(label => { const entries = outputs.filter(e => !hiddenFromNexo(e.id)).filter(e => e.group === label || label === 'Differential' && e.group === 'Differential analysis'); return {label, entries, count:entries.length}; });
+  const order = outputs.some(entry => entry.group === 'Follow-up') ? [...groupOrder, 'Follow-up'] : groupOrder;
+  return order.map(label => { const entries = outputs.filter(e => !hiddenFromNexo(e.id)).filter(e => e.group === label || label === 'Differential' && e.group === 'Differential analysis'); return {label, entries, count:entries.length}; });
 }
 export const availabilityReasons = {
   'needs-design': 'Needs a confirmed study design',

@@ -1,3 +1,4 @@
+import { followUpEntry } from '../../followUpCharts/catalog';
 import { notifyFailure } from '../model';
 import { useContext, useEffect, useId, useState } from 'react';
 import { cardDownload, cardDownloads, type Node } from '../../api';
@@ -40,10 +41,11 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
   const body = useCardBody(node.id), blocked = node.finished ? null : downloadBlockedReason(body), noSvg = svgReason(node, presented);
   useEffect(() => {
     if (!session || node.finished || node.kind !== 'plot') { setDownloads(null); return; }
+    if (followUpEntry(node.id)) { setDownloads([{id:'followup',label:'Plot data (CSV)'}]); return; }
     let live = true; setDownloads(null);
     cardDownloads(session, instance).then(r => { if (live) setDownloads(r.downloads); }, () => { if (live) setDownloads([]); });
     return () => { live = false; };
-  }, [session, instance, inputs, !!node.finished, node.kind]);
+  }, [session, node.id, instance, inputs, !!node.finished, node.kind]);
   const [format,setFormat] = useState<Format>('png'), svgBlocked = format === 'svg' && !!noSvg;
   return <div aria-busy={busy} className="export-tab">
     <section className="inspector-section" data-section="figure"><h3>{is.exportFigure}</h3>
@@ -54,7 +56,13 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
       {noSvg && format === 'svg' && <p id={svgReasonId} className="export-reason">{noSvg}</p>}
     </section>
     {downloads && downloads.length > 0 && <DataFiles downloads={downloads} busy={busy} blocked={blocked} reasonId={reasonId}
-      onDownload={d => void run(async () => saveFile(await cardDownload(session, instance, d.id)), s.failDownload)}/>}
+      onDownload={d => void run(async () => {
+        if (d.id !== 'followup') return saveFile(await cardDownload(session, instance, d.id));
+        const source = await handle.cardSource?.(node.id);
+        const csv = source?.figure?.layout.meta?.followUpCsv;
+        if (typeof csv !== 'string') throw new Error('Plot data are unavailable.');
+        saveFile({blob:new Blob([csv],{type:'text/csv;charset=utf-8'}),filename:node.label + '.csv'});
+      }, s.failDownload)}/>}
     <details className="inspector-more"><summary>{is.more}</summary>
       {live && <button type="button" onClick={() => void run(async () => {
         const gd=live as HTMLElement & {data?:unknown;layout?:unknown};

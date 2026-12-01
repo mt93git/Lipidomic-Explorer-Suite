@@ -3,6 +3,7 @@ import type { Command } from '../state/commands';
 import type { CanvasState } from '../state/types';
 import type { Node } from '../state/document';
 import type { Nexo } from '../state/nexo';
+import { splitFollowUpPlots, joinFollowUpPlots, liveFollowUpMember } from '../followUpCharts/checkpoint';
 import { moveNode, validate, type TabState } from '../state/tabs';
 import { nexoMap, nodeIds, nodeKeys, nodeMap, nodeOf, tabMap } from './schema';
 
@@ -61,14 +62,18 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
         const nexoNodes = shared.nodes ?? {};
         const design = shared.design ?? state.nexo?.design, starter = shared.starter ?? state.nexo?.starter;
         const board = { ...state, libraryHidden: canvas.get('libraryHidden') as boolean, nodes: next,
-          document: figure.size ? structuredClone(figure.toJSON()) : null,
+          document: figure.size ? structuredClone(figure.toJSON()) as import('../state/document').Document : null,
           nexo: { version: 1 as const, nodes: nexoNodes, ...(design !== undefined ? { design } : {}), ...(starter === true ? { starter } : {}) } };
-        return { ...board, tabs: tabsOf({ ...board, tabs: structuredClone(tabs.toJSON()) }, (state.tabs as TabState | null | undefined)?.active) } as unknown as S;
+        const teamTabs = tabsOf({ ...board, tabs: structuredClone(tabs.toJSON()) }, (state.tabs as TabState | null | undefined)?.active);
+        const joined = joinFollowUpPlots({version:'1',...board,tabs:teamTabs},shared);
+        return {...board,nodes:joined.nodes,tabs:joined.tabs,document:joined.document,nexo:liveFollowUpMember(board.nexo)} as unknown as S;
       });
     } finally { origin = local; }
   }
   // Store → document: what differs from the document, field by field.
   function push(state: Board) {
+    const packed = splitFollowUpPlots({...state,version:'1',libraryHidden:state.libraryHidden ?? false,tabs:tabsOf(state)} as import('../state/document').CanvasState,state.nexo);
+    if (packed.member !== state.nexo) state = {...state,...packed.state,nexo:packed.member};
     const ids = state.nodes.map(n => n.id), keep = new Set(ids);
     for (const id of [...nodes.keys()]) if (!keep.has(id)) nodes.delete(id);
     for (const raw of state.nodes) {
@@ -101,7 +106,10 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
     for (const [id, n] of Object.entries(own)) {
       const entry = sharedNexo.get(id);
       if (!entry) sharedNexo.set(id, nexoMap(n));
-      else if (!same(entry.get('style'), n.style)) { if (n.style === undefined) entry.delete('style'); else entry.set('style', structuredClone(n.style)); }
+      else {
+        if (n.followUpPlot && !same(entry.get('followUpPlot'),n.followUpPlot)) entry.set('followUpPlot',structuredClone(n.followUpPlot));
+        if (!same(entry.get('style'), n.style)) { if (n.style === undefined) entry.delete('style'); else entry.set('style', structuredClone(n.style)); }
+      }
     }
   }
   doc.on('afterTransaction', (tr: Y.Transaction) => {

@@ -16,6 +16,8 @@
   "Illustrations": "nx-fam-illustration"
  },
  "outputs": {
+  "followup-patient_trajectories": "nx-line-multi",
+  "followup-paired_change": "nx-line",
   "results_dashboard-plot_pca": "nx-scatter",
   "results_dashboard-plot_loadings": "nx-loadings",
   "results_dashboard-plot_violin": "nx-violin",

@@ -5,13 +5,13 @@ import { TIME_FIELD, type SampleFields } from '../ui/followUp';
 export interface FollowUpIndex {
   days: string[];
   patients: string[];
-  samples: ReadonlyMap<string, { patient?: string; day?: string }>;
+  samples: ReadonlyMap<string, { patient?: string; day?: string; group?: string }>;
 }
 export interface FollowUpSelection { day?: string; patient?: string }
 export interface LensStyle { mutedOpacity: number; outline: string }
 export interface FollowUpPlot { figure: Figure; caption: string }
 
-export function followUpIndex(followUp: FollowUp, fields: SampleFields, sampleIds: readonly string[]): FollowUpIndex {
+export function followUpIndex(followUp: FollowUp, fields: SampleFields, sampleIds: readonly string[], groups?: Record<string,string>): FollowUpIndex {
   const days = followUp.timepoints.map(point => point.label);
   const samples = new Map<string, { patient?: string; day?: string }>();
   const patients = new Set<string>();
@@ -19,6 +19,7 @@ export function followUpIndex(followUp: FollowUp, fields: SampleFields, sampleId
     const patient = fields[followUp.patientField]?.[id];
     const day = fields[TIME_FIELD]?.[id];
     const visit = {
+      ...(groups?.[id] && {group:groups[id]}),
       ...(typeof patient === 'string' && patient.trim() && { patient }),
       ...(days.includes(day) && { day }),
     };

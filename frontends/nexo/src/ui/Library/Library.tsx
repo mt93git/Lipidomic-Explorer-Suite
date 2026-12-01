@@ -2,6 +2,7 @@ import { strings as s, phrases as p } from '../strings';
 import {list as illustrations,hiddenIds,dataUrl} from '../../illustrations/assets';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { getCatalog, type CatalogEntry, type Node } from '../../api';
+import { availableFollowUpEntries } from '../../followUpCharts/load';
 import { availability, groupCatalog } from '../../catalog';
 import { CanvasHandleContext } from '../../canvas/handle';
 import { DesignDialog } from '../Dialogs/DesignDialog';
@@ -15,6 +16,15 @@ export function Library() {
   const handle = useContext(CanvasHandleContext), state = useShell().ui;
   const search = useRef<HTMLInputElement>(null), pending = useRef(new Map<string, AbortController>());
   const [outputs, setOutputs] = useState<CatalogEntry[]>([]), [query, setQuery] = useState('');
+  const [followUp, setFollowUp] = useState<CatalogEntry[]>([]);
+  const session = handle?.getSession();
+  useEffect(() => {
+    let active = true;
+    setFollowUp([]);
+    if (session) void availableFollowUpEntries(session).then(entries => { if (active) setFollowUp(entries); }, () => {});
+    return () => { active = false; };
+  }, [session, state.design]);
+  const catalog = [...outputs,...followUp];
   const [nodes, setNodes] = useState<Node[]>([]), [statuses, setStatuses] = useState<Record<string, 'queued' | 'ready' | undefined>>({});
   const [error, setError] = useState(''), [loading, setLoading] = useState(true), [designOpen, setDesignOpen] = useState(false);
   const [groups, setGroups] = useState<Record<string, boolean>>({ Dashboard: true });
@@ -49,7 +59,7 @@ export function Library() {
     finally { if (pending.current.get(entry.id) === controller) pending.current.delete(entry.id); }
   }
   const tab = state.library === 'illustrations' ? 'illustrations' : 'plots';
-  const filtered = filterCatalog(outputs, query, family);
+  const filtered = filterCatalog(catalog, query, family);
   const visibleArt=illustrations.filter(a=>!hiddenIds.has(a.id)&&`${a.title} ${a.category}`.toLowerCase().includes(query.trim().toLowerCase()));
   return <aside className="library-panel" hidden={!state.libraryOpen} aria-label={s.library}>
     <header><strong>{tab === 'plots' ? s.plotLibrary : s.illustrationLibrary}</strong><button aria-label={s.closeLibraryPanel} data-tip={s.closeLibraryPanel} onClick={() => ui({ libraryOpen: false })}>×</button></header>
@@ -68,7 +78,7 @@ export function Library() {
       else { ui({ libraryOpen: false }); document.getElementById('viewport')?.focus({ preventScroll: true }); }
     }}/>
     {tab === 'plots' && <div className="library-families" role="group" aria-label={s.plotFamilies}>
-      {['All', ...groupCatalog(outputs).filter(g => g.count).map(g => g.label)].map(label => <button key={label} aria-pressed={family === label} onClick={() => setFamily(label)}>{label === 'All' ? s.selectAll : label}</button>)}
+      {['All', ...groupCatalog(catalog).filter(g => g.count).map(g => g.label)].map(label => <button key={label} aria-pressed={family === label} onClick={() => setFamily(label)}>{label === 'All' ? s.selectAll : label}</button>)}
     </div>}
     <section className="library-results" id="library-panel-plots" role="tabpanel" aria-labelledby="library-tab-plots" hidden={tab !== 'plots'}>
       <div hidden dangerouslySetInnerHTML={{ __html: sprite }}/>

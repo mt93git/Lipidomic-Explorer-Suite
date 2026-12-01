@@ -12,6 +12,7 @@ import type { DatasetUpdate } from './ui/datasetVersion';
 import { savedDataset } from './state/savedDataset';
 import { designOrder, withVisitSamples } from './ui/followUp';
 import { validateSavedDesign, withSavedDesign } from './state/nexo';
+import { joinFollowUpPlots, liveFollowUpMember } from './followUpCharts/checkpoint';
 import { followUpIndex } from './followUpView/model';
 import type { CanvasFollowUp } from './followUpView/preference';
 import { EntryBar } from './ui/entry/EntryBar';
@@ -47,7 +48,7 @@ function canvasFollowUp(id: string, version: number, design: import('./state/nex
   const treatments = settings?.outlierTreatments as Record<string, string> | undefined;
   const samples = (settings?.samples ?? choices.availableSamples).filter(sample => treatments?.[sample] !== 'remove');
   const scope = collab()?.project ?? id;
-  return { index: followUpIndex(design, choices.sampleFields, samples), key: `nexo.follow-up:${scope}:${version}` };
+  return { index: followUpIndex(design, choices.sampleFields, samples, choices.sampleGroups), key: `nexo.follow-up:${scope}:${version}` };
 }
 function Boot() {
   const [session, setSession] = useState<Session | null>(null), [screen, setScreen] = useState<Screen>({ name: 'status' });
@@ -78,6 +79,10 @@ function Boot() {
       opened.nexo = { version: 1, nodes: {}, ...opened.nexo, dataset: receipt };
     }
     opened.canvas ??= { version: '1', libraryHidden: false, nodes: [] };
+    if (opened.nexo?.nodes && Object.values(opened.nexo.nodes).some(n => n?.followUpPlot)) {
+      opened.canvas = joinFollowUpPlots(opened.canvas as import('./state/document').CanvasState, opened.nexo) as Session['canvas'];
+      opened.nexo = liveFollowUpMember(opened.nexo);
+    }
     if (opened.canvas.version === '1') opened.canvas = fromCanvasV1(opened.canvas);
     setSession(opened);
   }

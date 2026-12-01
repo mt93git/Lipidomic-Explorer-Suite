@@ -1,6 +1,6 @@
 import type { ChangeRow, FollowUpInfo } from '../api/followUp';
 import type { TrajectoryPoint } from '../api/followUpTrajectories';
-import type { Figure } from '../editor/applyEditor';
+import { rgba, type Figure } from '../editor/applyEditor';
 import type { FollowUpSelection } from '../followUpView/model';
 
 export function trajectories(info: FollowUpInfo, points: TrajectoryPoint[], rows: ChangeRow[], mode: 'value'|'change',
@@ -17,11 +17,16 @@ export function trajectories(info: FollowUpInfo, points: TrajectoryPoint[], rows
     const means = summaries.map(r => r?.meanChange ?? null);
     for (const sign of [-1,1]) data.push({type:'scatter', mode:'lines', x:xs,
       y:summaries.map(r => r && r.meanChange !== null && r.sd !== null ? r.meanChange + sign * r.sd : null),
-      line:{width:0}, fill:sign === 1 ? 'tonexty' : 'none', fillcolor:neutral, opacity:.14,
+      line:{width:0}, fill:sign === 1 ? 'tonexty' : 'none', fillcolor:rgba(neutral,.14),
       showlegend:false, hoverinfo:'skip', legendgroup:'summary'});
-    data.push({type:'scatter', mode:'lines+markers', name:'Mean change', x:xs, y:means,
-      line:{color:neutral,width:3}, legendgroup:'summary', text:visits.map(v => v.label),
+    data.push({type:'scatter', mode:'lines+markers', name:'Mean change ± SD', x:xs.slice(0,dated.length), y:means.slice(0,dated.length),
+      line:{color:neutral,width:3}, legendgroup:'summary', text:dated.map(v => v.label),
       hovertemplate:'%{text}<br>Mean change %{y:.3g}<extra></extra>'});
+    if (firstUndated >= 0) {
+      const start = Math.max(0,firstUndated-1);
+      data.push({...data[data.length-1],showlegend:!dated.length,x:xs.slice(start),y:means.slice(start),
+        text:visits.slice(start).map(v => v.label),line:{color:neutral,width:3,dash:'dash'}});
+    }
   }
   const patients = new Map<string,Map<string,TrajectoryPoint>>();
   for (const p of points) {
@@ -30,8 +35,8 @@ export function trajectories(info: FollowUpInfo, points: TrajectoryPoint[], rows
   }
   for (const [patient, byVisit] of patients) {
     const available = visits.map((v,i) => ({x:xs[i], visit:v, y:byVisit.get(v.label)?.[mode] ?? null}));
-    const timed = available.filter(p => p.visit.day !== null);
-    const untimed = available.filter(p => p.visit.day === null);
+    const timed = available.filter(p => p.visit.day !== null && byVisit.has(p.visit.label));
+    const untimed = available.filter(p => p.visit.day === null && byVisit.has(p.visit.label));
     const end = timed.filter(p => p.y !== null).at(-1);
     for (const [segment, items] of [timed, [...(end ? [end] : []), ...untimed]].entries()) {
       if (!items.length || segment && !untimed.length) continue;

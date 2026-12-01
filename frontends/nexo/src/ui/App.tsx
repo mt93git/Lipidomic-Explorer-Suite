@@ -6,6 +6,7 @@ import { CohortEntry } from './Cohort/CohortEntry';
 import { DesignDialog } from './Dialogs/DesignDialog';
 import {FigurePage} from './FigurePage/FigurePage';
 import { PanelBoundary } from './PanelBoundary';
+import { splitFollowUpPlots } from '../followUpCharts/checkpoint';
 import { createAutosave } from '../state/autosave';
 import { CheckpointsDialog } from './Dialogs/CheckpointsDialog';
 import { ShortcutsDialog } from './Dialogs/ShortcutsDialog';
@@ -41,7 +42,8 @@ import { StatusBand } from './StatusBand';
 import { ZoomPill } from './ZoomPill';
 import { Toast } from './Toast';
 import { addNode, removeNodes } from '../state/commands';
-import {setNexoStyle} from '../state/nexo';
+import { followUpEntry } from '../followUpCharts/catalog';
+import {setNexoInputs,setNexoStyle} from '../state/nexo';
 import { duplicateNode } from '../canvas/editing';
 import { tabsCommand, moveNodesToTab, deleteTabPlan } from './tabsWiring';
 import { isReadOnly, readOnlyReason } from '../state/readonly';
@@ -113,9 +115,10 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     if (!handle?.snapshotState) throw Error(s.canvasNotReady);
     const state = handle.snapshotState(), receipt = savedDataset(source.dataset);
     const nexo = structuredClone(receipt ? { version: 1 as const, nodes: {}, ...session.nexo, dataset: receipt } : session.nexo ?? undefined);
-    const ack = await validateCanvas(source.sessionId, token, state);
+    const checkpoint = splitFollowUpPlots(state, nexo);
+    const ack = await validateCanvas(source.sessionId, token, checkpoint.state);
     if (!ack.ok) throw Error(ack.message ?? s.validationFailed);
-    return saveCheckpoint(source.sessionId, label, { token, state: ack.state }, nexo);
+    return saveCheckpoint(source.sessionId, label, { token, state: ack.state }, checkpoint.member);
   }
   function showCheckpoint(record: Checkpoint) {
     setNearLimit(record.near_limit === true);
@@ -374,7 +377,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     const copies = [];
     for (const node of originals) {
       const duplicate = duplicateNode(node);
-      if (node.kind === 'plot') {
+      if (node.kind === 'plot' && !followUpEntry(node.id)) {
         const entry = catalog.find(e => e.id === node.instance?.source || e.output === node.id.replace(/^.*-plot_/, 'plot_'));
         if (!entry) throw new Error(s.unknownSource);
         const result = await createCard(session.sessionId, entry.id, node.instance?.inputs ?? handle.nexoInputs(node.id) ?? session.inputs, duplicate.instance!.instanceId);
@@ -385,7 +388,8 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
       copies.push(duplicate);
     }
     copies.forEach(n => tabs.assign(next, n.id, target));
-    tabsBridges.get(handle)!.dispatch(tabsCommand(next, copies.flatMap((copy,i)=>[addNode(copy),setNexoStyle(copy.id,handle.nexoStyle(originals[i].id))])));
+    tabsBridges.get(handle)!.dispatch(tabsCommand(next, copies.flatMap((copy,i)=>[addNode(copy),setNexoStyle(copy.id,handle.nexoStyle(originals[i].id)),
+      ...(followUpEntry(copy.id) ? [setNexoInputs(copy.id,handle.nexoInputs(originals[i].id))] : [])])));
   };
   const pickerNode = useRef<string | null>(null);
   const [picker, setPicker] = useState<'move' | 'copy' | null>(null);

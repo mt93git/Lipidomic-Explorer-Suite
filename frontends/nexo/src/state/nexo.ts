@@ -17,7 +17,7 @@ export interface NexoStyle {series?:NexoSeries[];legendOrder?:typeof legendOrder
 /** A fixed dashboard card (no Team instance) keeps its own Data inputs here: Team's node cannot carry them. */
 export type NexoInputs=Record<string,unknown>;
 /** actions: module buttons pressed on the card, in order (state/actions.ts; chart audit b07 F3). */
-export interface NexoNode {style?:NexoStyle;inputs?:NexoInputs;actions?:string[]}
+export interface NexoNode {followUpPlot?:import('../followUpCharts/checkpoint').SavedFollowUpPlot;style?:NexoStyle;inputs?:NexoInputs;actions?:string[]}
 /** Steph review rows 2/12: the study design the author confirmed, kept so a reopen can offer it when the session does not
  *  come back confirmed (production's restore re-applies the archived design inputs; the mock does not). Never confirmed
  *  from here by itself: the user confirms. */
@@ -107,6 +107,8 @@ export function validateNexoInputs(value:unknown):NexoInputs|undefined {
 }
 function validateNexoNode(value:unknown):NexoNode|undefined {
  const v=object(value),style=validateNexoStyle(v.style),inputs=validateNexoInputs(v.inputs),out:NexoNode={};
+ // The geometry and any figure items are validated when the owned plot rejoins the canvas.
+ if (v.followUpPlot && typeof v.followUpPlot === 'object') out.followUpPlot = v.followUpPlot as NexoNode['followUpPlot'];
  if(Object.keys(style).length)out.style=style;if(inputs)out.inputs=inputs;
  const actions=validateNexoActions(v.actions);if(actions.length)out.actions=actions;
  return Object.keys(out).length?out:undefined;

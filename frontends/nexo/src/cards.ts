@@ -1,3 +1,6 @@
+import { followUpEntry, isTrajectory } from './followUpCharts/catalog';
+import { loadFollowUpFigure } from './followUpCharts/load';
+import { trajectoryLens } from './followUpCharts/trajectories';
 import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
@@ -144,7 +147,7 @@ export class Card {
       const tier = this.current; this.current = undefined;
       if (tier) this.setTier(tier, true);
     });
-    this.inputs = node.instance?.inputs ?? inputsFor(session);
+    this.inputs = followUpEntry(node.id) ? {} : node.instance?.inputs ?? inputsFor(session);
     this.renderer = renderers[kind];
     this.observer = new MutationObserver(() => { if (!this.el.isConnected) this.dispose(); });
     this.observer.observe(document.documentElement, {childList:true, subtree:true});
@@ -360,6 +363,10 @@ export class Card {
   }
 
   private view(selection = this.followUpSelection, figure = this.edited()) {
+    if (isTrajectory(this.node.id)) {
+      const tokens = this.lensStyle;
+      return trajectoryLens(figure as import('./editor/applyEditor').Figure, selection, tokens?.mutedOpacity ?? 1, tokens?.outline ?? '');
+    }
     return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection, this.lensStyle);
   }
 
@@ -669,6 +676,16 @@ export class Card {
   /** The ledger rows in the p order chosen on the card (Nexo's own style, tableSort), else Team's opening order. */
   private tableFigure(): Figure { return withTeamFont(ledgerFigure(this.ledger!, this.nexoStyle?.tableSort ?? this.ledger!.sort?.direction ?? 'asc', Math.round(this.node.width)) as unknown as import('./editor/applyEditor').Figure) as unknown as Figure; }
   private fetchMessage(options?: RequestOptions): Promise<PlotResult> {
+    if (followUpEntry(this.node.id)) {
+      const key = this.key();
+      let pending = this.cache.get(key);
+      if (!pending) {
+        pending = loadFollowUpFigure(this.node.id,this.session,{...this.inputs},this.followUp);
+        this.cache.set(key,pending);
+        pending.catch(() => { if (this.cache.get(key) === pending) this.cache.delete(key); });
+      }
+      return pending;
+    }
     const plot = this.node.id.match(/results_dashboard-plot_(pca|violin|dist|comp|heat)/)?.[1] as PlotId | undefined;
     const instance = this.instanceId();
     if (!plot && !instance) return Promise.reject(new Error('Missing card instance'));
