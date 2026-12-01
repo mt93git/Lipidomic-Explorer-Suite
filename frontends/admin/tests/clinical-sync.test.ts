@@ -58,7 +58,7 @@ function fakeDb(options: { changed?: boolean; refusedFirst?: boolean; sources?: 
   type Answer = { data: unknown; error: { code?: string; message: string } | null };
   const rpc = vi.fn(async (fn: string, args: Record<string, unknown>): Promise<Answer> => {
     calls.push({ fn, args });
-    if (fn === "clinical_sync_sources") return { data: (options.sources ?? SOURCES).filter(item => item.enabled).map(({ enabled: _, ...item }) => item), error: null };
+    if (fn === "clinical_sync_sources") return { data: (options.sources ?? SOURCES).filter(item => item.enabled).map(({ client_id, client_name, site, file_id }) => ({ client_id, client_name, site, file_id })), error: null };
     if (fn === "clinical_sync_snapshot") return { data: args.p_client_id === A ? snapshot : null, error: null };
     if (fn === "note_clinical_sync") return { data: options.changed ?? true, error: null };
     if (fn === "note_clinical_sync_refused") return { data: options.refusedFirst ?? true, error: null };

@@ -23,7 +23,7 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
       {noDay > 0 && <>{" · "}{plural(noDay, "sample")} whose time point has no day</>}
     </p>
     {rows.length === 0
-      ? <p className="empty-state">No patient yet: save the samples of an order in this study in the registry to link them to the client's tubes.</p>
+      ? <p className="empty-state">No patient yet: save the samples of an order in this study in the registry to link them to the client&apos;s tubes.</p>
       : <div className={styles.scroll}><table className={`registry-table ${styles.matrix}`} aria-label="Coverage">
         <thead><tr><th scope="col">Patient</th>{days.map(day => <th scope="col" key={day}>{dayHeading(day)}</th>)}</tr></thead>
         <tbody>{rows.map(({ patient, cells }) => <tr key={patient.id}>
