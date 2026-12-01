@@ -59,8 +59,3 @@ export const studyDatasetPath = (clientId: string, studyCode: string, sha256: st
 // The TimePoint Nexo reads: "D<day>" (D0, D7, D-3); empty when the sample has no visit or its day is pending.
 export const timePointOf = (day: number | null | undefined) => day === null || day === undefined ? "" : `D${day}`;
 
-// "v2 · 30 Nov 2026 · ORD044 v1, ORD057 v1 · 17 samples"
-export function versionSummary(item: StudyDatasetVersion, when: (iso: string) => string): string {
-  const samples = item.samples === null ? "" : ` · ${item.samples} sample${item.samples === 1 ? "" : "s"}`;
-  return `v${item.version} · ${when(item.releasedAt)} · ${[...item.sources].sort(byOrder).map(sourceLabel).join(", ")}${samples}`;
-}
