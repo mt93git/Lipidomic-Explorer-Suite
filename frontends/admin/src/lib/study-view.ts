@@ -55,7 +55,7 @@ export type Coverage = { days: number[]; rows: { patient: Patient; cells: Covera
 export function coverage(overview: StudyOverview): Coverage {
   const live = new Set(overview.patients.map(item => item.id));
   const visits = overview.visits.filter(item => live.has(item.patientId));
-  const days = [...new Set(visits.map(item => item.day))].sort((a, b) => a - b);
+  const days = [...new Set(visits.map(item => item.day).filter((day): day is number => day !== null))].sort((a, b) => a - b);
   const rows = [...overview.patients].sort(byCode).map(patient => ({
     patient,
     cells: days.map(day => {
@@ -77,7 +77,7 @@ export function coverage(overview: StudyOverview): Coverage {
 export type TimelineVisit = { visit: Visit; atlas: AtlasCode; samples: DerivedSample[] };
 // One patient's visits by day, each with its Atlas code and derived samples.
 export function patientTimeline(overview: StudyOverview, patientId: string): TimelineVisit[] {
-  return overview.visits.filter(item => item.patientId === patientId).sort((a, b) => a.day - b.day).map(visit => ({
+  return overview.visits.filter(item => item.patientId === patientId).sort((a, b) => (a.day ?? Number.MAX_SAFE_INTEGER) - (b.day ?? Number.MAX_SAFE_INTEGER)).map(visit => ({
     visit, atlas: visitAtlasCode(overview, visit.id), samples: overview.samples.filter(item => item.visitId === visit.id).sort(byMatrix),
   }));
 }
@@ -85,7 +85,7 @@ export function patientTimeline(overview: StudyOverview, patientId: string): Tim
 export const findPatient = (overview: StudyOverview, pseudonym: string) =>
   overview.patients.find(item => item.code.toLowerCase() === pseudonym.trim().toLowerCase()) ?? null;
 
-export const dayHeading = (day: number) => `D${day}`;
+export const dayHeading = (day: number | null) => day === null ? "Day pending" : `D${day}`;
 export const statusLabel = (status: Patient["status"]) => status === "complete" ? "Complete" : "Pending clinical";
 
 // ---------------------------------------------------------------- demo

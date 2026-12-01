@@ -1,0 +1,103 @@
+// "Receive a tube" (0045): a tube label with the patient ID only goes to the confirm step's day picker (the label's day,
+// else the patient's next day, else empty, or Day pending), and Confirm creates the patient and the visit in this
+// browser's demo store. Synthetic data only.
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cookies } from "next/headers";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { receiveTubeAction } from "@/app/(workspace)/studies/[code]/receive/actions";
+import ReceiveTubePage from "@/app/(workspace)/studies/[code]/receive/page";
+import { ReceiveTube } from "@/components/receive-tube";
+import { getStudyIntake } from "@/lib/data/study-intake";
+import { demoSession } from "@/lib/demo";
+import { getEnvironment } from "@/lib/environment";
+import { getAppSession } from "@/lib/session";
+import { suggestDay, usualGap } from "@/lib/study-intake";
+
+vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
+vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
+vi.mock("@/lib/session", () => ({ getAppSession: vi.fn(), requireWorkspace: vi.fn() }));
+vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/action-redirect", () => ({ redirectAfterAction: async (url: string) => { throw new Error(`redirect:${url}`); } }));
+
+const jar = new Map<string, string>();
+beforeEach(() => {
+  vi.clearAllMocks(); jar.clear();
+  vi.mocked(getEnvironment).mockReturnValue({ mock: true, url: "", anonKey: "" });
+  vi.mocked(getAppSession).mockResolvedValue(demoSession);
+  vi.mocked(cookies).mockResolvedValue({ get: (name: string) => jar.has(name) ? { value: jar.get(name) } : undefined, set: (name: string, value: string) => jar.set(name, value) } as never);
+});
+
+function readLabel(text: string) {
+  fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "Read label" }));
+}
+
+describe("day suggestion", () => {
+  it("is the last visit day plus the study's usual gap, or empty", () => {
+    const patients = [{ code: "SYN-001", days: [0, 7, 14], pending: 0 }, { code: "SYN-002", days: [0, 7], pending: 1 }, { code: "SYN-003", days: [], pending: 1 }];
+    expect(usualGap(patients)).toBe(7);
+    expect(suggestDay("syn-001", patients, 7).day).toBe(21);
+    expect(suggestDay("SYN-003", patients, 7).day).toBeNull();
+    expect(suggestDay("Yale-012", patients, 7)).toMatchObject({ day: null, note: expect.stringMatching(/new patient/i) });
+    expect(usualGap([{ code: "A-1", days: [3], pending: 0 }])).toBeNull();
+  });
+});
+
+describe("receive a tube (demo store)", () => {
+  it("ID only → day picker → Confirm creates the patient and its visit; Day pending makes a visit without a day", async () => {
+    const intake = (await getStudyIntake("STD001"))!;
+    expect(intake.usualGap).toBe(7);
+    render(<ReceiveTube study="STD001" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
+    expect(screen.getByLabelText("Arrived with order")).toHaveValue("ORD057");
+
+    // A known patient: the day field starts at the suggestion (last day 14 + gap 7).
+    readLabel("SYN-001");
+    expect(screen.getByText("Patient Syn-001")).toBeVisible();
+    expect(screen.getByLabelText("Study day")).toHaveValue(21);
+    expect(screen.getByText(/last visit day 14 \+ the study's usual gap of 7 days/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(/Recorded: SYN-001 · visit day 21 created/i)).toBeVisible();
+
+    // A new patient: no suggestion, an empty day is refused, Day pending is accepted.
+    readLabel("Yale-012");
+    expect(screen.getByLabelText("Study day")).toHaveValue(null);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Day pending/);
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(/Recorded: Yale-012 · new patient \(pending clinical data\) · visit with day pending created/)).toBeVisible();
+
+    const after = (await getStudyIntake("STD001"))!;
+    expect(after.patients.find(patient => patient.code === "SYN-001")?.days).toEqual([0, 7, 14, 21]);
+    expect(after.patients.find(patient => patient.code === "Yale-012")).toEqual({ code: "Yale-012", days: [], pending: 1 });
+  });
+
+  it("refuses what is not a patient ID before reaching the store", async () => {
+    expect(await receiveTubeAction({ study: "STD001", order: null, patient: "2026-01-05", day: 1 })).toMatchObject({ ok: false });
+    expect(await receiveTubeAction({ study: "STD001", order: "ORD047", patient: "Yale-012", day: 1 })).toEqual({ ok: false, error: "Order ORD047 is not in study STD001." });
+    await waitFor(async () => expect((await getStudyIntake("STD001"))!.patients.some(patient => patient.code === "Yale-012")).toBe(false));
+  });
+});
+
+describe("Take photo", () => {
+  it("is shown only when the server has LABEL_VISION_URL; what the model read goes to the same confirm step", async () => {
+    vi.stubEnv("LABEL_VISION_URL", "");
+    const { unmount } = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
+    expect(screen.getByRole("heading", { name: "Receive a tube" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Take photo" })).not.toBeInTheDocument();
+    unmount();
+
+    vi.stubEnv("LABEL_VISION_URL", "http://127.0.0.1:9/v1/chat/completions");
+    const { unmount: unmountPage } = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
+    expect(screen.getByRole("button", { name: "Take photo" })).toBeVisible();
+    unmountPage();
+    vi.unstubAllEnvs();
+
+    const readPhoto = vi.fn().mockResolvedValue({ text: "Yale-012" });
+    render(<ReceiveTube study="STD001" orders={[]} patients={[]} receive={vi.fn()} readPhoto={readPhoto} />);
+    fireEvent.change(screen.getByLabelText("Label photo"), { target: { files: [new File([new Uint8Array([1, 2, 3])], "label.jpg", { type: "image/jpeg" })] } });
+    expect(await screen.findByText("Patient Yale-012")).toBeVisible();
+    expect(screen.getByLabelText("Study day")).toBeVisible();
+    expect((readPhoto.mock.calls[0][0] as FormData).get("image")).toBeInstanceOf(File);
+  });
+});

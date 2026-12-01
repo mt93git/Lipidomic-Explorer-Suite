@@ -13,15 +13,16 @@
 import { BASE_PATH } from "./base-path";
 import type { View } from "./models";
 
-// In the order the matrix shows them: the five pipeline events, then the 0028 requests.
+// In the order the matrix shows them: the five pipeline events, then the 0028 requests, then the clinical workbook (0045).
 export const notificationKinds = [
   "shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested",
+  "clinical_workbook_changed",
 ] as const;
 export type NotificationKind = (typeof notificationKinds)[number];
 export const isNotificationKind = (value: unknown): value is NotificationKind => notificationKinds.includes(value as NotificationKind);
 
 // Written for the lab (lab wording, links to lab pages): no client cell, and no switch for a client's people (0040).
-export const labOnlyKinds: readonly NotificationKind[] = ["order_requested", "gate_failed", "results_missing", "access_requested"];
+export const labOnlyKinds: readonly NotificationKind[] = ["order_requested", "gate_failed", "results_missing", "access_requested", "clinical_workbook_changed"];
 const isLabOnly = (kind: NotificationKind) => labOnlyKinds.includes(kind);
 
 // label: the person's own switch; event: the matrix row; views: who may have a switch for it (a client's people or lab
@@ -35,6 +36,7 @@ export const kindInfo: Record<NotificationKind, { label: string; event: string; 
   order_requested: { label: "A client requests an order", event: "Order requested", description: "When a client asks for a new order. You accept or decline it on the order.", views: ["staff"] },
   request_answered: { label: "My order request is answered", event: "Order request answered", description: "When the lab accepts or declines an order you asked for. A decline gives the lab's reason; an accept links to the shipping instructions.", views: ["staff", "client"] },
   access_requested: { label: "Someone requests access", event: "Access requested", description: "When someone asks for access on the public Request access page. A lab Owner or Admin answers it in People.", views: ["staff"] },
+  clinical_workbook_changed: { label: "A clinical workbook changes", event: "Clinical workbook changed", description: "When the hourly check finds a new version of a study's clinical workbook on the server. Nothing is applied until someone previews and applies it.", views: ["staff"] },
 };
 // The matrix's event label; the results check names its delay ("No results TXT 3 days after acquisition").
 export const eventLabel = (kind: NotificationKind, days: number | null = null) =>
@@ -60,6 +62,7 @@ export const defaultRules: Record<NotificationKind, NotificationRule> = {
   order_requested: rule("order_requested", ["operator", "admin", "owner"], false, false, false),
   request_answered: rule("request_answered", [], false, false, true),
   access_requested: rule("access_requested", ["operator", "admin", "owner"], false, false, false),
+  clinical_workbook_changed: rule("clinical_workbook_changed", ["operator", "admin"], false, false, false),
 };
 // Which cells a row may have: only a failed gate has a step owner; the lab-only events have no client cell (0040).
 export const ruleAllows = (kind: NotificationKind) => ({ stepOwner: kind === "gate_failed", client: !isLabOnly(kind), days: kind === "results_missing" });
@@ -118,7 +121,9 @@ export type NotificationEvent =
   | ({ kind: "shipment_received"; title: string | null; boxes: number | null; condition: string | null; checkin?: Checkin } & OrderFacts)
   | ({ kind: "gate_failed"; gate: string; stepOwner: string | null; scope?: Scope } & (OrderFacts | { orderId: null; code: string; clientId: null; clientName: null; requestedBy?: null }))
   | ({ kind: "batch_acquired"; batch: string; scope: Scope } & (OrderFacts | { orderId: null; code: string; clientId: null; clientName: null; requestedBy?: null; orders: string[] }))
-  | ({ kind: "results_missing"; title: string | null; days: number; acquiredAt: string } & OrderFacts);
+  | ({ kind: "results_missing"; title: string | null; days: number; acquiredAt: string } & OrderFacts)
+  // 0045: code is the study's (STD001); counts only, never a workbook value.
+  | { kind: "clinical_workbook_changed"; orderId: null; code: string; title: string; clientId: string; clientName: string; requestedBy?: null; patients: number; visits: number; conflicts: number };
 
 // The client whose members may be recipients (admin.notification_audience's argument); none for an access request or
 // for the lab's copy of a batch event.
@@ -260,6 +265,12 @@ export function buildMessage(event: NotificationEvent, origin: string | null, ba
       subject = `No results TXT for ${event.code} after ${event.days} ${event.days === 1 ? "day" : "days"}`;
       body = [[`Order ${withTitle(event.code, event.title)} of ${event.clientName} was acquired ${event.days} or more ${event.days === 1 ? "day" : "days"} ago and has no accepted results TXT yet.`],
         [origin ? "Ingest the results:" : "Ingest the results in Lipidomics Admin."], link("/ingest-results")];
+      break;
+    case "clinical_workbook_changed":
+      subject = `Clinical workbook changed for ${event.code}`;
+      body = [[`The clinical workbook of study ${withTitle(event.code, event.title)} of ${event.clientName} changed on the server.`],
+        [`Its preview: ${event.patients} ${event.patients === 1 ? "patient" : "patients"} updated, ${event.visits} ${event.visits === 1 ? "visit gets" : "visits get"} a day, ${event.conflicts} ${event.conflicts === 1 ? "conflict" : "conflicts"}. Nothing is applied until you preview and apply it.`],
+        [origin ? "Preview and apply it:" : "Preview and apply it in Lipidomics Admin."], link(`/studies/${encodeURIComponent(event.code)}/clinical`)];
       break;
     case "access_requested":
       subject = `New access request ${event.reference}`;

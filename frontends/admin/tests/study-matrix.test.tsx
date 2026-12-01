@@ -32,3 +32,15 @@ describe("study page: coverage matrix", () => {
     expect(within(last).getByLabelText("No draw")).toBeInTheDocument();
   });
 });
+
+describe("a visit received with Day pending (0045)", () => {
+  it("adds no column to the matrix and comes last in the patient's timeline as Day pending", async () => {
+    const { coverage, patientTimeline, dayHeading } = await import("@/lib/study-view");
+    const patient = overview.patients[0];
+    const pending = { ...overview.visits.find(visit => visit.patientId === patient.id)!, id: "pending-visit", day: null, label: null };
+    const withPending = { ...overview, visits: [pending, ...overview.visits] };
+    expect(coverage(withPending).days).toEqual([0, 7, 14]);
+    const timeline = patientTimeline(withPending, patient.id);
+    expect(timeline.map(item => dayHeading(item.visit.day))).toEqual(["D0", "D7", "D14", "Day pending"]);
+  });
+});
