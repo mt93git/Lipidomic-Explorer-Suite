@@ -3,12 +3,16 @@ source("frontends/nexo-api/engine.R")
 source("tests/dual-ui/fixtures/followup_prepared_synthetic.R")
 Sys.unsetenv("LIPIDOMIC_ADMIN_REQUIRE_USER")
 fixture <- followup_prepared_fixture()
+# Team's annotation columns: hyperclass is the lipid category, subclass the main class with its category prefix.
+fixture$annotation <- data.frame(Lipid_Name = c("PE 36:2", "PC 36:2", "PC 34:1"),
+  subclass = c("GP_PE", "GP_PC", "GP_PC"), hyperclass = "GP")
 make_session <- function(id, followup = TRUE) {
   s <- new.env(parent = emptyenv())
   s$sessionId <- id
   s$engineRevision <- 0L
   s$prepared <- fixture$prepared
   s$metadata <- if (followup) fixture$metadata else fixture$metadata[1:6, ]
+  s$annotation <- fixture$annotation
   s$order <- character()
   s$allowed <- TRUE
   s$preparedReads <- 0L
@@ -19,7 +23,7 @@ make_session <- function(id, followup = TRUE) {
       s$prepared
     },
     all_metadata = function() s$metadata,
-    annotationData = function() fixture$annotation,
+    annotationData = function() s$annotation,
     external_sample_metadata = function() list(mappings = fixture$mappings),
     saved_timepoint_order_prefs = function() s$order,
     preparation_state = function() list(revision = s$preparationRevision),
@@ -78,7 +82,7 @@ summary <- info()
 stopifnot(identical(names(summary), c("available", "reason", "inference", "inferenceReason", "patients",
   "reference", "timepoints", "levels", "revision")), isTRUE(summary$available), is.null(summary$reason),
   isTRUE(summary$inference), is.null(summary$inferenceReason), summary$patients == 6L, summary$reference == "BL",
-  identical(summary$levels, as.list(c("class", "subclass", "lipid"))), summary$revision == "prepared-1",
+  identical(summary$levels, as.list(c("category", "class", "subclass", "lipid"))), summary$revision == "prepared-1",
   identical(field(summary$timepoints, "label"), as.list(c("BL", "D7", "D28", "Crisis"))),
   identical(field(summary$timepoints, "day"), list(0L, 7L, 28L, NULL)),
   identical(field(summary$timepoints, "patients"), list(6L, 6L, 5L, 2L)))
@@ -125,9 +129,10 @@ for (test in c("t", "wilcoxon")) {
 }
 cat("PASS paired lipid and class means, SD, t and Wilcoxon p, visit-wise BH and complete-pair counts\n")
 
-subclass <- row(change("subclass"), "PC ether", "D7")
+# Team's subclass GP_PC is shown without its category prefix; the class field is the main class.
+subclass <- row(change("subclass"), "PC", "D7")
 stopifnot(subclass$class == "PC", subclass$nPairs == 6L)
-equal(subclass$meanChange, mean(log2(c(sqrt(8 * 17), 17, 8, 21, 4, 5) / c(4, 5, 8, 9, 4, 9))))
+equal(subclass$meanChange, mean(class_d7[[1L]]))
 equal(row(change("lipid", reference = "D7"), "PC 34:1", "BL")$meanChange, -mean(lipid_d7[[1L]]))
 
 trace <- trajectory("lipid", "PC 34:1")
@@ -142,6 +147,51 @@ reads <- s$preparedReads
 stopifnot(identical(change("lipid", "wilcoxon"), lipid), identical(trajectory("lipid", "PC 34:1"), trace),
   s$preparedReads == reads)
 cat("PASS trajectories, stored patient spelling and repeated-request cache\n")
+
+# Levels follow Team's annotation as the rest of Nexo does: category is hyperclass (GP, SP, GL); class is the main
+# class of subclass without the category prefix or Team's ether, plasmalogen and dihydro refinements; subclass keeps
+# them. The expected values are recomputed here from the prepared matrix, not through the API's helpers.
+grouped <- make_session("synthetic-followup-levels")
+extra <- data.frame(Lipid_Name = c("PE O-38:4", "SM 34:1", "SM(d18:0/16:0)", "TG 52:2"),
+  rbind(c(2, 3, 5, 2, 6, 3,   3, 6, 4, 2, 9, 3,    4, 5, 3,  2, 7,   3, 2, 5),
+        c(9, 6, 8, 7, 5, 9,  12, 4, 9, 9, 6, 8,   10, 7, 9, NA, 5,   6, 8, 7),
+        c(1, 2, 1, 3, 2, 1,   2, 1, 2, 3, 1, 2,    2, 3, 1,  2, 2,   1, 1, 3),
+        c(30, 20, 25, 40, 35, 28,  22, 18, 30, 35, 30, 26,  20, 16, 24, 30, 28,  25, 21, 19)),
+  check.names = FALSE)
+names(extra) <- names(fixture$prepared)
+grouped$prepared <- rbind(fixture$prepared, extra)
+grouped$annotation <- rbind(fixture$annotation, data.frame(Lipid_Name = extra$Lipid_Name,
+  subclass = c("GP_PE_E", "SP_SM", "SP_SM_dh", "GL_TAG"), hyperclass = c("GP", "SP", "SP", "GL")))
+reference_change <- function(session, lipids, timepoint) {
+  m <- session$metadata; p <- session$prepared
+  patient <- as.integer(sub("^[Pp]?0*", "", m$PatientNumber))
+  value <- vapply(m$FullName, function(x) log2(sum(p[p$Lipid_Name %in% lipids, x], na.rm = TRUE) + 1), numeric(1))
+  visit <- tapply(value, list(patient, m$TimePoint), mean)
+  d <- visit[, timepoint] - visit[, "BL"]
+  d[is.finite(d)]
+}
+pc <- c("PC 34:1", "PC 36:2"); pe <- c("PE 36:2", "PE O-38:4"); sm <- c("SM 34:1", "SM(d18:0/16:0)")
+groups <- list(
+  category = list(GP = c(pc, pe), SP = sm, GL = "TG 52:2"),
+  class = list(PC = pc, PE = pe, SM = sm, TAG = "TG 52:2"),
+  subclass = list(PC = pc, PE = "PE 36:2", PE_E = "PE O-38:4", SM = "SM 34:1", SM_dh = "SM(d18:0/16:0)", TAG = "TG 52:2"))
+parents <- list(category = c(GP = "GP", SP = "SP", GL = "GL"), class = c(PC = "PC", PE = "PE", SM = "SM", TAG = "TAG"),
+  subclass = c(PC = "PC", PE = "PE", PE_E = "PE", SM = "SM", SM_dh = "SM", TAG = "TAG"))
+for (level in names(groups)) {
+  result <- ok(call(grouped$sessionId, "/change", list(level = level, reference = "BL", test = "t")))
+  stopifnot(result$level == level, identical(unique(unlist(field(result$rows, "feature"))), names(groups[[level]])))
+  for (feature in names(groups[[level]])) for (visit in c("D7", "D28")) {
+    actual <- row(result, feature, visit)
+    d <- reference_change(grouped, groups[[level]][[feature]], visit)
+    stopifnot(actual$class == parents[[level]][[feature]], actual$nPairs == length(d))
+    equal(actual$meanChange, mean(d))
+  }
+}
+ether <- row(ok(call(grouped$sessionId, "/change", list(level = "lipid", reference = "BL", test = "t"))), "PE O-38:4", "D7")
+sp <- point(ok(call(grouped$sessionId, "/trajectories", list(level = "category", feature = "SP"))), "P02", "D28")
+stopifnot(ether$class == "PE")
+equal(c(sp$value, sp$change), c(log2(7 + 3 + 1), log2(11 / (6 + 2 + 1))))
+cat("PASS category, class and subclass levels group by Team's annotation like the rest of Nexo\n")
 
 s$allowed <- FALSE
 blocked <- info()
@@ -213,5 +263,20 @@ local({
   stopifnot(isTRUE(ok(call(real$sessionId))$inference))
   result <- ok(call(real$sessionId, "/change", list(level = "class", reference = "D0", test = "t")))
   stopifnot(length(result$rows) > 0L, all(unlist(field(result$rows, "nPairs")) >= 7L))
+  features <- function(level) sort(unique(unlist(field(ok(call(real$sessionId, "/change",
+    list(level = level, reference = "D0", test = "t")))$rows, "feature"))))
+  stopifnot(identical(features("class"), sort(c("Cer", "LPC", "PC", "PE", "SM", "TAG"))),
+    identical(features("category"), c("GL", "GP", "SP")))
+  # The PC class recomputed from Team's prepared matrix: log2(sum of the PC lipids + 1), paired against D0.
+  prepared <- api_read(real, real$shared$data_processed_allow_missing())
+  meta <- as.data.frame(readxl::read_excel(file, sheet = "Metadata"))
+  in_pc <- grepl("^PC[( ]", prepared$Lipid_Name)
+  value <- log2(colSums(as.matrix(prepared[in_pc, meta$FullName]), na.rm = TRUE) + 1)
+  visit <- tapply(value, list(meta$PatientTerm, meta$TimePointTerm), mean)
+  d <- visit[, "D7"] - visit[, "D0"]
+  d <- d[is.finite(d)]
+  pc7 <- row(result, "PC", "D7")
+  stopifnot(sum(in_pc) == 5L, pc7$class == "PC", pc7$nPairs == length(d))
+  equal(pc7$meanChange, mean(d))
   cat("PASS Team-prepared follow-up workbook and real paired-design gate\n")
 })

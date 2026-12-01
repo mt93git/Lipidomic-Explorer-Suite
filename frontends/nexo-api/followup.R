@@ -1,5 +1,13 @@
 # Paired follow-up on Team's prepared measurements.
-api_followup_levels <- c("class", "subclass", "lipid")
+api_followup_levels <- c("category", "class", "subclass", "lipid")
+
+# The levels of Team's annotation as the rest of Nexo names them: the category is hyperclass (GP, SP, GL); the
+# subclass is subclass without its category prefix (PC, PE_P, SM_dh); the class folds Team's plasmalogen, ether and
+# dihydro refinements back into the main class (PC, PE, SM, Cer, TAG), as the Composition overview groups lipids.
+api_followup_groups <- function(anno, at) {
+  subclass <- sub("^(GP|GL|SP|FA|ST|PR|SL|PK)_", "", as.character(anno$subclass)[at])
+  list(category = as.character(anno$hyperclass)[at], class = sub("_(P|E|dh)$", "", subclass), subclass = subclass)
+}
 
 api_followup_string <- function(x) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(trimws(x))
 
@@ -113,7 +121,8 @@ api_followup_summary <- function(s) {
 }
 
 api_followup_require_level <- function(context, level) {
-  api_require(api_followup_string(level) && level %in% api_followup_levels, "Expected level class, subclass or lipid.")
+  api_require(api_followup_string(level) && level %in% api_followup_levels,
+    "Expected level category, class, subclass or lipid.")
   api_require(context$available, "This session has no confirmed patient follow-up in the prepared data.")
 }
 
@@ -124,16 +133,18 @@ api_followup_values <- function(s, context, level) {
   prepared <- context$prepared
   features <- as.character(prepared$Lipid_Name)
   at <- match(features, anno$Lipid_Name)
-  classes <- as.character(anno$hyperclass)[at]
+  annotated <- api_followup_groups(anno, at)
+  classes <- annotated$class
   classes[!nzchar(classes)] <- NA_character_
   abundance <- as.matrix(prepared[, context$samples, drop = FALSE])
   abundance[!is.finite(abundance)] <- NA_real_
 
   if (level != "lipid") {
-    groups <- if (level == "class") classes else as.character(anno$subclass)[at]
+    groups <- annotated[[level]]
     keep <- !is.na(groups) & nzchar(groups)
     features <- unique(groups[keep])
-    classes <- classes[match(features, groups)]
+    # A category row is its own group; a class or subclass row carries its main class.
+    classes <- if (level == "category") features else classes[match(features, groups)]
     abundance <- rowsum(abundance[keep, , drop = FALSE], groups[keep], reorder = FALSE, na.rm = TRUE) + 1
   }
   abundance[abundance <= 0] <- NA_real_
