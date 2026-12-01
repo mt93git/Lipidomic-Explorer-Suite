@@ -25,6 +25,12 @@ export type VisitReport = {
 export type DemoStudyState = {
   studies: Study[]; patients: Patient[]; visits: Visit[]; orderStudy: Record<string, string>; sampleVisit: Record<string, string>; atlas?: string[];
   sources?: Record<string, DemoClinicalSource>;
+  // 0048: the study datasets this browser published (absent: only the synthetic STD001 v1).
+  studyDatasets?: DemoStudyDataset[];
+};
+export type DemoStudyDataset = {
+  id: string; studyCode: string; version: number; status: "released" | "withdrawn"; releasedAt: string; releasedBy: string;
+  sha256: string; sourceIds: string[]; samples: number; lipids: number | null;
 };
 // checkedAt null: the demo says the last sync was at the top of the current hour while the source is on.
 export type DemoClinicalSource = { site: string; fileId: string; enabled: boolean; setAt: string | null; setBy?: string | null; checkedAt: string | null; syncAppliedAt: string | null };

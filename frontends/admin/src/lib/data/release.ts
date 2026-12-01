@@ -234,7 +234,7 @@ const liveVersion = (record: DatasetRecord): VersionSummary => ({ id: record.id,
 const filePaths = (row: Pick<DatasetRow, "client_id" | "sha256" | "analysis_sha256" | "companion_sha256">, orderCode: string) =>
   datasetPaths(row.client_id, orderCode, { full: row.sha256, analysis: row.analysis_sha256 ?? "", companion: row.companion_sha256 ?? "" });
 
-async function download(bucket: string, path: string): Promise<Buffer> {
+export async function download(bucket: string, path: string): Promise<Buffer> {
   const { data, error } = await (await client()).storage.from(bucket).download(path);
   if (error || !data) throw new DataError(`${path} could not be read from ${bucket}: ${error?.message ?? "no content"}.`);
   return Buffer.from(await data.arrayBuffer());
@@ -262,7 +262,7 @@ async function upload(bucket: string, path: string, bytes: Buffer): Promise<bool
 // call wrote (not ones that were already there) are removed with the same token, best effort, and the original
 // error is thrown. 0012 lets that token remove only what no admin row records (admin-files) or a still pending
 // analysis file (case-files), so a call that did commit despite the error keeps its files.
-async function uploadThenRecord<T>(bucket: string, files: { path: string; bytes: Buffer }[], record: () => Promise<T>): Promise<T> {
+export async function uploadThenRecord<T>(bucket: string, files: { path: string; bytes: Buffer }[], record: () => Promise<T>): Promise<T> {
   return recordUploads(files, file => upload(bucket, file.path, file.bytes), paths => removeQuietly(bucket, paths), record);
 }
 async function removeQuietly(bucket: string, paths: string[]): Promise<void> {
