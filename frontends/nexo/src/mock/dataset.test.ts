@@ -26,18 +26,21 @@ it('the mock session leaves an excluded sample out of its count', async () => {
   expect(opened.session.samples).toBe(samples.length - 1);
 });
 
-it('serves identifiable score points for the selected follow-up samples in 2D and 3D', async () => {
+it('serves identifiable score points in 2D and 3D with the inspector group names and colours', async () => {
   const { api } = await mockApi();
   const study = mockDatasets[1], samples = ['P02_BL', 'P02_D7', 'P06_BL'];
   const result = await api.openDatasetSession(study.adminDatasetId, { ...defaults, samples });
   if (result.status !== 'ready') throw Error('not prepared');
+  const { groups } = (await api.getPalette(result.session.sessionId)).contexts[0];
+  expect([...new Set(Object.values(study.groups!))]).toEqual(groups.map(g => g.name));
   for (const source of ['results_dashboard-plot_pca', 'qc_pca_tab-pca3dPlot']) {
     const card = await api.createCard(result.session.sessionId, source, {});
     const drawing = await api.renderCard(result.session.sessionId, card.instanceId, 440, 330, 'json');
     if (!('figure' in drawing)) throw Error('missing figure');
     const traces = (drawing.figure as import('../editor/applyEditor').Figure).data;
     expect(traces.flatMap(t => t.customdata ?? t.text).sort()).toEqual(samples);
-    expect(traces.map(t => t.name)).toEqual(['Treated', 'Placebo']);
+    expect(traces.map(t => t.name)).toEqual(groups.map(g => g.name));
+    expect(traces.map(t => t.marker.color)).toEqual(groups.map(g => g.color));
     expect(traces[0].x).toHaveLength(2);
     if (source.includes('3d')) expect(traces[0].z).toHaveLength(2);
   }

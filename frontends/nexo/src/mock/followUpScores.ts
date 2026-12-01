@@ -1,6 +1,6 @@
 import type { DatasetSession } from '../api/types';
-import { groupColors } from '../ui/entry/charts';
 import { mockDatasets, mockDatasetSamples } from './dataset';
+import { mockPaletteDefaults } from './palette';
 
 // Canned PC1, PC2 and PC3 coordinates in the follow-up workbook's sample order.
 const scores = [
@@ -15,14 +15,14 @@ export function mockFollowUpScores(dataset: DatasetSession['dataset'] | undefine
   if (dataset?.adminDatasetId !== study.adminDatasetId || !dataset.settings) return undefined;
   const selected = new Set(mockDatasetSamples(study, dataset.settings));
   const removed = dataset.settings.outlierTreatments as Record<string, string> | undefined;
-  const groups = [...new Set(Object.values(study.groups!))], colors = groupColors(groups);
+  const groups = [...new Set(Object.values(study.groups!))];
   const data = groups.flatMap(name => {
     const rows = study.samples.flatMap((sample, i) => selected.has(sample) && removed?.[sample] !== 'remove' && study.groups![sample] === name ? [{ sample, pc: scores[i] }] : []);
     if (!rows.length) return [];
     const text = rows.map(r => r.sample);
     return [{ type: threeD ? 'scatter3d' : 'scatter', mode: 'markers', name, legendgroup: name, text,
       ...(threeD ? { z: rows.map(r => r.pc[2]) } : { customdata: text }), x: rows.map(r => r.pc[0]), y: rows.map(r => r.pc[1]),
-      marker: { size: threeD ? 4 : 8, color: colors[name] }, hovertemplate: '%{text}<br>PC1 %{x}<br>PC2 %{y}<extra></extra>' }];
+      marker: { size: threeD ? 4 : 8, color: mockPaletteDefaults[name] }, hovertemplate: '%{text}<br>PC1 %{x}<br>PC2 %{y}<extra></extra>' }];
   });
   const axes = { xaxis: { title: 'PC1' }, yaxis: { title: 'PC2' } };
   return { data, layout: { ...(threeD ? { scene: { ...axes, zaxis: { title: 'PC3' } } } : axes), margin: { l: 44, r: 12, t: 15, b: 42 } } };

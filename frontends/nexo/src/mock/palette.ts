@@ -4,8 +4,8 @@
 // Team's state.json color_shape does.
 import type { PaletteChange, PaletteRecord, PaletteState, SessionPalette } from '../palette/sessionPalette';
 import { validatePaletteState } from '../palette/sessionPalette';
-export const mockPaletteGroups = ['Case', 'Control'];
-const defaults: Record<string, string> = { Case: '#E41A1C', Control: '#377EB8' };
+export const mockPaletteDefaults: Record<string, string> = { Case: '#E41A1C', Control: '#377EB8' };
+export const mockPaletteGroups = Object.keys(mockPaletteDefaults);
 // Team's annotation contexts (Lipid class = anno$subclass, Lipid category = anno$hyperclass) with synthetic classes and
 // Team-like defaults (CLASS_MAP_COLORS / HYPERCLASS_MAP_COLORS stand-ins).
 const CLASS_CONTEXTS: { id: string; label: string; defaults: Record<string, string> }[] = [
@@ -30,7 +30,7 @@ const stateOf = (session: string) => bySession.get(session) ?? fresh();
 const keyOf = (group: string) => `Group1::${group}`;
 /** Team's masterColorMaps for Group 1: the custom colour when useCustomColors, else the default. */
 export function mockPaletteColour(session: string, group: string): string {
-  const s = stateOf(session); return (s.useCustomColors && s.customColors[keyOf(group)]) || defaults[group];
+  const s = stateOf(session); return (s.useCustomColors && s.customColors[keyOf(group)]) || mockPaletteDefaults[group];
 }
 /** The colour a group-coloured mock render shows for this group, only when the session palette changed it. */
 export function mockPaletteOverride(session: string, group: string): string | undefined {
