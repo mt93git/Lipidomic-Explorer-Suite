@@ -83,6 +83,6 @@ export async function addToStudyAction(_previous: StudyState, form: FormData): P
   const title = String(form.get("title") ?? "");
   return answer(form, async code => {
     await addOrderToStudy(code, studyId ? { studyId } : { title });
-    return `/orders/${code}`;
+    return `/orders/${code}?added=study`;
   }, { title });
 }

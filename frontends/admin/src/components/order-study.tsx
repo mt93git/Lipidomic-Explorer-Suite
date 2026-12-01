@@ -7,20 +7,23 @@ import { CopyAtlasCodes } from "@/components/copy-atlas-codes";
 import { FormAlert } from "@/components/error-summary";
 import { plural } from "@/lib/samples";
 import type { Study } from "@/lib/study";
+import type { AtlasLine } from "@/lib/study-view";
 
 type Value = { study: Study | null; choices: Study[]; linked: { samples: number; visits: number } };
 
 // The order's follow-up study (0043), in the lab's Order facts: "Study: none · Add to study" (one of the client's
-// studies, or a new one), or the study's code and title with how many of the order's samples point at a visit, and the
-// Atlas codes of its samples going to the Behaviour Atlas (0044) to copy.
-export function OrderStudyLine({ code, value, atlas = [] }: { code: string; value: Value; atlas?: string[] }) {
+// studies, or a new one), or the study's code and title with how many of the order's samples point at a visit ("Study
+// added · 0 samples linked yet" right after Add to study, added), and its samples going to the Behaviour Atlas (0044) to copy.
+export function OrderStudyLine({ code, value, atlas = [], added = false }: { code: string; value: Value; atlas?: AtlasLine[]; added?: boolean }) {
   const [state, action, pending] = useActionState<StudyState, FormData>(addToStudyAction, {});
   const { study, choices, linked } = value;
   if (study) {
     return <div className="study-line" role="group" aria-label="Study">
       <p><strong>Study:</strong> <Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</p>
-      {linked.samples > 0 && <p className="muted"><small>{plural(linked.samples, "sample")} linked to {plural(linked.visits, "visit")}</small></p>}
-      {linked.samples > 0 && <CopyAtlasCodes codes={atlas} />}
+      {linked.samples > 0
+        ? <p className="muted"><small>{plural(linked.samples, "sample")} linked to {plural(linked.visits, "visit")}</small></p>
+        : added && <p className="notice success" role="status">Study added · 0 samples linked yet</p>}
+      {linked.samples > 0 && <CopyAtlasCodes lines={atlas} />}
     </div>;
   }
   return <div className="study-line" role="group" aria-label="Study">
