@@ -165,11 +165,13 @@ const kinds = {
   },
   // Global settings: meta holds the body engine.mjs recovery re-sends; nexo.design is what a checkpoint saves.
   async design({ doc, call, payload: { unit, type, timepointOrder } }) {
-    const answer = await call('/design', { unit, type, confirm: true, timepointOrder });
+    const savedFollowUp = doc.getMap('nexo').get('design')?.followUp;
+    const answer = await call('/design', { unit, type, confirm: true, timepointOrder,
+      ...(type === 'paired' && savedFollowUp && { followUp: savedFollowUp }) });
     const unapplied = unapplyAll(doc);
     return () => {
       unapplied();
-      const followUp = answer.followUp;
+      const followUp = answer.followUp ?? savedFollowUp;
       const design = { unit, type, ...(followUp && { followUp }) };
       doc.getMap('meta').set('design', { ...design, confirmed: answer.confirmed === true });
       doc.getMap('nexo').set('design', design);
