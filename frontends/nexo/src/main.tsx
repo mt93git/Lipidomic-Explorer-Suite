@@ -172,7 +172,8 @@ function Boot() {
       const shared = !update && await project({ kind: 'checkpoint', id }, opened, attempt.controller.signal);
       if (!attempt.current()) return;
       if (lookup) void lookup.then(next => { if (attempt.current()) setDatasetUpdate(next); });
-      const dataset = (opened as Partial<DatasetSession>).dataset;
+      // A checkpoint opened alone names its dataset only in its Nexo member (show() merges it the same way).
+      const dataset = (opened as Partial<DatasetSession>).dataset ?? saved;
       const datasetId = dataset?.adminDatasetId ?? url.searchParams.get('dataset');
       const confirmed = validateSavedDesign(opened.nexo?.design)?.followUp;
       const metadata = datasetId && confirmed ? await datasetChoices(datasetId, attempt.controller.signal) : undefined;

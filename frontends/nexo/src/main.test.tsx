@@ -339,6 +339,25 @@ test('back from the check, Prepare gets the settings it confirmed (the follow-up
   shown(screens.CheckScreen)!.props.onBack();
   await vi.waitFor(() => expect(shown(screens.PrepareScreen)?.props.saved).toEqual({ ...prepared, design }));
 });
+test('a follow-up board reopened from its checkpoint alone keeps the canvas Day and Patient lens', async () => {
+  // Start's "Your checkpoints" opens ?checkpoint= only; the API names the dataset in the checkpoint's Nexo member.
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=saved'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  const receipt = { adminDatasetId: 'upload-synthetic', orderCode: 'Uploaded workbook', version: 1, settings: { samples: ['P1_BL', 'P1_D7'], design } };
+  edge.openSession.mockResolvedValue({ sessionId: 'reopened', nexo: { version: 1, nodes: {}, dataset: receipt, design }, canvas: { nodes: [] } });
+  edge.openDatasetSession.mockResolvedValue({ status: 'choices', choices: { availableSamples: ['P1_BL', 'P1_D7'],
+    sampleFields: { PatientNumber: { P1_BL: 'P1', P1_D7: 'P1' }, TimePoint: { P1_BL: 'BL', P1_D7: 'D7' } } } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe('reopened'));
+  expect(edge.openDatasetSession).toHaveBeenCalledWith('upload-synthetic', undefined, expect.any(AbortSignal));
+  expect(shown(screens.App)!.props.followUp?.index).toMatchObject({ days: ['BL', 'D7', 'D28'], patients: ['P1'] });
+});
 test('a board session Prepare confirmed the design on is not asked again', async () => {
   const design = { unit: 'Animal', type: 'paired', confirmed: true };
   await newDataset();
