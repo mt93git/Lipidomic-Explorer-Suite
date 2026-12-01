@@ -48,3 +48,37 @@ describe("clinical sheet paste", () => {
     expect(plan.conflicts.map(item => item.patient)).toEqual(["SYN-002"]);
   });
 });
+
+// Headers as the hospital's real workbook writes them (long names, notes in parentheses, a note cut off by the column
+// width), one row per draw, synthetic values only. The approved fields must all be read from them.
+describe("clinical sheet with the hospital workbook's own headers", () => {
+  const headers = ["Patient ID", "MRN", "Date of Collection", "Time of Blood Collection", "Date of ED presentation",
+    "Date of Discharge", "Disease Category (PI to adjudicate)", "Age", "Sex", "Race", "Hospitalized (Y/N)",
+    "If admitted (from ED) floor or higher level of care (0= not admitted, 1 = floor, 2= above floor",
+    "Did patient die in hospital (1= yes, 0=no)", "Diagnosis (PI to adjudicate)", "If infected source (PI to adjudicate)"];
+  // D0 drawn the calendar day after ED arrival (late-evening arrival): the ID's day wins over the counted days.
+  const rows = [
+    ["Yale-907-D0", "MRN-SYN-1", "2031-03-02", "08:15", "2031-03-01", "2031-03-09", "Type A", 61, "F", "Synthetic", "Y", "2", "0", "Synthetic diagnosis", "Synthetic source"],
+    ["Yale-907-D2", "MRN-SYN-1", "2031-03-04", "09:40", "2031-03-01", "2031-03-09", "Type A", 61, "F", "Synthetic", "Y", "2", "0", "Synthetic diagnosis", "Synthetic source"],
+  ];
+  it("reads every approved field, maps the care level code and lets the ID's day win over the counted days", () => {
+    const result = parseClinicalSheet([headers, ...rows]);
+    expect(result.error).toBeUndefined();
+    expect(result.conflicts).toEqual([]);
+    expect(result.patients).toEqual([{
+      patient: "Yale-907", disease_category: "Type A", diagnosis: "Synthetic diagnosis", age: 61, sex: "female", hospitalized: true,
+      care_level: "Above floor", died_in_hospital: false, days_to_discharge: 8,
+      draws: [{ day: 0, collection_time: "08:15" }, { day: 2, collection_time: "09:40" }],
+    }]);
+    expect(result.ignoredColumns).toEqual(expect.arrayContaining(["MRN", "Race", "If infected source (PI to adjudicate)"]));
+    expect(JSON.stringify(result.patients)).not.toMatch(/MRN-SYN|2031-|Synthetic source/);
+  });
+});
+
+describe("a draw whose day the workbook cannot give yet", () => {
+  it("is left out without a conflict (no Draw day, no -D in the ID, no ED arrival date to count from)", () => {
+    const result = parseClinicalSheet([["Patient ID", "Date of Collection", "Age"], ["Yale908", "2031-05-02", 50]]);
+    expect(result.conflicts).toEqual([]);
+    expect(result.patients).toEqual([expect.objectContaining({ patient: "Yale-908", age: 50, draws: [] })]);
+  });
+});
