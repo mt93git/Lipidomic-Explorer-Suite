@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { PatientTimeline } from "@/components/patient-timeline";
+import { getAtlasMovieCounts } from "@/lib/data/atlas-movies";
 import { getPatientOverview } from "@/lib/data/studies";
 import { requireWorkspace } from "@/lib/session";
+import { atlasCode } from "@/lib/study-view";
 
 type Props = { params: Promise<{ pseudonym: string }>; searchParams: Promise<{ client?: string | string[] }> };
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
@@ -21,6 +23,10 @@ export default async function PatientPage({ params, searchParams }: Props) {
   const client = session.clients.find(item => item.id === one(query.client));
   const overview = client ? await getPatientOverview({ id: client.id, name: client.name }, decodeURIComponent(pseudonym)) : null;
   if (!client || !overview) notFound();
+  const movieCounts = getAtlasMovieCounts(overview.visits.flatMap(visit => {
+    const atlas = atlasCode(overview.patient.code, visit.day);
+    return atlas.error === null ? [atlas.code] : [];
+  }));
   return <>
     <div className="page-heading">
       <div>
@@ -30,6 +36,6 @@ export default async function PatientPage({ params, searchParams }: Props) {
       </div>
       <div className="heading-actions"><Link className="button secondary" href={`/receive?client=${encodeURIComponent(client.id)}`}>Receive a tube</Link></div>
     </div>
-    <PatientTimeline overview={overview} />
+    <PatientTimeline overview={overview} movieCounts={movieCounts} />
   </>;
 }

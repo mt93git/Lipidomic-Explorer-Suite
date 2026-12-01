@@ -7,6 +7,10 @@
 .status { display: block; color: var(--muted); font-size: var(--text-xs); }
 .summary { color: var(--muted); font-size: var(--text-sm); margin: 0 0 14px; }
 .legend { display: inline-flex; gap: 6px; align-items: center; }
+.coverageFilters { margin-bottom: 14px; }
+.coverageFilters a[aria-current="page"] { color: var(--blue); background: var(--tint); border-color: #a8c2d7; }
+.atlasCodes { list-style: none; margin: 0; padding: 0; }
+.atlasCodes li { padding: 8px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
 .timeline { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); }
 .visit { position: relative; padding: 0 0 18px 20px; }
 .visit::before { content: ""; position: absolute; left: -6px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); }
@@ -15,7 +19,7 @@
 .code[data-error="true"] { color: var(--warning); }
 .samples { list-style: none; margin: 0; padding: 0; }
 .sample { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
-.sample form { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.sample form { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .toggle { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; font: inherit; font-size: var(--text-xs); border: 1px solid #bfcbd5; border-radius: 5px; background: white; color: var(--blue); font-weight: 700; cursor: pointer; }
 .toggle[aria-pressed="true"] { border-color: var(--ok); background: var(--ok); color: white; }
 .toggle[aria-pressed="true"] .atlas { background: white; }

@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cookies } from "next/headers";
 import { registerSamplesAction } from "@/app/(workspace)/sample-registry/actions";
-import { addOrderToStudy, assignOrderVisits, getOrderStudy, getPatientOverview, getStudyOverview } from "@/lib/data/studies";
+import { addOrderToStudy, assignOrderVisits, getOrderStudy, getPatientOverview, getStudyOverview, setAtlasMark } from "@/lib/data/studies";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import type { SampleInput } from "@/lib/samples";
@@ -64,6 +64,23 @@ describe("demo mode", () => {
     expect(await redirected(registerSamplesAction({}, payload))).toEqual({ redirect: "/sample-registry?order=ORD043&saved=1" });
     expect(await assignOrderVisits("ORD043")).toBeNull();
   });
+
+  it("automatically marks eligible samples when registered or linked later and preserves a staff unmark", async () => {
+    const order = { orderId: "ORD043", orderCode: "ORD043", shipmentId: null };
+    const save = (samples: SampleInput[]) => redirected(registerSamplesAction({}, { ...order, samples }));
+    expect(await save([sample("live_later", "SYN-003", "D5", "live PMN")])).toEqual({ redirect: "/sample-registry?order=ORD043&saved=1" });
+    await addOrderToStudy("ORD043", { title: "Synthetic pilot follow-up" });
+    expect(await save([
+      sample("live_now", "SYN-003", "D7", "Neutrophils (live)"),
+      sample("plain", "SYN-003", "D7", "neutrophils"),
+      sample("invalid_code", "SYN-003", "D-3", "live neutrophils"),
+    ])).toMatchObject({ redirect: expect.stringContaining("saved=3&linked=4") });
+    const marks = async () => (await getStudyOverview("STD003"))!.samples.map(item => [item.code, item.atlas]);
+    expect(await marks()).toEqual([["ORD043-S001", true], ["ORD043-S002", true], ["ORD043-S003", false], ["ORD043-S004", false]]);
+    await setAtlasMark("ORD043-S001", false);
+    await assignOrderVisits("ORD043");
+    expect(await marks()).toEqual([["ORD043-S001", false], ["ORD043-S002", true], ["ORD043-S003", false], ["ORD043-S004", false]]);
+  });
 });
 
 describe("live mode", () => {
@@ -72,13 +89,19 @@ describe("live mode", () => {
     const db = fakePostgrest({
       order: [{ id: "o-1", code: "ORD061", client_id: "c-1", study_id: "s-1", archived_at: null }],
       study: [{ id: "s-1", client_id: "c-1", code: "STD004", title: "Synthetic follow-up", study_number: 4, archived_at: null }],
-      sample: [{ order_id: "o-1", visit_id: "v-1", archived_at: null }, { order_id: "o-1", visit_id: "v-1", archived_at: null }, { order_id: "o-1", visit_id: null, archived_at: null }],
+      sample: [
+        { id: "x-1", order_id: "o-1", visit_id: "v-1", archived_at: null, matrix: "live PMN" },
+        { id: "x-2", order_id: "o-1", visit_id: "v-1", archived_at: null, matrix: "neutrophils" },
+        { id: "x-3", order_id: "o-1", visit_id: null, archived_at: null, matrix: "live neutrophils" },
+      ],
     });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: db.from }) } as never);
     expect(await getOrderStudy("ORD061")).toEqual({ study: { id: "s-1", clientId: "c-1", code: "STD004", title: "Synthetic follow-up" }, choices: [{ id: "s-1", clientId: "c-1", code: "STD004", title: "Synthetic follow-up" }], linked: { samples: 2, visits: 1 } });
     rpc.mockResolvedValueOnce({ data: { linked: 2, visits: 1, patients_created: 1, visits_created: 1, without_day: [{ sample_code: "ORD061-S003", time_point_term: "Crisis" }], without_patient: [] }, error: null });
+    rpc.mockResolvedValueOnce({ data: null, error: null });
     expect(await assignOrderVisits("ORD061")).toEqual({ linked: 2, visits: 1, patientsCreated: 1, visitsCreated: 1, withoutDay: [{ sampleCode: "ORD061-S003", timePointTerm: "Crisis" }], withoutPatient: [] });
     expect(rpc).toHaveBeenCalledWith("assign_order_visits", { p_order_id: "o-1" });
+    expect(rpc).toHaveBeenNthCalledWith(2, "auto_mark_atlas_samples", { p_sample_ids: ["x-1"] });
   });
 
   // 0047: client C-1's patient SYN-001 gave tubes on days 0 and 7. Day 0's plasma went to an order of STD004, day 7's
