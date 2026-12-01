@@ -36,7 +36,9 @@ export type ClinicalSheet = {
 };
 
 // The allowed fields and their header aliases. Adding one here is a privacy decision agreed with the clinicians.
-const headerKey = (header: string) => header.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+// Notes in parentheses are dropped ("Hospitalized (Y/N)", "Disease Category (PI to adjudicate)"), also one cut off by the
+// column width ("… level of care (0= not admitted, 1 = floor").
+const headerKey = (header: string) => header.toLowerCase().replace(/\([^)]*(\)|$)/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
 const PATIENT_HEADERS = new Set(["patient id", "patient", "patientid", "subject id", "subject", "participant id", "participant", "pseudonym", "study id"]);
 const PATIENT_FIELDS: Record<PatientField, string[]> = {
   disease_category: ["disease category", "diseasecategory", "disease group", "diagnosis category", "category"],
@@ -44,14 +46,14 @@ const PATIENT_FIELDS: Record<PatientField, string[]> = {
   age: ["age", "age years", "age y", "age at ed", "age at ed arrival", "age at enrollment"],
   sex: ["sex", "sex at birth", "biological sex"],
   hospitalized: ["hospitalized", "hospitalised", "admitted", "hospital admission", "admitted to hospital"],
-  care_level: ["care level", "level of care", "highest level of care", "highest care level"],
-  died_in_hospital: ["died in hospital", "in hospital death", "in hospital mortality", "hospital death", "death in hospital"],
+  care_level: ["care level", "level of care", "highest level of care", "highest care level", "if admitted floor or higher level of care"],
+  died_in_hospital: ["died in hospital", "in hospital death", "in hospital mortality", "hospital death", "death in hospital", "did patient die in hospital"],
   days_to_discharge: ["days to discharge", "length of stay", "length of stay days", "los", "los days"],
 };
-const DRAW_FIELDS = { draw_day: ["draw day", "study day", "day", "day of draw", "collection day"], collection_time: ["collection time", "draw time", "time of collection", "time of draw"] };
+const DRAW_FIELDS = { draw_day: ["draw day", "study day", "day", "day of draw", "collection day"], collection_time: ["collection time", "draw time", "time of collection", "time of draw", "time of blood collection"] };
 // Read in memory only, to count days; never in the output.
 const DATE_FIELDS = {
-  ed_date: ["ed date", "ed arrival", "ed arrival date", "ed visit date", "date of ed visit", "date of ed arrival", "ed presentation date"],
+  ed_date: ["ed date", "ed arrival", "ed arrival date", "ed visit date", "date of ed visit", "date of ed arrival", "ed presentation date", "date of ed presentation"],
   collection_date: ["collection date", "draw date", "date of collection", "date of draw", "collection date time", "collection datetime"],
   discharge_date: ["discharge date", "date of discharge", "hospital discharge date"],
 };
@@ -116,6 +118,12 @@ function readSex(value: Cell): Read<Sex> {
   if (["m", "male", "man"].includes(text)) return ok("male");
   if (["other", "o", "x", "intersex"].includes(text)) return ok("other");
   return bad("is not female, male or other");
+}
+// The workbook codes the level of care 0 = not admitted, 1 = floor, 2 = above floor; text is kept as written.
+const CARE_CODES: Record<string, string> = { "0": "Not admitted", "1": "Floor", "2": "Above floor" };
+function readCareLevel(value: Cell): Read<string> {
+  const code = typeof value === "number" ? String(value) : clean(value);
+  return code in CARE_CODES ? ok(CARE_CODES[code]) : readText(value, 80);
 }
 function readYesNo(value: Cell): Read<boolean> {
   if (typeof value === "boolean") return ok(value);
@@ -192,7 +200,7 @@ function readField(field: PatientField, value: Cell): Read<unknown> {
   switch (field) {
     case "disease_category": return readText(value, 120);
     case "diagnosis": return readText(value, 120);
-    case "care_level": return readText(value, 80);
+    case "care_level": return readCareLevel(value);
     case "age": return readAge(value);
     case "sex": return readSex(value);
     case "hospitalized": case "died_in_hospital": return readYesNo(value);
@@ -284,9 +292,13 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
     const inMemory: { day: number; collectedDay: number | null }[] = [];
     for (const draw of entry.draws) {
       const counted = ed !== null && draw.collected ? draw.collected.day - ed : null;
-      const candidates = [...new Set([draw.drawDay, draw.idDay, counted].filter((day): day is number => day !== null))];
-      if (candidates.length > 1) { conflicts.push({ patient, field: "draw day", message: `Row ${draw.row}: the draw day, the ID and the days from ED arrival disagree` }); continue; }
-      if (!candidates.length) { conflicts.push({ patient, field: "draw day", message: `Row ${draw.row}: a draw without a day (no Draw day and no ED arrival date to count from)` }); continue; }
+      // The study day written by the clinicians (Draw day column or the ID's -D) wins; the days counted from ED arrival
+      // only fill a draw that has neither (a late-evening arrival makes D0 fall on the next calendar day).
+      const written = [...new Set([draw.drawDay, draw.idDay].filter((day): day is number => day !== null))];
+      const candidates = written.length ? written : counted !== null ? [counted] : [];
+      if (candidates.length > 1) { conflicts.push({ patient, field: "draw day", message: `Row ${draw.row}: the Draw day column and the ID disagree` }); continue; }
+      // No day yet (no Draw day, no -D, no ED arrival date): not a conflict, the workbook just has not given it yet.
+      if (!candidates.length) continue;
       const day = candidates[0];
       const time = draw.time ?? draw.collected?.time ?? null;
       const known = draws.get(day);
