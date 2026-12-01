@@ -15,7 +15,7 @@ const catalog: Record<ChartKind,{label:string;description:string;height:number}>
   volcano: {label:'Follow-up volcano', description:'Mean paired change and its significance at one visit, against baseline.', height:360},
   heatmap: {label:'Follow-up heatmap', description:'Mean paired change of each class at every visit, against baseline.', height:330},
   trajectories: {label:'Patient trajectories', description:'One feature across the visits, one line per patient.', height:420},
-  paired: {label:'Paired change by patient', description:'Each patient’s baseline and later value for one feature, with the paired test.', height:400},
+  paired: {label:'Paired change', description:'Each patient’s baseline and later value for one feature, with the paired test.', height:400},
 };
 export const entries: CatalogEntry[] = chartKinds.map(kind => ({
   id: chartSource(kind), family: 'nexo_followup', group:'Follow-up', output:kind, render:'plotly', needs:null,

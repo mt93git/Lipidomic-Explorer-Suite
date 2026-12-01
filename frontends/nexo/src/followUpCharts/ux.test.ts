@@ -26,9 +26,9 @@ const notes = (figure: {layout: {annotations?: {text: string}[]}}) => (figure.la
 
 it('names the Library entries plainly, like the rest of the catalog, at the standard card width', () => {
   const standard = (catalog.outputs as {id:string;defaultSize:{width:number}}[]).find(e => e.id === 'results_dashboard-plot_pca')!.defaultSize.width;
-  expect(entries.map(e => e.label)).toEqual(['Follow-up volcano','Follow-up heatmap','Patient trajectories','Paired change by patient']);
+  expect(entries.map(e => e.label)).toEqual(['Follow-up volcano','Follow-up heatmap','Patient trajectories','Paired change']);
   for (const entry of entries) {
-    expect(entry.label.length).toBeLessThanOrEqual(26);
+    expect(entry.label.length).toBeLessThanOrEqual(20); // two Library tile lines, the whole inspector title
     expect(entry.description).toMatch(/^[A-Z].*\.$/);
     expect(entry.defaultSize.width).toBe(standard);
   }

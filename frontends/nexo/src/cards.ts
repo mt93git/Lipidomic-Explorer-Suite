@@ -370,7 +370,7 @@ export class Card {
     const notes = kind && !this.node.finished ? [
       summarisesPatients(kind) && this.followUpSelection.patient ? patientNote : '',
       kind === 'heatmap' && this.followUpSelection.day ? 'All days (Day filter not applied)' : '',
-    ].filter(Boolean).join(' · ') : '';
+    ].filter(Boolean).join('\n') : '';
     if (!(kind ? notes : show)) { this.followUpNote.remove(); return; }
     this.followUpNote.className = kind ? 'card-follow-up-note card-follow-up-note-top' : 'card-follow-up-note';
     this.followUpNote.textContent = notes || 'All days (Day filter not applied)';
