@@ -1,6 +1,6 @@
 // Patient follow-up on Prepare: days parsed from time point labels, the order they give, and the coverage line.
 import { describe, expect, it } from 'vitest';
-import { parseDay, orderTimepoints, initialFollowUp, patientFields, patientStats, coverage, timepointsOf, setDay, timepointOrder, undated } from './followUp';
+import { deduceDesign, parseDay, orderTimepoints, initialFollowUp, patientFields, patientStats, coverage, timepointsOf, setDay, timepointOrder, undated } from './followUp';
 
 describe('parseDay', () => {
   it('reads the usual day labels', () => {
@@ -91,4 +91,15 @@ describe('coverage', () => {
   it('the order sent to the API is the labels in order', () => {
     expect(timepointOrder(followUp)).toEqual(['BL', 'D7', 'D14']);
   });
+});
+
+it('deduces pairing only from named patients at distinct, nonempty visits', () => {
+  expect(deduceDesign(fields, samples)).toBe('Each patient appears at several time points: P1–P3 across 3 time points.');
+  expect(deduceDesign(fields, ['s1', 's4', 's5'])).toBe('1 of 2 patients appears at several time points.');
+  expect(deduceDesign({ TimePoint: fields.TimePoint, Batch: fields.Group2 }, samples)).toBeUndefined();
+  expect(deduceDesign({ ...fields, TimePoint: { s1: 'BL', s2: 'BL', s3: ' ' } }, samples)).toBeUndefined();
+});
+it('starts an inferred study with undated labels after all numbered days', () => {
+  const metadata = { ...fields, TimePoint: { s1: 'D14', s2: 'Relapse', s3: 'D0', s4: 'D7' } };
+  expect(initialFollowUp(metadata, samples)?.timepoints.map(t => t.label)).toEqual(['D0', 'D7', 'D14', 'Relapse']);
 });

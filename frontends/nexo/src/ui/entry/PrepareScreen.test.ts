@@ -172,7 +172,21 @@ describe('patient follow-up', () => {
   const dayInput = (tree: ReactElement<any>[], label: string) => tree.find(e => e.type === 'input' && e.props['aria-label'] === `Day of ${label}`)!;
   const order = ['BL', 'D7', 'Day 28', 'Relapse'];
 
+  it('suggests paired for repeat visits and respects the independent override', async () => {
+    const tree = draw();
+    expect(input(tree, 'Sample relationship').props.value).toBe('paired');
+    expect(tree.some(e => e.props.className === 'pair inferred-design')).toBe(true);
+    expect(tree.some(e => e.type === 'option' && text(e) === 'Paired (same patient over time)')).toBe(true);
+    expect(tree.some(e => e.type === 'p' && text(e) === 'Each patient appears at several time points: P1–P3 across 4 time points.')).toBe(true);
+    input(tree, 'Experimental unit').props.onChange({ target: { value: 'Human' } });
+    await submit(draw());
+    expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-session', 'Human', 'paired', order);
+    input(draw(), 'Sample relationship').props.onChange({ target: { value: 'independent' } });
+    await submit(draw());
+    expect(edge.confirmDesign).toHaveBeenLastCalledWith('synthetic-session', 'Human', 'independent');
+  });
   it('is not asked without two time points', () => {
+    expect(input(render(), 'Sample relationship').props.value).toBe('');
     expect(render().some(e => e.type === 'h2' && text(e) === 'Follow-up')).toBe(false);
   });
   it('shows the patient field, the time points by parsed day and the coverage', () => {
