@@ -21,9 +21,9 @@ describe("patient page", () => {
     expect(day7.closest("li")).toHaveTextContent("Atlas code SYN-002-D7");
     const plasma = within(day7).getByRole("link", { name: "ORD044-S007" }).closest("li")!;
     expect(within(plasma).getByRole("link", { name: "ORD044" })).toHaveAttribute("href", "/orders/ORD044");
-    expect(within(plasma).getByRole("button", { name: /Goes to the Atlas/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(plasma).getByRole("button", { name: "Goes to the Atlas · SYN-002-D7" })).toHaveAttribute("aria-pressed", "true");
     const neutrophils = within(day7).getByRole("link", { name: "ORD044-S008" }).closest("li")!;
-    expect(within(neutrophils).getByRole("button", { name: "Goes to the Atlas SYN-002-D7" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(neutrophils).getByRole("button", { name: "Send to Atlas" })).toHaveAttribute("aria-pressed", "false");
     expect(within(screen.getByRole("list", { name: "Samples of D14" })).getAllByRole("link", { name: "ORD057" })).toHaveLength(2);
   });
 
@@ -35,7 +35,7 @@ describe("patient page", () => {
     expect(screen.getByText("Disease category").nextSibling).toHaveTextContent("Synthetic category A");
     const day7 = screen.getByRole("list", { name: "Samples of D7" });
     expect(day7.closest("li")).toHaveTextContent("No Atlas code: The pseudonym P1_A is not letters then digits");
-    for (const button of within(day7).getAllByRole("button", { name: /Goes to the Atlas/ })) expect(button).toBeDisabled();
+    for (const button of within(day7).getAllByRole("button", { name: "Send to Atlas" })) expect(button).toBeDisabled();
     // ORD044-S001 was marked before: it can still be unmarked.
     expect(within(screen.getByRole("list", { name: "Samples of D0" })).getAllByRole("button", { pressed: true })[0]).toBeEnabled();
   });

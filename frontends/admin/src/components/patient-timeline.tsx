@@ -5,7 +5,7 @@ import type { Patient } from "@/lib/study";
 import styles from "./study.module.css";
 
 // One patient of a follow-up study (phase 2C): status and disease category, then the visits by day, each with its
-// Behaviour Atlas code (or why it has none) and its derived samples (matrix, sample, order, "Goes to the Atlas").
+// Behaviour Atlas code (or why it has none) and its derived samples (matrix, sample, order, the Atlas toggle).
 export function PatientTimeline({ overview, patient }: { overview: StudyOverview; patient: Patient }) {
   const timeline = patientTimeline(overview, patient.id);
   return <>
@@ -27,7 +27,7 @@ export function PatientTimeline({ overview, patient }: { overview: StudyOverview
             {atlas.error === null ? <>Atlas code <span className="mono">{atlas.code}</span></> : <>No Atlas code: {atlas.error}</>}
           </p>
           {samples.length === 0
-            ? <p className="muted"><small>No sample from this draw.</small></p>
+            ? <p className="muted"><small>Tube received · not split yet.</small></p>
             : <ul className={styles.samples} aria-label={`Samples of ${dayHeading(visit.day)}`}>{samples.map(item => <li className={styles.sample} key={item.code} id={item.code}>
               <span className={styles.chip}>{item.matrix ?? "sample"}</span>
               <Link className="mono" href={`/samples/${item.code}`}>{item.code}</Link>

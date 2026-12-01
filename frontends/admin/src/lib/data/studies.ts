@@ -141,7 +141,7 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
 // (admin.sample_destination, 0044). Read for the coverage matrix, the patient page and the order's Atlas codes.
 
 type PatientRow = { id: string; study_id: string; code: string; status: Patient["status"]; disease_category: string | null };
-type VisitRow = { id: string; patient_id: string; day: number; label: string | null };
+type VisitRow = { id: string; patient_id: string; day: number; label: string | null; order_id?: string | null };
 type SampleRow = { id: string; sample_code: string; order_id: string; matrix: string | null; visit_id: string | null; patient_term: string | null; time_point_term: string | null };
 const SAMPLE_COLUMNS = "id, sample_code, order_id, matrix, visit_id, patient_term, time_point_term";
 
@@ -170,11 +170,12 @@ export async function getStudyOverview(code: string): Promise<StudyOverview | nu
   const patients: Patient[] = ((patientRows.data ?? []) as PatientRow[])
     .map(row => ({ id: row.id, studyId: row.study_id, code: row.code, status: row.status, diseaseCategory: row.disease_category }));
   const visitRows = patients.length
-    ? await db.from("visit").select("id, patient_id, day, label").in("patient_id", patients.map(item => item.id)).is("archived_at", null)
+    ? await db.from("visit").select("id, patient_id, day, label, order_id").in("patient_id", patients.map(item => item.id)).is("archived_at", null)
     : { data: [], error: null };
   if (visitRows.error) throw refusal(visitRows.error);
-  const visits: Visit[] = ((visitRows.data ?? []) as VisitRow[]).map(row => ({ id: row.id, patientId: row.patient_id, day: row.day, label: row.label }));
   const orders = new Map(((orderRows.data ?? []) as { id: string; code: string }[]).map(row => [row.id, row.code]));
+  const visits: Visit[] = ((visitRows.data ?? []) as VisitRow[])
+    .map(row => ({ id: row.id, patientId: row.patient_id, day: row.day, label: row.label, orderCode: row.order_id ? orders.get(row.order_id) ?? null : null }));
   // The study's orders' samples, and the samples of its visits that sit in an order since taken out of the study.
   const [byOrder, byVisit] = await Promise.all([
     orders.size ? db.from("sample").select(SAMPLE_COLUMNS).in("order_id", [...orders.keys()]).is("archived_at", null) : { data: [], error: null },

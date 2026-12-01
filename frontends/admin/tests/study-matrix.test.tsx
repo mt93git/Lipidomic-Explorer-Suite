@@ -22,14 +22,14 @@ describe("study page: coverage matrix", () => {
     expect(within(table).getByRole("img", { name: "goes to the Atlas as SYN-002-D7" })).toBeInTheDocument();
     expect(within(table).getAllByRole("img")).toHaveLength(2);
     expect(screen.getByText(/4 patients · 3 days · 24 samples on a visit · 2 for the Atlas/)).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Visits without a day" })).toHaveTextContent("SYN-003 · Crisis · ORD057-S009");
+    expect(screen.getByRole("list", { name: "Samples whose time point has no day" })).toHaveTextContent("SYN-003 · Crisis · ORD057-S009");
   });
 
-  it("an empty cell is no draw", () => {
+  it("an empty cell is no visit", () => {
     const withoutDay14 = { ...overview, visits: overview.visits.filter(visit => !(visit.day === 14 && visit.patientId === overview.patients[3].id)) };
     render(<StudyMatrix overview={withoutDay14} />);
     const last = screen.getAllByRole("row").at(-1)!;
-    expect(within(last).getByLabelText("No draw")).toBeInTheDocument();
+    expect(within(last).getByLabelText("No visit")).toBeInTheDocument();
   });
 });
 
@@ -41,7 +41,8 @@ describe("a visit received with Day pending (0045)", () => {
     const withPending = { ...overview, visits: [pending, ...overview.visits] };
     expect(coverage(withPending).days).toEqual([0, 7, 14]);
     render(<StudyMatrix overview={{ ...withPending, visits: [{ ...pending, id: "pending-visit-2" }, ...withPending.visits] }} />);
-    expect(screen.getByText("2 visits with day pending")).toBeInTheDocument();
+    expect(screen.getByText("2 visits with day pending", { selector: "summary" })).toBeInTheDocument();
+    expect(screen.getByText("2 visits with day pending", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Visits with day pending" })).toHaveTextContent("SYN-001 · 2 visits with day pending");
     expect(within(screen.getByRole("list", { name: "Visits with day pending" })).getByRole("link", { name: "SYN-001" })).toHaveAttribute("href", "/studies/STD001/patients/SYN-001");
     const timeline = patientTimeline(withPending, patient.id);

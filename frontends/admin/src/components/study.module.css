@@ -17,7 +17,8 @@
 .samples { list-style: none; margin: 0; padding: 0; }
 .sample { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
 .sample form { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-.toggle { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; font: inherit; font-size: var(--text-xs); border: 1px solid #bfcbd5; border-radius: 5px; background: white; color: var(--muted); cursor: pointer; }
-.toggle[aria-pressed="true"] { border-color: var(--ok); background: var(--ok-tint); color: var(--ok); }
+.toggle { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; font: inherit; font-size: var(--text-xs); border: 1px solid #bfcbd5; border-radius: 5px; background: white; color: var(--blue); font-weight: 700; cursor: pointer; }
+.toggle[aria-pressed="true"] { border-color: var(--ok); background: var(--ok); color: white; }
+.toggle[aria-pressed="true"] .atlas { background: white; }
 .toggle:disabled { cursor: not-allowed; opacity: .7; }
 .error { color: var(--danger); font-size: var(--text-xs); }
