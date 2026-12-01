@@ -38,13 +38,14 @@ export default async function ReceiveTubePage({ params }: { params: Promise<{ co
         <div className="eyebrow">In this study</div>
         <h2 id="receive-tube-patients">{plural(intake.patients.length, "patient")}</h2>
         <p className="field-hint">Usual gap between draws: {intake.usualGap === null ? "not known yet" : plural(intake.usualGap, "day")}{pending ? ` · ${plural(pending, "visit")} with day pending` : ""}.</p>
-        <ul className="order-list compact" aria-label="Patients and visit days">
-          {intake.patients.map(patient => <li key={patient.code}>
-            <span className="order-code">{patient.code}</span>
-            <small>{patient.days.length ? `Days ${[...patient.days].sort((a, b) => a - b).join(", ")}` : "No dated visit"}{patient.pending ? ` · ${patient.pending} pending` : ""}</small>
-          </li>)}
-          {!intake.patients.length && <li className="muted">No patient yet: the first tube creates one.</li>}
-        </ul>
+        {intake.patients.length
+          ? <dl className="facts" aria-label="Patients and visit days">
+            {intake.patients.map(patient => <div className="fact-row" key={patient.code}>
+              <dt className="mono">{patient.code}</dt>
+              <dd>{patient.days.length ? `Days ${[...patient.days].sort((a, b) => a - b).join(", ")}` : "No dated visit"}{patient.pending ? ` · ${patient.pending} pending` : ""}</dd>
+            </div>)}
+          </dl>
+          : <p className="empty-state">No patient yet: the first tube creates one.</p>}
       </section>
     </div>
   </>;

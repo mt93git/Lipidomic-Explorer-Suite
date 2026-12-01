@@ -155,7 +155,7 @@ export function LabelCapture({ onConfirm, suggestDay, readPhoto }: Props) {
       <input id="label-capture-day" type="number" inputMode="numeric" step={1} value={pending ? "" : dayText} disabled={pending}
         onChange={event => { setDayText(event.target.value); setDayError(null); }} aria-describedby="label-capture-day-hint" />
       <small className="field-hint" id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.note ?? "Enter the day of this draw."}</small>
-      <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={pending} onChange={event => { setPending(event.target.checked); setDayError(null); }} /> Day pending (the clinical workbook gives it later)</label>
+      <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={pending} onChange={event => { setPending(event.target.checked); setDayError(null); }} /> Day pending (the clinical workbook gives it later)</label>
       {dayError && <p className="field-error" role="alert">{dayError}</p>}
     </div>
     <div className="form-row">

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import { PATIENT_FIELD_NAMES, previewSummary, type ClinicalPreview, type PatientField } from "@/lib/clinical-sheet";
 
@@ -21,6 +22,7 @@ export function ClinicalImport({ study, serverWorkbook, preview, apply }: Props)
   const [state, setState] = useState<PreviewState | null>(null);
   const [applied, setApplied] = useState<ApplyState | null>(null);
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
 
   async function run(form: FormData) {
     setBusy(true);
@@ -36,7 +38,12 @@ export function ClinicalImport({ study, serverWorkbook, preview, apply }: Props)
   }
   async function confirm(current: Extract<PreviewState, { ok: true }>) {
     setBusy(true);
-    try { setApplied(await apply({ study, rows: current.preview.rows, sha256: current.sha256 })); setState(null); }
+    try {
+      const outcome = await apply({ study, rows: current.preview.rows, sha256: current.sha256 });
+      setApplied(outcome);
+      setState(null);
+      if (outcome.ok) router.refresh(); // the counts above the form
+    }
     catch { setApplied({ ok: false, error: "The clinical data could not be applied. Try again." }); }
     finally { setBusy(false); }
   }
@@ -70,7 +77,7 @@ export function ClinicalImport({ study, serverWorkbook, preview, apply }: Props)
         {ready.preview.timesSet ? `${ready.preview.timesSet} collection ${ready.preview.timesSet === 1 ? "time is" : "times are"} set. ` : ""}
         Conflicts are not applied: what is stored stays as it is.
       </p>
-      {ready.preview.conflicts.length > 0 && <table className="data-table">
+      {ready.preview.conflicts.length > 0 && <table className="registry-table">
         <caption>Conflicts</caption>
         <thead><tr><th scope="col">Patient</th><th scope="col">Field</th><th scope="col">Values</th><th scope="col">Why</th></tr></thead>
         <tbody>{ready.preview.conflicts.map((conflict, index) => <tr key={`${conflict.patient}-${conflict.field}-${index}`}>
