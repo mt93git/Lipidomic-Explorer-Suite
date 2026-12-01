@@ -32,7 +32,7 @@ export const ALL_TABLES = [
   'aliquot', 'box_position', 'exclusion', 'batch', 'batch_version', 'injection', 'result_file',
   'name_map', 'dataset', 'signature', 'audit_event', 'job', 'release_policy', 'invitation', 'shipping_instructions', 'access_request', 'deliverable',
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
-  'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook',
+  'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -101,6 +101,8 @@ async function seedAll(db) {
     await q("INSERT INTO admin.sample_destination(id, client_id, sample_id, destination, marked_by) VALUES ($1, $2, $3, 'behaviour_atlas', $4)", [id(b + 18), c, id(b + 3), U.operator]);
     // 0045: the study's clinical workbook applied once (id k19; only its hash is ever kept).
     await q("INSERT INTO admin.clinical_workbook(id, client_id, study_id, sha256, applied_at, applied_by) VALUES ($1, $2, $3, $4, now(), $5)", [id(b + 19), c, id(b + 15), String(k).repeat(64), U.operator]);
+    // 0046: the automatic sync read it (timestamps only).
+    await q('INSERT INTO admin.clinical_workbook_sync(study_id, checked_at) VALUES ($1, now())', [id(b + 15)]);
   }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);
