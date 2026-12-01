@@ -6,7 +6,7 @@ import type { DemoStudyState, Patient, Visit } from "./study";
 // A patient of the study with the days of its dated visits, and its pending ones.
 export type IntakePatient = { code: string; days: number[]; pending: number };
 export type IntakeOrder = { code: string; title: string };
-export type StudyIntake = { study: { id: string; code: string; title: string }; orders: IntakeOrder[]; patients: IntakePatient[]; usualGap: number | null };
+export type StudyIntake = { study: { id: string; clientId: string; code: string; title: string }; orders: IntakeOrder[]; patients: IntakePatient[]; usualGap: number | null };
 export type TubeInput = { patient: string; day: number | null; orderCode: string | null };
 export type TubeResult = { patient: string; day: number | null; patientCreated: boolean; visitCreated: boolean };
 

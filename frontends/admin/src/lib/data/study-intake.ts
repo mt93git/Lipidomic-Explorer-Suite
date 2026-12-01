@@ -3,12 +3,12 @@ import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
-import { seedDemoStudies, type DemoStudyState } from "../study";
+import { seedDemoStudies, studyCode, type DemoStudyState, type Study } from "../study";
 import { intakePatients, receiveTubeInDemo, usualGap, type StudyIntake, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
-// "Receive a tube" (0045) for /studies/[code]/receive. Live mode reads admin.study, order, patient and visit through
+// "Receive a tube" (0045) for /receive and /studies/[code]/receive. Live mode reads admin.study, order, patient and visit through
 // the signed-in user's client (RLS applies) and writes only through admin.receive_tube; demo mode keeps this browser's
 // records in the demo store (seeded with the synthetic study), as data/studies.ts does.
 const live = () => !getEnvironment().mock;
@@ -56,7 +56,7 @@ export async function getStudyIntake(code: string): Promise<StudyIntake | null> 
     if (visits.error) throw refusal(visits.error);
     const list = intakePatients(patientRows, ((visits.data ?? []) as { patient_id: string; day: number | null }[]).map(row => ({ patientId: row.patient_id, day: row.day })));
     return {
-      study: { id: study.id, code: study.code, title: study.title },
+      study: { id: study.id, clientId: study.client_id, code: study.code, title: study.title },
       orders: ((orders.data ?? []) as { code: string; title: string | null }[]).map(row => ({ code: row.code, title: row.title ?? "" })),
       patients: list, usualGap: usualGap(list),
     };
@@ -69,7 +69,37 @@ export async function getStudyIntake(code: string): Promise<StudyIntake | null> 
     .sort((a, b) => b.code.localeCompare(a.code))
     .map(order => ({ code: order.code, title: order.description }));
   const list = intakePatients(state.patients.filter(patient => patient.studyId === study.id), state.visits);
-  return { study: { id: study.id, code: study.code, title: study.title }, orders, patients: list, usualGap: usualGap(list) };
+  return { study: { id: study.id, clientId: study.clientId, code: study.code, title: study.title }, orders, patients: list, usualGap: usualGap(list) };
+}
+
+// A client's live studies, oldest first, for /receive's study step.
+export async function listClientStudies(clientId: string): Promise<Study[]> {
+  if (live()) {
+    const { data, error } = await (await adminDb()).from("study").select("id, client_id, code, title").eq("client_id", clientId).is("archived_at", null).order("study_number");
+    if (error) throw refusal(error);
+    return ((data ?? []) as LiveStudy[]).map(row => ({ id: row.id, clientId: row.client_id, code: row.code, title: row.title }));
+  }
+  return (await demoStudyState()).studies.filter(item => item.clientId === clientId);
+}
+
+// A new study of the client (admin.create_study, any lab writer), as the order page's "Add to study" makes one: the
+// title only, 200 characters at most (no patient names or dates). Returns its code.
+export async function createClientStudy(clientId: string, title: string): Promise<string> {
+  const clean = title.trim();
+  if (!clean || clean.length > 200) throw new DataError("Enter the study title (200 characters at most).");
+  if (live()) {
+    const db = await adminDb();
+    const created = await db.rpc("create_study", { p_client_id: clientId, p_title: clean });
+    if (created.error) throw refusal(created.error);
+    const row = await db.from("study").select("code").eq("id", String(created.data)).maybeSingle();
+    if (row.error) throw refusal(row.error);
+    if (!row.data) throw new DataError("The new study could not be read back. Reload the page.");
+    return (row.data as { code: string }).code;
+  }
+  const state = await demoStudyState();
+  const study: Study = { id: crypto.randomUUID(), clientId, code: studyCode(state.studies.length + 1), title: clean };
+  await writeDemoStudies({ ...state, studies: [...state.studies, study] });
+  return study.code;
 }
 
 // admin.receive_tube: the patient (created if new) and the visit for that day, or a pending visit (day null).
