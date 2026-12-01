@@ -3,7 +3,10 @@ import type { FollowUpIndex, FollowUpSelection } from './model';
 export interface CanvasFollowUp { index: FollowUpIndex; key: string }
 
 export function validSelection(index: FollowUpIndex, selection?: FollowUpSelection): FollowUpSelection {
-  return selection?.day && index.days.includes(selection.day) ? { day: selection.day } : {};
+  return {
+    ...(selection?.day && index.days.includes(selection.day) && { day: selection.day }),
+    ...(selection?.patient && index.patients.includes(selection.patient) && { patient: selection.patient }),
+  };
 }
 
 export function readFollowUp({ index, key }: CanvasFollowUp): FollowUpSelection {

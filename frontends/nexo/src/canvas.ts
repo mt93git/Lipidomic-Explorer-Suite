@@ -89,6 +89,11 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   const store = createStore({...canvas,nodes:migrateMarkerSymbols(canvas.nodes,session.nexo),nexo:validateNexo(session.nexo,canvas.nodes.map(n=>n.id))});
   const teamView=new Set<string>();
   const followUp = host.followUp;
+  const lensTokens = followUp && getComputedStyle(document.documentElement);
+  const lensStyle = lensTokens ? {
+    mutedOpacity: Number(lensTokens.getPropertyValue('--muted-opacity')),
+    outline: lensTokens.getPropertyValue('--ink').trim(),
+  } : undefined;
   let followUpSelection = followUp ? readFollowUp(followUp) : {};
   let history: Pick<ReturnType<typeof createHistory>, 'dispatch' | 'undo' | 'redo' | 'canUndo' | 'canRedo' | 'cursor'> & { origin?: { kind: string } } = createHistory(store);
   const perf = { lastDrawMs: NaN, draws: 0 };
@@ -186,7 +191,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   }
   function add(node: Node) {
     const c = new Card(node, session, inspect, renderKindFor(node, catalog), restoringIds.has(node.id));
-    if (followUp) c.setFollowUpView(followUp.index, followUpSelection);
+    if (followUp) c.setFollowUpView(followUp.index, followUpSelection, lensStyle);
     const fixedInputs = hasTeamInstance(node) ? undefined : store.get().nexo.nodes[node.id]?.inputs;
     if (fixedInputs) { c.fixedInputs = structuredClone(fixedInputs); Object.keys(c.inputs).forEach(k => delete c.inputs[k]); Object.assign(c.inputs, structuredClone(fixedInputs)); }
     c.onAction(action => {
@@ -956,9 +961,10 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       if (!followUp) return;
       followUpSelection = validSelection(followUp.index, selection);
       writeFollowUp(followUp, followUpSelection);
-      cards.forEach(card => card.setFollowUpView(followUp.index, followUpSelection));
+      cards.forEach(card => card.setFollowUpView(followUp.index, followUpSelection, lensStyle));
       draw();
     },
+    presentedPlot: id => cards.find(c => c.node.id === id)?.presentedPlot(),
     figureOf: id => cards.find(c=>c.node.id===id)?.figure as import('./editor/applyEditor').Figure | undefined,
     cardSource: async (id,size) => cards.find(c=>c.node.id===id)?.reportSource(size),
     setStatistics: (id,statistics) => {history.dispatch(statisticsCommand(id,statistics));},

@@ -150,7 +150,7 @@ export function figure1Figure(role:Role,source:Figure,colours:Map<string,string>
 // The legend under Figure 1: one paragraph per panel, written from each card's figure and settings.
 const TESTS:Record<string,[string,string]>={rank:['Kruskal-Wallis test','Mann-Whitney U tests'],param:['one-way ANOVA','Welch t-tests']};
 const CORRECTIONS:Record<string,string>={BH:'Benjamini-Hochberg',holm:'Holm',bonferroni:'Bonferroni',none:'no'};
-export interface PanelSource {figure?:Figure;url?:string;inputs?:Record<string,unknown>}
+export interface PanelSource {figure?:Figure;url?:string;inputs?:Record<string,unknown>;caption?:string}
 /** A number with a real minus sign. */
 const fixed=(v:number,digits:number)=>v.toFixed(digits).replace(/^-/,'−');
 /** Long decimals (4 or more places) the legend would print from a card (axis titles, limits): 1 decimal from 10, 2
@@ -185,7 +185,10 @@ export function wrap(text:string,width:number,fontSize:number):string[]{
 }
 /** The legend block: largest font from 8 pt down to 6 pt that keeps it under 40% of the page; past that, lines are cut. */
 export function figure1Caption(panels:Panel[],sources:Map<string,PanelSource>):Omit<Caption,'y'>{
- const paragraphs=panels.map(p=>roundNumbers(sentence(p,sources))),lead='Figure 1.',width=A4[0]-2*MARGIN,limit=(A4[1]-2*MARGIN)*.4;
+ const paragraphs=panels.map(p=>{
+  const notes=[...new Set(p.nodes.flatMap(n=>sources.get(n.id)?.caption??[]))];
+  return [roundNumbers(sentence(p,sources)),...notes].join(' ');
+ }),lead='Figure 1.',width=A4[0]-2*MARGIN,limit=(A4[1]-2*MARGIN)*.4;
  let fontSize=8,lines:Caption['lines']=[];
  for(fontSize of [8,7.5,7,6.5,6]){lines=paragraphs.flatMap((p,i)=>wrap(i?p:`${lead} ${p}`,width,fontSize).map((text,j)=>({text,lead:!i&&!j})));if(lines.length*fontSize*1.25<=limit)break;}
  const most=Math.floor(limit/(fontSize*1.25));if(lines.length>most){lines=lines.slice(0,most);const last=lines[most-1];last.text=last.text.slice(0,Math.max(0,last.text.length-1))+'…';}
@@ -217,7 +220,7 @@ export async function figure1Page(nodes:Node[],options:{source:(n:Node)=>Promise
  const items:Positioned[]=[];
  for(const slot of slots){const s=sources.get(slot.nodeId)!,node=nodes.find(n=>n.id===slot.nodeId);
   const side=slot.role==='pca'?legend:slot.role==='comp'?compLegends.get(slot.nodeId):undefined,height=slot.height,width=side?slot.width-side.width:slot.width,box={...slot,width:width-LETTER_PAD,height};
-  const image=s.figure?await options.render(figure1Figure(slot.role,s.figure,colours,order,box,(slot.role==='pcascore'||slot.role==='comp')&&multi(slot.role)&&node?{title:node.label}:{}),box.width,box.height):s.url!;
+  const image=s.figure?await options.render(s.caption ? s.figure : figure1Figure(slot.role,s.figure,colours,order,box,(slot.role==='pcascore'||slot.role==='comp')&&multi(slot.role)&&node?{title:node.label}:{}),box.width,box.height):s.url!;
   items.push({x:slot.x,y:slot.y,width,height,node,image,...(slot.letter?{letter:slot.letter}:{})});}
  const bottom=Math.max(...slots.map(s=>s.y+s.height));
  return {width:A4[0],height:A4[1],items,figure1:true,caption:{...caption,y:bottom+gap},...(legends.length?{legends}:{}),...(title?{titleBlock:title}:{})};

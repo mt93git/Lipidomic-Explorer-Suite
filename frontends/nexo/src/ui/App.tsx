@@ -145,8 +145,17 @@ export function App({ session, title, notice, starter = 'none', followUp }: { se
     const off = canvasHandle.onChange(selection);
     const shellSubscription = store.subscribe(v => v.ui.inspectorOpen, isOpen => { if (!isOpen && previous) closed = true; if (isOpen) closed = false; });
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],dialog,[role=dialog]')) return;
-      if (document.querySelector('.menu-wrap .menu,.card-menu:not([hidden])')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement;
+      if (target.closest('dialog,[role=dialog]') || document.querySelector('.menu-wrap .menu,.card-menu:not([hidden])')) return;
+      const followUp = canvasHandle.followUpView?.();
+      if (followUp?.selection.patient && (target.closest('.follow-up-control') || !target.closest('input,textarea,select,[contenteditable]'))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        canvasHandle.setFollowUpView?.({ ...followUp.selection, patient: undefined });
+        return;
+      }
+      if (target.closest('input,textarea,select,[contenteditable]')) return;
       if (store.get().ui.inspectorOpen) { event.stopImmediatePropagation(); event.preventDefault(); ui({inspectorOpen:false}); }
       else if (store.get().ui.libraryOpen) { event.stopImmediatePropagation(); event.preventDefault(); ui({libraryOpen:false}); viewport?.focus({preventScroll:true}); }
     };

@@ -142,11 +142,12 @@ function Boot() {
   async function open(id: string) {
     const attempt = begin({ kind: 'checkpoint', id }, s.opening);
     try { const opened = await openSession(id, attempt.controller.signal); if (!attempt.current()) return; const shared = await project({ kind: 'checkpoint', id }, opened, attempt.controller.signal); if (!attempt.current()) return; setPrepared(undefined); setStarter('none');
-      const datasetId = new URL(location.href).searchParams.get('dataset');
+      const dataset = (opened as Partial<DatasetSession>).dataset;
+      const datasetId = dataset?.adminDatasetId ?? new URL(location.href).searchParams.get('dataset');
       const confirmed = validateSavedDesign(opened.nexo?.design)?.followUp;
       const metadata = datasetId && confirmed ? await datasetChoices(datasetId, attempt.controller.signal) : undefined;
       if (!attempt.current()) return;
-      setFollowUp(datasetId && confirmed ? canvasFollowUp(datasetId, metadata?.version ?? 1, confirmed, metadata) : undefined);
+      setFollowUp(datasetId && confirmed ? canvasFollowUp(datasetId, dataset?.version ?? metadata?.version ?? 1, confirmed, metadata, dataset?.settings) : undefined);
       show(opened); if (shared) return; const url = new URL(location.href); url.searchParams.set('checkpoint', id); history.replaceState(null, '', url); }
     catch (e) { if (attempt.current()) fail(e); }
     finally { attempt.done(); }

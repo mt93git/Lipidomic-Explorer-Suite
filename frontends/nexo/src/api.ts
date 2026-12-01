@@ -33,7 +33,7 @@ import { mockAdminTokenFetch, mockAdminToken } from './mock/adminToken';
 export { AdminSignInRequired, adminSignInUrl, knownAdminView, type AdminView } from './api/adminToken';
 import { datasetStrings } from './ui/strings';
 export type * from './api/types';
-import { checkpointRecords, checkpointCanvas, checkpointNexo, putCheckpoint, removeCheckpoint } from './mock/checkpointStore';
+import { checkpointRecords, checkpointCanvas, checkpointNexo, checkpointDataset, putCheckpoint, removeCheckpoint } from './mock/checkpointStore';
 import type { Checkpoint } from './api/types';
 import session from './mock/session.json';
 import pca from './mock/pca.json';
@@ -203,6 +203,8 @@ export const openSession = (checkpointId: string, signal?: AbortSignal): Promise
   if (!checkpointRecords().some(c => c.id === checkpointId)) throw new Error('Unknown checkpoint');
   const value = structuredClone(session) as Session;
   value.canvas = checkpointCanvas(checkpointId) ?? value.canvas; value.nexo=checkpointNexo(checkpointId)??null;
+  const dataset = checkpointDataset(checkpointId), record = dataset && mockDatasetRecord(dataset.adminDatasetId);
+  if (dataset && record && dataset.settings) Object.assign(value, { dataset }, mockPreparedCounts(record, dataset.settings));
   // Mock only: localStorage nexo.mock.nearLimit=1 opens a checkpoint whose project records are near Team's limit.
   if (globalThis.localStorage?.getItem('nexo.mock.nearLimit') === '1') value.near_limit = true;
   value.sessionId = crypto.randomUUID(); value.design = {allowed:false, unit:null, type:null, confirmed:false}; value.deState = null;
@@ -405,7 +407,7 @@ export const validateCanvas = sessionRoute('validateCanvas', (id:string, token:s
 export const saveCheckpoint = sessionRoute('saveCheckpoint', (id:string,label:string,canvas:{token:string;state:unknown},nexo?:import('./state/nexo').Nexo): Promise<Checkpoint> => mock ? enqueue(async()=>{
  mockOutage(); if(nexo!==undefined)assertNexoMember(nexo);
  const ack=acknowledgements.get(id);if(!ack||ack.token!==canvas.token||JSON.stringify(ack.state)!==JSON.stringify(canvas.state))throw Error('Canvas validation did not ack (409)');
- acknowledgements.delete(id); await new Promise(r=>setTimeout(r,150));if(mockCounters.saveFault)throw Error(mockCounters.saveFault);return putCheckpoint(label,canvas.state,nexo).then(record=>(mockCohortSaved(id,record.id),mockPaletteSaved(id,record.id),record));
+ acknowledgements.delete(id); await new Promise(r=>setTimeout(r,150));if(mockCounters.saveFault)throw Error(mockCounters.saveFault);return putCheckpoint(label,canvas.state,nexo,(mockSession(id) as Partial<DatasetSession>).dataset).then(record=>(mockCohortSaved(id,record.id),mockPaletteSaved(id,record.id),record));
 }) : checkpointRequest(`${path(id)}/checkpoints`,{label,canvas,nexo}));
 export const uploadCheckpoint = async (file:File,label:string): Promise<Checkpoint> => {
  if(mock){const state=await readCheckpointZip(file);const checked=validateState(state);if(!checked.ok)throw Error(checked.message);return putCheckpoint(label,state,validateNexo(await readCheckpointZip(file,'nexo-canvas-v1.json')));}

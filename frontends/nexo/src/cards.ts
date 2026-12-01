@@ -1,4 +1,4 @@
-import { viewFigure, type FollowUpIndex, type FollowUpSelection } from './followUpView/model';
+import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
 // Card chrome above the plot: the 36 px header (bottom border included) and the card's 1 px top and bottom
@@ -46,7 +46,7 @@ interface Plotly {
   relayout(el: HTMLElement, update: Record<string, unknown>): Promise<unknown>;
   purge(el: HTMLElement): void;
   toImage(el: HTMLElement | { data: unknown[]; layout: Record<string, unknown> }, options: Record<string, unknown>): Promise<string>;
-  downloadImage(el: HTMLElement, options: Record<string, unknown>): Promise<unknown>;
+  downloadImage(el: HTMLElement | import('./editor/applyEditor').Figure, options: Record<string, unknown>): Promise<unknown>;
 }
 declare global { interface Window { Plotly?: Plotly } }
 let plotlyLoading: Promise<Plotly> | undefined;
@@ -328,16 +328,20 @@ export class Card {
   }
   private followUp?: FollowUpIndex;
   private followUpSelection: FollowUpSelection = {};
+  private lensStyle?: LensStyle;
   private followUpNote = document.createElement('span');
 
-  setFollowUpView(index: FollowUpIndex, selection: FollowUpSelection) {
+  setFollowUpView(index: FollowUpIndex, selection: FollowUpSelection, style?: LensStyle) {
     if (this.node.kind !== 'plot') return;
     const previous = this.followUpSelection;
     this.followUp = index;
     this.followUpSelection = selection;
-    this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!this.figure && this.view().showsAllDays));
-    if (this.renderKind !== 'plotly' || previous.day === selection.day) return;
-    if (this.figure && this.view(selection.day ? selection : previous).showsAllDays) return;
+    this.lensStyle = style;
+    const raw = this.figure as import('./editor/applyEditor').Figure | undefined;
+    const viewed = raw && this.view(selection, raw);
+    this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!viewed?.showsAllDays));
+    if (this.renderKind !== 'plotly' || previous.day === selection.day && previous.patient === selection.patient) return;
+    if (raw && !viewed?.caption && !this.view(previous, raw).caption) return;
     this.png = undefined; this.pngFor = undefined;
     const tier = this.current;
     if (tier === 'live' || tier === 'frozen') {
@@ -354,13 +358,20 @@ export class Card {
   }
 
   private view(selection = this.followUpSelection, figure = this.edited()) {
-    return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection);
+    return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection, this.lensStyle);
   }
 
   private displayFigure() {
     const viewed = this.view();
     this.showFollowUpNote(viewed.showsAllDays);
     return viewed.figure;
+  }
+
+  presentedPlot(raw: unknown = this.figure): (FollowUpPlot & { original: import('./editor/applyEditor').Figure }) | undefined {
+    if (!raw || this.renderKind !== 'plotly' || !(this.followUpSelection.day || this.followUpSelection.patient)) return;
+    const original = this.edited(raw) as import('./editor/applyEditor').Figure;
+    const { figure, caption } = this.view(this.followUpSelection, original);
+    if (caption) return { figure, caption, original };
   }
 
   async finish() {
@@ -385,7 +396,7 @@ export class Card {
       if(this.renderer.kind==='plotly') {
         const Plotly=await plotlyReady().catch(()=>{throw new Error(messages.notReady);});
         let gd=this.plot;
-        if(!gd || this.teamPreview || this.followUpSelection.day) {
+        if(!gd || this.teamPreview || this.followUpSelection.day || this.followUpSelection.patient) {
           if(!this.figure)this.figure=(await this.fetchFigure().catch(()=>{throw new Error(messages.notReady);})).figure;
           temporary=document.createElement('div');
           Object.assign(temporary.style,{position:'fixed',left:'-10000px',top:'0',width:`${this.node.width}px`,height:`${this.node.height-CARD_CHROME}px`});
@@ -491,10 +502,12 @@ export class Card {
   /** The report's source for this card: its current figure as the card draws it (inputs, editor, Nexo style, statistics)
    *  through the card's own fetch, whatever its zoom tier or finished state; an image card's PNG at 2x. A data URL, so a
    *  page SVG can carry it. Undefined when the card has nothing to draw (an illustration, or a fetch that fails). */
-  async reportSource(size?: { width: number; height: number }): Promise<{ figure?: import('./editor/applyEditor').Figure; url?: string } | undefined> {
+  async reportSource(size?: { width: number; height: number }): Promise<{ figure?: import('./editor/applyEditor').Figure; url?: string; caption?: string } | undefined> {
     if (this.disposed || this.node.kind !== 'plot') return undefined;
     if (this.renderer.kind === 'plotly') {
       const figure = (await this.fetchFigure()).figure as unknown as import('./editor/applyEditor').Figure;
+      const presented = this.presentedPlot(figure);
+      if (presented) return { figure: structuredClone(presented.figure), caption: presented.caption };
       return { figure: structuredClone(this.edited(figure, true)) as unknown as import('./editor/applyEditor').Figure };
     }
     // `size` (CSS px): the report asks for the image again at the size it takes on its A4 page.
@@ -781,7 +794,10 @@ export class Card {
   }
   async download() {
     if (this.renderer.kind === 'image' && this.png) { const link = document.createElement('a'); link.href = this.png; link.download = `${this.node.id}.png`; link.click(); return; }
-    if (!this.plot) throw new Error('Select a live plot at 50% zoom or higher to download.');
-    await (await plotlyReady()).downloadImage(this.plot, { format: 'png', filename: this.node.id });
+    const presented = this.presentedPlot();
+    const plot = presented ? withFollowUpCaption(presented.figure, presented.caption) : this.plot;
+    if (!plot) throw new Error('Select a live plot at 50% zoom or higher to download.');
+    await (await plotlyReady()).downloadImage(plot, { format: 'png', filename: this.node.id,
+      ...(presented && { width: this.node.width, height: this.node.height - CARD_CHROME }) });
   }
 }

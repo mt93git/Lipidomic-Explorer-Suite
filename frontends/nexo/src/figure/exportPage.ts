@@ -3,6 +3,7 @@ import {phrases} from '../ui/strings';
 import type {Document} from '../state/document';
 import {model,selectedNodes,type Page} from './layout';
 import type {Node} from '../api';
+import type {FollowUpPlot} from '../followUpView/model';
 import type {Figure} from '../editor/applyEditor';
 import {imageSource} from '../ui/Dialogs/ExportDialog';
 import {loadJsPdf} from '../export/pngPdf';
@@ -39,24 +40,24 @@ export function pageSVG(page:Page,doc:Document):SVGSVGElement {
  if(!page.figure1&&!page.report&&(page.draft||doc.showPageFurniture))text(page.draft?'Descriptive draft · review scientific settings before publication':'Finished figure snapshots',46,page.height-28,8);return svg;
 }
 function download(blob:Blob,name:string){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify(phrases.downloaded(name));}
-export async function exportPage(kind:'svg'|'pdf'|'print',doc:Document,nodes:Node[]){
+export async function exportPage(kind:'svg'|'pdf'|'print',doc:Document,nodes:Node[],presentedPlot?:(id:string)=>FollowUpPlot|undefined){
  const pages=model(doc,selectedNodes(doc,nodes)),svgs=pages.map(p=>new XMLSerializer().serializeToString(pageSVG(p,doc)));
  if(kind==='svg'){svgs.forEach((s,i)=>download(new Blob([s],{type:'image/svg+xml'}),`figure-canvas-${i+1}.svg`));return;}
  if(kind==='print'){const frame=document.createElement('iframe');frame.title='Figure print document';frame.style.cssText='position:fixed;width:0;height:0;border:0';document.body.append(frame);const d=frame.contentDocument!;d.open();d.write('<!doctype html><title>Figure canvas</title>');d.close();const style=d.createElement('style');style.textContent=`@page{size:${pages[0].width}pt ${pages[0].height}pt;margin:0}body{margin:0}svg{display:block;break-after:page}`;d.head.append(style);svgs.forEach(s=>d.body.append(d.importNode(new DOMParser().parseFromString(s,'image/svg+xml').documentElement,true)));frame.contentWindow!.addEventListener('afterprint',()=>frame.remove(),{once:true});frame.contentWindow!.print();setTimeout(()=>frame.remove(),60000);return;}
  // Always A4 portrait, every page; Figure 1 (from the canvas's own dashboard cards) is page 1 unless turned off.
- const figure1=figure1Preference.get()?await figure1Page(selectedNodes(doc,nodes),{source:liveSource,render:plotlyPng}):null;
+ const figure1=figure1Preference.get()?await figure1Page(selectedNodes(doc,nodes),{source:async node=>presentedPlot?.(node.id)??liveSource(node),render:plotlyPng}):null;
  download(await pdfOf(pdfPages(doc,nodes,figure1),doc),'figure-canvas.pdf');
 }
 /** The report: page 1 is the title block (title, export date, dataset summary) above Figure 1 and its legend, then every
  *  other card of the figure page under its label; every page A4 with the header band. Each card is drawn from its
  *  current figure: the live drawing when the card is live, else the card's own fetch (cardSource), whatever its zoom
  *  tier or finished state, else the image it shows. A card with nothing to draw is left out and named, never PENDING. */
-export async function exportReport(doc:Document,nodes:Node[],info:{title:string;samples?:unknown;lipids?:unknown;groups?:number;now?:Date;cardSource?:(id:string,size?:{width:number;height:number})=>Promise<PanelSource|undefined>;topHeatmap?:(n:Node)=>Promise<TopHeatmap|undefined>}){
+export async function exportReport(doc:Document,nodes:Node[],info:{title:string;samples?:unknown;lipids?:unknown;groups?:number;now?:Date;presentedPlot?:(id:string)=>FollowUpPlot|undefined;cardSource?:(id:string,size?:{width:number;height:number})=>Promise<PanelSource|undefined>;topHeatmap?:(n:Node)=>Promise<TopHeatmap|undefined>}){
  const now=info.now??new Date(),date=reportDate(now),skipped:string[]=[];
  const block=(groups:string[])=>titleBlock({title:info.title,date,summary:reportSummary({samples:info.samples,lipids:info.lipids,groups:info.groups??(groups.length||undefined)})});
  await plotlyReady();
  // With a size, the report wants a server-drawn card drawn again at its page size: only the card's own fetch can.
- const source=(node:Node,size?:{width:number;height:number})=>size?info.cardSource?.(node.id,size)??Promise.resolve(undefined):firstSource([()=>domFigure(node),async()=>{const s=await info.cardSource?.(node.id);return s&&{...s,inputs:node.instance?.inputs};},()=>shownImage(node)]);
+ const source=(node:Node,size?:{width:number;height:number})=>size?info.cardSource?.(node.id,size)??Promise.resolve(undefined):firstSource([()=>info.presentedPlot?.(node.id),()=>domFigure(node),async()=>{const s=await info.cardSource?.(node.id);return s&&{...s,inputs:node.instance?.inputs};},()=>shownImage(node)]);
  const pages=await buildReport(doc,nodes,{source,render:plotlyPng,title:block,skipped:label=>skipped.push(label),topHeatmap:info.topHeatmap});
  download(await pdfOf(pages,doc),reportFileName(info.title,now));
  if(skipped.length)notify(phrases.reportSkipped(skipped));

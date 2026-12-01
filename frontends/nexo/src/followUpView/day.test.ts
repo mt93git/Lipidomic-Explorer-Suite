@@ -22,6 +22,7 @@ describe('follow-up days', () => {
     { text: ['Sample: s1<br>Value: 1', 'Sample: s2<br>Value: 3', 'Sample: s3<br>Value: 5'] },
     { customdata: [['Treated', 's1'], ['Treated', 's2'], ['Treated', 's3']] },
     { ids: ['s1', 's2', 's3'] },
+    { customdata: [{ sampleId: 's1' }, { sampleId: 's2' }, { sampleId: 's3' }] },
     { type: 'bar', x: ['s1', 's2', 's3'] },
   ])('masks coordinates in place and preserves Plotly point metadata for %j', sampleData => {
     const original = { data: [{ ...trace, ...sampleData, hovertemplate: '%{y}' }], layout: {} };
@@ -45,5 +46,22 @@ describe('follow-up days', () => {
     const filtered = viewFigure(original, index, { day: 'D7' });
     expect(filtered.figure.data[0].y).toEqual([null, null, null]);
     expect(filtered.figure.data[1]).toBe(line);
+  });
+});
+
+it('hides a box that belongs wholly to one sample and keeps all its measurements', () => {
+  const base = { type: 'box', x: ['s1', 's1'], y: [1, 9] };
+  const other = { type: 'box', x: ['s2', 's2'], y: [2, 8] };
+  const original = { data: [base, other], layout: {} };
+  expect(viewFigure(original, index, { day: 'D7' }).figure.data).toEqual([{ ...base, visible: false }, other]);
+});
+
+it('keeps all classes of each shown sample together in a normalized stack and filters its sample labels', () => {
+  const original = { data: [
+    { type: 'bar', x: ['s1', 's2'], y: [11, 22] }, { type: 'bar', x: ['s1', 's2'], y: [33, 44] },
+  ], layout: { barnorm: 'percent', xaxis: { tickvals: ['s1', 's2'], ticktext: ['First', 'Second'], categoryarray: ['s2', 's1'] } } };
+  expect(viewFigure(original, index, { day: 'D7' }).figure).toMatchObject({
+    data: [{ y: [null, 22] }, { y: [null, 44] }],
+    layout: { xaxis: { tickvals: ['s2'], ticktext: ['Second'], categoryarray: ['s2'] } },
   });
 });
