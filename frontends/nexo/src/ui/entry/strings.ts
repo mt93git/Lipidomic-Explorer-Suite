@@ -14,7 +14,8 @@ export const prepareStrings = {
   normalization: 'Normalization', normalizationHelp: 'Puts the samples on one scale.', normalizationLabel: 'Normalization method',
   method: { median: 'Median (log scale)', pqn: 'PQN (linear scale)', none: 'None' } as Record<string, string>,
   design: 'Study design', designHelp: 'Optional now. Needed before any statistics.', unit: 'Experimental unit', chooseUnit: 'Choose a unit',
-  relationship: 'Sample relationship', chooseRelationship: 'Choose a design', designNote: 'Never guessed for you. You can also confirm it later on the Canvas.',
+  relationship: 'Sample relationship', chooseRelationship: 'Choose a design', designNote: 'You can also confirm it later on the Canvas.',
+  designSuggested: 'Suggested from follow-up — check it',
   units: ['Animal', 'Human', 'Cell line', 'Donor'],
   // The two relationships Nexo's design route knows (ui/Dialogs/DesignDialog.tsx), in words.
   relationships: { independent: 'Independent experimental units', paired: 'Matched or repeated measurements' } as Record<string, string>,
@@ -36,6 +37,7 @@ export const prepareStrings = {
   handling: (qrilc: boolean, zero: boolean) => qrilc ? 'estimated with QRILC' : zero ? 'set to zero' : 'stay missing',
   missingCount: (values: number, cells: number) => `${values} of ${cells} values (${cells ? (100 * values / cells).toFixed(1).replace(/\.0$/, '') : 0} %)`,
   designNotSet: 'Not set · needed before statistics',
+  pairedDesign: (unit: string) => `Paired · ${unit || 'unit not set'}`,
   // Patient follow-up (ui/followUp.ts): shown when the samples have two or more time points.
   followUp: 'Follow-up', followUpHelp: 'Patients sampled at several time points.', patient: 'Patient',
   patients: (n: number, followed: number) => `${n} ${n === 1 ? 'patient' : 'patients'} · ${followed} with 2+ time points`,

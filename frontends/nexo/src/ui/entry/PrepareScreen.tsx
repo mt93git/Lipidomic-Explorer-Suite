@@ -4,7 +4,7 @@ import { openDatasetSession, confirmDesign, AdminSignInRequired, adminSignInUrl,
 import { datasetPreview } from '../../api/datasetSession';
 import type { DatasetPreview } from '../../api/types';
 import { prepareState, setSample, setSamples, setValue, settingsBody, canConfirm, changeCount, sampleGroups } from '../datasetPrepare';
-import { initialFollowUp, patientFields, patientStats, coverage, undated, setDay, timepointOrder, settingsFollowUp, type SampleFields } from '../followUp';
+import { deduceDesign, PATIENT_FIELD, initialFollowUp, patientFields, patientStats, coverage, undated, setDay, timepointOrder, settingsFollowUp, type SampleFields } from '../followUp';
 import { validateSavedDesign, type FollowUp } from '../../state/nexo';
 import { datasetStrings as d } from '../strings';
 import { prepareStrings as p } from './strings';
@@ -54,10 +54,13 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
   const id = useId();
   const [state, setState] = useState(() => prepareState(choices)), [seed, setSeed] = useState(teamSeed);
   const savedDesign = validateSavedDesign(saved?.design), fields: SampleFields = choices.sampleFields ?? {};
-  const [unit, setUnit] = useState(savedDesign?.unit ?? ''), [relationship, setRelationship] = useState<string>(savedDesign?.type ?? '');
+  const [unit, setUnit] = useState(savedDesign?.unit ?? ''), [chosenRelationship, setRelationship] = useState<string | undefined>(savedDesign?.type);
   // The follow-up over every sample of the dataset (coverage counts the ticked ones); null without two time points.
   const [followUp, setFollowUp] = useState<FollowUp | null>(() => initialFollowUp(fields, state.samples, settingsFollowUp(saved)));
   const [followConfirmed, setFollowConfirmed] = useState(!!settingsFollowUp(saved) && !!followUp), [before, setBefore] = useState('');
+  const reason = followUp?.patientField === PATIENT_FIELD ? deduceDesign(fields, state.selected) : undefined;
+  const relationship = chosenRelationship ?? (reason ? 'paired' : '');
+  const suggested = chosenRelationship === undefined && !!reason;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [preview, setPreview] = useState<DatasetPreview | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [signIn, setSignIn] = useState(false);
@@ -86,7 +89,7 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
       let session = result.session;
       // Optional here: a refused design is asked again on the Canvas. A confirmed one travels in the settings, so the
       // board's own session (the sidecar's, or one prepared again) confirms it too.
-      const follow = followConfirmed && followUp && relationship === 'paired' ? followUp : undefined;
+      const follow = (followConfirmed || suggested) && followUp && relationship === 'paired' ? followUp : undefined;
       if (unit && relationship) session = await confirmDesign(session.sessionId, unit, relationship, ...(follow ? [timepointOrder(follow)] : [])).then(design => ({ ...session, design }), () => session);
       const design = unit && relationship && session.design?.confirmed ? { design: { unit, type: relationship, confirmed: true, ...(follow && { followUp: follow }) } } : {};
       onPrepared({ ...body, ...design }, session.sessionId, session);
@@ -118,7 +121,8 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
     [p.factMissing, preview ? `${p.missingCount(preview.missing.values, preview.missing.cells)} · ${p.handling(!!value('useImputation'), !!value('imputeRemainingNAtoZero'))}`
       : p.handling(!!value('useImputation'), !!value('imputeRemainingNAtoZero')).replace(/^./, c => c.toUpperCase())],
     [p.factNormalization, p.method[String(value('normalizationMethod'))] ?? String(value('normalizationMethod'))],
-    [p.factDesign, unit && relationship ? `${unit} · ${p.relationships[relationship].toLowerCase()}` : p.designNotSet],
+    [p.factDesign, relationship === 'paired' ? p.pairedDesign(unit)
+      : unit && relationship ? `${unit} · ${p.relationships[relationship].toLowerCase()}` : p.designNotSet],
     ...cover ? [[p.factFollowUp, followConfirmed ? p.coverage(cover.patients, cover.timepoints, cover.missing) : p.followUpNotSet] as [string, string]] : []
   ];
   const name = dataset.orderCode && dataset.version !== undefined ? d.projectTitle(dataset.orderCode, dataset.version) : null;
@@ -167,11 +171,12 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
               {followConfirmed && !unit && <p className="help">{p.followUpUnit}</p>}
             </div></div>}
             <div className="frow"><div><h2>{p.design}</h2><p>{p.designHelp}</p></div><div className="ctl">
-              <div className="pair">
+              <div className={reason ? "pair inferred-design" : "pair"}>
                 <label>{p.unit}<select className="input" value={unit} onChange={e => setUnit(e.target.value)}><option value="">{p.chooseUnit}</option>{p.units.map(u => <option key={u}>{u}</option>)}</select></label>
-                <label>{p.relationship}<select className="input" value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+                <label>{p.relationship}<select className="input" aria-label={p.relationship} aria-describedby={suggested ? `${id}-design-suggested ${id}-design-note` : `${id}-design-note`} value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{reason && v === 'paired' ? 'Paired (same patient over time)' : l}</option>)}</select></label>
               </div>
-              <p className="help">{p.designNote}</p></div></div>
+              {suggested && <p className="help" id={`${id}-design-suggested`}>{p.designSuggested}</p>}
+              <p className="help" id={`${id}-design-note`}>{suggested ? reason : p.designNote}</p></div></div>
             <details className="more"><summary>{p.more} <span>{moreChanges ? p.moreChanged(moreChanges) : p.moreDefault}</span></summary><div className="in">
               {check('dropNonDetected')}{check('imputeZerosPerFile')}{check('imputeRemainingNAtoZero')}
               <div className="pair"><label>{p.seed}<input className="input seed" type="number" min="0" step="1" value={seed} onChange={e => setSeed(e.target.value)}/></label></div>

@@ -209,6 +209,7 @@ export const exportStrings = {
 };
 /** The Inspector's approved layout (2026-11-23): header, tabs, Style sections, Data / Stats / Export headings. */
 export const inspectorStrings = {
+  connectPatientVisits: "Connect each patient's visits",
   renameCard: (label: string) => `Rename ${label}`, cardName: 'Card name', renameHint: 'Click to rename',
   styleNote: 'Presentation changes only. Scientific coordinates and per-point colours are preserved.',
   imageNote: 'This card is an image: its size, background and the colour-blind preview can change here.',

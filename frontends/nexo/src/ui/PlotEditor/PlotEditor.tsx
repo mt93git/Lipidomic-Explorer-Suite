@@ -19,6 +19,7 @@ import './plotEditor.css';
 import SavedStyles from './SavedStyles';
 import ColourBlindCheck, { colourBlindSummary } from './ColourBlindCheck';
 export interface PlotEditorProps {
+  canConnectVisits?:boolean;
   nexoStyle?:import('../../state/nexo').NexoStyle;onNexoStyle?:(style:import('../../state/nexo').NexoStyle)=>void;teamView?:boolean;onTeamView?:(show:boolean)=>void;
   figure:Figure;editor:EditorState;traces:PlotObject[];legendGroups:string[];
   onChange:(action:EditorAction)=>void;
@@ -52,7 +53,10 @@ export default function PlotEditor(p:PlotEditorProps){
     {section('text',textSummary(p),<Typography {...p} nexo={nexo}/>)}
     {cartesian&&section('axes',axesSummary(p.nexoStyle),<><AxisSection {...p} nexo={nexo} axis="xaxis"/><AxisSection {...p} nexo={nexo} axis="yaxis"/></>)}
     {legend&&section('legend',legendSummary(p),<Legend {...p} nexo={nexo}/>)}
-    {section('points',is.summaryShown(shown,listed.length,!!p.editor.groupEllipses),<><Conditions {...p}/><Series {...p}/>{nexo&&<LineDashes figure={styled} nexo={nexo}/>}</>)}
+    {section('points',is.summaryShown(shown,listed.length,!!p.editor.groupEllipses),<>
+      {p.canConnectVisits && nexo && <fieldset className="style-subgroup"><label>{is.connectPatientVisits}<input type="checkbox" aria-label={is.connectPatientVisits}
+        checked={!!nexo.style.connectPatientVisits} onChange={e=>nexo.change({...nexo.style,connectPatientVisits:e.target.checked})}/></label></fieldset>}
+      <Conditions {...p}/><Series {...p}/>{nexo&&<LineDashes figure={styled} nexo={nexo}/>}</>)}
     {section('annotations',is.summaryAnnotations(annotationCount(p)),<Annotations {...p} nexo={nexo}/>)}
     {(p.sizeFields||nexo||orientation)&&section('size',p.sizeSummary,<>{p.sizeFields}{nexo&&<fieldset className="style-subgroup"><legend>{is.margins}</legend><NexoMargins nexo={nexo}/></fieldset>}
       {orientation&&<button type="button" aria-pressed={!!p.editor.swapAxes} onClick={()=>p.onChange({type:'swapAxes'})}>{is.orientation}</button>}</>)}

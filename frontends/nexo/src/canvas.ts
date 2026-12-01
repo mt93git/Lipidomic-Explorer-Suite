@@ -1,3 +1,4 @@
+import { readFollowUp, validSelection, writeFollowUp, type CanvasFollowUp } from './followUpView/preference';
 import { requestQueue, prefetchEnabled } from './prefetch';
 import { needsStudyDesign, enlargedHeatmap } from './canvas/cardActions';
 import { iconMarkup } from './ui/Icon';
@@ -9,7 +10,7 @@ import {dataUrl,list as illustrationAssets} from './illustrations/assets';
 import type {Visual} from './state/document';
 import {setAppearance} from './state/visualCommands';
 import { availability, availabilityReasons, groupCatalog, renderKindFor, newCardSize, pcaScoreCard } from './catalog';
-import { nexoSource } from './pcaDesign';
+import { nexoSource, scoreFollowUp } from './pcaDesign';
 import { clickSourceFor } from './plotlyClick';
 import { place } from './place';
 import { Card } from './cards';
@@ -78,7 +79,7 @@ function motionMs(token: string): number {
   const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
   const n = parseFloat(value); return Number.isFinite(n) && n > 0 ? (value.endsWith('ms') ? n : n * 1000) : 0;
 }
-export function mountCanvas(root: HTMLElement, session: Session, host: { shellOwnsLibrary?: boolean; shellOwnsInspector?: boolean } = {}): CanvasHandle {
+export function mountCanvas(root: HTMLElement, session: Session, host: { shellOwnsLibrary?: boolean; shellOwnsInspector?: boolean; followUp?: CanvasFollowUp } = {}): CanvasHandle {
   function statisticsCommand(id:string, value:import('./state/document').Statistics|null):import('./state/commands').Command {
     const copy=structuredClone(value);
     return {kind:'setStatistics',apply(doc){return {...doc,nodes:doc.nodes.map(n=>n.id===id?{...n,statistics:structuredClone(copy)}:n)};},invert(doc){return statisticsCommand(id,(doc.nodes.find(n=>n.id===id) as Node)?.statistics??null);}};
@@ -87,6 +88,13 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   const canvas = structuredClone(session.canvas);
   const store = createStore({...canvas,nodes:migrateMarkerSymbols(canvas.nodes,session.nexo),nexo:validateNexo(session.nexo,canvas.nodes.map(n=>n.id))});
   const teamView=new Set<string>();
+  const followUp = host.followUp;
+  const lensTokens = followUp && getComputedStyle(document.documentElement);
+  const lensStyle = lensTokens ? {
+    mutedOpacity: Number(lensTokens.getPropertyValue('--muted-opacity')),
+    outline: lensTokens.getPropertyValue('--ink').trim(),
+  } : undefined;
+  let followUpSelection = followUp ? readFollowUp(followUp) : {};
   let history: Pick<ReturnType<typeof createHistory>, 'dispatch' | 'undo' | 'redo' | 'canUndo' | 'canRedo' | 'cursor'> & { origin?: { kind: string } } = createHistory(store);
   const perf = { lastDrawMs: NaN, draws: 0 };
   if (import.meta.env.VITE_API_MOCK === '1') Object.assign(window, { __nexo: { store, perf } });
@@ -183,6 +191,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   }
   function add(node: Node) {
     const c = new Card(node, session, inspect, renderKindFor(node, catalog), restoringIds.has(node.id));
+    if (followUp) c.setFollowUpView(followUp.index, followUpSelection, lensStyle);
     const fixedInputs = hasTeamInstance(node) ? undefined : store.get().nexo.nodes[node.id]?.inputs;
     if (fixedInputs) { c.fixedInputs = structuredClone(fixedInputs); Object.keys(c.inputs).forEach(k => delete c.inputs[k]); Object.assign(c.inputs, structuredClone(fixedInputs)); }
     c.onAction(action => {
@@ -257,6 +266,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       const resized = c.node.width !== n.width || c.node.height !== n.height;
       const statisticsChanged = JSON.stringify(c.node.statistics)!==JSON.stringify(n.statistics);
       const nexo=doc.nexo.nodes[n.id]?.style;
+      const followUp = scoreFollowUp(n.instance?.source ?? n.id, doc.nexo.design);
+      const visitsChanged = nexo?.connectPatientVisits && c.visitDesign !== followUp && JSON.stringify(c.visitDesign) !== JSON.stringify(followUp);
+      c.visitDesign = followUp;
       const nexoChanged=JSON.stringify(c.nexoStyle)!==JSON.stringify(nexo)||c.teamPreview!==teamView.has(n.id);c.nexoStyle=nexo;c.teamPreview=teamView.has(n.id);
       let badge=c.el.querySelector<HTMLElement>('.nexo-style-badge');if(doc.nexo.nodes[n.id]?.style){if(!badge){badge=document.createElement('span');badge.className='nexo-style-badge';badge.textContent=s.nexoBadge;c.el.querySelector('header')?.append(badge);}badge.hidden=teamView.has(n.id);}else badge?.remove();
       const edited = JSON.stringify((c.node.visual as Visual | undefined)?.editor)!==JSON.stringify((n.visual as Visual | undefined)?.editor);
@@ -280,7 +292,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
         sentComputed.set(n.id, key); }
       if(snapshotChanged)c.refreshSnapshot();
       c.el.style.background = (n.visual as Visual | undefined)?.background ?? '';
-      if(nexoChanged || edited || statisticsChanged || comparisonChanged) void c.refreshEditor(); geometry(c, n);
+      if(visitsChanged || nexoChanged || edited || statisticsChanged || comparisonChanged) void c.refreshEditor(); geometry(c, n);
       c.setDesignRequired(needsStudyDesign(n, catalog, session.design));
       autoRun(c, n);
       c.updateTitle(); c.el.setAttribute('aria-label', n.label);
@@ -947,6 +959,15 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     get figureMode(){return figureMode;},figureLayer:()=>figureLayer,
     enterFigureMode(){draftCamera={...camera};figureMode=true;figureLayer.hidden=false;figureLayer.style.left=`${Math.max(0,...store.get().nodes.map(n=>n.x+n.width))+120}px`;draw();fit();},
     exitFigureMode(){figureMode=false;figureLayer.hidden=true;Object.assign(camera,draftCamera);draw();},
+    followUpView: () => followUp && { index: followUp.index, selection: followUpSelection },
+    setFollowUpView(selection) {
+      if (!followUp) return;
+      followUpSelection = validSelection(followUp.index, selection);
+      writeFollowUp(followUp, followUpSelection);
+      cards.forEach(card => card.setFollowUpView(followUp.index, followUpSelection, lensStyle));
+      draw();
+    },
+    presentedPlot: id => cards.find(c => c.node.id === id)?.presentedPlot(),
     figureOf: id => cards.find(c=>c.node.id===id)?.figure as import('./editor/applyEditor').Figure | undefined,
     cardSource: async (id,size) => cards.find(c=>c.node.id===id)?.reportSource(size),
     setStatistics: (id,statistics) => {history.dispatch(statisticsCommand(id,statistics));},

@@ -31,12 +31,13 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
   const reasonId = useId(), svgReasonId = useId();
   async function run(action:()=>Promise<void>, what:string) { setBusy(true); try {await action(); onStatus(s.upToDate);} catch(e) {notifyFailure(what, e);} finally {setBusy(false);} }
   const live = node.finished ? undefined : Array.from(document.querySelectorAll<HTMLElement>('.card')).find(el => el.dataset.id === node.id)?.querySelector<HTMLElement>('.js-plotly-plot');
-  const image = (format:Format) => run(async () => saveFile(await plotImage(node, format, mm(node.width), mm(node.height), 300), node), format === 'png' ? s.failPng : format === 'svg' ? s.failSvg : s.failPdf);
+  const presented = handle?.presentedPlot?.(node.id);
+  const image = (format:Format) => run(async () => saveFile(await plotImage(node, format, mm(node.width), mm(node.height), 300, { presented: handle?.presentedPlot?.(node.id) }), node), format === 'png' ? s.failPng : format === 'svg' ? s.failSvg : s.failPdf);
   // Team mirrors the module's own download buttons that sit with the plot; a finished figure offers its snapshot only.
   const session = handle?.getSession().sessionId ?? '', instance = cardInstanceId(node), inputs = JSON.stringify(node.instance?.inputs ?? null);
   const [downloads,setDownloads] = useState<CardDownload[]|null>(null);
   // A card that draws a module placeholder cannot make the module's files: say why instead of failing on click.
-  const body = useCardBody(node.id), blocked = node.finished ? null : downloadBlockedReason(body), noSvg = svgReason(node);
+  const body = useCardBody(node.id), blocked = node.finished ? null : downloadBlockedReason(body), noSvg = svgReason(node, presented);
   useEffect(() => {
     if (!session || node.finished || node.kind !== 'plot') { setDownloads(null); return; }
     let live = true; setDownloads(null);
@@ -58,7 +59,7 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
       {live && <button type="button" onClick={() => void run(async () => {
         const gd=live as HTMLElement & {data?:unknown;layout?:unknown};
         if(!gd.data) throw new Error(s.loadLiveFirst);
-        await navigator.clipboard.writeText(JSON.stringify({data:gd.data,layout:gd.layout},null,2));
+        await navigator.clipboard.writeText(JSON.stringify(handle?.presentedPlot?.(node.id)?.original ?? {data:gd.data,layout:gd.layout},null,2));
       }, s.failJson)}>{s.copyJson}</button>}
       <button type="button" disabled={busy} onClick={() => setDialog(true)}>{s.exportMore}</button>
     </details>

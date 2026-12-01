@@ -9,7 +9,7 @@ export type CardRender = ({figure: unknown; provenance?: unknown; render?: Rende
 export interface ApiError { error: string; message: string }
 
 export interface Node { statistics?: import('../state/document').Statistics | null; kind: 'plot' | 'illustration'; id: string; label: string; x: number; y: number; width: number; height: number; visual?: { plotTitle?: string }; finished?: { url: string; createdAt?: string; stale?: boolean; provenance?: unknown } | null; assetId?: string; assetVersion?: string; color?: string; instance?: { id?: string; instanceId?: string; source: string; inputs?: Inputs } }
-export interface Session { workspace?: string; /** Dataset opens: the workspace of a shared project of this open. */ projectWorkspace?: string; /** Render worker processes beside the main one (absent on older servers: none). */ renderWorkers?: number; nexo?: import('../state/nexo').Nexo | null; near_limit?: boolean; design?: Design; deState?: unknown; sessionId: string; checkpointSha256?: string; preparationCheck?: string; samples: unknown; lipids: unknown; preparation: unknown; inputs: Record<string, unknown>; canvas: { nexo?: import('../state/nexo').Nexo; nodes: Node[]; version?: string; libraryHidden?: boolean; tabs?: unknown } }
+export interface Session { dataset?: DatasetSession['dataset']; workspace?: string; /** Dataset opens: the workspace of a shared project of this open. */ projectWorkspace?: string; /** Render worker processes beside the main one (absent on older servers: none). */ renderWorkers?: number; nexo?: import('../state/nexo').Nexo | null; near_limit?: boolean; design?: Design; deState?: unknown; sessionId: string; checkpointSha256?: string; preparationCheck?: string; samples: unknown; lipids: unknown; preparation: unknown; inputs: Record<string, unknown>; canvas: { nexo?: import('../state/nexo').Nexo; nodes: Node[]; version?: string; libraryHidden?: boolean; tabs?: unknown } }
 export interface Figure { data: unknown[]; layout: Record<string, unknown> }
 export interface PlotResult { figure: Figure; provenance: unknown }
 
@@ -77,5 +77,5 @@ export interface DatasetPreview { kept: number; total: number; leftOut: string[]
 /** The explicit preparation settings sent back: the selected samples plus every required setting, as received. */
 export type DatasetSettings = { samples: string[] } & Record<string, unknown>;
 /** A session prepared from a released Admin dataset: a checkpoint session plus where it came from. */
-export interface DatasetSession extends Session { dataset: { sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number } }
+export interface DatasetSession extends Session { dataset: { availableSamples?: string[]; sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number } }
 export type DatasetOpen = { status: 'choices'; choices: PreparationChoices } | { status: 'ready'; session: DatasetSession };

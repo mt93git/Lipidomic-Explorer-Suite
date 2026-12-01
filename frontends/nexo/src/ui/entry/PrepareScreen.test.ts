@@ -172,7 +172,21 @@ describe('patient follow-up', () => {
   const dayInput = (tree: ReactElement<any>[], label: string) => tree.find(e => e.type === 'input' && e.props['aria-label'] === `Day of ${label}`)!;
   const order = ['BL', 'D7', 'Day 28', 'Relapse'];
 
+  it('suggests paired for repeat visits and respects the independent override', async () => {
+    const tree = draw();
+    expect(input(tree, 'Sample relationship').props.value).toBe('paired');
+    expect(tree.some(e => e.props.className === 'pair inferred-design')).toBe(true);
+    expect(tree.some(e => e.type === 'option' && text(e) === 'Paired (same patient over time)')).toBe(true);
+    expect(tree.some(e => e.type === 'p' && text(e) === 'Each patient appears at several time points: P1–P3 across 4 time points.')).toBe(true);
+    input(tree, 'Experimental unit').props.onChange({ target: { value: 'Human' } });
+    await submit(draw());
+    expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-session', 'Human', 'paired', order);
+    input(draw(), 'Sample relationship').props.onChange({ target: { value: 'independent' } });
+    await submit(draw());
+    expect(edge.confirmDesign).toHaveBeenLastCalledWith('synthetic-session', 'Human', 'independent');
+  });
   it('is not asked without two time points', () => {
+    expect(input(render(), 'Sample relationship').props.value).toBe('');
     expect(render().some(e => e.type === 'h2' && text(e) === 'Follow-up')).toBe(false);
   });
   it('shows the patient field, the time points by parsed day and the coverage', () => {
@@ -194,6 +208,17 @@ describe('patient follow-up', () => {
     dayInput(draw(), 'Relapse').props.onChange({ target: { value: 'soon' } });
     dayInput(draw(), 'Relapse').props.onKeyDown({ key: 'Enter', preventDefault() {} });
     expect(rows(draw())).toEqual([['BL', '0'], ['D7', '7'], ['Relapse', '14'], ['Day 28', '28']]);
+  });
+  it('summarizes a suggested paired design before and after the unit is chosen', () => {
+    const tree = draw();
+    const relationship = input(tree, 'Sample relationship');
+    expect(relationship.props.value).toBe('paired');
+    expect(fact(tree, 'Study design')).toBe('Paired · unit not set');
+    expect(tree.some(e => e.type === 'p' && text(e) === 'Suggested from follow-up — check it')).toBe(true);
+    input(tree, 'Experimental unit').props.onChange({ target: { value: 'Human' } });
+    expect(fact(draw(), 'Study design')).toBe('Paired · Human');
+    relationship.props.onChange({ target: { value: 'independent' } });
+    expect(draw().some(e => e.type === 'p' && text(e) === 'Suggested from follow-up — check it')).toBe(false);
   });
   it('the coverage follows the ticked samples and the patient field', () => {
     input(draw(), 'P3_BL').props.onChange({ target: { checked: false } });

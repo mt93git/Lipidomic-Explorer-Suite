@@ -87,7 +87,7 @@ export async function buildReport(doc:Document,nodes:Node[],o:{source:(n:Node,si
   // A server-drawn image card is drawn again at the size it takes on the page (CSS px), so its text keeps its size.
   const again=!s?.figure&&s?.url?await o.source(node,{width:box.width/PT_PER_PX,height:(box.height-CAPTION)/PT_PER_PX}).catch(()=>undefined):undefined;
   const image=body?await o.render(body.figure,box.width,box.height-CAPTION):again?.url??s?.url;
-  if(image){images.set(node.id,image);if(body?.note)notes.set(node.id,body.note);drawn.push(node);}else o.skipped?.(node.label);
+  if(image){images.set(node.id,image);const note=[s?.caption,body?.note].filter(Boolean).join(' · ');if(note)notes.set(node.id,note);drawn.push(node);}else o.skipped?.(node.label);
  }
  const body=reportBodyLayout(drawn).map(p=>({...p,items:p.items.map(i=>({...i,image:images.get(i.node!.id),...(notes.has(i.node!.id)?{caption:`${i.caption} · ${notes.get(i.node!.id)}`}:{})}))}));
  return [first??titlePage(o.title([])),...body];

@@ -1,23 +1,34 @@
 import type { DatasetPreview, DatasetPreviewRequest, DatasetSettings, PreparationChoice, PreparationChoices } from '../api/types';
+import { mockPaletteDefaults, mockPaletteGroups } from './palette';
 /** A released Admin dataset the mock serves; its samples are those of tests/dual-ui's synthetic dataset v1 workbook. */
 export interface MockDataset { adminDatasetId: string; orderCode: string; version: number; sha256: string; samples: string[]; lipids: number;
   /** The Metadata sheet's Group1 by sample (default: the name without its replicate number) and its other mapped fields (the 422's sampleFields). */
   groups?: Record<string, string>; fields?: Record<string, Record<string, string>> }
 // A synthetic patient follow-up (Prepare's follow-up block): 8 patients (4 per arm) at BL, Day 28, D7 and Relapse, in that
-// workbook order; P04 missed D7 and P07 missed Relapse. Not listed on Start: opened with ?dataset=<id>.
-const followUpVisits = (['BL', 'Day 28', 'D7', 'Relapse'] as const).flatMap(tp => Array.from({ length: 8 }, (_, i) => ({ patient: `P0${i + 1}`, tp, arm: i < 4 ? 'Treated' : 'Placebo' })))
+// workbook order; P04 missed D7 and P07 missed Relapse. The second release adds a Day 42 draw for two patients.
+const [caseArm, controlArm] = mockPaletteGroups;
+const followUpVisits = (['BL', 'Day 28', 'D7', 'Relapse'] as const).flatMap(tp => Array.from({ length: 8 }, (_, i) => ({ patient: `P0${i + 1}`, tp, arm: i < 4 ? caseArm : controlArm })))
   .filter(v => !(v.patient === 'P04' && v.tp === 'D7') && !(v.patient === 'P07' && v.tp === 'Relapse'));
 const followUpName = (v: { patient: string; tp: string }) => `${v.patient}_${v.tp.replace(/\s+/g, '')}`;
+function mockFollowUp(version: number): MockDataset {
+  const visits: { patient: string; tp: string; arm: string; sample: string }[] = followUpVisits.map(v => ({ ...v, sample: followUpName(v) }));
+  if (version === 2) {
+    for (const patient of ['P01', 'P02']) for (let i = 1; i <= 4; i++)
+      visits.push({ patient, tp: 'Day 42', arm: caseArm, sample: `${patient}_Day42_${i}` });
+  }
+  return {
+    adminDatasetId: version === 1 ? '7d2b9c4e-1a3f-4e6d-8b05-2c9f6a1e0058' : '7d2b9c4e-1a3f-4e6d-8b05-2c9f6a2e0058',
+    orderCode: 'ORD058', version, sha256: (version === 1 ? '58' : '59').repeat(32), lipids: 64,
+    samples: visits.map(v => v.sample), groups: Object.fromEntries(visits.map(v => [v.sample, v.arm])),
+    fields: { PatientNumber: Object.fromEntries(visits.map(v => [v.sample, v.patient])), TimePoint: Object.fromEntries(visits.map(v => [v.sample, v.tp])),
+      Group2: Object.fromEntries(visits.map(v => [v.sample, 'Plasma'])), Batch: Object.fromEntries(visits.map(v => [v.sample, 'Batch 1'])),
+      SourceOrder: Object.fromEntries(visits.map(v => [v.sample, 'ORD058'])) }
+  };
+}
 export const mockDatasets: MockDataset[] = [{
   adminDatasetId: '3f6c1e2a-7b4d-4a8e-9c01-5d2f8e7a0041', orderCode: 'ORD041', version: 1, sha256: '41'.repeat(32),
   samples: ['Control_1', 'Control_2', 'Control_3', 'Treated_1', 'Treated_2', 'Treated_3'], lipids: 76
-}, {
-  adminDatasetId: '7d2b9c4e-1a3f-4e6d-8b05-2c9f6a1e0058', orderCode: 'ORD058', version: 1, sha256: '58'.repeat(32),
-  samples: followUpVisits.map(followUpName), lipids: 64,
-  groups: Object.fromEntries(followUpVisits.map(v => [followUpName(v), v.arm])),
-  fields: { PatientNumber: Object.fromEntries(followUpVisits.map(v => [followUpName(v), v.patient])), TimePoint: Object.fromEntries(followUpVisits.map(v => [followUpName(v), v.tp])),
-    Group2: Object.fromEntries(followUpVisits.map(v => [followUpName(v), 'Plasma'])) }
-}];
+}, mockFollowUp(1), mockFollowUp(2)];
 // An uploaded workbook (upload-<uuid>, C5) opens as the first synthetic dataset.
 export const mockDatasetRecord = (adminDatasetId: string) => mockDatasets.find(d => d.adminDatasetId === adminDatasetId)
   ?? (adminDatasetId.startsWith('upload-') ? { ...mockDatasets[0], adminDatasetId, orderCode: 'Upload', version: 1 } : undefined);
@@ -78,4 +89,23 @@ function detection(dataset: MockDataset, body: DatasetPreviewRequest): DatasetPr
   }
   const missing = histogram.reduce((sum, h) => sum + (h.kept + h.leftOut) * (n - h.detectedIn), 0);
   return { kept: dataset.lipids - leftOut.length, total: dataset.lipids, leftOut, histogram, samples: n, missing: { values: missing, cells: dataset.lipids * n } };
+}
+
+/** Synthetic point coordinates for the follow-up dataset's PCA fixture. */
+export function mockFollowUpPca(figure: import('../editor/applyEditor').Figure, adminDatasetId?: string, settings?: DatasetSettings) {
+  const dataset = adminDatasetId && mockDatasetRecord(adminDatasetId);
+  if (!dataset || !dataset.fields) return figure;
+  const treatments = settings?.outlierTreatments as Record<string, string> | undefined;
+  const selected = new Set((settings?.samples ?? dataset.samples).filter(id => treatments?.[id] !== 'remove'));
+  return { ...figure, data: figure.data.map((trace, groupIndex) => {
+    const name = mockPaletteGroups[groupIndex];
+    const visits = followUpVisits.filter(v => v.arm === name && selected.has(followUpName(v)));
+    return {
+      ...trace, name,
+      x: visits.map(v => groupIndex * 4 - 2.5 + (Number(v.patient[2]) - 1) % 4 * 0.45 + v.tp.length * 0.24),
+      y: visits.map(v => (Number(v.patient[2]) - 1) % 4 * 0.37 + ['BL', 'D7', 'Day 28', 'Relapse'].indexOf(v.tp) * 0.6),
+      text: visits.map(v => `Sample: ${followUpName(v)}`), hoverinfo: 'text+x+y',
+      marker: { ...trace.marker, size: 10, color: mockPaletteDefaults[name] },
+    };
+  }) };
 }

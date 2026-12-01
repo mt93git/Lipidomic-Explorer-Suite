@@ -1,3 +1,4 @@
+import { savedDataset, type SavedDataset } from './savedDataset';
 import type {Command} from './commands';
 import {MARKER_SYMBOLS} from '../editor/editorState';
 export interface AxisStyle {min?:number;max?:number;type?:'linear'|'log';tickformat?:string;dtick?:number;nticks?:number}
@@ -10,6 +11,7 @@ export interface NexoAnnotation {text:string;x:number;y:number;ax?:number;ay?:nu
 export interface NexoStyle {series?:NexoSeries[];legendOrder?:typeof legendOrders[number];shapes?:NexoShape[];annotations?:NexoAnnotation[];xaxis?:AxisStyle;yaxis?:AxisStyle;titleWeight?:'normal'|'bold';axisWeight?:'normal'|'bold';legendWeight?:'normal'|'bold';margin?:Partial<Record<'l'|'r'|'t'|'b'|'pad',number>>;
  /** F10: diverging heat scales centred on 0 (zmid); presentation only. */
  heatSymmetric?:boolean;
+ connectPatientVisits?:boolean;
  /** Patient follow-up phase 1: the significance ledger table card's p-value order (ledger/model.ts); presentation only. */
  tableSort?:'asc'|'desc'}
 /** A fixed dashboard card (no Team instance) keeps its own Data inputs here: Team's node cannot carry them. */
@@ -23,16 +25,21 @@ export interface SavedDesign {unit:string;type:'independent'|'paired';followUp?:
 /** Patient follow-up confirmed on Prepare (ui/followUp.ts): the Metadata field naming the patient and the time points in
  *  order, each with its day (null: not given). Bounded: at most 50 time points, labels and field names up to 80 characters. */
 export interface FollowUpTimepoint {label:string;day:number|null}
-export interface FollowUp {patientField:string;timepoints:FollowUpTimepoint[]}
+export interface FollowUp {patientField:string;timepoints:FollowUpTimepoint[];samples?:Record<string,[patient:string,timepoint:string]>}
 const label=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length<=80;
 export function validateFollowUp(value:unknown):FollowUp|undefined{
  const v=object(value);if(!label(v.patientField)||!Array.isArray(v.timepoints)||v.timepoints.length<2||v.timepoints.length>50)return undefined;
  const timepoints:FollowUpTimepoint[]=[];
  for(const raw of v.timepoints){const t=object(raw);if(!label(t.label)||timepoints.some(x=>x.label===t.label)||t.day!==null&&!number(t.day,-36500,36500))return undefined;timepoints.push({label:t.label,day:t.day as number|null});}
- return {patientField:v.patientField,timepoints};
+ const labels=new Set(timepoints.map(t=>t.label));
+ const samples=Object.entries(object(v.samples)).filter((entry):entry is [string,[string,string]]=>{
+   const [sample,pair]=entry;
+   return !!sample && Array.isArray(pair) && pair.length===2 && typeof pair[0]==='string' && !!pair[0].trim() && labels.has(pair[1]);
+ });
+ return {patientField:v.patientField,timepoints,...samples.length&&{samples:Object.fromEntries(samples)}};
 }
 /** starter: the new board was given its starter cards (ui/starterCanvas.ts); never given them again. */
-export interface Nexo {version:1;nodes:Record<string,NexoNode>;design?:SavedDesign;starter?:true}
+export interface Nexo {version:1;nodes:Record<string,NexoNode>;dataset?:SavedDataset;design?:SavedDesign;starter?:true}
 export function validateSavedDesign(value:unknown):SavedDesign|undefined{
  const v=object(value);if(typeof v.unit!=='string'||!v.unit.trim()||v.unit.length>80||(v.type!=='independent'&&v.type!=='paired'))return undefined;
  const followUp=validateFollowUp(v.followUp);return {unit:v.unit,type:v.type,...followUp&&{followUp}};
@@ -55,6 +62,7 @@ export function validateNexoStyle(value:unknown):NexoStyle {
  if(number(a.dtick,1e-12,1e15))axis.dtick=a.dtick;
  if(number(a.nticks,1,1000)&&Number.isInteger(a.nticks))axis.nticks=a.nticks;
  if(Object.keys(axis).length)out[key]=axis;}
+ if(v.connectPatientVisits===true)out.connectPatientVisits=true;
  if(v.heatSymmetric===true)out.heatSymmetric=true;
  if(v.tableSort==='asc'||v.tableSort==='desc')out.tableSort=v.tableSort;
  for(const k of ['titleWeight','axisWeight','legendWeight'] as const)if(v[k]==='normal'||v[k]==='bold')out[k]=v[k];
@@ -88,6 +96,7 @@ export function validateNexo(value:unknown,ids?:readonly string[]):Nexo {
  const out:Nexo={version:1,nodes:{}};try{if(new TextEncoder().encode(JSON.stringify(value)).length>2*1024**2)return out;}catch{return out;}
  const v=object(value);if(v.version!==1)return out;
  for(const [id,node] of Object.entries(object(v.nodes))){if(ids&&!ids.includes(id)||id==='__proto__'||id==='constructor')continue;const clean=validateNexoNode(node);if(clean)out.nodes[id]=clean;}
+ const dataset=savedDataset(v.dataset);if(dataset)out.dataset=dataset;
  const design=validateSavedDesign(v.design);if(design)out.design=design;if(v.starter===true)out.starter=true;return out;
 }
 /** Same bounds as Team's instance inputs: a plain object, at most 250 keys and 512 KiB. */

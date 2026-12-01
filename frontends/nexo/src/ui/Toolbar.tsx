@@ -45,7 +45,7 @@ export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAna
   const pageExport = async (kind:'svg'|'pdf'|'print') => {
     if (!handle) return;
     const nodes = handle.getSession().canvas.nodes, saved = (tabsBridges.get(handle)?.document() as {document?:Document|null}|undefined)?.document;
-    try { await exportPage(kind, saved ?? syncDocument(initialDocument(), nodes), nodes); } catch (error) { notifyFailure(s.failPage, error); }
+    try { await exportPage(kind, saved ?? syncDocument(initialDocument(), nodes), nodes, handle.presentedPlot); } catch (error) { notifyFailure(s.failPage, error); }
   };
   // The report: title block + Figure 1 + the figure page, A4.
   const reportButton = <ReportButton disabled={!handle} onExport={() => exportCanvasReport(handle, report)} onFail={notifyFailure}/>;

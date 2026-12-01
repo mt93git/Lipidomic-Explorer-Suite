@@ -34,16 +34,32 @@ export function patientFields(fields: SampleFields): string[] {
 }
 /** How many patients, and how many of them were sampled at two or more time points. Several samples from one draw
  *  (plasma, neutrophils, replicates) share a time point, so they do not count as a follow-up. */
-export function patientStats(fields: SampleFields, field: string, samples: readonly string[]): { patients: number; followed: number } {
+function patientVisits(fields: SampleFields, field: string, samples: readonly string[]) {
   const times = new Map<string, Set<string>>();
   for (const s of samples) {
     const p = fields[field]?.[s];
     if (typeof p !== 'string' || !p.trim()) continue;
     const seen = times.get(p) ?? new Set<string>();
-    seen.add(fields[TIME_FIELD]?.[s] ?? '');
+    const visit = fields[TIME_FIELD]?.[s];
+    if (visit?.trim()) seen.add(visit);
     times.set(p, seen);
   }
+  return times;
+}
+export function patientStats(fields: SampleFields, field: string, samples: readonly string[]) {
+  const times = patientVisits(fields, field, samples);
   return { patients: times.size, followed: [...times.values()].filter(t => t.size >= 2).length };
+}
+// Only the mapped patient identifier is evidence for pairing. Batch and replicate fields can repeat too.
+export function deduceDesign(fields: SampleFields, samples: readonly string[]): string | undefined {
+  const visits = patientVisits(fields, PATIENT_FIELD, samples);
+  const followed = [...visits.values()].filter(times => times.size >= 2).length;
+  if (!followed) return undefined;
+  if (followed < visits.size) return `${followed} of ${visits.size} patients ${followed === 1 ? 'appears' : 'appear'} at several time points.`;
+  const names = [...visits.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const patients = names.length === 1 ? names[0] : `${names[0]}–${names[names.length - 1]}`;
+  const count = new Set([...visits.values()].flatMap(times => [...times])).size;
+  return `Each patient appears at several time points: ${patients} across ${count} time points.`;
 }
 /** The block's starting answer: a saved one (days kept for labels still present, unknown fields dropped) or PatientNumber
  *  and the parsed days. Null when the samples have fewer than two time points or nothing can name a patient. */
@@ -52,6 +68,7 @@ export function initialFollowUp(fields: SampleFields, samples: readonly string[]
   if (present.length < 2 || !candidates.length) return null;
   const labels = new Set(present.map(t => t.label)), kept = (saved?.timepoints ?? []).filter(t => labels.has(t.label));
   const timepoints = orderTimepoints([...kept, ...present.filter(t => !kept.some(k => k.label === t.label))]);
+  if (!saved && deduceDesign(fields, samples)) timepoints.sort((a, b) => Number(a.day === null) - Number(b.day === null));
   return { patientField: saved && candidates.includes(saved.patientField) ? saved.patientField : candidates[0], timepoints };
 }
 /** Patients × time points, how many of those visits have no sample, and how many have several (one draw, several samples). */
@@ -73,3 +90,12 @@ export const timepointOrder = (followUp: FollowUp): string[] => followUp.timepoi
 export const settingsFollowUp = (settings?: Record<string, unknown>): FollowUp | undefined => validateSavedDesign(settings?.design)?.followUp;
 /** Its time point order, for confirmDesign on a reopen. */
 export const designOrder = (settings?: Record<string, unknown>): string[] | undefined => { const f = settingsFollowUp(settings); return f && timepointOrder(f); };
+
+/** Only the two confirmed metadata values of selected samples travel with a checkpoint. */
+export function withVisitSamples(followUp: FollowUp, fields: SampleFields, selected: readonly string[]): FollowUp {
+  const samples: NonNullable<FollowUp['samples']> = Object.fromEntries(selected.flatMap(sample => {
+    const patient = fields[followUp.patientField]?.[sample], timepoint = fields[TIME_FIELD]?.[sample];
+    return patient?.trim() && timepoint ? [[sample, [patient, timepoint]]] : [];
+  }));
+  return { ...followUp, samples };
+}
