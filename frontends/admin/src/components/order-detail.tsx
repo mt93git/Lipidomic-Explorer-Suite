@@ -17,9 +17,10 @@ const date = (value: string, missing = "Not set") => {
 // Lab staff get the gate actions (links into their workflows); a client user reads the same record without them.
 // A client request still waiting for an answer shows the lab's decision (accept or decline) in place of the next gate.
 // Once answered, the request's facts and the client's notes stay on the page. children: the lab's Deliverables
-// section, shown right after the gate panel and before History.
-type Props = { order: Order; client: Client; audience?: View; example?: boolean; panels?: Panel[]; accepted?: boolean; children?: ReactNode };
-export function OrderDetail({ order, client, audience = "staff", example = true, panels = [], accepted = false, children }: Props) {
+// section, shown right after the gate panel and before History. study: the lab's follow-up study line (0043), under
+// the Order facts.
+type Props = { order: Order; client: Client; audience?: View; example?: boolean; panels?: Panel[]; accepted?: boolean; children?: ReactNode; study?: ReactNode };
+export function OrderDetail({ order, client, audience = "staff", example = true, panels = [], accepted = false, children, study }: Props) {
   const staff = audience === "staff";
   const pending = staff && order.request?.status === "pending";
   const status = gateStatus(order.gates);
@@ -70,7 +71,7 @@ export function OrderDetail({ order, client, audience = "staff", example = true,
           <ol className="history">{order.history.map(event => <li key={`${event.date}-${event.title}`}><time dateTime={event.date}>{date(event.date)} · {event.date.slice(11,16)} UTC</time>{event.title}<small>{event.actor}</small></li>)}</ol>
         </section>
       </div>
-      <section className="panel" aria-labelledby="facts-title"><div className="eyebrow">At a glance</div><h2 id="facts-title">Order facts</h2><dl className="facts">{facts.map(([label, value]) => <div className="fact-row" key={label}><dt>{label}</dt><dd className={label === "Order" ? "mono" : undefined}>{value}</dd></div>)}</dl><p className="notice">{example ? "Example data only. " : ""}Scientific values are never edited in Admin.</p></section>
+      <section className="panel" aria-labelledby="facts-title"><div className="eyebrow">At a glance</div><h2 id="facts-title">Order facts</h2><dl className="facts">{facts.map(([label, value]) => <div className="fact-row" key={label}><dt>{label}</dt><dd className={label === "Order" ? "mono" : undefined}>{value}</dd></div>)}</dl>{study}<p className="notice">{example ? "Example data only. " : ""}Scientific values are never edited in Admin.</p></section>
     </div>
   </>;
 }

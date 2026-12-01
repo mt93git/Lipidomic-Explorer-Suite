@@ -24,6 +24,7 @@ export const CLIENT_TABLES = {
   sample: 'client_id', aliquot: 'client_id', box_position: 'client_id', exclusion: 'client_id',
   injection: 'client_id', name_map: 'client_id', dataset: 'client_id', signature: 'client_id',
   job: 'client_id', audit_event: 'client_id', deliverable: 'client_id', shipment_tube: 'client_id',
+  study: 'client_id', patient: 'client_id', visit: 'client_id', sample_destination: 'client_id', clinical_workbook: 'client_id',
 };
 
 export const ALL_TABLES = [
@@ -31,7 +32,7 @@ export const ALL_TABLES = [
   'aliquot', 'box_position', 'exclusion', 'batch', 'batch_version', 'injection', 'result_file',
   'name_map', 'dataset', 'signature', 'audit_event', 'job', 'release_policy', 'invitation', 'shipping_instructions', 'access_request', 'deliverable',
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
-  'freezer', 'freezer_rack', 'storage_box_location',
+  'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -91,6 +92,17 @@ async function seedAll(db) {
     await q("INSERT INTO admin.job(id, client_id, kind) VALUES ($1, $2, 'build_dataset')", [id(b + 11), c]);
     // 0032: the first sample's tube checked in, intact, in box RCV-k A1 (id k14).
     await q("INSERT INTO admin.shipment_tube(id, client_id, shipment_id, sample_id, condition, box, position) VALUES ($1, $2, $3, $4, 'intact', $5, 'A1')", [id(b + 14), c, id(b + 2), id(b + 3), `RCV-${k}`]);
+    // 0043: a follow-up study (id k15) with one pseudonymous patient (k16) and its baseline visit (k17); no order in it.
+    await q("INSERT INTO admin.study(id, client_id, title) VALUES ($1, $2, 'Synthetic follow-up')", [id(b + 15), c]);
+    await q("INSERT INTO admin.patient(id, client_id, study_id, code) VALUES ($1, $2, $3, $4)", [id(b + 16), c, id(b + 15), `SYN-00${k}`]);
+    await q("INSERT INTO admin.visit(id, client_id, patient_id, day, label) VALUES ($1, $2, $3, 0, 'Baseline')", [id(b + 17), c, id(b + 16)]);
+    // 0044: the first sample (k03) was drawn at that visit and goes to the Behaviour Atlas (id k18, code SYN-00k-D0).
+    await q('UPDATE admin.sample SET visit_id = $1 WHERE id = $2', [id(b + 17), id(b + 3)]);
+    await q("INSERT INTO admin.sample_destination(id, client_id, sample_id, destination, marked_by) VALUES ($1, $2, $3, 'behaviour_atlas', $4)", [id(b + 18), c, id(b + 3), U.operator]);
+    // 0045: the study's clinical workbook applied once (id k19; only its hash is ever kept).
+    await q("INSERT INTO admin.clinical_workbook(id, client_id, study_id, sha256, applied_at, applied_by) VALUES ($1, $2, $3, $4, now(), $5)", [id(b + 19), c, id(b + 15), String(k).repeat(64), U.operator]);
+    // 0046: the automatic sync read it (timestamps only).
+    await q('INSERT INTO admin.clinical_workbook_sync(study_id, checked_at) VALUES ($1, now())', [id(b + 15)]);
   }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);

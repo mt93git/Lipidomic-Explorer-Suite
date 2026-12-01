@@ -1,0 +1,24 @@
+/* Follow-up study pages (phase 2C): the coverage matrix and a patient's timeline. */
+.scroll { overflow-x: auto; }
+.matrix td { min-width: 120px; }
+.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
+.chip { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; font-size: var(--text-xs); border: 1px solid #a8c2d7; border-radius: 12px; background: var(--tint); color: var(--blue); white-space: nowrap; }
+.atlas { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
+.noDraw { color: #b4c0ca; }
+.status { display: block; color: var(--muted); font-size: var(--text-xs); }
+.summary { color: var(--muted); font-size: var(--text-sm); margin: 0 0 14px; }
+.legend { display: inline-flex; gap: 6px; align-items: center; }
+.timeline { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); }
+.visit { position: relative; padding: 0 0 18px 20px; }
+.visit::before { content: ""; position: absolute; left: -6px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); }
+.visit h3 { margin: 0 0 4px; font-size: var(--text-md, 1rem); }
+.code { font-size: var(--text-xs); color: var(--muted); margin: 0 0 8px; }
+.code[data-error="true"] { color: var(--warning); }
+.samples { list-style: none; margin: 0; padding: 0; }
+.sample { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
+.sample form { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.toggle { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; font: inherit; font-size: var(--text-xs); border: 1px solid #bfcbd5; border-radius: 5px; background: white; color: var(--blue); font-weight: 700; cursor: pointer; }
+.toggle[aria-pressed="true"] { border-color: var(--ok); background: var(--ok); color: white; }
+.toggle[aria-pressed="true"] .atlas { background: white; }
+.toggle:disabled { cursor: not-allowed; opacity: .7; }
+.error { color: var(--danger); font-size: var(--text-xs); }
