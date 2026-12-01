@@ -36,6 +36,8 @@
   "barchart-barPlotFiltered": "nx-bar-stacked",
   "barchart-donutPlotUnfiltered": "nx-donut",
   "barchart-donutPlotFiltered": "nx-donut",
+  "nexo_followup-volcano": "nx-volcano",
+  "nexo_followup-heatmap": "nx-heatmap",
   "volcano_tab-volcanoPlot": "nx-volcano",
   "lsea_tab-lseaPlot": "nx-lollipop",
   "fla_tab-plotVolcano": "nx-volcano",

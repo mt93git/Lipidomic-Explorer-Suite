@@ -1,3 +1,5 @@
+import { chartFigure } from './followUpCharts/data';
+import { chartKind, changesOnly, patientNote } from './followUpCharts/model';
 import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
@@ -340,6 +342,12 @@ export class Card {
     this.followUpSelection = selection;
     this.lensStyle = style;
     const raw = this.figure as import('./editor/applyEditor').Figure | undefined;
+    const kind = chartKind(this.node.instance?.source);
+    if (kind) {
+      this.showFollowUpNote(false);
+      if (!this.node.finished && kind === 'volcano' && !this.node.instance?.inputs?.timepoint && previous.day !== selection.day) this.reload();
+      return;
+    }
     const viewed = raw && this.view(selection, raw);
     this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!viewed?.showsAllDays));
     if (this.renderKind !== 'plotly' || previous.day === selection.day && previous.patient === selection.patient) return;
@@ -353,13 +361,21 @@ export class Card {
   }
 
   private showFollowUpNote(show: boolean) {
-    if (!show) { this.followUpNote.remove(); return; }
+    const kind = chartKind(this.node.instance?.source);
+    const notes = kind && !this.node.finished ? [
+      this.figure?.layout?.meta && (this.figure.layout.meta as {followUpInference?:boolean}).followUpInference === false ? changesOnly : '',
+      this.followUpSelection.patient ? patientNote : '',
+      kind === 'heatmap' && this.followUpSelection.day ? 'All days (Day filter not applied)' : '',
+    ].filter(Boolean).join(' · ') : '';
+    if (!(kind ? notes : show)) { this.followUpNote.remove(); return; }
     this.followUpNote.className = 'card-follow-up-note';
-    this.followUpNote.textContent = 'All days (Day filter not applied)';
+    this.followUpNote.textContent = notes || 'All days (Day filter not applied)';
+    this.followUpNote.title = this.followUpNote.textContent;
     if (!this.followUpNote.isConnected) this.el.append(this.followUpNote);
   }
 
   private view(selection = this.followUpSelection, figure = this.edited()) {
+    if (chartKind(this.node.instance?.source)) return {figure:figure as import('./editor/applyEditor').Figure,showsAllDays:false,caption:''};
     return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection, this.lensStyle);
   }
 
@@ -370,8 +386,14 @@ export class Card {
   }
 
   presentedPlot(raw: unknown = this.figure): (FollowUpPlot & { original: import('./editor/applyEditor').Figure }) | undefined {
-    if (!raw || this.renderKind !== 'plotly' || !(this.followUpSelection.day || this.followUpSelection.patient)) return;
+    const chart = chartKind(this.node.instance?.source);
+    if (!raw || this.renderKind !== 'plotly' || !(chart || this.followUpSelection.day || this.followUpSelection.patient)) return;
     const original = this.edited(raw) as import('./editor/applyEditor').Figure;
+    if (chart) {
+      const meta = original.layout.meta;
+      const caption = [meta?.followUpCaption,meta?.followUpInference === false && changesOnly].filter(Boolean).join(' · ');
+      return {figure:original,original,caption};
+    }
     const { figure, caption } = this.view(this.followUpSelection, original);
     if (caption) return { figure, caption, original };
   }
@@ -671,6 +693,16 @@ export class Card {
   private fetchMessage(options?: RequestOptions): Promise<PlotResult> {
     const plot = this.node.id.match(/results_dashboard-plot_(pca|violin|dist|comp|heat)/)?.[1] as PlotId | undefined;
     const instance = this.instanceId();
+    if (chartKind(this.node.instance?.source)) {
+      const key = this.key();
+      let pending = this.cache.get(key);
+      if (!pending) {
+        pending = chartFigure(this.session,this.node,this.followUpSelection.day);
+        this.cache.set(key,pending);
+        pending.catch(() => { if (this.cache.get(key) === pending) this.cache.delete(key); });
+      }
+      return pending;
+    }
     if (!plot && !instance) return Promise.reject(new Error('Missing card instance'));
     if (this.awaitingRun()) return Promise.reject(new Error(UNAVAILABLE_INPUTS));
     const width = Math.round(this.node.width), key = this.key();
