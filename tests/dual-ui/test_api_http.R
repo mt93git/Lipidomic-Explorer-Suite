@@ -31,17 +31,20 @@ local({
   stopifnot(httr::status_code(catalog_response) == 200L)
   # Read declarations without loading the application in this HTTP client process.
   definitions <- parse("R/frontends/team/plot_instances.R")
-  counts <- new.env(parent = baseenv())
-  # Nexo is never served the QC PCA cards it shows as the dashboard cards (catalog.R api_nexo_pca_aliases).
-  definitions <- c(definitions, parse("frontends/nexo-api/catalog.R"))
+  declarations <- new.env(parent = baseenv())
   for (expr in definitions) if (is.call(expr) && identical(expr[[1L]], as.name("<-")) && is.symbol(expr[[2L]]) &&
-      as.character(expr[[2L]]) %in% c("team_plot_instance_families", "team_cell_instance_outputs", "api_nexo_pca_aliases")) eval(expr, counts)
-  expected <- sum(vapply(counts$team_plot_instance_families, function(x) length(x$outputs), integer(1))) +
-    length(counts$team_cell_instance_outputs) - length(counts$api_nexo_pca_aliases)
+      as.character(expr[[2L]]) %in% c("team_plot_instance_families", "team_cell_instance_outputs")) eval(expr, declarations)
+  families <- declarations$team_plot_instance_families
+  team_ids <- unlist(lapply(names(families), function(family)
+    paste0(family, "-", families[[family]]$outputs)), use.names = FALSE)
+  qc_pca_aliases <- paste0("qc_pca_tab-", c("pca2dPlot", "pca2dVectorPlot", "load2dPlot", "load2dVectorPlot"))
+  # Nexo also registers the significance ledger, which may already be in Team's declarations.
+  expected <- setdiff(c(team_ids, declarations$team_cell_instance_outputs, "longitudinal_tab-ledger_table"), qc_pca_aliases)
   served <- vapply(httr::content(catalog_response)$outputs, `[[`, character(1), "id")
-  stopifnot(length(served) == expected, !any(names(counts$api_nexo_pca_aliases) %in% served),
-    "results_dashboard-plot_loadings" %in% served)
-  cat(sprintf("PASS I1 catalog %d\n", expected))
+  stopifnot(!any(qc_pca_aliases %in% served),
+    all(c("results_dashboard-plot_pca", "results_dashboard-plot_loadings") %in% served),
+    identical(sort(served), sort(expected)))
+  cat(sprintf("PASS I1 catalog %d\n", length(served)))
   post <- function(path, body) httr::POST(paste0(base, path), body = body, encode = "json")
   opened <- post("/sessions", list(checkpointId = "synthetic"))
   stopifnot(httr::status_code(opened) == 200L)
