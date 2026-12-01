@@ -7,7 +7,7 @@
     "documentTitle": "Help · Lipidomic Explorer",
     "eyebrow": "Lipidomics service · Libreros lab",
     "lede": "How to use the lab’s lipidomics platform, one step at a time: the lab’s back office (Admin), the client portal, and the analysis tool (Nexo).",
-    "updated": "November 2026"
+    "updated": "December 2026"
   },
   "ui": {
     "skip": "Skip to content",
@@ -1604,6 +1604,271 @@
             }
           ],
           "whoNote": "Anyone who may edit the board: lab staff by default. Client people can comment by default. Only lab staff can finish a plot."
+        }
+      ]
+    },
+    {
+      "id": "followup",
+      "title": "Patient follow-up",
+      "app": "Admin, Nexo",
+      "label": "Follow-up (Admin, Nexo)",
+      "keywords": [
+        "longitudinal",
+        "visit",
+        "visits",
+        "time course",
+        "cohort",
+        "pseudonym"
+      ],
+      "summary": "For follow-up studies: receive each patient’s tubes, bring in their clinical data, see who was sampled on which day, and analyse the visits in Nexo.",
+      "what": "A follow-up study samples the same patients on several days. In Admin the lab receives each blood tube for a client’s patient, the hospital’s workbook fills in the patients’ clinical data, and the study page shows which patient was sampled on which day. The study dataset puts the study’s released order datasets in one workbook, with each sample’s patient and day, for Nexo.",
+      "who": "Lab staff for the Admin steps. In Nexo, anyone who opens a follow-up dataset.",
+      "notes": [
+        "**Patients belong to the client**, not to a study. A patient ID is a pseudonym written on the tube, such as `SYN-001`. Names, record numbers and real dates are never kept.",
+        "**One tube is one visit**: one patient on one day. The lab splits the tube into samples, such as plasma and neutrophils, and each sample goes to a study through its order.",
+        "**Days** are written `D0`, `D7`, `D14`. A tube can be received with its day pending: the hospital workbook gives it later."
+      ],
+      "steps": [
+        {
+          "slug": "receive-tube",
+          "title": "Receive a tube",
+          "keywords": [
+            "tube",
+            "label",
+            "barcode",
+            "photo",
+            "patient ID",
+            "day pending",
+            "visit",
+            "draw",
+            "blood"
+          ],
+          "what": "Each tube that arrives for a follow-up is one visit: one patient on one day. You read the patient ID on the tube label and pick the day. **Confirm** records the patient, if new, and the tube.",
+          "who": [
+            "lab-owner",
+            "lab-admin",
+            "operator"
+          ],
+          "when": "Each time a patient’s tube arrives at the lab.",
+          "steps": [
+            "Open **Receive a tube** from the menu, or press **Receive a tube** on a study or patient page.",
+            "Choose the client. If you work with one client only, it is already chosen; **Change client** picks another.",
+            "If the tube came with an order, choose it under **Arrived with order**. It is optional.",
+            "Read the patient ID on the tube label: press **Photo (optional)** and take a picture of the label, press **Scan barcode**, or type the ID under **Label text** and press **Use this ID**.",
+            "Check the patient under **Read from the label**. If it is wrong, press **Change ID**.",
+            "Under **Day of the visit**, type the day, or press **Use suggested**: it gives the next expected day, the patient’s last visit plus the client’s usual gap, for example “Use suggested: 21 (last visit 14 + usual gap 7)”. If nobody knows the day yet, tick **Day pending**.",
+            "Press **Confirm**. The page says **Last recorded**, for example “SYN-001 · day 21”, and is ready for the next tube."
+          ],
+          "notes": [
+            "No study is chosen here. The patient belongs to the client; the samples the lab derives from the tube go to the client’s studies through their orders.",
+            "The side panel lists the client’s patients with their days and tubes, the usual gap between visits, and how many tubes have their day pending. Press a patient to open their page: see [Follow a patient](#followup/patient-page).",
+            "A tube with **Day pending** gets its day when the clinicians write it in the hospital workbook and the next sync runs: see [Set a client’s clinical metadata source](#followup/clinical-source). Choosing the order helps: its received date lets the workbook match the tube.",
+            "**Photo (optional)** appears only where label reading is turned on, and **Scan barcode** only in a browser that can read barcodes. Typing the ID always works."
+          ],
+          "shots": [
+            {
+              "file": "receive-tube",
+              "caption": "Patient SYN-001 read from the label, with **Use suggested: 21** offered before **Confirm**.",
+              "alt": "Receive a tube for Example Cedar, step 2 of 2: Arrived with order set to ORD057; Read from the label showing Patient SYN-001 and its label text; Day of the visit empty, with a Use suggested: 21 button and the note last visit 14 + usual gap 7; the Day pending tick box; and the Confirm and Change ID buttons. Beside it, Patients of Example Cedar: 4 patients, a usual gap between visits of 7 days, and SYN-001 to SYN-004 each with days 0, 7 and 14 and 3 tubes. On a phone the patients follow the form."
+            },
+            {
+              "file": "receive-tube-recorded",
+              "caption": "Two tubes later: SYN-001 on day 21, then SYN-003 with **Day pending**.",
+              "alt": "Receive a tube for Example Cedar after two confirmations: the green line Last recorded: SYN-003 · day pending above an empty Label text field, with the Use this ID, Scan barcode and Photo (optional) buttons. The side panel now reads 1 tube with day pending; SYN-001 has days 0, 7, 14 and 21 and 4 tubes, and SYN-003 has 4 tubes and 1 day pending."
+            }
+          ]
+        },
+        {
+          "slug": "clinical-source",
+          "title": "Set a client’s clinical metadata source",
+          "keywords": [
+            "clinical",
+            "metadata",
+            "workbook",
+            "hospital",
+            "SharePoint",
+            "sync",
+            "Excel",
+            "upload",
+            "conflict",
+            "diagnosis",
+            "age",
+            "sex"
+          ],
+          "what": "The clinicians fill each patient’s clinical data in the hospital’s workbook. You tell Admin where that workbook is; every hour Admin reads it and brings the approved fields to the client’s patients.",
+          "who": [
+            "lab-owner",
+            "lab-admin"
+          ],
+          "whoNote": "Only a lab Owner or Admin can set the source. All lab staff see its status and can use the manual upload.",
+          "when": "Once per client, when its follow-up starts, and again if the workbook moves.",
+          "steps": [
+            "Open **Clients** and the client.",
+            "Under **Clinical metadata source**, type the **Workbook site (SharePoint)**, the site address of the hospital workbook, and the **Workbook file ID (GUID)**.",
+            "Leave **Sync automatically every hour** ticked.",
+            "Press **Save source** (**Set source** the first time).",
+            "Read the status line, for example “Synced automatically every hour · last sync … · no change”, or “changes applied” when the last sync brought something new."
+          ],
+          "notes": [
+            "The sync reads the workbook through the lab’s signed-in browser and brings only the approved fields: disease category, diagnosis, age, sex, hospitalized, care level, died in hospital and days to discharge, and for each draw its day and collection time. Names, record numbers and real dates are never kept; dates are only used to count days, and every other column is never read.",
+            "When the workbook disagrees with what Admin already holds, Admin keeps its own value: a conflict is never applied. Fix it in the hospital workbook; the next sync picks it up. The manual upload’s **Preview** lists each conflict.",
+            "Tubes received with **Day pending** get their day from the workbook too.",
+            "**Automatic sync: off** means the box was unticked. **Automatic sync stopped** means the lab’s browser must sign in to the workbook again: tell the lab owner.",
+            "If the sync fails, use the manual upload: press **Clinical workbook: status and manual upload →**. On the **Clinical workbook** page, choose the **Workbook (.xlsx)** or paste its rows under **Or paste the rows from Excel**, press **Preview** to see what changes, then **Apply**. The page is also at `/clients/<id>/clinical`."
+          ],
+          "shots": [
+            {
+              "file": "clinical-source",
+              "caption": "Example Cedar’s source: a synthetic workbook site and file ID, synced every hour.",
+              "alt": "The Clinical metadata source panel of Example Cedar’s client page: a sentence on the hospital workbook read through the lab browser; the status line Synced automatically every hour, last sync and no change; the saved Site and File ID; the Workbook site (SharePoint) and Workbook file ID (GUID) fields; Sync automatically every hour ticked; the Save source button; and the link Clinical workbook: status and manual upload."
+            },
+            {
+              "file": "clinical-workbook",
+              "caption": "The **Clinical workbook** page: the sync status, and the manual upload for when the sync fails.",
+              "alt": "Example Cedar’s Clinical workbook page: the list of approved fields it reads, a Clinical metadata source button, the sync status line, and the panel Manual upload (only if the sync fails) with a count of complete patients and tubes with day pending, the Workbook (.xlsx) file field, Or paste the rows from Excel and the Preview button."
+            }
+          ]
+        },
+        {
+          "slug": "patient-page",
+          "title": "Follow a patient",
+          "keywords": [
+            "patient",
+            "timeline",
+            "visits",
+            "Atlas",
+            "Behaviour Atlas",
+            "clinical data",
+            "not in yet"
+          ],
+          "what": "A patient’s page shows their clinical data and every tube received for them, day by day, with the samples made from each tube.",
+          "who": [
+            "lab-owner",
+            "lab-admin",
+            "operator"
+          ],
+          "when": "To check a patient’s visits and clinical data, or to choose which samples go to the Behaviour Atlas.",
+          "steps": [
+            "Press the patient’s ID on **Receive a tube** or on a study’s **Patients and days**.",
+            "Under **Clinical data**, read the status and the clinical fields. A field reads **Not in yet** until the sync brings it from the hospital workbook.",
+            "Under **Tubes by day**, each tube shows its day, for example **D7**, and its Atlas code. Below it, the tube’s samples are grouped by study and order, for example “STD001 · Synthetic follow-up study · Order ORD044”.",
+            "To send a sample to the Behaviour Atlas, press **Send to Atlas** beside it. It then reads **Goes to the Atlas** with the visit’s Atlas code; press it again to take it back."
+          ],
+          "notes": [
+            "A tube the lab has not split yet reads “Tube received · not split yet”.",
+            "The line under the patient’s ID lists every study they are in: a patient is in every study whose orders hold samples of their tubes.",
+            "**Receive a tube** at the top opens Receive a tube for this client."
+          ],
+          "shots": [
+            {
+              "file": "patient-page",
+              "caption": "Patient SYN-001: clinical fields not in yet, and the tubes of days 0, 7, 14 and 21.",
+              "alt": "The page of patient SYN-001 of Example Cedar, in STD001 and STD002: Clinical data with Status Pending clinical and every field Not in yet; then Tubes by day: D0 · BL, D7 and D14, each with its Atlas code and its samples grouped by study and order (neutrophils and plasma in STD001, monocytes in STD002), each sample with Send to Atlas or Goes to the Atlas; and D21, the tube just received with ORD057, not split yet."
+            }
+          ]
+        },
+        {
+          "slug": "study-dataset",
+          "title": "Check a study’s coverage and publish its dataset",
+          "keywords": [
+            "study",
+            "coverage",
+            "matrix",
+            "patients and days",
+            "study dataset",
+            "publish",
+            "version",
+            "refused",
+            "not published",
+            "day pending"
+          ],
+          "what": "A study’s page shows which patient was sampled on which day, and builds the **Study dataset**: one workbook with the study’s released order datasets and each sample’s patient and day, which Nexo opens for follow-up.",
+          "who": [
+            "lab-owner",
+            "lab-admin",
+            "operator"
+          ],
+          "whoNote": "Any lab Owner, Admin or Operator can publish a version.",
+          "when": "When an order of the study is released, to add its samples to the study dataset.",
+          "steps": [
+            "Open the study, for example **STD001**: press its code on the order (**Study:**) or on a patient page.",
+            "Under **Patients and days**, read the matrix: one row per patient, one column per day. A cell lists the samples of that visit, such as neutrophils and plasma; a green dot marks a sample that goes to the Atlas. “Tube received · not split yet” is a tube with no samples yet; an empty cell is no visit.",
+            "Below the matrix, open **visits with day pending** for the tubes still waiting for their day, and **Samples whose time point has no day** for samples that are on no visit.",
+            "Under **Study dataset**, read the versions: when each was published and by whom, its order datasets and samples. Press **Open in Nexo** to analyse a version, or **Download** for its workbook.",
+            "When a released order dataset is not in the latest version yet, the panel says what the next version adds, for example “v2 adds ORD057 v1; it keeps every sample of v1.”. Press **Publish version 2**: the button names the next version."
+          ],
+          "notes": [
+            "Each version only adds: it keeps every sample of the one before. Publishing needs no new signatures, because its order datasets are already signed and released; Admin records who published.",
+            "**Why publishing can be refused.** Every sample needs a patient and a day: Nexo cannot open a dataset where only some samples have them. The message, starting “Not published:”, names the samples; link them to a visit, or give their visit a day.",
+            "A pending day fills itself: when the clinicians write it in the hospital workbook, the next sync gives the tube its day. Then publish.",
+            "With nothing new, the button is greyed and the panel says “Nothing new since v2: every released order dataset of this study is in it.”",
+            "**Receive a tube** and **Clinical workbook** at the top open those pages for the study’s client."
+          ],
+          "shots": [
+            {
+              "file": "study-coverage",
+              "caption": "STD001: four patients over days 0 to 21, and **Publish version 2** ready.",
+              "alt": "The page of study STD001, Synthetic follow-up study, orders ORD044 and ORD057, with Receive a tube and Clinical workbook. Patients and days: 4 patients · 4 days · 24 samples on a visit · 2 for the Atlas · 1 visit with day pending · 1 sample whose time point has no day; a matrix of SYN-001 to SYN-004 by D0, D7, D14 and D21, with neutrophils and plasma in each cell, a green dot on two plasma samples, and Tube received · not split yet for SYN-001 on D21; Samples whose time point has no day and 1 visit with day pending below. Study dataset: version v1 with ORD044 v1 and 16 samples, Open in Nexo and Download, the line v2 adds ORD057 v1; it keeps every sample of v1, and Publish version 2. On a phone the matrix scrolls sideways."
+            },
+            {
+              "file": "study-dataset-published",
+              "caption": "After **Publish version 2**: v2 holds both orders, and nothing new waits.",
+              "alt": "The Study dataset panel of STD001 with two versions: v2, published by Demo Operator, with ORD044 v1 and ORD057 v1 and 24 samples, and v1 with ORD044 v1 and 16 samples, each with Open in Nexo and Download; below, Nothing new since v2: every released order dataset of this study is in it, and a greyed Publish version 3 button."
+            }
+          ]
+        },
+        {
+          "slug": "nexo-followup",
+          "title": "Analyse a follow-up dataset in Nexo",
+          "keywords": [
+            "follow-up",
+            "paired",
+            "time point",
+            "day",
+            "patient",
+            "new visits",
+            "redraw",
+            "version",
+            "PCA",
+            "connect",
+            "longitudinal"
+          ],
+          "what": "When a dataset’s samples name patients seen on several days, Nexo treats it as a follow-up. **Prepare** suggests a paired design and puts the time points in day order; on the Canvas you can show one day or highlight one patient.",
+          "who": [
+            "lab-owner",
+            "lab-admin",
+            "operator",
+            "client-admin",
+            "requester",
+            "viewer"
+          ],
+          "whoNote": "Preparing works as in [Prepare the data](#analysis/nexo-prepare): by default the lab prepares.",
+          "when": "When you open a study dataset (**Open in Nexo** on the study page), or any dataset whose samples name a patient and a time point.",
+          "steps": [
+            "In **Prepare**, read the **Follow-up** block: the **Patient** field, how many patients have two or more time points, and each **Time point** with its **Day**, in day order. Type a day the labels do not give; a time point without a day keeps its place.",
+            "Read the coverage line, for example “8 patients × 4 time points · 2 missing visits”, and press **Confirm follow-up**.",
+            "Under **Study design**, the **Sample relationship** is already **Paired (same patient over time)**, marked “Suggested from follow-up — check it”. Choose the **Experimental unit**, for example Human, and press **Prepare and check**.",
+            "On the Canvas, use **Day** and **Patient** under the toolbar: a day shows only that day’s samples on the plots, and a patient highlights their samples. **All days** and **All patients** show everyone again.",
+            "On a PCA scores plot, open **Style** in its side panel and tick **Connect each patient’s visits** to join each patient’s points in day order.",
+            "When you reopen a saved board and a newer study dataset version brings new visits, the band says so, for example “Version 2 adds 8 samples (2 new visits: P01 Day 42, P02 Day 42). Plots still show version 1.”. Press **Redraw plots with version 2**, or **Dismiss** to stay on version 1."
+          ],
+          "notes": [
+            "The paired design is a suggestion: check it. Paired means the same patient was measured more than once, which changes which tests are valid.",
+            "**Redraw plots with version N** keeps your plots, study design, analysis settings, targeted lipids and colours, and draws them on the new version. Nothing changes until you press it.",
+            "On a reopened board Nexo may ask you to **Confirm study design** again before differential plots."
+          ],
+          "shots": [
+            {
+              "file": "nexo-followup-prepare",
+              "caption": "**Prepare ORD058 · v1**: 8 patients over 4 time points, and the suggested paired design.",
+              "alt": "Nexo’s Prepare screen scrolled to the Follow-up block: Patient set to PatientNumber, 8 patients · 8 with 2+ time points; the Time point and Day table with BL 0, D7 7, Day 28 28 and Relapse without a day; 8 patients × 4 time points · 2 missing visits; Relapse has no day and keeps its place in the order; and the Confirm follow-up button. Below, Study design with Choose a unit and Paired (same patient over time), marked Suggested from follow-up — check it, and Each patient appears at several time points: P01–P08 across 4 time points. On the right, With these choices; at the bottom, Prepare and check."
+            },
+            {
+              "file": "nexo-followup-canvas",
+              "caption": "A saved board reopened: version 2 brings new visits, and patient P01 is highlighted.",
+              "alt": "The Nexo Canvas of the follow-up dataset: under the toolbar, 62 lipids · 30 samples, Day set to All days, Patient set to P01, and the notice Version 2 adds 8 samples (2 new visits: P01 Day 42, P02 Day 42). Plots still show version 1, with Redraw plots with version 2 and Dismiss. On the board, the Principal components plot with P01’s four points outlined and the other samples muted, beside the Composition overview and PCA score analysis cards. On a phone the controls and the notice wrap above smaller cards."
+            }
+          ]
         }
       ]
     }
