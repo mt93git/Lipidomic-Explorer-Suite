@@ -171,6 +171,8 @@ const escapeText = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<
 
 /** Caption a figure export without changing the plot drawn on the canvas. */
 export function withFollowUpCaption(figure: Figure, caption: string): Figure {
+  // No caption (the follow-up cards' title and note rows say it all): no line kept for one under the plot.
+  if (!caption.trim()) return figure;
   const { layout } = figure, bottom = layout.margin?.b ?? 80;
   return { ...figure, layout: {
     ...layout, margin: { ...layout.margin, b: bottom + 24 },

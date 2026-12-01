@@ -13,6 +13,7 @@ import { notify } from '../model';
 import { pngPdf } from '../../export/pngPdf';
 import { withFollowUpCaption, type FollowUpPlot } from '../../followUpView/model';
 import { PreviewDialog } from './PreviewDialog';
+import { CARD_CHROME } from '../../cards';
 import { svgBlockedReason, transparentLayout, transparentPreference, uses3d } from '../../export/honest';
 export type ExportScope = 'plot' | 'publication';
 const FORMAT_LABELS: Record<ExportFormat, string> = { pdf: 'PDF', svg: 'SVG', png: 'PNG', tiff: 'TIFF', csv: 'Data (CSV)', rscript: 'R script' };
@@ -59,6 +60,12 @@ export async function plotImage(node: Node, format: 'png' | 'svg' | 'pdf', width
   ctx.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
   return { blob: await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode the PNG.')), 'image/png')), filename };
 }
+/** The plot's size in mm at 96 px per inch: the card without its title bar (the plot is drawn at width × (height − chrome)),
+ *  so the PNG has the plot's shape and no blank band. The quick export keeps 40 to 250 mm. */
+export const cardExportMm = (node: Pick<Node, 'width' | 'height'>, clamp = true) => {
+  const mm = (px: number) => { const v = Math.round(px / 96 * 25.4); return clamp ? Math.min(250, Math.max(40, v)) : v; };
+  return { widthMm: mm(node.width), heightMm: mm(node.height - CARD_CHROME) };
+};
 const pxSummary = (widthMm: number, heightMm: number, dpi: number) => {
   const { px } = imageSize(widthMm, heightMm, dpi);
   return `${widthMm} × ${heightMm} mm (${mmToInches(widthMm).toFixed(2)} × ${mmToInches(heightMm).toFixed(2)} in) · ${px.width} × ${px.height} px at ${dpi} DPI`;
@@ -81,8 +88,8 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
   useEffect(() => {
     let active = true;
     void getExportPresets().then(p => { if (!active) return; setPresets(p); setForm(defaultForm(p)); 
-      // The plot export starts at the card's on-screen size (96 px per inch), within the server limits.
-      if (node) setPlot(v => { const { widthMm, heightMm } = clampForm({ ...defaultForm(p), widthMm: Math.round(node.width / 96 * 25.4), heightMm: Math.round(node.height / 96 * 25.4) }, p); return { ...v, widthMm, heightMm }; }); })
+      // The plot export starts at the plot's on-screen size (96 px per inch), within the server limits.
+      if (node) setPlot(v => { const { widthMm, heightMm } = clampForm({ ...defaultForm(p), ...cardExportMm(node, false) }, p); return { ...v, widthMm, heightMm }; }); })
       .catch(e => active && setError(message(e)));
     return () => { active = false; };
   }, []);
