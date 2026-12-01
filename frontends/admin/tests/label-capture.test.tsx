@@ -26,10 +26,10 @@ describe("label capture", () => {
     render(<LabelCapture onConfirm={onConfirm} />);
     expect(screen.queryByRole("button", { name: "Scan label" })).not.toBeInTheDocument();
     typeLabel("YALE 003 D5");
-    expect(screen.getByText("Patient Yale-003 · Day 5")).toBeVisible();
+    expect(screen.getByText("Patient YALE-003 · Day 5")).toBeVisible();
     expect(onConfirm).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(onConfirm).toHaveBeenCalledWith({ patient: "Yale-003", day: 5, raw: "YALE 003 D5" });
+    expect(onConfirm).toHaveBeenCalledWith({ patient: "YALE-003", day: 5, raw: "YALE 003 D5" });
   });
 
   it("Edit goes back to the text with what was read; a near-miss offers its suggestion", () => {

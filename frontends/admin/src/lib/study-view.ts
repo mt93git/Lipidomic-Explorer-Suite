@@ -49,7 +49,8 @@ const byMatrix = (a: DerivedSample, b: DerivedSample) => (a.matrix ?? "").locale
 export type CoverageCell = { day: number; visit: Visit | null; samples: DerivedSample[] };
 // A draw whose time point gives no day: its samples are in the study's orders but on no visit.
 export type DrawWithoutDay = { patientTerm: string | null; timePointTerm: string | null; samples: string[] };
-export type Coverage = { days: number[]; rows: { patient: Patient; cells: CoverageCell[] }[]; withoutDay: DrawWithoutDay[] };
+// pending: the visits received with "Day pending" (0045), by patient; they have no column until the workbook dates them.
+export type Coverage = { days: number[]; rows: { patient: Patient; cells: CoverageCell[] }[]; withoutDay: DrawWithoutDay[]; pending: { patient: Patient; visits: number }[] };
 
 // Rows = patients, columns = the days seen in the study, cell = the visit's derived samples (empty: no draw).
 export function coverage(overview: StudyOverview): Coverage {
@@ -71,7 +72,10 @@ export function coverage(overview: StudyOverview): Coverage {
     draw.samples.push(item.code);
     draws.set(key, draw);
   }
-  return { days, rows, withoutDay: [...draws.values()] };
+  const pending = [...overview.patients].sort(byCode)
+    .map(patient => ({ patient, visits: visits.filter(item => item.patientId === patient.id && item.day === null).length }))
+    .filter(item => item.visits > 0);
+  return { days, rows, withoutDay: [...draws.values()], pending };
 }
 
 export type TimelineVisit = { visit: Visit; atlas: AtlasCode; samples: DerivedSample[] };

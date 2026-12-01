@@ -7,9 +7,11 @@ export const patientHref = (studyCode: string, pseudonym: string) => `/studies/$
 
 // The study's coverage (phase 2C): one row per patient, one column per day seen in the study; a cell lists the
 // visit's derived samples by matrix, with a green dot on those going to the Behaviour Atlas; an empty cell is no
-// draw. Under it, the draws whose time point gives no day (their samples are on no visit).
+// draw. Under it, the draws whose time point gives no day (their samples are on no visit), and the visits received
+// with Day pending (no column until the clinical workbook gives their day).
 export function StudyMatrix({ overview }: { overview: StudyOverview }) {
-  const { days, rows, withoutDay } = coverage(overview);
+  const { days, rows, withoutDay, pending } = coverage(overview);
+  const pendingVisits = pending.reduce((sum, item) => sum + item.visits, 0);
   const linked = overview.samples.filter(item => item.visitId).length;
   const atlas = overview.samples.filter(item => item.atlas).length;
   return <>
@@ -41,6 +43,12 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
       <summary>{plural(withoutDay.length, "visit")} without a day</summary>
       <ul aria-label="Visits without a day">{withoutDay.map(draw => <li key={`${draw.patientTerm}-${draw.timePointTerm}`}>
         <span className="mono">{draw.patientTerm ?? "No patient"}</span> · {draw.timePointTerm ?? "no time point"} · {draw.samples.join(", ")}
+      </li>)}</ul>
+    </details>}
+    {pendingVisits > 0 && <details>
+      <summary>{plural(pendingVisits, "visit")} with day pending</summary>
+      <ul aria-label="Visits with day pending">{pending.map(({ patient, visits }) => <li key={patient.id}>
+        <Link className="mono" href={patientHref(overview.study.code, patient.code)}>{patient.code}</Link> · {plural(visits, "visit")} with day pending
       </li>)}</ul>
     </details>}
   </>;

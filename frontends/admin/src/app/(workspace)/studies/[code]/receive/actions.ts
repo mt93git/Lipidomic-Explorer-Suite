@@ -18,7 +18,7 @@ export async function receiveTubeAction(input: { study: string; order: string | 
   const session = await getAppSession();
   if (!session) return redirectAfterAction("/sign-in");
   if (session.view !== "staff") return redirectAfterAction("/client/home");
-  const parsed = parsePatientId(String(input.patient ?? ""));
+  const parsed = parsePatientId(String(input.patient ?? ""), { keepCase: true });
   if (!STUDY.test(String(input.study))) return { ok: false, error: "That study code is not valid." };
   if (input.order !== null && !ORDER.test(String(input.order))) return { ok: false, error: "That order code is not valid." };
   if (!parsed || parsed.day !== undefined) return { ok: false, error: "A patient ID is letters and a number, like Yale-012." };

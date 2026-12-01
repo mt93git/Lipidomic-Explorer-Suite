@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { receiveTubeAction } from "@/app/(workspace)/studies/[code]/receive/actions";
 import ReceiveTubePage from "@/app/(workspace)/studies/[code]/receive/page";
+import StudyPage from "@/app/(workspace)/studies/[code]/page";
 import { ReceiveTube } from "@/components/receive-tube";
 import { getStudyIntake } from "@/lib/data/study-intake";
 import { demoSession } from "@/lib/demo";
@@ -52,7 +53,7 @@ describe("receive a tube (demo store)", () => {
 
     // A known patient: the day field starts at the suggestion (last day 14 + gap 7).
     readLabel("SYN-001");
-    expect(screen.getByText("Patient Syn-001")).toBeVisible();
+    expect(screen.getByText("Patient SYN-001")).toBeVisible();
     expect(screen.getByLabelText("Study day")).toHaveValue(21);
     expect(screen.getByText(/last visit day 14 \+ the study's usual gap of 7 days/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
@@ -72,10 +73,32 @@ describe("receive a tube (demo store)", () => {
     expect(after.patients.find(patient => patient.code === "Yale-012")).toEqual({ code: "Yale-012", days: [], pending: 1 });
   });
 
+  it("shows a known patient with its stored spelling, and keeps a new one as typed (dashes and spaces normalised)", async () => {
+    const intake = (await getStudyIntake("STD001"))!;
+    render(<ReceiveTube study="STD001" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
+    readLabel("syn-002");
+    expect(screen.getByText("Patient SYN-002")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    readLabel("SYN 099");
+    expect(screen.getByText("Patient SYN-099")).toBeVisible();
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText(/Recorded: SYN-099 · new patient/)).toBeVisible();
+    expect((await getStudyIntake("STD001"))!.patients.map(patient => patient.code)).toContain("SYN-099");
+  });
+
   it("refuses what is not a patient ID before reaching the store", async () => {
     expect(await receiveTubeAction({ study: "STD001", order: null, patient: "2026-01-05", day: 1 })).toMatchObject({ ok: false });
     expect(await receiveTubeAction({ study: "STD001", order: "ORD047", patient: "Yale-012", day: 1 })).toEqual({ ok: false, error: "Order ORD047 is not in study STD001." });
     await waitFor(async () => expect((await getStudyIntake("STD001"))!.patients.some(patient => patient.code === "Yale-012")).toBe(false));
+  });
+});
+
+describe("study page", () => {
+  it("links to Receive a tube and the Clinical workbook of the study", async () => {
+    render(await StudyPage({ params: Promise.resolve({ code: "STD001" }) }));
+    expect(screen.getByRole("link", { name: "Receive a tube" })).toHaveAttribute("href", "/studies/STD001/receive");
+    expect(screen.getByRole("link", { name: "Clinical workbook" })).toHaveAttribute("href", "/studies/STD001/clinical");
   });
 });
 

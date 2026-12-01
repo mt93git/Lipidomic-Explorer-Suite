@@ -18,6 +18,8 @@ export type DaySuggestion = { day: number | null; note: string };
 type Props = {
   onConfirm: (label: ConfirmedLabel) => void;
   suggestDay?: (patient: string) => DaySuggestion;
+  // The stored spelling of a patient already known (matched ignoring case); a new one keeps what was typed.
+  spell?: (patient: string) => string;
   readPhoto?: (photo: File) => Promise<{ text: string } | { error: string }>;
 };
 const DAY_TEXT = /^-?\d{1,5}$/;
@@ -33,7 +35,7 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
   return (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
 }
 
-export function LabelCapture({ onConfirm, suggestDay, readPhoto }: Props) {
+export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props) {
   const [text, setText] = useState("");
   const [review, setReviewState] = useState<SampleLabel | null>(null);
   const [dayText, setDayText] = useState("");
@@ -51,7 +53,8 @@ export function LabelCapture({ onConfirm, suggestDay, readPhoto }: Props) {
   const photoInput = useRef<HTMLInputElement>(null);
 
   // A label to confirm: the day field starts at the label's day, else the suggestion for that patient, else empty.
-  function setReview(label: SampleLabel | null) {
+  function setReview(read: SampleLabel | null) {
+    const label = read && spell ? { ...read, patient: spell(read.patient) } : read;
     setReviewState(label);
     setPending(false);
     setDayError(null);

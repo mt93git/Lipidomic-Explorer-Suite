@@ -40,6 +40,10 @@ describe("a visit received with Day pending (0045)", () => {
     const pending = { ...overview.visits.find(visit => visit.patientId === patient.id)!, id: "pending-visit", day: null, label: null };
     const withPending = { ...overview, visits: [pending, ...overview.visits] };
     expect(coverage(withPending).days).toEqual([0, 7, 14]);
+    render(<StudyMatrix overview={{ ...withPending, visits: [{ ...pending, id: "pending-visit-2" }, ...withPending.visits] }} />);
+    expect(screen.getByText("2 visits with day pending")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Visits with day pending" })).toHaveTextContent("SYN-001 · 2 visits with day pending");
+    expect(within(screen.getByRole("list", { name: "Visits with day pending" })).getByRole("link", { name: "SYN-001" })).toHaveAttribute("href", "/studies/STD001/patients/SYN-001");
     const timeline = patientTimeline(withPending, patient.id);
     expect(timeline.map(item => dayHeading(item.visit.day))).toEqual(["D0", "D7", "D14", "Day pending"]);
   });

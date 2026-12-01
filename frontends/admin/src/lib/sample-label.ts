@@ -26,14 +26,16 @@ function normalise(text: string): string {
   return text.replace(/[‐-―−]/g, "-").replace(/\s+/g, " ").trim();
 }
 
-// "YALE" / "yale" -> "Yale"; the number keeps its leading zeros ("003"), as written on the tube.
-export function patientPseudonym(prefix: string, number: string): string {
-  return `${prefix[0].toUpperCase()}${prefix.slice(1).toLowerCase()}-${number}`;
+// "YALE" / "yale" -> "Yale"; the number keeps its leading zeros ("003"), as written on the tube. keepCase: the letters
+// as typed ("SYN" stays "SYN"), only the separator becomes "-". A tube label is read with keepCase, so a new patient
+// gets the spelling the lab typed; an existing one is matched ignoring case and shown with its stored spelling.
+export function patientPseudonym(prefix: string, number: string, keepCase = false): string {
+  return `${keepCase ? prefix : `${prefix[0].toUpperCase()}${prefix.slice(1).toLowerCase()}`}-${number}`;
 }
 
 function toLabel(match: RegExpMatchArray, raw: string): SampleLabel {
   const [, prefix, number, day, tube] = match;
-  return { patient: patientPseudonym(prefix, number), ...(day === undefined ? {} : { day: Number(day) }), ...(tube === undefined ? {} : { tube: Number(tube) }), raw };
+  return { patient: patientPseudonym(prefix, number, true), ...(day === undefined ? {} : { day: Number(day) }), ...(tube === undefined ? {} : { tube: Number(tube) }), raw };
 }
 
 export function readSampleLabel(text: string): LabelReading {
@@ -58,9 +60,10 @@ export function parseSampleLabel(text: string): SampleLabel | null {
 }
 
 // A Patient ID cell from a clinical sheet: "Yale-003" (patient row) or "Yale-003-D5" (sample row). Strict like the label.
-export function parsePatientId(text: string): { patient: string; day?: number } | null {
+// keepCase: as patientPseudonym (a tube's patient ID as typed).
+export function parsePatientId(text: string, options: { keepCase?: boolean } = {}): { patient: string; day?: number } | null {
   const label = normalise(text).match(fullLabel);
-  return label ? { patient: patientPseudonym(label[1], label[2]), ...(label[3] === undefined ? {} : { day: Number(label[3]) }) } : null;
+  return label ? { patient: patientPseudonym(label[1], label[2], options.keepCase), ...(label[3] === undefined ? {} : { day: Number(label[3]) }) } : null;
 }
 
 export function formatSampleLabel(label: { patient: string; day?: number | null; tube?: number; raw?: string }): string {

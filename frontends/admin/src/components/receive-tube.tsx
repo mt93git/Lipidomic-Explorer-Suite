@@ -56,6 +56,7 @@ export function ReceiveTube({ study, orders, patients: initial, receive, readPho
     <LabelCapture
       onConfirm={label => { void confirm(label); }}
       suggestDay={patient => suggestDay(patient, patients, gap)}
+      spell={patient => patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code ?? patient}
       readPhoto={readPhoto ? async photo => { const form = new FormData(); form.set("image", photo); return readPhoto(form); } : undefined}
     />
     {busy && <p className="field-hint" role="status">Recording the tube…</p>}
