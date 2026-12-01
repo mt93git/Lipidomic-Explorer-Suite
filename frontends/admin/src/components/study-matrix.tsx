@@ -25,10 +25,11 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
     </p>
     {rows.length === 0
       ? <p className="empty-state">No patient yet: save the samples of an order in this study in the registry to link them to the client&apos;s tubes.</p>
-      : <div className={styles.scroll}><table className={`registry-table ${styles.matrix}`} aria-label="Coverage">
-        <thead><tr><th scope="col">Patient</th>{days.map(day => <th scope="col" key={day}>{dayHeading(day)}</th>)}</tr></thead>
+      : <div className="grid-frame"><div className="grid-scroll" role="region" aria-label="Coverage (scrolls)" tabIndex={0}>
+        <table className={`registry-table ${styles.matrix}`} aria-label="Coverage">
+        <thead><tr><th scope="col" className="pinned">Patient</th>{days.map(day => <th scope="col" key={day}>{dayHeading(day)}</th>)}</tr></thead>
         <tbody>{rows.map(({ patient, cells }) => <tr key={patient.id}>
-          <th scope="row"><Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link><span className={styles.status}>{statusLabel(patient.status)}</span></th>
+          <th scope="row" className="pinned"><Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link><span className={styles.status}>{statusLabel(patient.status)}</span></th>
           {cells.map(cell => <td key={cell.day}>
             {!cell.visit
               ? <span className={styles.noDraw} aria-label="No visit">·</span>
@@ -41,7 +42,7 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
                 </li>)}</ul>}
           </td>)}
         </tr>)}</tbody>
-      </table></div>}
+      </table></div><p className="grid-hint">↔ {plural(days.length, "day")} · Patient stays pinned</p></div>}
     {unsplit > 0 && <p className="muted">{plural(unsplit, "received tube")} not split yet{" · "}
       {overview.unsplit!.map((item, index) => <span key={item.patient.id}>{index > 0 && ", "}<Link className="mono" href={patientHref(overview.study.clientId, item.patient.code)}>{item.patient.code}</Link></span>)}
     </p>}

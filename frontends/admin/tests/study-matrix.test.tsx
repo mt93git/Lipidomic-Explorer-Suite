@@ -42,6 +42,18 @@ describe("study page: coverage matrix", () => {
     const last = screen.getAllByRole("row").at(-1)!;
     expect(within(last).getByLabelText("No visit")).toBeInTheDocument();
   });
+
+  it("on a phone the matrix scrolls inside its own focusable region, with a hint and the patient pinned", () => {
+    render(<StudyMatrix overview={overview} />);
+    const region = screen.getByRole("region", { name: "Coverage (scrolls)" });
+    expect(region).toHaveClass("grid-scroll");
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region.parentElement).toHaveClass("grid-frame");
+    const table = within(region).getByRole("table", { name: "Coverage" });
+    expect(within(table).getByRole("columnheader", { name: "Patient" })).toHaveClass("pinned");
+    expect(within(table).getAllByRole("rowheader").every(cell => cell.classList.contains("pinned"))).toBe(true);
+    expect(region.parentElement!.querySelector(".grid-hint")).toHaveTextContent("↔ 3 days · Patient stays pinned");
+  });
 });
 
 describe("a tube received for the client and not split yet", () => {
