@@ -3,9 +3,10 @@ import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { ReceiveTube } from "@/components/receive-tube";
 import { getStudyIntake } from "@/lib/data/study-intake";
+import { labelVisionEnabled } from "@/lib/label-vision";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
-import { receiveTubeAction } from "./actions";
+import { readLabelPhotoAction, receiveTubeAction } from "./actions";
 
 export const metadata: Metadata = { title: "Receive a tube" };
 
@@ -30,7 +31,8 @@ export default async function ReceiveTubePage({ params }: { params: Promise<{ co
       <section className="panel" aria-labelledby="receive-tube-title">
         <div className="eyebrow">{intake.study.title}</div>
         <h2 id="receive-tube-title">Tube label</h2>
-        <ReceiveTube study={intake.study.code} orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />
+        <ReceiveTube study={intake.study.code} orders={intake.orders} patients={intake.patients} receive={receiveTubeAction}
+          readPhoto={labelVisionEnabled() ? readLabelPhotoAction : undefined} />
       </section>
       <section className="panel" aria-labelledby="receive-tube-patients">
         <div className="eyebrow">In this study</div>

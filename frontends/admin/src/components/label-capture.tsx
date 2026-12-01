@@ -8,7 +8,9 @@ import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabe
 // the caller's suggestion (suggestDay: the patient's next day), else empty; or "Day pending" (day null).
 // Privacy: the camera frame is read in the browser only. The detector looks at the live <video>; no frame is drawn,
 // stored or uploaded, the camera is stopped as soon as a code is read, and this component makes no network call
-// (tests/label-capture.test.tsx checks the source for upload APIs).
+// (tests/label-capture.test.tsx checks the source for upload APIs). "Take photo" appears only when the caller passes
+// readPhoto (the server has a local vision model, LABEL_VISION_URL): the chosen photo is handed to it as is, never kept
+// here, and whatever comes back goes through the same reader and confirm step.
 
 // What Confirm hands over: the label with the day picked (null = Day pending).
 export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null };
@@ -16,6 +18,7 @@ export type DaySuggestion = { day: number | null; note: string };
 type Props = {
   onConfirm: (label: ConfirmedLabel) => void;
   suggestDay?: (patient: string) => DaySuggestion;
+  readPhoto?: (photo: File) => Promise<{ text: string } | { error: string }>;
 };
 const DAY_TEXT = /^-?\d{1,5}$/;
 
@@ -30,12 +33,13 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
   return (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
 }
 
-export function LabelCapture({ onConfirm, suggestDay }: Props) {
+export function LabelCapture({ onConfirm, suggestDay, readPhoto }: Props) {
   const [text, setText] = useState("");
   const [review, setReviewState] = useState<SampleLabel | null>(null);
   const [dayText, setDayText] = useState("");
   const [pending, setPending] = useState(false);
   const [dayError, setDayError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const [nearMisses, setNearMisses] = useState<LabelNearMiss[]>([]);
   const [formats, setFormats] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -44,6 +48,7 @@ export function LabelCapture({ onConfirm, suggestDay }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const cancelled = useRef(false);
+  const photoInput = useRef<HTMLInputElement>(null);
 
   // A label to confirm: the day field starts at the label's day, else the suggestion for that patient, else empty.
   function setReview(label: SampleLabel | null) {
@@ -108,6 +113,23 @@ export function LabelCapture({ onConfirm, suggestDay }: Props) {
     }
   }
 
+  // The photo goes to the caller (a local model on the server) and is dropped here at once; its text is read as typed.
+  async function photo(file: File | undefined) {
+    if (photoInput.current) photoInput.current.value = "";
+    if (!file || !readPhoto) return;
+    setCameraError(null);
+    setReading(true);
+    try {
+      const result = await readPhoto(file);
+      if ("error" in result) setCameraError(result.error);
+      else read(result.text);
+    } catch {
+      setCameraError("The photo could not be read here. Type or paste the label text instead.");
+    } finally {
+      setReading(false);
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     read(text);
@@ -161,6 +183,10 @@ export function LabelCapture({ onConfirm, suggestDay }: Props) {
       {formats.length > 0 && (scanning
         ? <button type="button" className="button secondary" onClick={stopCamera}>Stop camera</button>
         : <button type="button" className="button secondary" onClick={scan}>Scan label</button>)}
+      {readPhoto && <>
+        <button type="button" className="button secondary" disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Take photo"}</button>
+        <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} />
+      </>}
     </div>
   </form>;
 }

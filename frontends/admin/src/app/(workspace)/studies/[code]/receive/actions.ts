@@ -2,6 +2,7 @@
 
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { receiveTube } from "@/lib/data/study-intake";
+import { MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
 import { parsePatientId } from "@/lib/sample-label";
 import { tubeMessage } from "@/lib/study-intake";
@@ -30,3 +31,15 @@ export async function receiveTubeAction(input: { study: string; order: string | 
   }
 }
 
+// "Take photo" (only shown when LABEL_VISION_URL is set): the photo is read in memory by the local vision model and only
+// the text it read comes back, to go through the same confirm step. Nothing of the photo is kept or logged.
+export async function readLabelPhotoAction(form: FormData): Promise<{ text: string } | { error: string }> {
+  const session = await getAppSession();
+  if (!session) return redirectAfterAction("/sign-in");
+  if (session.view !== "staff") return redirectAfterAction("/client/home");
+  const image = form.get("image");
+  if (!(image instanceof Blob) || !image.size) return { error: "Choose a photo of the label." };
+  if (image.size > MAX_PHOTO_BYTES) return { error: "The photo must be 5 MB at most." };
+  const result = await readLabelPhoto({ bytes: new Uint8Array(await image.arrayBuffer()), type: image.type });
+  return "error" in result ? { error: result.error } : { text: result.text };
+}

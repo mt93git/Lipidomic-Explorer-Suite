@@ -10,13 +10,15 @@ type Props = {
   orders: IntakeOrder[];
   patients: IntakePatient[];
   receive: (input: { study: string; order: string | null; patient: string; day: number | null }) => Promise<ReceiveResult>;
+  // Only when the server has a local vision model (LABEL_VISION_URL); see lib/label-vision.ts.
+  readPhoto?: (form: FormData) => Promise<{ text: string } | { error: string }>;
 };
 
-// "Receive a tube" on a study: read the tube's patient ID (scan or type), pick the day at
+// "Receive a tube" on a study: read the tube's patient ID (scan, type, or photo with a local model), pick the day at
 // the confirm step (suggested from the patient's last visit and the study's usual gap) or Day pending, choose the
 // order it arrived with, and Confirm creates the patient if new and the visit. Each confirmed tube updates the
 // suggestions for the next one.
-export function ReceiveTube({ study, orders, patients: initial, receive }: Props) {
+export function ReceiveTube({ study, orders, patients: initial, receive, readPhoto }: Props) {
   const [patients, setPatients] = useState(initial);
   const [order, setOrder] = useState(orders[0]?.code ?? "");
   const [result, setResult] = useState<ReceiveResult | null>(null);
@@ -54,6 +56,7 @@ export function ReceiveTube({ study, orders, patients: initial, receive }: Props
     <LabelCapture
       onConfirm={label => { void confirm(label); }}
       suggestDay={patient => suggestDay(patient, patients, gap)}
+      readPhoto={readPhoto ? async photo => { const form = new FormData(); form.set("image", photo); return readPhoto(form); } : undefined}
     />
     {busy && <p className="field-hint" role="status">Recording the tube…</p>}
     {result && (result.ok

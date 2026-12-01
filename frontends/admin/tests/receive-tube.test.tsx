@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { receiveTubeAction } from "@/app/(workspace)/studies/[code]/receive/actions";
+import ReceiveTubePage from "@/app/(workspace)/studies/[code]/receive/page";
 import { ReceiveTube } from "@/components/receive-tube";
 import { getStudyIntake } from "@/lib/data/study-intake";
 import { demoSession } from "@/lib/demo";
@@ -75,5 +76,28 @@ describe("receive a tube (demo store)", () => {
     expect(await receiveTubeAction({ study: "STD001", order: null, patient: "2026-01-05", day: 1 })).toMatchObject({ ok: false });
     expect(await receiveTubeAction({ study: "STD001", order: "ORD047", patient: "Yale-012", day: 1 })).toEqual({ ok: false, error: "Order ORD047 is not in study STD001." });
     await waitFor(async () => expect((await getStudyIntake("STD001"))!.patients.some(patient => patient.code === "Yale-012")).toBe(false));
+  });
+});
+
+describe("Take photo", () => {
+  it("is shown only when the server has LABEL_VISION_URL; what the model read goes to the same confirm step", async () => {
+    vi.stubEnv("LABEL_VISION_URL", "");
+    const { unmount } = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
+    expect(screen.getByRole("heading", { name: "Receive a tube" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Take photo" })).not.toBeInTheDocument();
+    unmount();
+
+    vi.stubEnv("LABEL_VISION_URL", "http://127.0.0.1:9/v1/chat/completions");
+    const { unmount: unmountPage } = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
+    expect(screen.getByRole("button", { name: "Take photo" })).toBeVisible();
+    unmountPage();
+    vi.unstubAllEnvs();
+
+    const readPhoto = vi.fn().mockResolvedValue({ text: "Yale-012" });
+    render(<ReceiveTube study="STD001" orders={[]} patients={[]} receive={vi.fn()} readPhoto={readPhoto} />);
+    fireEvent.change(screen.getByLabelText("Label photo"), { target: { files: [new File([new Uint8Array([1, 2, 3])], "label.jpg", { type: "image/jpeg" })] } });
+    expect(await screen.findByText("Patient Yale-012")).toBeVisible();
+    expect(screen.getByLabelText("Study day")).toBeVisible();
+    expect((readPhoto.mock.calls[0][0] as FormData).get("image")).toBeInstanceOf(File);
   });
 });
