@@ -223,10 +223,11 @@ function(id, req, res) api_exclusive(res, id = id, {
 })
 
 #* Confirm study design
+#* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/design
 function(id, req, res) api_exclusive(res, id = id, {
   s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
-  api_mutation(s, req, res, api_design(s, body$unit, body$type, body$confirm, body$timepointOrder), handle = api_handle)
+  api_mutation(s, req, res, api_design(s, body$unit, body$type, body$confirm, body$timepointOrder, body$followUp), handle = api_handle)
 })
 
 #* Follow-up availability, inferred design order and paired inference status
