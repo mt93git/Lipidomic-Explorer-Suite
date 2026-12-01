@@ -1,6 +1,7 @@
 import type { ChangeRow, FollowUpInfo, TrajectoryPoint } from '../api/followUp';
 import { rgba, type Figure } from '../editor/applyEditor';
 import type { FollowUpSelection } from '../followUpView/model';
+import { empty, key } from './frame';
 
 export function trajectories(info: FollowUpInfo, points: TrajectoryPoint[], rows: ChangeRow[], mode: 'value'|'change',
   colours: Record<string,string>, neutral: string): Figure {
@@ -45,7 +46,11 @@ export function trajectories(info: FollowUpInfo, points: TrajectoryPoint[], rows
         hovertemplate:'%{meta.patient} · %{text}<br>%{y:.3g}<extra></extra>'});
     }
   }
-  return {data,layout:{margin:{l:64,r:18,t:24,b:58}, legend:{font:{size:10}},
+  // A dashed segment reaches a visit without a day, placed after the last dated one: say so where the eye looks first.
+  const undated = visits.filter(v => v.day === null && points.some(p => p.timepoint === v.label)).map(v => v.label);
+  const notes = [...(undated.length ? [key('Dashed: ' + undated.join(', ') + (undated.length > 1 ? ' have' : ' has') + ' no day, drawn after the last dated visit')] : []),
+    ...(!points.length ? [empty('No values for this feature')] : [])];
+  return {data,layout:{margin:{l:64,r:18,t:24,b:58}, legend:{font:{size:10},title:{text:'Patient',font:{size:10}}}, annotations:notes,
     xaxis:{title:'Visit (day)',tickmode:'array',tickvals:xs,ticktext:visits.map(v => v.label)},
     yaxis:{title:mode === 'change' ? 'Change from baseline (log2)' : 'Value (log2)'}}};
 }

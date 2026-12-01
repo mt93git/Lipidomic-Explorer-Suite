@@ -4,7 +4,8 @@ import { followUpChange, followUpTrajectories } from '../api/followUp';
 import type { Inputs, Node, Session } from '../api/types';
 import type { FollowUpIndex } from '../followUpView/model';
 import { PATIENT_FIELD } from '../ui/followUp';
-import { chartKind, chartOptions, changeCsv, chooseFeature, csvFile, selectedDay, showsOneFeature } from './model';
+import { chartKind, chartOptions, changeCsv, chooseFeature, csvFile, figureTitle, selectedDay, showsOneFeature } from './model';
+import { withTitle } from './frame';
 import { heatmap } from './heatmap';
 import { volcano } from './volcano';
 import { trajectories } from './trajectories';
@@ -55,18 +56,13 @@ export async function chartFigure(session: Session, card: ChartCard, canvasDay?:
   const {kind,options,info,reference,day,rows,feature,points} = data;
   const neutral = getComputedStyle(document.documentElement).getPropertyValue('--ink').trim();
   const figure = kind === 'volcano' ? volcano(rows,options,info.inference,day)
-    : kind === 'heatmap' ? heatmap(rows,data.days,info.inference)
+    : kind === 'heatmap' ? heatmap(rows,data.days,info.inference,options.test)
     : kind === 'trajectories' ? trajectories(info,points,rows,options.mode,await patientColours(session,index),neutral)
     : pairedChange(pairsFor(points,reference,day),rows.find(r => r.timepoint === day),info.inference,options.test,reference,day,neutral);
-  const caption = kind === 'volcano' ? day + ' vs ' + reference
-    : kind === 'heatmap' ? 'Mean change from ' + reference + (info.inference ? ' · Dot indicates q < 0.05' : '')
-    : kind === 'trajectories' ? feature + (options.mode === 'change' ? ' · change from ' + reference : '')
-    : feature + ' · ' + day + ' vs ' + reference;
-  if (showsOneFeature(kind)) {
-    figure.layout.title = {text:feature,x:0.02,xanchor:'left',font:{size:15}};
-    figure.layout.margin.t += 24;
-  }
-  figure.layout.meta = {followUpInference:info.inference,followUpCaption:caption};
+  // The title row names what the card draws; the note row under it carries the test, the thresholds or "statistics are
+  // off", so the figure says it all and a caption would only repeat it.
+  withTitle(figure,figureTitle(kind,{day,reference,feature}));
+  figure.layout.meta = {followUpInference:info.inference};
   return {figure,provenance:data.changes.provenance};
 }
 export async function chartCsv(session: Session, card: ChartCard, canvasDay?: string) {

@@ -1,7 +1,8 @@
 import { DIRECTION_COLORS, LEDGER_GREY } from '../ledger/model';
 import type { ChangeRow } from '../api/followUp';
 import type { Figure } from '../editor/applyEditor';
-import type { ChartOptions } from './model';
+import { testName, type ChartOptions } from './model';
+import { empty, subtitle } from './frame';
 
 export function volcano(rows: ChangeRow[], options: ChartOptions, inference: boolean, day: string): Figure {
   const {axis} = options;
@@ -22,7 +23,12 @@ export function volcano(rows: ChangeRow[], options: ChartOptions, inference: boo
     marker:{color:colours,size:8}, cliponaxis:false,
     customdata:points.map(r => [r.feature,r.class,r.p ?? '—',r.q ?? '—',r.nPairs]),
     hovertemplate:'%{customdata[0]} · %{customdata[1]}<br>Change %{x}<br>p %{customdata[2]} · q %{customdata[3]}<br>Pairs %{customdata[4]}<extra></extra>',
-  }],layout:{ title:{text:day}, showlegend:false, margin:{l:70,r:35,t:50,b:56}, xaxis:{title:{text:'Mean change (log2)'},automargin:true},
+  }],layout:{ showlegend:false, margin:{l:70,r:35,t:50,b:56}, xaxis:{title:{text:'Mean change (log2)'},automargin:true},
     yaxis:inference ? {title:{text:'−log10(' + axis + ')'},rangemode:'tozero',...overflow} : {type:'category',autorange:'reversed',automargin:true},
-    ...(!points.length && {annotations:[{text:'No paired results for this visit',xref:'paper',yref:'paper',x:0.5,y:0.5,showarrow:false}]}) } };
+    // The highlight thresholds the inspector sets: |change| on both sides, and the q cut-off on the q axis.
+    shapes:inference ? [...[-options.change,options.change].map(x => guide({x0:x,x1:x,xref:'x',y0:0,y1:1,yref:'paper'})),
+      ...(axis === 'q' && options.q > 0 ? [guide({x0:0,x1:1,xref:'paper',y0:-Math.log10(options.q),y1:-Math.log10(options.q),yref:'y'})] : [])] : [],
+    annotations:[subtitle(inference ? testName(options.test) + ' · coloured when q ≤ ' + options.q + ' and |change| ≥ ' + options.change
+      : 'Statistics are off for this design'), ...(!points.length ? [empty('No paired results for this visit')] : [])] } };
 }
+const guide = (at: object) => ({type:'line', layer:'below', line:{color:LEDGER_GREY,width:1,dash:'dot'}, ...at});

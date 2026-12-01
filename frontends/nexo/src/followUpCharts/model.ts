@@ -9,24 +9,36 @@ export const chartSource = (kind: ChartKind) => 'nexo_followup-' + kind;
 export function chartKind(source?: string): ChartKind | undefined {
   return chartKinds.find(kind => source === chartSource(kind));
 }
+// Plain names like the rest of the catalog, at Nexo's standard card width so their 10 px text sits at the same scale as
+// the neighbouring cards on the canvas, the figure page and exports.
 const catalog: Record<ChartKind,{label:string;description:string;height:number}> = {
-  volcano: {label:'Volcano · day vs baseline', description:'Paired changes at one visit', height:450},
-  heatmap: {label:'Heatmap · class × day', description:'Paired changes across visits', height:450},
-  trajectories: {label:'Patient trajectories', description:'Follow one feature across visits for each patient', height:420},
-  paired: {label:'Paired change · each patient vs baseline', description:'Compare each patient’s baseline with a later visit', height:420},
+  volcano: {label:'Follow-up volcano', description:'Mean paired change and its significance at one visit, against baseline.', height:360},
+  heatmap: {label:'Follow-up heatmap', description:'Mean paired change of each class at every visit, against baseline.', height:330},
+  trajectories: {label:'Patient trajectories', description:'One feature across the visits, one line per patient.', height:420},
+  paired: {label:'Paired change by patient', description:'Each patient’s baseline and later value for one feature, with the paired test.', height:400},
 };
 export const entries: CatalogEntry[] = chartKinds.map(kind => ({
   id: chartSource(kind), family: 'nexo_followup', group:'Follow-up', output:kind, render:'plotly', needs:null,
   label: catalog[kind].label, description: catalog[kind].description,
-  defaultSize:{width:640,height:catalog[kind].height}, allowedInputs:[], defaults:{}, tabs:{}, shownBy:{},
+  defaultSize:{width:440,height:catalog[kind].height}, allowedInputs:[], defaults:{}, tabs:{}, shownBy:{},
 }));
 export const changesOnly = 'Statistics are off for this design: showing changes only';
-export const patientNote = 'Patient lens does not apply to paired summaries.';
+/** On the cards that summarise all patients (volcano, heatmap), worded like Team's "All days (Day filter not applied)". */
+export const patientNote = 'All patients (Patient lens not applied)';
+/** Kinds that summarise all patients: the canvas Patient lens does not apply to them. */
+export const summarisesPatients = (kind: ChartKind) => kind === 'volcano' || kind === 'heatmap';
 /** Kinds that show one visit: they follow the canvas Day unless the card pins one. */
 export const showsOneVisit = (kind: ChartKind) => kind === 'volcano' || kind === 'paired';
 /** Kinds that draw one feature for each patient. */
 export const showsOneFeature = (kind: ChartKind) => kind === 'trajectories' || kind === 'paired';
 export const levelsFor = (kind: ChartKind): Level[] => kind === 'heatmap' ? ['class','subclass'] : ['class','subclass','lipid'];
+
+/** The title row of each card: the visit or the feature it draws, against the reference. */
+export function figureTitle(kind: ChartKind, at: {day: string; reference: string; feature: string}) {
+  return kind === 'volcano' ? at.day + ' vs ' + at.reference : kind === 'heatmap' ? 'Mean change from ' + at.reference
+    : kind === 'trajectories' ? at.feature : at.feature + ' · ' + at.day + ' vs ' + at.reference;
+}
+export const testName = (test: Test) => test === 't' ? 'Paired t-test' : 'Wilcoxon signed-rank test';
 
 export interface ChartOptions {
   level: Level; test: Test; axis: 'p'|'q'; timepoint: string; change: number; q: number; feature: string; mode: 'value'|'change';

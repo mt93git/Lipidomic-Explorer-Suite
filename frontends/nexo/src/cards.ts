@@ -1,6 +1,7 @@
 import { chartFigure } from './followUpCharts/data';
-import { chartKind, changesOnly, patientNote, showsOneVisit } from './followUpCharts/model';
+import { chartKind, patientNote, showsOneVisit, summarisesPatients } from './followUpCharts/model';
 import { trajectoryLens } from './followUpCharts/trajectories';
+import { pairedLens } from './followUpCharts/pairedChange';
 import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
@@ -344,11 +345,12 @@ export class Card {
     this.lensStyle = style;
     const raw = this.figure as import('./editor/applyEditor').Figure | undefined;
     const kind = chartKind(this.node.instance?.source);
-    // Patient trajectories take the canvas lens like a Team plot; the other follow-up cards redraw for a new Day.
+    // Patient trajectories and paired changes take the canvas Patient lens like a Team plot; the cards that show one
+    // visit redraw for a new Day unless they pin one.
     if (kind && kind !== 'trajectories') {
       this.showFollowUpNote(false);
-      if (!this.node.finished && showsOneVisit(kind) && !this.inputs.timepoint && previous.day !== selection.day) this.reload();
-      return;
+      if (!this.node.finished && showsOneVisit(kind) && !this.inputs.timepoint && previous.day !== selection.day) { this.reload(); return; }
+      if (kind !== 'paired' || previous.patient === selection.patient) return;
     }
     const viewed = raw && this.view(selection, raw);
     this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!viewed?.showsAllDays));
@@ -364,14 +366,13 @@ export class Card {
 
   private showFollowUpNote(show: boolean) {
     const kind = chartKind(this.node.instance?.source);
-    const summary = kind !== 'trajectories';
+    // "Statistics are off" is in the follow-up figure's own note row; the lens notes sit in its title row, clear of the axes.
     const notes = kind && !this.node.finished ? [
-      summary && this.figure?.layout?.meta && (this.figure.layout.meta as {followUpInference?:boolean}).followUpInference === false ? changesOnly : '',
-      summary && this.followUpSelection.patient ? patientNote : '',
+      summarisesPatients(kind) && this.followUpSelection.patient ? patientNote : '',
       kind === 'heatmap' && this.followUpSelection.day ? 'All days (Day filter not applied)' : '',
     ].filter(Boolean).join(' · ') : '';
     if (!(kind ? notes : show)) { this.followUpNote.remove(); return; }
-    this.followUpNote.className = 'card-follow-up-note';
+    this.followUpNote.className = kind ? 'card-follow-up-note card-follow-up-note-top' : 'card-follow-up-note';
     this.followUpNote.textContent = notes || 'All days (Day filter not applied)';
     this.followUpNote.title = this.followUpNote.textContent;
     if (!this.followUpNote.isConnected) this.el.append(this.followUpNote);
@@ -380,6 +381,7 @@ export class Card {
   private view(selection = this.followUpSelection, figure = this.edited()) {
     const kind = chartKind(this.node.instance?.source);
     if (kind === 'trajectories') return trajectoryLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1, this.lensStyle?.outline ?? '');
+    if (kind === 'paired') return pairedLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1);
     if (kind) return {figure:figure as import('./editor/applyEditor').Figure,showsAllDays:false,caption:''};
     return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection, this.lensStyle);
   }
@@ -395,9 +397,9 @@ export class Card {
     if (!raw || this.renderKind !== 'plotly' || !(chart || this.followUpSelection.day || this.followUpSelection.patient)) return;
     const original = this.edited(raw) as import('./editor/applyEditor').Figure;
     if (chart) {
-      const meta = original.layout.meta, lens = chart === 'trajectories' ? this.view(this.followUpSelection, original) : undefined;
-      const caption = [meta?.followUpCaption,lens?.caption,meta?.followUpInference === false && chart !== 'trajectories' && changesOnly].filter(Boolean).join(' · ');
-      return {figure:lens?.figure ?? original,original,caption};
+      // The figure's title and note rows say what it draws; only a lens adds a caption.
+      const lens = chart === 'trajectories' || chart === 'paired' ? this.view(this.followUpSelection, original) : undefined;
+      return {figure:lens?.figure ?? original,original,caption:lens?.caption ?? ''};
     }
     const { figure, caption } = this.view(this.followUpSelection, original);
     if (caption) return { figure, caption, original };

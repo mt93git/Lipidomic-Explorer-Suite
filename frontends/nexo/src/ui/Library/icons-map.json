@@ -39,7 +39,7 @@
   "nexo_followup-volcano": "nx-volcano",
   "nexo_followup-heatmap": "nx-heatmap",
   "nexo_followup-trajectories": "nx-line-multi",
-  "nexo_followup-paired": "nx-line",
+  "nexo_followup-paired": "nx-lollipop",
   "volcano_tab-volcanoPlot": "nx-volcano",
   "lsea_tab-lseaPlot": "nx-lollipop",
   "fla_tab-plotVolcano": "nx-volcano",

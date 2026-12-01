@@ -4,7 +4,7 @@ import { analysisGeneration, onAnalysisChange } from '../../analysisGeneration';
 import type { CanvasHandle } from '../../canvas/handle';
 import type { Node } from '../../api';
 import { chartOptions, chooseFeature, featuresOf, levelsFor, selectedDay, showsOneFeature, showsOneVisit,
-  changesOnly, patientNote, type ChartOptions, type ChartKind } from '../../followUpCharts/model';
+  changesOnly, patientNote, summarisesPatients, type ChartOptions, type ChartKind } from '../../followUpCharts/model';
 
 const levelNames: Record<Level,string> = {class:'Class', subclass:'Subclass', lipid:'Lipid'};
 interface Fields {
@@ -52,7 +52,7 @@ export function ChartFields({kind,options:o,days,day,inference,levels,features =
     </>}
     {!inference && kind !== 'trajectories' && <p className="field-help">{changesOnly}</p>}
     {kind === 'heatmap' && inference && <p className="field-help">A dot marks q &lt; 0.05.</p>}
-    {kind !== 'trajectories' && <p className="field-help">{patientNote}</p>}
+    {summarisesPatients(kind) && <p className="field-help">{patientNote}</p>}
   </section>;
 }
 export function FollowUpSection({node,kind,handle}:{node:Node;kind:ChartKind;handle:CanvasHandle}) {

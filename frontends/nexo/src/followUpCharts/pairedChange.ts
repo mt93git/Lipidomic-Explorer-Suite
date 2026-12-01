@@ -1,6 +1,9 @@
 import type { ChangeRow, Test, TrajectoryPoint } from '../api/followUp';
 import type { Figure } from '../editor/applyEditor';
 import { DIRECTION_COLORS } from '../ledger/model';
+import type { FollowUpSelection } from '../followUpView/model';
+import { testName } from './model';
+import { empty, subtitle } from './frame';
 
 export function pairsFor(points: TrajectoryPoint[], reference: string, timepoint: string) {
   const baseline = new Map(points.filter(p => p.timepoint === reference).map(p => [p.patient,p.value]));
@@ -13,8 +16,8 @@ export function pairsFor(points: TrajectoryPoint[], reference: string, timepoint
 const probability = (v: number|null) => v === null ? 'unavailable' : Number(v.toPrecision(3)).toString();
 export function pairedChange(pairs: ReturnType<typeof pairsFor>, row: ChangeRow|undefined, inference: boolean,
   test: Test, reference: string, timepoint: string, neutral: string): Figure {
-  const name = test === 't' ? 'Paired t-test' : 'Wilcoxon signed-rank test';
-  const subtitle = !inference ? 'Statistics are off for this design' : !row ? 'No paired results' :
+  const name = testName(test);
+  const note = !inference ? 'Statistics are off for this design' : !row ? 'No paired results' :
     name + ' p = ' + probability(row.p) + ' · q = ' + probability(row.q) + ' · ' + row.nPairs + ' pairs';
   const patients = pairs.map(p => p.patient);
   const colours = pairs.map(p => p.change > 0 ? DIRECTION_COLORS.Up : p.change < 0 ? DIRECTION_COLORS.Down : neutral);
@@ -23,6 +26,17 @@ export function pairedChange(pairs: ReturnType<typeof pairsFor>, row: ChangeRow|
   for (const [i, key] of (['reference','value'] as const).entries()) data.push({type:'scatter',mode:'markers',
     name:i ? timepoint : reference, x:pairs.map(p => p[key]), y:patients, marker:{color:colours,size:10,symbol:i ? 'circle' : 'circle-open'},
     hovertemplate:'%{y}<br>%{x:.3g}<extra>%{fullData.name}</extra>'});
-  return {data, layout:{margin:{l:52,r:20,t:46,b:68}, annotations:[{text:subtitle,showarrow:false,xref:'paper',yref:'paper',x:0,y:1,xanchor:'left',yanchor:'bottom',yshift:12}],
+  return {data, layout:{margin:{l:52,r:20,t:46,b:68}, annotations:[subtitle(note),...(!pairs.length ? [empty('No complete pairs at this visit')] : [])],
     legend:{orientation:'h',y:-.22},xaxis:{title:'Value (log2)'},yaxis:{type:'category',categoryorder:'array',categoryarray:patients}}};
+}
+
+/** The canvas Patient lens on the paired card: the chosen patient's pair stays, the others take the lens's muted opacity.
+ *  A patient without a pair at this visit leaves the figure as it is. */
+export function pairedLens(figure: Figure, selection: FollowUpSelection, muted: number): {figure: Figure; showsAllDays: boolean; caption: string} {
+  const patient = selection.patient;
+  const paired = !!patient && figure.data.some(t => t.mode === 'lines' && t.y?.[0] === patient);
+  if (!paired) return {figure, showsAllDays:false, caption:''};
+  const opacity = (p: unknown) => p === patient ? 1 : muted;
+  return {figure:{layout:figure.layout, data:figure.data.map(t => t.mode === 'lines' ? {...t,opacity:opacity(t.y[0])}
+    : {...t,marker:{...t.marker,opacity:(t.y as unknown[]).map(opacity)}})}, showsAllDays:false, caption:'Patient ' + patient + ' highlighted'};
 }
