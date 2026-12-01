@@ -37,7 +37,7 @@ export default async function StudyPage({ params, searchParams }: Props) {
         <Link className="button secondary" href={`/clients/${encodeURIComponent(overview.study.clientId)}/clinical`}>Clinical workbook</Link>
       </div>
     </div>
-    {published && <p className="notice success" role="status">Study dataset v{published} published. Nexo opens it from the Study dataset panel below.</p>}
+    {published && <p className="notice success" role="status">Study dataset v{published} published. Open it in Nexo from the Study dataset panel below.</p>}
     <section className="panel" aria-labelledby="coverage-title">
       <div className="eyebrow">Coverage</div><h2 id="coverage-title">Patients and days</h2>
       <StudyMatrix overview={overview} />

@@ -46,7 +46,7 @@ export function planNextVersion(current: OrderDatasetRef[], versions: StudyDatas
   if (!fresh.length) return { ...base, enabled: false, reason: `Nothing new since v${latest!.version}: every released order dataset of this study is in it.` };
   const parts = [
     ...(adds.length ? [`adds ${list(adds.map(sourceLabel))}`] : []),
-    ...(updates.length ? [`takes ${list(updates.map(item => `${sourceLabel(item.to)} (instead of v${item.from.version})`))}`] : []),
+    ...(updates.length ? [`replaces ${list(updates.map(item => `${sourceLabel(item.from)} with ${sourceLabel(item.to)}`))}`] : []),
   ];
   const what = parts.join(" and ");
   return { ...base, enabled: true, reason: latest ? `v${version} ${what}; it keeps every sample of v${latest.version}.` : `v${version} ${what}.` };

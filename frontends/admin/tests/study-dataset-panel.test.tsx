@@ -45,7 +45,7 @@ describe("publish rule", () => {
     expect(v2.sources.map(item => item.orderCode)).toEqual(["ORD044", "ORD057"]);
     // A newer dataset of an order already in: it replaces that order's source, and the plan says so.
     const newer = planNextVersion([ref("ORD044", 2)], [v1]);
-    expect(newer).toMatchObject({ enabled: true, reason: "v2 takes ORD044 v2 (instead of v1); it keeps every sample of v1." });
+    expect(newer).toMatchObject({ enabled: true, reason: "v2 replaces ORD044 v1 with ORD044 v2; it keeps every sample of v1." });
     expect(newer.updates).toEqual([{ from: ref("ORD044"), to: ref("ORD044", 2) }]);
     // An order of the latest version without a released dataset now: a version only adds, so nothing may be published.
     expect(planNextVersion([ref("ORD057")], [v1])).toMatchObject({ enabled: false, reason: expect.stringMatching(/^v1 holds ORD044, which has no released dataset now/) });

@@ -118,8 +118,8 @@ describe("study dataset builder", () => {
 
     // Nexo refuses a design column blank for some samples only: the builder says which, so the panel can hold the publish.
     expect(built.blockers).toEqual([
-      "PatientNumber is empty for 1 of 5 samples (ORD902-S002). Nexo cannot open a partly empty PatientNumber: link these samples to a visit first.",
-      "TimePoint is empty for 2 of 5 samples (ORD902-S002, ORD902-S003). Nexo cannot open a partly empty TimePoint: give these samples a visit with a known day first.",
+      "Patient is missing for 1 of 5 samples (ORD902-S002). Nexo cannot open a study dataset where only some samples have a patient: link these samples to a visit first.",
+      "Day is missing for 2 of 5 samples (ORD902-S002, ORD902-S003). Nexo cannot open a study dataset where only some samples have a day: give these samples a visit with a known day first.",
     ]);
   });
 

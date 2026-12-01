@@ -18,7 +18,7 @@ export function StudyDatasetPanel({ view, nexoUrl = process.env.NEXT_PUBLIC_NEXO
     <p>One workbook with every released order dataset of {study.code}, with each sample&apos;s patient and day for Nexo&apos;s follow-up. Each version only adds: it keeps every sample of the one before.</p>
     {versions.length
       ? <div style={{ overflowX: "auto" }}><table className="registry-table" aria-label={`${study.code} study dataset versions`}>
-        <thead><tr><th scope="col">Version</th><th scope="col">Published</th><th scope="col">Orders</th><th scope="col">Samples</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th scope="col">Version</th><th scope="col">Published</th><th scope="col">Order datasets</th><th scope="col">Samples</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>{versions.map(item => {
           const nexo = nexoDatasetLink(nexoUrl, { id: item.id, status: item.status === "released" ? "released" : "withdrawn" }, true);
           return <tr key={item.id} data-testid={`study-dataset-v${item.version}`}>

@@ -111,13 +111,14 @@ function blockersOf(rows: StudySampleRow[], metas: Record<string, Cell>[]): stri
     Group1Term: ["Group1Term", "fill it in the order's sample registry and release the order dataset again"],
     Group2Term: ["Group2Term", "fill it in the order's sample registry and release the order dataset again"],
     ReplicateTerm: ["ReplicateTerm", "fill it in the order's sample registry and release the order dataset again"],
-    PatientTerm: ["PatientNumber", "link these samples to a visit first"],
-    TimePointTerm: ["TimePoint", "give these samples a visit with a known day first"],
+    PatientTerm: ["Patient", "link these samples to a visit first"],
+    TimePointTerm: ["Day", "give these samples a visit with a known day first"],
   };
   return Object.entries(names).flatMap(([column, [label, fix]]) => {
     const empty = rows.filter((_, i) => blank(metas[i][column]));
     if (!empty.length || empty.length === rows.length) return [];
-    return [`${label} is empty for ${empty.length} of ${rows.length} samples (${shown(empty.map(row => row.SampleCode ?? row.FullName))}). Nexo cannot open a partly empty ${label}: ${fix}.`];
+    const more = empty.length > 5 ? " The full list is under Patients and days above." : "";
+    return [`${label} is missing for ${empty.length} of ${rows.length} samples (${shown(empty.map(row => row.SampleCode ?? row.FullName))}). Nexo cannot open a study dataset where only some samples have a ${label.toLowerCase()}: ${fix}.${more}`];
   });
 }
 
