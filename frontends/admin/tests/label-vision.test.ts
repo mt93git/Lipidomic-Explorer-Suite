@@ -96,8 +96,10 @@ describe("label vision adapter", () => {
 describe("label vision through the OpenAI API (a fake fetch: no network)", () => {
   const KEY = "synthetic-key-not-a-real-one";
   const openaiEnv = { LABEL_VISION_API_KEY: KEY, LABEL_VISION_MODEL: "synthetic-vision" };
-  const fakeFetch = (status = 200, content: unknown = "SYN-002") => vi.fn(async (..._args: Parameters<typeof fetch>) =>
-    new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status, headers: { "Content-Type": "application/json" } }));
+  const fakeFetch = (status = 200, content: unknown = "SYN-002") => vi.fn(async (...args: Parameters<typeof fetch>) => {
+    expect(args).toHaveLength(2); // the URL and the request
+    return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status, headers: { "Content-Type": "application/json" } });
+  });
 
   it("posts to api.openai.com with the key as a Bearer header, the model from LABEL_VISION_MODEL and nothing stored", async () => {
     const fetch = fakeFetch();

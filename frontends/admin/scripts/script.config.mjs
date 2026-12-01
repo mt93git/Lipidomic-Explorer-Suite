@@ -2,7 +2,7 @@
 // tsconfig.json, and "server-only" resolved to its empty server build (these scripts are the server).
 import { fileURLToPath } from "node:url";
 
-export default {
+const config = {
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("../src", import.meta.url)),
@@ -10,3 +10,5 @@ export default {
     },
   },
 };
+
+export default config;
