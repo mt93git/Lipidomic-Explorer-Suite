@@ -3,6 +3,7 @@ source(file.path(if (exists("api_run_dir")) api_run_dir else "frontends/nexo-api
 source(file.path(if (exists("api_run_dir")) api_run_dir else "frontends/nexo-api", "export.R"), local = TRUE)
 source(file.path(if (exists("api_run_dir")) api_run_dir else "frontends/nexo-api", "report.R"), local = TRUE)
 source(file.path(if (exists("api_run_dir")) api_run_dir else "frontends/nexo-api", "companion.R"), local = TRUE)
+source(file.path(if (exists("api_run_dir")) api_run_dir else "frontends/nexo-api", "followup.R"), local = TRUE)
 if (!exists("dx_landscape", mode = "function"))
   source(file.path(if (exists("api_run_dir")) api_run_dir else "frontends/nexo-api", "diagnostics.R"), local = globalenv())
 if (!exists("api_dataset_route", mode = "function"))
@@ -226,6 +227,26 @@ function(id, req, res) api_exclusive(res, id = id, {
 function(id, req, res) api_exclusive(res, id = id, {
   s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
   api_mutation(s, req, res, api_design(s, body$unit, body$type, body$confirm, body$timepointOrder), handle = api_handle)
+})
+
+#* Follow-up availability, inferred design order and paired inference status
+#* @get /api/v1/sessions/<id>/followup
+function(id, req, res) api_exclusive(res, id = id, {
+  api_followup_summary(api_session_get(id, api_session_caller(req)))
+})
+
+#* Paired follow-up changes by feature and visit
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/followup/change
+function(id, req, res) api_exclusive(res, id = id, {
+  api_followup_change(api_session_get(id, api_session_caller(req)), api_body(req))
+})
+
+#* Patient trajectories for a follow-up feature
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/followup/trajectories
+function(id, req, res) api_exclusive(res, id = id, {
+  api_followup_trajectories(api_session_get(id, api_session_caller(req)), api_body(req))
 })
 
 #* Shared analysis settings (Team's sidebar: Run comparison and global filters)

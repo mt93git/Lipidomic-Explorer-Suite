@@ -741,3 +741,5 @@ a.sign-in:hover{background:var(--navy);border-color:var(--navy);color:var(--pape
 .follow-up-control select{height:var(--control);max-width:14ch}
 @media(max-width:600px){.follow-up-control select{max-width:11ch}}
 .card-follow-up-note{position:absolute;bottom:var(--space-1);left:var(--space-2);pointer-events:none;padding:0 var(--space-1);background:var(--paper);color:var(--muted);font-size:calc(var(--font-small) / var(--card-scale, 1));max-width:calc(100% - 2 * var(--space-2));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Follow-up cards keep a title row above the plot: their lens notes sit at its right end, clear of the axes and legends. */
+.card-follow-up-note.card-follow-up-note-top{top:calc(var(--card-header-height, 36px) + var(--space-1));bottom:auto;left:auto;right:var(--space-2);max-width:60%;white-space:pre-line;text-align:right}

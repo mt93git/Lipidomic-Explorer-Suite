@@ -1,3 +1,5 @@
+import { packCharts } from '../followUpCharts/checkpoint';
+import { chartKind } from '../followUpCharts/model';
 import { collab } from '../collab/mode';
 import { currentRole, subscribeRole } from '../collab/roles';
 import { AnalysisSettings } from './AnalysisSettings';
@@ -111,8 +113,8 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
   useEffect(()=>{const id=new URL(location.href).searchParams.get('checkpoint');if(!id)return;let live=true;void listCheckpoints().then(list=>{if(live)setProjectName(name=>name===s.project?checkpointLabel(list,id,s.project):name);}).catch(()=>{});return()=>{live=false;};},[]);
   async function saveSnapshot(source: Session, label: string, token = `checkpoint-${crypto.randomUUID()}`) {
     if (!handle?.snapshotState) throw Error(s.canvasNotReady);
-    const state = handle.snapshotState(), receipt = savedDataset(source.dataset);
-    const nexo = structuredClone(receipt ? { version: 1 as const, nodes: {}, ...session.nexo, dataset: receipt } : session.nexo ?? undefined);
+    const snapshot = handle.snapshotState(), receipt = savedDataset(source.dataset);
+    const {state,nexo} = packCharts(snapshot, structuredClone(receipt ? { version: 1 as const, nodes: {}, ...session.nexo, dataset: receipt } : session.nexo ?? undefined));
     const ack = await validateCanvas(source.sessionId, token, state);
     if (!ack.ok) throw Error(ack.message ?? s.validationFailed);
     return saveCheckpoint(source.sessionId, label, { token, state: ack.state }, nexo);
@@ -374,7 +376,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     const copies = [];
     for (const node of originals) {
       const duplicate = duplicateNode(node);
-      if (node.kind === 'plot') {
+      if (node.kind === 'plot' && !chartKind(node.instance?.source)) {
         const entry = catalog.find(e => e.id === node.instance?.source || e.output === node.id.replace(/^.*-plot_/, 'plot_'));
         if (!entry) throw new Error(s.unknownSource);
         const result = await createCard(session.sessionId, entry.id, node.instance?.inputs ?? handle.nexoInputs(node.id) ?? session.inputs, duplicate.instance!.instanceId);

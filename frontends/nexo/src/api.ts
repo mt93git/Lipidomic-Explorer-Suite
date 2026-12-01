@@ -96,7 +96,7 @@ async function send<T>(path: string, body?: unknown, method = body === undefined
 function enqueue<T>(run: () => Promise<T>, options?: RequestOptions): Promise<T> {
   return requestQueue.add(run, options);
 }
-function request<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
+export function request<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
 // Checkpoint routes: the same request with the signed-in Admin user's token (none signed out: the API decides).
 function scoped<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
 const mock = import.meta.env.VITE_API_MOCK === '1';
@@ -415,7 +415,11 @@ export const saveCheckpoint = sessionRoute('saveCheckpoint', (id:string,label:st
  acknowledgements.delete(id); await new Promise(r=>setTimeout(r,150));if(mockCounters.saveFault)throw Error(mockCounters.saveFault);return putCheckpoint(label,canvas.state,nexo,(mockSession(id) as Partial<DatasetSession>).dataset).then(record=>(mockCohortSaved(id,record.id),mockPaletteSaved(id,record.id),record));
 }) : checkpointRequest(`${path(id)}/checkpoints`,{label,canvas,nexo}));
 export const uploadCheckpoint = async (file:File,label:string): Promise<Checkpoint> => {
- if(mock){const state=await readCheckpointZip(file);const checked=validateState(state);if(!checked.ok)throw Error(checked.message);return putCheckpoint(label,state,validateNexo(await readCheckpointZip(file,'nexo-canvas-v1.json')));}
+ if(mock){const state=await readCheckpointZip(file);const checked=validateState(state);if(!checked.ok)throw Error(checked.message);const raw = await readCheckpointZip(file,'nexo-canvas-v1.json') as Session['nexo'];
+   const member = validateNexo(raw);
+   const {packCharts,unpackCharts} = await import('./followUpCharts/checkpoint');
+   const {nexo} = packCharts(unpackCharts(state as import('./state/document').CanvasState,raw),member);
+   return putCheckpoint(label,state,nexo);}
  const form=new FormData();form.append('file',file);form.append('label',label);
  return enqueue(async()=>{const headers=await adminHeaders();const response=await fetch(`${import.meta.env.VITE_API_BASE ?? '/api/v1'}/checkpoints`,{method:'POST',body:form,...(headers['X-Nexo-Admin-Token']?{headers}:{})});const value=await response.json().catch(()=>({}));adminRefused(response.status,value);if(!response.ok)throw Error(value.message ?? 'Upload failed');return value;});
 };

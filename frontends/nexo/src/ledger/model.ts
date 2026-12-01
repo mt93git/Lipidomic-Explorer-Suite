@@ -15,6 +15,8 @@ const LABELS: Record<string, string> = {
 export const columnLabel = (column: string) => LABELS[column] ?? column.replace(/_/g, ' ');
 /** Team's ledger colours for Direction (DT::formatStyle in the module). */
 export const DIRECTION_COLORS: Record<string, string> = { Up: '#FC4E2A', Down: '#1D91C0' };
+export const LEDGER_GREY = '#6b7280';
+export const LEDGER_INK = '#1f2937';
 const P = 'P_Value';
 
 export function ledgerTable(value: unknown): LedgerTable {
@@ -51,11 +53,11 @@ export function ledgerFigure(table: LedgerTable, direction: SortDirection = 'asc
   const arrow = direction === 'desc' ? ' ↓' : ' ↑';
   const header = table.columns.map(c => `<b>${columnLabel(c)}${c === P ? arrow : ''}</b>`);
   const values = table.columns.map(c => rows.map(r => formatCell(c, r[c])));
-  const color = table.columns.map(c => rows.map(r => c === 'Direction' ? DIRECTION_COLORS[String(r[c])] ?? '#1f2937' : '#1f2937'));
+  const color = table.columns.map(c => rows.map(r => c === 'Direction' ? DIRECTION_COLORS[String(r[c])] ?? LEDGER_INK : LEDGER_INK));
   const widths: Record<string, number> = { Metric_Category: 1.7, Metric_Name: 2, Comparison: 2, Significance: 1.25 };
   const layout: Record<string, unknown> = { width, margin: { l: 8, r: 8, t: 8, b: 8 }, paper_bgcolor: '#ffffff' };
   if (!rows.length) layout.annotations = [{ text: 'No paired results: design at least one time course with two or more paired patients.',
-    showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, font: { size: 13, color: '#6b7280' } }];
+    showarrow: false, xref: 'paper', yref: 'paper', x: 0.5, y: 0.5, font: { size: 13, color: LEDGER_GREY } }];
   return {
     data: [{
       type: 'table', columnwidth: table.columns.map(c => widths[c] ?? 1),

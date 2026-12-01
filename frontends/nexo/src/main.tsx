@@ -22,6 +22,7 @@ import { CheckScreen, boardSettings } from './ui/entry/CheckScreen';
 import { BoardNotice, decideSettings, noticeStrings } from './ui/entry/BoardNotice';
 import { JoinCard } from './ui/entry/JoinCard';
 import { mountUpdateBar } from './ui/UpdateBar';
+import { liveMember, unpackCharts } from './followUpCharts/checkpoint';
 import { fromCanvasV1 } from './state/serialize';
 import { initReadOnly, isReadOnly } from './state/readonly';
 import { collab, initCollab } from './collab/mode';
@@ -47,7 +48,7 @@ function canvasFollowUp(id: string, version: number, design: import('./state/nex
   const treatments = settings?.outlierTreatments as Record<string, string> | undefined;
   const samples = (settings?.samples ?? choices.availableSamples).filter(sample => treatments?.[sample] !== 'remove');
   const scope = collab()?.project ?? id;
-  return { index: followUpIndex(design, choices.sampleFields, samples), key: `nexo.follow-up:${scope}:${version}` };
+  return { index: followUpIndex(design, choices.sampleFields, samples, choices.sampleGroups), key: `nexo.follow-up:${scope}:${version}` };
 }
 function Boot() {
   const [session, setSession] = useState<Session | null>(null), [screen, setScreen] = useState<Screen>({ name: 'status' });
@@ -78,7 +79,11 @@ function Boot() {
       opened.nexo = { version: 1, nodes: {}, ...opened.nexo, dataset: receipt };
     }
     opened.canvas ??= { version: '1', libraryHidden: false, nodes: [] };
-    if (opened.canvas.version === '1') opened.canvas = fromCanvasV1(opened.canvas);
+    // Follow-up cards come back from Nexo's member onto the canvas; the live member then holds no saved copy.
+    if (opened.canvas.version === '1') {
+      opened.canvas = fromCanvasV1(unpackCharts(opened.canvas as import('./state/document').CanvasState,opened.nexo));
+      opened.nexo = liveMember(opened.nexo);
+    }
     setSession(opened);
   }
   // Signed out of Admin (admin-identity.md): the sign-in screen; any other failure: the status card with its sentence.

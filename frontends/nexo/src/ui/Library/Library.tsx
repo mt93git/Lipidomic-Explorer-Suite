@@ -1,3 +1,5 @@
+import { sessionCatalog } from '../../api/followUp';
+import { onAnalysisChange } from '../../analysisGeneration';
 import { strings as s, phrases as p } from '../strings';
 import {list as illustrations,hiddenIds,dataUrl} from '../../illustrations/assets';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -21,9 +23,13 @@ export function Library() {
   const [family, setFamily] = useState('All');
   useEffect(() => {
     let active = true;
-    void getCatalog().then(catalog => { if (active) setOutputs(catalog.outputs); }, error => { if (active) setError(String(error)); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
+    const session = handle?.getSession();
+    const load = () => void (session ? sessionCatalog(session) : getCatalog()).then(catalog => { if (active) setOutputs(catalog.outputs); }, error => { if (active) setError(String(error)); }).finally(() => { if (active) setLoading(false); });
+    load();
+    const off = session && onAnalysisChange(session.sessionId, load);
+    return () => { active = false; off?.(); };
+    // A confirmed or saved follow-up design can make the Follow-up group appear.
+  }, [handle, state.design]);
   useEffect(() => {
     if (!handle) return;
     const sync = () => {
