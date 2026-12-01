@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseClinicalSheet } from "@/lib/clinical-sheet";
+import { parseClinicalSheet, planClinicalImport } from "@/lib/clinical-sheet";
 
 // Synthetic sheet shaped like the clinicians' Excel: patient rows and sample rows mixed, private columns included.
 const tsv = [
@@ -39,5 +39,12 @@ describe("clinical sheet paste", () => {
     expect(parseClinicalSheet("subject\tDISEASE_CATEGORY\nYale-010-Day 3\tType C").patients).toMatchObject([{ patient: "Yale-010", disease_category: "Type C", draws: [{ day: 3 }] }]);
     expect(parseClinicalSheet("Age\tDisease category\n40\tType A").error).toMatch(/Patient ID/);
     expect(parseClinicalSheet("   ").error).toMatch(/empty/i);
+  });
+
+  it("names a stored patient in the conflicts with its stored spelling (SYN-002, never Syn-002)", () => {
+    const sheet = parseClinicalSheet("Patient ID\tDisease category\nsyn-002\tType A\nSYN-002\tType B");
+    const empty = { disease_category: null, diagnosis: null, age: null, sex: null, hospitalized: null, care_level: null, died_in_hospital: null, days_to_discharge: null };
+    const plan = planClinicalImport(sheet, [{ code: "SYN-002", complete: false, visits: [], ...empty }]);
+    expect(plan.conflicts.map(item => item.patient)).toEqual(["SYN-002"]);
   });
 });

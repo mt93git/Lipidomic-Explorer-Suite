@@ -356,7 +356,9 @@ export function clinicalComplete(p: Omit<ClinicalPatient, "patient" | "draws">):
 // What admin.apply_clinical will do (it only fills empty values; a different stored value is a conflict), counted
 // the same way, plus the rows to send. Patients not in the study are listed, never created.
 export function planClinicalImport(sheet: ClinicalSheet, stored: readonly StoredPatient[]): ClinicalPreview {
-  const conflicts = [...sheet.conflicts];
+  // The workbook's own conflicts name a known patient with its stored spelling (SYN-002, not the parser's Syn-002).
+  const spelling = new Map(stored.map(patient => [patient.code.toLowerCase(), patient.code]));
+  const conflicts = sheet.conflicts.map(item => ({ ...item, patient: spelling.get(item.patient.toLowerCase()) ?? item.patient }));
   const unknownPatients: string[] = [];
   const rows: ApplyRow[] = [];
   let patientsUpdated = 0, timesSet = 0, complete = 0;
