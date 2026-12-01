@@ -7,6 +7,9 @@ import type { BoardDecision } from './api/decisions';
 import { App } from './ui/App';
 import { strings as s, datasetStrings as d } from './ui/strings';
 import { datasetTitle } from './ui/datasetPrepare';
+import { findDatasetUpdate } from './ui/reopenDatasetVersion';
+import type { DatasetUpdate } from './ui/datasetVersion';
+import { savedDataset } from './state/savedDataset';
 import { designOrder } from './ui/followUp';
 import { EntryBar } from './ui/entry/EntryBar';
 import { SignInScreen } from './ui/entry/SignInScreen';
@@ -33,6 +36,7 @@ type Check = { name: 'check'; id: string; choices: PreparationChoices; row?: Row
 type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check;
 function Boot() {
   const [session, setSession] = useState<Session | null>(null), [screen, setScreen] = useState<Screen>({ name: 'status' });
+  const [datasetUpdate, setDatasetUpdate] = useState<DatasetUpdate>();
   const [message, setMessage] = useState<string>(s.loading), [error, setError] = useState(false), [failed, setFailed] = useState<Failed | null>(null);
   const generation = useRef(0), opening = useRef<AbortController | null>(null);
   const [stalled, setStalled] = useState(false);
@@ -51,7 +55,16 @@ function Boot() {
   // Who prepared the board ("Prepared by X"): the project's creator for a joiner, whose board loads behind the join card.
   const [preparedBy, setPreparedBy] = useState<string | undefined>(), [joining, setJoining] = useState<{ settings: DatasetSettings; by: string } | undefined>();
   // One way in for every session, from a checkpoint or a dataset: a v1 canvas becomes the live document before the shell mounts.
-  function show(opened: Session) { opened.canvas = opened.canvas ?? {version:'1',libraryHidden:false,nodes:[]}; if (opened.canvas.version === '1') opened.canvas = fromCanvasV1(opened.canvas); setSession(opened); }
+  function show(opened: Session) {
+    const receipt = savedDataset(opened.dataset ?? opened.nexo?.dataset);
+    if (receipt) {
+      opened.dataset ??= receipt;
+      opened.nexo = { version: 1, nodes: {}, ...opened.nexo, dataset: receipt };
+    }
+    opened.canvas ??= { version: '1', libraryHidden: false, nodes: [] };
+    if (opened.canvas.version === '1') opened.canvas = fromCanvasV1(opened.canvas);
+    setSession(opened);
+  }
   // Signed out of Admin (admin-identity.md): the sign-in screen; any other failure: the status card with its sentence.
   function fail(e: unknown) { setError(true); setMessage(e instanceof Error ? e.message : String(e)); setScreen({ name: e instanceof AdminSignInRequired ? 'signin' : 'status' }); }
   // A refused call on a link (a board being opened) signs in and goes back to it; a bare page just signs in.
@@ -125,7 +138,22 @@ function Boot() {
   }
   async function open(id: string) {
     const attempt = begin({ kind: 'checkpoint', id }, s.opening);
-    try { const opened = await openSession(id, attempt.controller.signal); if (!attempt.current()) return; const shared = await project({ kind: 'checkpoint', id }, opened, attempt.controller.signal); if (!attempt.current()) return; setPrepared(undefined); setStarter('none'); show(opened); if (shared) return; const url = new URL(location.href); url.searchParams.set('checkpoint', id); history.replaceState(null, '', url); }
+    try {
+      const opened = await openSession(id, attempt.controller.signal);
+      if (!attempt.current()) return;
+      const url = new URL(location.href), saved = savedDataset(opened.dataset ?? opened.nexo?.dataset);
+      const lookup = saved && findDatasetUpdate(saved, url.searchParams.get('dataset'), attempt.controller.signal).catch(() => undefined);
+      // A loose checkpoint can open on either release. Keep its original engine until the person chooses,
+      // before binding a new collaborative project permanently to its checkpoint.
+      const createsProject = import.meta.env.VITE_COLLAB_URL && !url.searchParams.has('project') && url.searchParams.get('collab') !== '0';
+      const update = createsProject && lookup ? await lookup : undefined;
+      if (!attempt.current()) return;
+      const shared = !update && await project({ kind: 'checkpoint', id }, opened, attempt.controller.signal);
+      if (!attempt.current()) return;
+      if (lookup) void lookup.then(next => { if (attempt.current()) setDatasetUpdate(next); });
+      setPrepared(undefined); setStarter('none'); show(opened);
+      if (!shared) { url.searchParams.set('checkpoint', id); history.replaceState(null, '', url); }
+    }
     catch (e) { if (attempt.current()) fail(e); }
     finally { attempt.done(); }
   }
@@ -165,7 +193,9 @@ function Boot() {
   // "Open the Canvas": the decisions travel in the project's settings (C3); an exclusion was prepared again on the check
   // (CheckScreen rerun), whose session the board opens on.
   function openCanvas(check: Check, decisions: OutlierDecision[], session?: DatasetSession) {
-    void requestDataset(check.id, boardSettings(check.settings, decisions, session), session ?? check.session).catch(fail);
+    const opened = session ?? check.session, settings = boardSettings(check.settings, decisions, session);
+    if (opened.dataset) opened.dataset = { ...opened.dataset, settings, availableSamples: check.choices.availableSamples };
+    void requestDataset(check.id, settings, opened).catch(fail);
   }
   // Who decides a flagged sample on the board (ENTRY-8's rule, the sidecar's PUT decisions checks the same): lab staff, or
   // a client member whose client prepares, with an editor or owner role on a shared board.
@@ -217,7 +247,7 @@ function Boot() {
   }
   const retry = () => failed ? failed.kind === 'checkpoint' ? open(failed.id) : openDataset(failed.id) : picker();
   useEffect(() => { const params = new URLSearchParams(location.search), id = params.get('checkpoint'), dataset = params.get('dataset'), shared = params.get('project'); if (id) void open(id); else if (dataset) void openDataset(dataset); else if (shared) void openProject(shared); else void picker(); }, []);
-  if (session) return <App session={session} title={title} starter={starter} notice={prepared && <BoardNotice settings={prepared} preparedBy={preparedBy ?? noticeStrings.theLab}
+  if (session) return <App session={session} datasetUpdate={datasetUpdate} title={title} starter={starter} notice={prepared && <BoardNotice settings={prepared} preparedBy={preparedBy ?? noticeStrings.theLab}
     projectId={collab()?.project} canDecide={canDecide} save={collab() ? undefined : save}/>}/>;
   // The sign-in page is a whole page with its own bar (ENTRY-5).
   if (screen.name === 'signin') return <SignInScreen onSignedIn={() => void retry()} signedOutFrom={signedOutFrom()}/>;

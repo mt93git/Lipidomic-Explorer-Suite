@@ -556,3 +556,26 @@ for (const [name, search, collabUrl, expected] of [
     expect(shown(screens.App)!.props.starter).toBe(expected);
   });
 }
+
+test('a saved checkpoint opened against a newer release keeps its original session until redraw', async () => {
+  vi.stubEnv('VITE_COLLAB_URL', 'wss://synthetic.invalid/collab');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=saved&dataset=v2'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const v1 = { adminDatasetId: 'v1', orderCode: 'Study A', version: 1, clientId: 'client' };
+  const receipt = { ...v1, settings: { samples: ['BL'] }, availableSamples: ['BL'] };
+  edge.openSession.mockResolvedValue({ sessionId: 'original', nexo: { version: 1, nodes: {}, dataset: receipt }, canvas: { nodes: [] } });
+  edge.listDatasets.mockResolvedValue([v1, { ...v1, adminDatasetId: 'v2', version: 2 }]);
+  edge.openDatasetSession.mockResolvedValue({ status: 'choices', choices: { availableSamples: ['BL', 'D7'] } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)?.props).toMatchObject({
+    session: { sessionId: 'original', dataset: { version: 1 } },
+    datasetUpdate: { message: 'Version 2 adds 1 sample. Cards still show version 1.' },
+  }));
+  expect(edge.openDatasetSession).toHaveBeenCalledTimes(1);
+  expect(edge.openDatasetSession).toHaveBeenCalledWith('v2', undefined, expect.any(AbortSignal));
+  expect(edge.fetch).not.toHaveBeenCalled();
+});
