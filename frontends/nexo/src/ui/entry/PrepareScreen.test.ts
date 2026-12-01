@@ -209,6 +209,17 @@ describe('patient follow-up', () => {
     dayInput(draw(), 'Relapse').props.onKeyDown({ key: 'Enter', preventDefault() {} });
     expect(rows(draw())).toEqual([['BL', '0'], ['D7', '7'], ['Relapse', '14'], ['Day 28', '28']]);
   });
+  it('summarizes a suggested paired design before and after the unit is chosen', () => {
+    const tree = draw();
+    const relationship = input(tree, 'Sample relationship');
+    expect(relationship.props.value).toBe('paired');
+    expect(fact(tree, 'Study design')).toBe('Paired · unit not set');
+    expect(tree.some(e => e.type === 'p' && text(e) === 'Suggested from follow-up — check it')).toBe(true);
+    input(tree, 'Experimental unit').props.onChange({ target: { value: 'Human' } });
+    expect(fact(draw(), 'Study design')).toBe('Paired · Human');
+    relationship.props.onChange({ target: { value: 'independent' } });
+    expect(draw().some(e => e.type === 'p' && text(e) === 'Suggested from follow-up — check it')).toBe(false);
+  });
   it('the coverage follows the ticked samples and the patient field', () => {
     input(draw(), 'P3_BL').props.onChange({ target: { checked: false } });
     expect(text(draw().find(e => e.props?.className === 'coverage'))).toBe('3 patients × 4 time points · 2 missing visits');

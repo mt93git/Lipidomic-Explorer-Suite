@@ -121,7 +121,8 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
     [p.factMissing, preview ? `${p.missingCount(preview.missing.values, preview.missing.cells)} · ${p.handling(!!value('useImputation'), !!value('imputeRemainingNAtoZero'))}`
       : p.handling(!!value('useImputation'), !!value('imputeRemainingNAtoZero')).replace(/^./, c => c.toUpperCase())],
     [p.factNormalization, p.method[String(value('normalizationMethod'))] ?? String(value('normalizationMethod'))],
-    [p.factDesign, unit && relationship ? `${unit} · ${p.relationships[relationship].toLowerCase()}` : p.designNotSet],
+    [p.factDesign, relationship === 'paired' ? p.pairedDesign(unit)
+      : unit && relationship ? `${unit} · ${p.relationships[relationship].toLowerCase()}` : p.designNotSet],
     ...cover ? [[p.factFollowUp, followConfirmed ? p.coverage(cover.patients, cover.timepoints, cover.missing) : p.followUpNotSet] as [string, string]] : []
   ];
   const name = dataset.orderCode && dataset.version !== undefined ? d.projectTitle(dataset.orderCode, dataset.version) : null;
@@ -172,9 +173,10 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
             <div className="frow"><div><h2>{p.design}</h2><p>{p.designHelp}</p></div><div className="ctl">
               <div className={reason ? "pair inferred-design" : "pair"}>
                 <label>{p.unit}<select className="input" value={unit} onChange={e => setUnit(e.target.value)}><option value="">{p.chooseUnit}</option>{p.units.map(u => <option key={u}>{u}</option>)}</select></label>
-                <label>{p.relationship}<select className="input" aria-label={p.relationship} aria-describedby={`${id}-design-note`} value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{reason && v === 'paired' ? 'Paired (same patient over time)' : l}</option>)}</select></label>
+                <label>{p.relationship}<select className="input" aria-label={p.relationship} aria-describedby={suggested ? `${id}-design-suggested ${id}-design-note` : `${id}-design-note`} value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{reason && v === 'paired' ? 'Paired (same patient over time)' : l}</option>)}</select></label>
               </div>
-              <p className="help" id={`${id}-design-note`}>{reason ?? p.designNote}</p></div></div>
+              {suggested && <p className="help" id={`${id}-design-suggested`}>{p.designSuggested}</p>}
+              <p className="help" id={`${id}-design-note`}>{suggested ? reason : p.designNote}</p></div></div>
             <details className="more"><summary>{p.more} <span>{moreChanges ? p.moreChanged(moreChanges) : p.moreDefault}</span></summary><div className="in">
               {check('dropNonDetected')}{check('imputeZerosPerFile')}{check('imputeRemainingNAtoZero')}
               <div className="pair"><label>{p.seed}<input className="input seed" type="number" min="0" step="1" value={seed} onChange={e => setSeed(e.target.value)}/></label></div>
