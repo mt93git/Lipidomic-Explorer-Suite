@@ -1,4 +1,5 @@
 import "server-only";
+import { getEnvironment } from "./environment";
 import { readSampleLabel, type LabelReading } from "./sample-label";
 
 // Reads the patient ID on a tube-label photo with a vision model, optional: a model on this machine or the lab's
@@ -57,6 +58,8 @@ export function labelVisionConfig(env: Env = process.env): VisionConfig | null {
   return { url: url.toString(), model, apiKey, openai };
 }
 export const labelVisionEnabled = (env: Env = process.env) => labelVisionConfig(env) !== null;
+// "Photo (optional)" is offered with a vision model; the demo offers it anyway, with an example reader (receive/actions.ts).
+export const labelPhotoOffered = () => labelVisionEnabled() || getEnvironment().mock;
 
 // The model's answer as one line of label text: code fences, quotes and a "Patient ID:" lead-in removed.
 export function cleanAnswer(content: unknown): string {
