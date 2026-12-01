@@ -84,7 +84,7 @@ describe("live mode", () => {
   // 0047: client C-1's patient SYN-001 gave tubes on days 0 and 7. Day 0's plasma went to an order of STD004, day 7's
   // monocytes to an order of STD005; SYN-002's only tube (day 3) went to STD005. A tube received with STD004's order and
   // not split yet (SYN-003, day pending) still shows in STD004.
-  const liveTables = () => fakePostgrest({
+  const liveTables = (moreVisits: Record<string, unknown>[] = []) => fakePostgrest({
     study: [{ id: "s-4", client_id: "c-1", code: "STD004", title: "Synthetic lipidomics", study_number: 4 }, { id: "s-5", client_id: "c-1", code: "STD005", title: "Synthetic Atlas cohort", study_number: 5 }],
     order: [{ id: "o-1", code: "ORD061", client_id: "c-1", study_id: "s-4" }, { id: "o-2", code: "ORD062", client_id: "c-1", study_id: "s-5" }],
     patient: [
@@ -95,6 +95,7 @@ describe("live mode", () => {
     visit: [
       { id: "v-1", patient_id: "p-1", day: 0, label: null, order_id: null, archived_at: null }, { id: "v-2", patient_id: "p-1", day: 7, label: null, order_id: null, archived_at: null },
       { id: "v-3", patient_id: "p-2", day: 3, label: null, order_id: null, archived_at: null }, { id: "v-4", patient_id: "p-3", day: null, label: null, order_id: "o-1", archived_at: null },
+      ...moreVisits,
     ],
     sample: [
       { id: "x-1", sample_code: "ORD061-S001", order_id: "o-1", matrix: "plasma", visit_id: "v-1", patient_term: "SYN-001", time_point_term: "D0", archived_at: null },
@@ -115,6 +116,19 @@ describe("live mode", () => {
     expect(std5.patients.map(item => item.code)).toEqual(["SYN-001", "SYN-002"]);
     expect(std5.samples.map(item => [item.code, item.visitId, item.atlas])).toEqual([["ORD062-S001", "v-2", true], ["ORD062-S002", "v-3", false]]);
     expect(await getStudyOverview("STD999")).toBeNull();
+  });
+
+  it("adds the client's tubes received without an order and not split yet: in the matrix for the study's patients, else counted", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.supabase.co", anonKey: "public-example" });
+    const tables = liveTables([{ id: "v-5", patient_id: "p-1", day: 14, label: null, order_id: null, archived_at: null },
+      { id: "v-6", patient_id: "p-2", day: 10, label: null, order_id: null, archived_at: null }]);
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: tables.from }) } as never);
+    const std4 = (await getStudyOverview("STD004"))!;
+    expect(std4.visits.map(item => item.id).sort()).toEqual(["v-1", "v-4", "v-5"]);
+    expect(std4.unsplit).toEqual([{ patient: expect.objectContaining({ code: "SYN-002" }), tubes: 1 }]);
+    const std5 = (await getStudyOverview("STD005"))!;
+    expect(std5.visits.map(item => item.id).sort()).toEqual(["v-2", "v-3", "v-5", "v-6"]);
+    expect(std5.unsplit).toEqual([]);
   });
 
   it("shows one patient of the client with its tubes and the samples of every study they went to", async () => {

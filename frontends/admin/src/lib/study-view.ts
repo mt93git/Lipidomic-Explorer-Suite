@@ -10,8 +10,10 @@ export type DerivedSample = {
   code: string; orderCode: string; matrix: string | null; visitId: string | null;
   patientTerm: string | null; timePointTerm: string | null; atlas: boolean; studyId?: string | null;
 };
-// patients and visits: those the study's samples (and the tubes received with its orders) come from.
-export type StudyOverview = { study: Study; patients: Patient[]; visits: Visit[]; samples: DerivedSample[] };
+// patients and visits: those the study's samples (and the tubes received with its orders) come from. unsplit: the
+// client's other patients with tubes received without an order and not split yet (withUnsplitTubes).
+export type StudyOverview = { study: Study; patients: Patient[]; visits: Visit[]; samples: DerivedSample[]; unsplit?: UnsplitTubes[] };
+export type UnsplitTubes = { patient: Pick<Patient, "id" | "code">; tubes: number };
 // One patient of a client: its tubes (visits) and every sample derived from them, in whichever study; studies: those
 // samples' orders' studies.
 export type PatientOverview = { clientId: string; clientName: string; patient: Patient; visits: Visit[]; samples: DerivedSample[]; studies: Study[] };
@@ -89,6 +91,19 @@ export function coverage(overview: StudyOverview): Coverage {
   return { days, rows, withoutDay: [...draws.values()], pending };
 }
 
+// A tube received without an order and not split yet (no derived sample in any order) is tied to no study yet. tubes:
+// the client's such tubes; a patient already in the study shows them in its row ("Tube received · not split yet"), the
+// client's other patients are counted under the matrix with a link to their page.
+export function withUnsplitTubes(overview: StudyOverview, patients: readonly Patient[], tubes: readonly Visit[]): StudyOverview {
+  const inStudy = new Set(overview.patients.map(item => item.id));
+  const known = new Set(overview.visits.map(item => item.id));
+  const fresh = tubes.filter(item => !known.has(item.id));
+  const unsplit = patients.filter(item => !inStudy.has(item.id)).sort(byCode)
+    .map(patient => ({ patient: { id: patient.id, code: patient.code }, tubes: fresh.filter(item => item.patientId === patient.id).length }))
+    .filter(item => item.tubes > 0);
+  return { ...overview, visits: [...overview.visits, ...fresh.filter(item => inStudy.has(item.patientId))], unsplit };
+}
+
 // A tube's derived samples of one order (and its study, or none when the order is in no study).
 export type TubeGroup = { study: Study | null; orderCode: string; samples: DerivedSample[] };
 export type PatientTube = { visit: Visit; atlas: AtlasCode; groups: TubeGroup[] };
@@ -139,7 +154,11 @@ export function demoOverview(state: DemoStudyState, code: string, pool: PoolSamp
   const visitIds = new Set(samples.map(item => item.visitId).filter(Boolean));
   const visits = state.visits.filter(item => visitIds.has(item.id) || (item.orderCode && orders.has(item.orderCode)));
   const patientIds = new Set(visits.map(item => item.patientId));
-  return { study, patients: state.patients.filter(item => patientIds.has(item.id)), visits, samples };
+  const clientPatients = state.patients.filter(item => item.clientId === study.clientId);
+  const ofClient = new Set(clientPatients.map(item => item.id));
+  const split = new Set(Object.values(state.sampleVisit));
+  const tubes = state.visits.filter(item => !item.orderCode && !split.has(item.id) && ofClient.has(item.patientId));
+  return withUnsplitTubes({ study, patients: state.patients.filter(item => patientIds.has(item.id)), visits, samples }, clientPatients, tubes);
 }
 
 // One patient of a client over the demo's records; null when the client has no such patient.

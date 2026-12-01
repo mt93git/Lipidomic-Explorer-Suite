@@ -4,7 +4,7 @@ import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
-import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
+import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -137,7 +137,7 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
 
 // ---------------------------------------------------------------- study and patient pages (phase 2C, 0047)
 // A study's coverage is built from its orders' samples → their visits (tubes) → their patients, plus the tubes received
-// with one of its orders and not split yet. A patient (the client's) shows every sample of its tubes, in whichever
+// with one of its orders and not split yet, and the client's tubes received without an order and not split yet. A patient (the client's) shows every sample of its tubes, in whichever
 // study. With the Behaviour Atlas mark (admin.sample_destination, 0044).
 
 type PatientRow = { id: string; client_id: string; code: string; status: Patient["status"]; disease_category: string | null; diagnosis?: string | null; age?: number | null;
@@ -222,7 +222,19 @@ export async function getStudyOverview(code: string): Promise<StudyOverview | nu
   const marked = await atlasMarks(db, rows);
   const visits = [...visitById.values()].map(row => toVisit(row, orders));
   const visitIds = new Set(visits.map(item => item.id));
-  return { study, patients, visits, samples: rows.map(row => toSample(row, orders, marked, visitIds)) };
+  const overview = { study, patients, visits, samples: rows.map(row => toSample(row, orders, marked, visitIds)) };
+  // The client's tubes received without an order and not split yet (no sample in any order points at them).
+  const clientRows = await db.from("patient").select(PATIENT_COLUMNS).eq("client_id", study.clientId).is("archived_at", null);
+  if (clientRows.error) throw refusal(clientRows.error);
+  const clientPatients = ((clientRows.data ?? []) as PatientRow[]).map(toPatient);
+  const looseRows = clientPatients.length
+    ? await db.from("visit").select(VISIT_COLUMNS).in("patient_id", clientPatients.map(item => item.id)).is("order_id", null).is("archived_at", null) : none;
+  if (looseRows.error) throw refusal(looseRows.error);
+  const loose = (looseRows.data ?? []) as VisitRow[];
+  const splitRows = loose.length ? await db.from("sample").select("visit_id").in("visit_id", loose.map(item => item.id)).is("archived_at", null) : none;
+  if (splitRows.error) throw refusal(splitRows.error);
+  const split = new Set(((splitRows.data ?? []) as { visit_id: string }[]).map(row => row.visit_id));
+  return withUnsplitTubes(overview, clientPatients, loose.filter(item => !split.has(item.id)).map(item => toVisit(item, orders)));
 }
 
 // One patient of a client (by pseudonym, ignoring case): its tubes and every sample derived from them, with the studies

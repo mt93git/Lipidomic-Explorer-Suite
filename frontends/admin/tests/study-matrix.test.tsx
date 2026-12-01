@@ -1,7 +1,8 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { StudyMatrix } from "@/components/study-matrix";
-import { seedDemoStudies } from "@/lib/study";
+import { DEMO_CLIENT, seedDemoStudies } from "@/lib/study";
+import { receiveTubeInDemo } from "@/lib/study-intake";
 import { demoOverview, demoPatientOverview, demoStudyPool } from "@/lib/study-view";
 
 // The synthetic study STD001: SYN-001..004 (Example Cedar's), days 0, 7 and 14, plasma and neutrophils per tube;
@@ -40,6 +41,33 @@ describe("study page: coverage matrix", () => {
     render(<StudyMatrix overview={withoutDay14} />);
     const last = screen.getAllByRole("row").at(-1)!;
     expect(within(last).getByLabelText("No visit")).toBeInTheDocument();
+  });
+});
+
+describe("a tube received for the client and not split yet", () => {
+  it("shows in the matrix of a study its patient is in, and as a line under it for a patient of the client not in the study yet", () => {
+    let n = 0;
+    const nextId = () => `unsplit-${++n}`;
+    let state = seedDemoStudies();
+    state = receiveTubeInDemo(state, DEMO_CLIENT, { patient: "SYN-003", day: 21, orderCode: null }, nextId).state;
+    state = receiveTubeInDemo(state, DEMO_CLIENT, { patient: "SYN-005", day: 0, orderCode: null }, nextId).state;
+    render(<StudyMatrix overview={demoOverview(state, "STD001", demoStudyPool())!} />);
+    const table = screen.getByRole("table", { name: "Coverage" });
+    expect(within(table).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Patient", "D0", "D7", "D14", "D21"]);
+    const syn3 = within(table).getAllByRole("row").find(row => within(row).queryByRole("link", { name: "SYN-003" }))!;
+    expect(within(syn3).getByRole("link", { name: "Tube received · not split yet" })).toHaveAttribute("href", "/sample-registry");
+    expect(within(table).getAllByRole("link", { name: "Tube received · not split yet" })).toHaveLength(1);
+    expect(within(table).queryByRole("link", { name: "SYN-005" })).not.toBeInTheDocument();
+    expect(screen.getByText(/1 received tube not split yet/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "SYN-005" })).toHaveAttribute("href", "/patients/SYN-005?client=example-cedar");
+  });
+
+  it("is gone once its samples are registered in any order", () => {
+    let n = 0;
+    const state = receiveTubeInDemo(seedDemoStudies(), DEMO_CLIENT, { patient: "SYN-005", day: 0, orderCode: null }, () => `unsplit-${++n}`).state;
+    const split = { ...state, sampleVisit: { ...state.sampleVisit, "ORD047-S099": state.visits.at(-1)!.id } };
+    render(<StudyMatrix overview={demoOverview(split, "STD001", demoStudyPool())!} />);
+    expect(screen.queryByText(/received tubes? not split yet/)).not.toBeInTheDocument();
   });
 });
 
