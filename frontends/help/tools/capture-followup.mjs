@@ -244,6 +244,8 @@ try {
       await p.evaluate(label => window.__nexo.handle.focusNode(window.__nexo.store.get().nodes.find(node => node.label === label).id), label);
       await p.getByRole('heading', { name: label }).waitFor().catch(() => undefined);
     };
+    await select(board, 'Follow-up heatmap');
+    await board.getByRole('combobox', { name: 'Level' }).selectOption('category');
     await select(board, 'Follow-up volcano');
     await board.getByRole('combobox', { name: 'Significance axis' }).waitFor();
     await board.waitForTimeout(1500);
@@ -252,6 +254,11 @@ try {
     await board.getByRole('combobox', { name: 'Day' }).selectOption('D7');
     await board.getByRole('combobox', { name: 'Patient' }).selectOption('P01');
     await select(board, 'Patient trajectories');
+    const level = board.getByRole('combobox', { name: 'Level' });
+    await level.selectOption('category');
+    const feature = board.getByRole('combobox', { name: 'Feature' });
+    await feature.fill('GP');
+    await feature.press('Tab');
     await board.getByRole('button', { name: 'Change from baseline' }).click();
     await board.waitForTimeout(2000);
     // The last picture keeps the two per-patient cards: under a Day or Patient lens the two summaries only add a note that
@@ -264,7 +271,7 @@ try {
     await dismissRemoved();
     await select(board, 'Patient trajectories');
     await board.waitForTimeout(1500);
-    await shot(board, 'nexo-followup-patient', analysis('Canvas: Day D7 and patient P01, trajectories as change from baseline'), { focus: fit });
+    await shot(board, 'nexo-followup-patient', analysis('Canvas: Day D7 and patient P01, GP trajectories as change from baseline'), { focus: fit });
     await board.close();
   }
 } finally {
