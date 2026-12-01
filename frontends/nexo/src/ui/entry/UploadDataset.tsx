@@ -45,7 +45,7 @@ export function UploadChoices({ missing, choices, changing, busy, onChoose, onCh
  const summary = changing ? null : uploadReadSummary(missing);
  const none = (name: string) => name === 'metadataSheet' ? 'Continue without sample labels' : 'Not in this workbook';
  return <>
-  {summary && <p className="upload-read">{summary} <button type="button" className="link" disabled={busy} aria-label="Change how the workbook is read" onClick={onChange}>Change</button></p>}
+  {summary && <p className="upload-read" role="status">{summary} <button type="button" className="link" disabled={busy} aria-label="Change how the workbook is read" onClick={onChange}>Change</button></p>}
   {missing.filter(choice => changing || choice.detected === undefined).map(choice => <label key={choice.name}>{choice.label}<select required value={typeof choices[choice.name] === 'string' ? choices[choice.name] as string : ''} disabled={busy} onChange={e => onChoose(choice.name, e.target.value)}>
    <option value="">Choose an option</option>{choice.choices.map(value => <option key={value} value={value}>{value === '__none__' ? none(choice.name) : value === '__all__' ? 'All sheets combined' : value}</option>)}
   </select></label>)}

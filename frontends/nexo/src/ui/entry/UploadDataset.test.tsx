@@ -26,6 +26,8 @@ it('reads a standard workbook without asking: one summary and a Change link', ()
  expect(html).toContain('We read: Data sheet Abundance, Metadata sheet Metadata, columns FullName (sample ID), Group1Term (condition / group 1).');
  expect(html).not.toContain('<select');
  expect(html).toMatch(/<button type="button"[^>]*>Change<\/button>/);
+ // It appears after the round trip while focus stays on Continue: a screen reader hears it.
+ expect(html).toMatch(/<p class="upload-read" role="status">We read:/);
 });
 it('asks only what it could not read', () => {
  const html = choicesView([...standard.slice(0, 3), { name: 'mapGroup1', label: 'Condition / Group 1', choices: ['__none__', 'Condition'] }], false);
