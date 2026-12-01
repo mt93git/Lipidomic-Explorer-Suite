@@ -54,10 +54,13 @@ shown <- function(c) as.character(unlist(c$value %||% c$default))
 if (!identical(values(control("pcs_pc")), paste0("PC", 1:5)) || !identical(shown(control("pcs_pc")), "PC1")) fail("pcs_pc: PC1..PC5, PC1 by default")
 if (!identical(values(control("pcs_groups")), c("Alpha", "Beta", "Gamma")) || !identical(shown(control("pcs_groups")), c("Alpha", "Beta", "Gamma")))
   fail("pcs_groups: the three groups, all chosen: ", deparse(values(control("pcs_groups"))), " / ", deparse(shown(control("pcs_groups"))))
+ref <- control("pcs_ref")
+if (!identical(values(ref), c("Alpha", "Beta", "Gamma")) || length(ref$default) || length(ref$value))
+  fail("pcs_ref: the three groups, none chosen by default: ", deparse(values(ref)), " / ", deparse(shown(ref)))
 if (!identical(values(control("pcs_test")), c("rank", "param")) || !identical(shown(control("pcs_test")), "rank")) fail("pcs_test: rank and param, rank by default")
 if (!identical(values(control("pcs_corr")), c("BH", "holm", "bonferroni", "none")) || !identical(shown(control("pcs_corr")), "BH")) fail("pcs_corr: four corrections, BH by default")
 if (length(Filter(function(a) identical(a$id, "pcs_run"), schema$actionControls))) fail("Team has no Run PCA score analysis button any more")
-cat("PASS controls listed: component, groups, tests, correction (Team's defaults), no Run\n")
+cat("PASS controls listed: component, groups, empty reference, tests, correction, no Run\n")
 
 # 2. The PCA card's report follows the controls at once (rank-based default: Kruskal-Wallis + Mann-Whitney, BH);
 #    the figure and the table are the canvas card's, not the inspector's.
@@ -67,6 +70,16 @@ if (!has(r, "Kruskal-Wallis across all 3 groups at once: p = ") || !has(r, "Mann
 if (!has(r, "Alpha vs Beta: adjusted p = ") || !any(vapply(r$report, function(x) isTRUE(x$note), logical(1)))) fail("rank report lacks comparisons or the stars note")
 if (!is.null(r$figure) || !is.null(r$table) || !is.null(r$status)) fail("the inspector reply carries no figure, table or status: ", jsonlite::toJSON(r[c("status", "figure", "table")], auto_unbox = TRUE, null = "null"))
 cat("PASS the report follows the controls without Run: Kruskal-Wallis + Mann-Whitney U, BH\n")
+
+# Selecting a reference limits the comparisons. Clearing it restores the entire default report.
+invisible(api_card_update(s, id, list(pcs_ref = "Beta")))
+reference_report <- api_pca_score(s, id)
+if (!has(reference_report, "on each group against Beta (2 comparisons).") ||
+    !has(reference_report, "Benjamini-Hochberg correction across the 2 pairwise comparisons.") ||
+    has(reference_report, "Alpha vs Gamma:")) fail("explicit reference: ", report_text(reference_report))
+invisible(api_card_update(s, id, list(pcs_ref = list())))
+if (!identical(report_text(api_pca_score(s, id)), report_text(r))) fail("clearing the reference must restore the default report")
+cat("PASS selecting and clearing the reference switches between two and three comparisons\n")
 
 # 3. Parametric: one-way ANOVA + Welch t-test, recomputed after the change.
 invisible(api_card_update(s, id, list(pcs_test = "param")))
