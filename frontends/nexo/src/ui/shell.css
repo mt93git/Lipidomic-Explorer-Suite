@@ -455,6 +455,11 @@ dialog.analysis-sheet { position:fixed; inset:0 0 0 auto; margin:0; width:380px;
 .analysis-sheet header {display:flex; align-items:center; justify-content:space-between; gap:12px}
 .analysis-sheet h2 {font-size:18px}
 .analysis-content {overflow:auto; flex:1; min-height:0}
+/* UX6-A: the board's study design, and the way back to the Design dialog once it is confirmed. */
+.analysis-design {display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:12px 0; border-bottom:1px solid #c6cbd1}
+.analysis-design h3 {flex-basis:100%; margin:0; font-size:var(--font-small); font-weight:600}
+.analysis-design p {flex:1 1 160px; margin:0; color:var(--muted)}
+.analysis-design button {border:1px solid var(--line-strong); background:var(--paper)}
 .analysis-sheet details {border-bottom:1px solid #c6cbd1; padding:12px 0}
 .analysis-sheet summary {cursor:pointer; font-weight:600; padding:6px 0}
 .analysis-sheet fieldset {border:0; padding:0; margin:0; min-width:0}
