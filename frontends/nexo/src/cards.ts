@@ -355,7 +355,7 @@ export class Card {
   private showFollowUpNote(show: boolean) {
     if (!show) { this.followUpNote.remove(); return; }
     this.followUpNote.className = 'card-follow-up-note';
-    this.followUpNote.textContent = 'Shows all days';
+    this.followUpNote.textContent = 'All days (Day filter not applied)';
     if (!this.followUpNote.isConnected) this.el.append(this.followUpNote);
   }
 

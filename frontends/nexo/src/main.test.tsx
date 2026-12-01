@@ -573,7 +573,7 @@ test('a saved checkpoint opened against a newer release keeps its original sessi
   await import('./main.tsx');
   await vi.waitFor(() => expect(shown(screens.App)?.props).toMatchObject({
     session: { sessionId: 'original', dataset: { version: 1 } },
-    datasetUpdate: { message: 'Version 2 adds 1 sample. Cards still show version 1.' },
+    datasetUpdate: { message: 'Version 2 adds 1 sample. Plots still show version 1.' },
   }));
   expect(edge.openDatasetSession).toHaveBeenCalledTimes(1);
   expect(edge.openDatasetSession).toHaveBeenCalledWith('v2', undefined, expect.any(AbortSignal));

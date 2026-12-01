@@ -136,6 +136,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
   const setView=(next:BoardView)=>{setViewState(next);const url=new URL(location.href);if(next==='canvas')url.searchParams.delete('view');else url.searchParams.set('view',next);history.replaceState(history.state,'',url);};
   const [handle, setHandle] = useState<CanvasHandle | null>(null);
   const [dismissed, setDismissed] = useState(false), [updating, setUpdating] = useState(false);
+  const [redrawnVersion, setRedrawnVersion] = useState<number>();
   const update = dismissed ? undefined : datasetUpdate;
   async function redrawDataset() {
     if (!handle || !update || updating || isReadOnly() || collaborating) return;
@@ -160,8 +161,8 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
       invalidateAnalysis(session.sessionId);
       document.title = name;
       setDismissed(true);
-      notify(`Cards redrawn with version ${dataset.version}.`);
-    } catch (error) { notifyFailure('redraw the cards', error); }
+      setRedrawnVersion(dataset.version);
+    } catch (error) { notifyFailure('redraw the plots', error); }
     finally { setUpdating(false); }
   }
   useEffect(() => {
@@ -401,6 +402,10 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     setPicker(null);
   };
 
+  const versionNotice = update ? <DatasetVersionNotice version={update.release.version} message={update.message} busy={updating}
+    redraw={handle && !readOnly && !collaborating ? redrawDataset : undefined} dismiss={() => setDismissed(true)}/>
+    : redrawnVersion !== undefined && <div className="board-notice" role="status">Plots redrawn with version {redrawnVersion}.</div>;
+
   return <CanvasHandleContext.Provider value={handle}><TopBar nearLimit={nearLimit} projectName={projectName} onCheckpoints={()=>setCheckpointsOpen(true)} saveText={collaborating?(engineText||collabText):saveText} saveStatus={collaborating?collabDot(engineText,collabText):saveStatus} saveFailure={saveFailure} onRetrySave={()=>void saver.current?.flush()} onReopen={saveLost?()=>void reopenNow():undefined} view={view} onView={setView}/><div className={`shell ${state.ui.libraryOpen && !readOnly ? '' : 'library-closed'} ${state.ui.inspectorOpen || figureMode ? 'inspector-open' : ''}`}>
     <Rail/>{!readOnly && <Library/>}<main className="canvas-column" aria-label={s.canvasArea}><div className="canvas-header"><TabsBar editTabs={edit} activate={id => {
         if (!handle) return;
@@ -414,8 +419,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
         const result = tabs.deleteTab(next, id, target);
         if (result.ok) tabsBridges.get(handle)!.dispatch(tabsCommand(next, plan.removals.length ? [removeNodes(plan.removals)] : []));
       }}/>
-      {picker && <div role="dialog" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPicker(null); } }} aria-label={picker === 'move' ? s.moveToTab : s.copyToTab}><button onClick={() => setPicker(picker === 'move' ? 'copy' : 'move')}>{picker === 'move' ? s.copyToTabMenu : s.moveToTabMenu}</button><p className="picker-heading">{picker === 'move' ? s.moveToTab : s.copyToTab}</p>{state.tabs.tabs.filter(t => picker === 'copy' || t.id !== state.tabs.active).map(t => <button key={t.id} onClick={() => move(t.id)}>{t.id === state.tabs.active ? p.currentTab(t.name) : t.name}</button>)}<button onClick={() => setPicker(null)}>{s.cancel}</button></div>}<CohortEntry sessionId={session.sessionId} onChanged={()=>saver.current?.markDirty()}/><Toolbar onAnalysis={()=>setAnalysisOpen(true)} onSave={()=>setCheckpointsOpen(true)} onDownload={()=>void download()} onShortcuts={()=>setShortcutsOpen(true)} report={{projectName,datasetName:datasetTitle(session),samples:session.samples,lipids:session.lipids}}/></div><StatusBand figureMode={figureMode} summary={datasetSummary(session)} notice={update ? <>{notice}<DatasetVersionNotice version={update.release.version} message={update.message} busy={updating}
-        redraw={handle && !readOnly && !collaborating ? redrawDataset : undefined} dismiss={() => setDismissed(true)}/></> : notice}/>{sessionLost && <div className="session-lost" role="alert">{s.sessionLost}<button type="button" onClick={()=>void reopenNow()}>{s.reopenSession}</button><button type="button" onClick={()=>location.reload()}>{s.reloadPage}</button></div>}{readOnly && <ReadOnlyBanner/>}<div className="canvas-body"><div id="canvas-host" role="tabpanel" aria-labelledby={state.tabs.active} ref={host}/>{ready && <ZoomPill/>}{ready && !figureMode && !(state.tabs.tabs.find(t => t.id === state.tabs.active)?.nodes.length) && <EmptyCanvas handle={handle}/>}</div>{!analysisOpen && <Toast/>}</main>
+      {picker && <div role="dialog" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPicker(null); } }} aria-label={picker === 'move' ? s.moveToTab : s.copyToTab}><button onClick={() => setPicker(picker === 'move' ? 'copy' : 'move')}>{picker === 'move' ? s.copyToTabMenu : s.moveToTabMenu}</button><p className="picker-heading">{picker === 'move' ? s.moveToTab : s.copyToTab}</p>{state.tabs.tabs.filter(t => picker === 'copy' || t.id !== state.tabs.active).map(t => <button key={t.id} onClick={() => move(t.id)}>{t.id === state.tabs.active ? p.currentTab(t.name) : t.name}</button>)}<button onClick={() => setPicker(null)}>{s.cancel}</button></div>}<CohortEntry sessionId={session.sessionId} onChanged={()=>saver.current?.markDirty()}/><Toolbar onAnalysis={()=>setAnalysisOpen(true)} onSave={()=>setCheckpointsOpen(true)} onDownload={()=>void download()} onShortcuts={()=>setShortcutsOpen(true)} report={{projectName,datasetName:datasetTitle(session),samples:session.samples,lipids:session.lipids}}/></div><StatusBand figureMode={figureMode} summary={datasetSummary(session)} notice={versionNotice ? <>{notice}{versionNotice}</> : notice}/>{sessionLost && <div className="session-lost" role="alert">{s.sessionLost}<button type="button" onClick={()=>void reopenNow()}>{s.reopenSession}</button><button type="button" onClick={()=>location.reload()}>{s.reloadPage}</button></div>}{readOnly && <ReadOnlyBanner/>}<div className="canvas-body"><div id="canvas-host" role="tabpanel" aria-labelledby={state.tabs.active} ref={host}/>{ready && <ZoomPill/>}{ready && !figureMode && !(state.tabs.tabs.find(t => t.id === state.tabs.active)?.nodes.length) && <EmptyCanvas handle={handle}/>}</div>{!analysisOpen && <Toast/>}</main>
     <aside className="inspector-column"><PanelBoundary resetKey={figureMode}>{handle && (figureMode ? <FigurePage handle={handle}/> : <Inspector handle={handle}/>)}</PanelBoundary></aside>
     {view==='diagnostics' && <PanelBoundary resetKey={view}><Suspense fallback={null}><DiagnosticsPage sessionId={session.sessionId}/></Suspense></PanelBoundary>}
   </div>{analysisOpen && <AnalysisSettings session={session} onClose={()=>setAnalysisOpen(false)} onApplied={()=>saver.current?.markDirty()}/>}{designOpen && <DesignDialog sessionId={session.sessionId} saved={handle?.savedDesign?.()} onClose={() => setDesignOpen(false)} onConfirmed={design => { session.design = design; tabsBridges.get(handle!)?.refresh(); }}/>}{shortcutsOpen && <ShortcutsDialog onClose={()=>setShortcutsOpen(false)}/>}{state.ui.paletteOpen && !readOnly && <SessionPalettePanel session={session} onClose={()=>ui({paletteOpen:false})} onApplied={()=>saver.current?.markDirty()}/>}{checkpointsOpen && <CheckpointsDialog onClose={()=>setCheckpointsOpen(false)} save={label=>saveNamed(label)}/>}</CanvasHandleContext.Provider>;

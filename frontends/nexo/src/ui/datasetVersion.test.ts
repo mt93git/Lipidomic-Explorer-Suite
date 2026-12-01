@@ -17,7 +17,7 @@ it('matches releases by the original dataset, client and study, honoring the ope
 });
 it('counts only added samples and distinct new patient visits, keeping previously deselected samples out', () => {
   const diff = diffVersion(v1, v2, samples, fields);
-  expect(diff?.message).toBe('Version 2 adds 4 samples (2 new visits: P01 Day 28, P02 Day 28). Cards still show version 1.');
+  expect(diff?.message).toBe('Version 2 adds 4 samples (2 new visits: P01 Day 28, P02 Day 28). Plots still show version 1.');
   expect(diff?.settings.samples).toEqual(['a', 'b', 'c', 'd', 'e']);
   expect(diffVersion(v1, row, samples, fields)).toBeUndefined();
   expect(diffVersion(v1, v2, ['a', 'excluded'], fields)).toBeUndefined();

@@ -32,6 +32,6 @@ export function diffVersion(saved: SavedDataset, release: Release, samples: stri
     }
   }
   return { release, settings, availableSamples: samples,
-    message: `Version ${release.version} adds ${added.length} sample${added.length === 1 ? '' : 's'}${detail}. Cards still show version ${saved.version}.` };
+    message: `Version ${release.version} adds ${added.length} sample${added.length === 1 ? '' : 's'}${detail}. Plots still show version ${saved.version}.` };
 }
 export type DatasetUpdate = NonNullable<ReturnType<typeof diffVersion>>;
