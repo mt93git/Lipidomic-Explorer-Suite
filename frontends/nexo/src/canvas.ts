@@ -2,6 +2,7 @@ import { sessionCatalog } from './api/followUp';
 import { chartKind } from './followUpCharts/model';
 import { onAnalysisChange } from './analysisGeneration';
 import { readFollowUp, validSelection, writeFollowUp, type CanvasFollowUp } from './followUpView/preference';
+import { followUpIndex } from './followUpView/model';
 import { requestQueue, prefetchEnabled } from './prefetch';
 import { needsStudyDesign, enlargedHeatmap } from './canvas/cardActions';
 import { iconMarkup } from './ui/Icon';
@@ -91,12 +92,14 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   const canvas = structuredClone(session.canvas);
   const store = createStore({...canvas,nodes:migrateMarkerSymbols(canvas.nodes,session.nexo),nexo:validateNexo(session.nexo,canvas.nodes.map(n=>n.id))});
   const teamView=new Set<string>();
-  const followUp = host.followUp;
-  const lensTokens = followUp && getComputedStyle(document.documentElement);
-  const lensStyle = lensTokens ? {
+  let followUp = host.followUp;
+  const initialFollowUp = JSON.stringify(store.get().nexo.design?.followUp);
+  let displayedFollowUp = initialFollowUp;
+  const lensTokens = getComputedStyle(document.documentElement);
+  const lensStyle = {
     mutedOpacity: Number(lensTokens.getPropertyValue('--muted-opacity')),
     outline: lensTokens.getPropertyValue('--ink').trim(),
-  } : undefined;
+  };
   let followUpSelection = followUp ? readFollowUp(followUp) : {};
   let history: Pick<ReturnType<typeof createHistory>, 'dispatch' | 'undo' | 'redo' | 'canUndo' | 'canRedo' | 'cursor'> & { origin?: { kind: string } } = createHistory(store);
   const perf = { lastDrawMs: NaN, draws: 0 };
@@ -245,6 +248,19 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     // The size label lives only while its card is being resized (a render mid-drag reconciles too).
     cards.forEach(c => { if (editing?.card !== c || !editing.resize) delete c.el.dataset.resizeSize; });
     const doc = store.get(), { sessionPalette, ...canvasDoc } = doc as WithPalette; Object.assign(session.canvas, canvasDoc); session.nexo=doc.nexo;
+    const savedFollowUp = doc.nexo.design?.followUp;
+    const followUpKey = JSON.stringify(savedFollowUp);
+    if (board && followUpKey !== displayedFollowUp) {
+      displayedFollowUp = followUpKey;
+      if (followUpKey === initialFollowUp) followUp = host.followUp;
+      else if (savedFollowUp?.samples) {
+        const groups = Object.fromEntries([...(host.followUp?.index.samples ?? [])].flatMap(([id, visit]) => visit.group ? [[id, visit.group]] : []));
+        followUp = { index: followUpIndex(savedFollowUp, {}, Object.keys(savedFollowUp.samples), groups),
+          key: host.followUp?.key ?? `nexo.follow-up:${board.project}:${session.dataset?.version ?? 1}` };
+      } else followUp = undefined;
+      followUpSelection = followUp ? readFollowUp(followUp) : {};
+      cards.forEach(card => card.setFollowUpView(followUp?.index, followUpSelection, lensStyle));
+    }
     // Undo/redo of a session palette change: send the restored state; every card redraws (updatePalette invalidates them).
     if (!quiet() && sessionPalette && sentPalette !== undefined && JSON.stringify(sessionPalette) !== sentPalette) {
       sentPalette = JSON.stringify(sessionPalette);
@@ -985,7 +1001,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       if (!followUp) return;
       followUpSelection = validSelection(followUp.index, selection);
       writeFollowUp(followUp, followUpSelection);
-      cards.forEach(card => card.setFollowUpView(followUp.index, followUpSelection, lensStyle));
+      for (const card of cards) card.setFollowUpView(followUp.index, followUpSelection, lensStyle);
       draw();
     },
     presentedPlot: id => cards.find(c => c.node.id === id)?.presentedPlot(),

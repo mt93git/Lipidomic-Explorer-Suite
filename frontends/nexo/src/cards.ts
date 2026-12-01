@@ -338,7 +338,7 @@ export class Card {
   private lensStyle?: LensStyle;
   private followUpNote = document.createElement('span');
 
-  setFollowUpView(index: FollowUpIndex, selection: FollowUpSelection, style?: LensStyle) {
+  setFollowUpView(index: FollowUpIndex | undefined, selection: FollowUpSelection, style?: LensStyle) {
     if (this.node.kind !== 'plot') return;
     const previous = this.followUpSelection;
     this.followUp = index;

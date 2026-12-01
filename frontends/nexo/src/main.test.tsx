@@ -322,12 +322,12 @@ test('alone, a board session prepared again confirms the follow-up\'s time point
   shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, unit: 'Human', type: 'paired', confirmed: true } });
   shown(screens.CheckScreen)!.props.onOpenCanvas([{ sample: 'B', choice: 'exclude' }], again);
   await vi.waitFor(() => expect(shown(screens.App)?.props.session.design.timepointOrder).toEqual(['BL', 'D7', 'D28']));
-  expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-again', 'Human', 'paired', ['BL', 'D7', 'D28']);
+  expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-again', 'Human', 'paired', ['BL', 'D7', 'D28'], followUp);
 });
-test('a board session already holding the follow-up\'s order is not asked again', async () => {
+test('a board session already holding the follow-up is not asked again', async () => {
   const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
   await newDataset();
-  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, unit: 'Human', type: 'paired', confirmed: true, timepointOrder: ['BL', 'D7', 'D28'] } });
+  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, ...design, timepointOrder: ['BL', 'D7', 'D28'] } });
   shown(screens.CheckScreen)!.props.onOpenCanvas([]);
   await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
   expect(edge.confirmDesign).not.toHaveBeenCalled();

@@ -4,7 +4,7 @@ import { openDatasetSession, confirmDesign, AdminSignInRequired, adminSignInUrl,
 import { datasetPreview } from '../../api/datasetSession';
 import type { DatasetPreview } from '../../api/types';
 import { prepareState, setSample, setSamples, setValue, settingsBody, canConfirm, changeCount, sampleGroups } from '../datasetPrepare';
-import { deduceDesign, PATIENT_FIELD, initialFollowUp, patientFields, patientStats, coverage, undated, setDay, timepointOrder, settingsFollowUp, type SampleFields } from '../followUp';
+import { deduceDesign, PATIENT_FIELD, initialFollowUp, patientFields, patientStats, coverage, undated, setDay, timepointOrder, settingsFollowUp, withVisitSamples, type SampleFields } from '../followUp';
 import { validateSavedDesign, type FollowUp } from '../../state/nexo';
 import { datasetStrings as d } from '../strings';
 import { prepareStrings as p } from './strings';
@@ -103,8 +103,11 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
       let session = result.session;
       // Optional here: a refused design is asked again on the Canvas. A confirmed one travels in the settings, so the
       // board's own session (the sidecar's, or one prepared again) confirms it too.
-      const follow = (followConfirmed || suggested) && followUp && relationship === 'paired' ? followUp : undefined;
-      if (unit && relationship) session = await confirmDesign(session.sessionId, unit, relationship, ...(follow ? [timepointOrder(follow)] : [])).then(design => ({ ...session, design }), () => session);
+      const follow = (followConfirmed || suggested) && followUp && relationship === 'paired'
+        ? withVisitSamples(followUp, fields, body.samples) : undefined;
+      if (unit && relationship) session = await (follow
+        ? confirmDesign(session.sessionId, unit, relationship, timepointOrder(follow), follow)
+        : confirmDesign(session.sessionId, unit, relationship)).then(design => ({ ...session, design }), () => session);
       const design = unit && relationship && session.design?.confirmed ? { design: { unit, type: relationship, confirmed: true, ...(follow && { followUp: follow }) } } : {};
       onPrepared({ ...body, ...design }, session.sessionId, session);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); setSignIn(e instanceof AdminSignInRequired); }

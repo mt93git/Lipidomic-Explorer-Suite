@@ -25,7 +25,7 @@ import { validateNexo, withSavedDesign, type SavedDesign } from '../../state/nex
 import { mockDatasetChoices, mockDatasets } from '../../mock/dataset';
 import { followUpInfo, sessionCatalog } from '../../api/followUp';
 import type { DatasetSettings, Session } from '../../api';
-import { designOrder } from '../followUp';
+import { designOrder, withVisitSamples } from '../followUp';
 import { invalidateAnalysis } from '../../analysisGeneration';
 
 const labels = ['BL', 'D7', 'Day 28', 'Relapse'];
@@ -85,7 +85,8 @@ it('restores the Prepare visits and follow-up cards when Paired is confirmed fro
   submitForm(prepare());
   await vi.waitFor(() => expect(prepared).toHaveBeenCalledOnce());
   const preparedDesign = prepared.mock.calls[0][0].design as SavedDesign;
-  expect(preparedDesign.followUp).toEqual(followUp);
+  const preparedFollowUp = withVisitSamples(followUp, choices.sampleFields!, prepared.mock.calls[0][0].samples);
+  expect(preparedDesign.followUp).toEqual(preparedFollowUp);
   session.design = await edge.confirmDesign.mock.results[0].value;
   session.nexo = withSavedDesign(undefined, preparedDesign);
   edge.getSession.mockReturnValue(session);
@@ -106,12 +107,12 @@ it('restores the Prepare visits and follow-up cards when Paired is confirmed fro
   expect(edge.confirmDesign).toHaveBeenLastCalledWith('s', 'Human', 'independent');
   expect((await followUpInfo(session)).inference).toBe(false);
   session.nexo = validateNexo(JSON.parse(JSON.stringify(session.nexo)));
-  expect(session.nexo.design).toEqual({ unit: 'Human', type: 'independent', followUp });
+  expect(session.nexo.design).toEqual({ unit: 'Human', type: 'independent', followUp: preparedFollowUp });
   expect(designOrder({ design: session.nexo.design })).toBeUndefined();
 
   await switchFromSettings('paired');
   expect(edge.confirmDesign).toHaveBeenLastCalledWith('s', 'Human', 'paired', labels);
-  expect(session.nexo.design).toEqual({ unit: 'Human', type: 'paired', followUp });
+  expect(session.nexo.design).toEqual({ unit: 'Human', type: 'paired', followUp: preparedFollowUp });
   const info = await followUpInfo(session);
   expect(info.timepoints.map(({ label, day }) => ({ label, day }))).toEqual(followUp.timepoints);
   expect(info.inference).toBe(true);

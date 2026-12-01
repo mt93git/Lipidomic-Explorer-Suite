@@ -33,7 +33,7 @@ export async function prepareDatasetUpdate(session: Session, update: DatasetUpda
   const saved = validateSavedDesign(update.settings.design);
   const design = session.design?.confirmed ? session.design : saved && { ...saved, confirmed: true, allowed: true };
   const order = design?.type === 'paired' && designOrder(update.settings);
-  await restoreDesign(next, design && order ? { ...design, timepointOrder: order } : design);
+  await restoreDesign(next, design && order ? { ...design, timepointOrder: order, followUp: saved?.followUp } : design);
   const [oldAnalysis, newAnalysis, cohort, palette] = await Promise.all([getAnalysis(oldId), getAnalysis(nextId), getCohort(oldId), getPalette(oldId)]);
   const changes = diffInputs(analysisValues(newAnalysis), analysisValues(oldAnalysis));
   if (Object.keys(changes).length) await updateAnalysis(nextId, changes);

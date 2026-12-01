@@ -10,7 +10,7 @@ import { datasetTitle } from './ui/datasetPrepare';
 import { findDatasetUpdate } from './ui/reopenDatasetVersion';
 import type { DatasetUpdate } from './ui/datasetVersion';
 import { savedDataset } from './state/savedDataset';
-import { designOrder, withVisitSamples } from './ui/followUp';
+import { timepointOrder, withVisitSamples } from './ui/followUp';
 import { validateSavedDesign, withSavedDesign } from './state/nexo';
 import { followUpIndex } from './followUpView/model';
 import type { CanvasFollowUp } from './followUpView/preference';
@@ -44,11 +44,11 @@ async function datasetChoices(id: string, signal: AbortSignal) {
   return result?.status === 'choices' ? result.choices : undefined;
 }
 function canvasFollowUp(id: string, version: number, design: import('./state/nexo').FollowUp, choices?: PreparationChoices, settings?: DatasetSettings): CanvasFollowUp | undefined {
-  if (!choices?.sampleFields) return;
+  if (!choices?.sampleFields && !design.samples) return;
   const treatments = settings?.outlierTreatments as Record<string, string> | undefined;
-  const samples = (settings?.samples ?? choices.availableSamples).filter(sample => treatments?.[sample] !== 'remove');
+  const samples = (settings?.samples ?? choices?.availableSamples ?? Object.keys(design.samples ?? {})).filter(sample => treatments?.[sample] !== 'remove');
   const scope = collab()?.project ?? id;
-  return { index: followUpIndex(design, choices.sampleFields, samples, choices.sampleGroups), key: `nexo.follow-up:${scope}:${version}` };
+  return { index: followUpIndex(design, choices?.sampleFields ?? {}, samples, choices?.sampleGroups), key: `nexo.follow-up:${scope}:${version}` };
 }
 function Boot() {
   const [session, setSession] = useState<Session | null>(null), [screen, setScreen] = useState<Screen>({ name: 'status' });
@@ -178,7 +178,7 @@ function Boot() {
       const confirmed = validateSavedDesign(opened.nexo?.design)?.followUp;
       const metadata = datasetId && confirmed ? await datasetChoices(datasetId, attempt.controller.signal) : undefined;
       if (!attempt.current()) return;
-      setFollowUp(datasetId && confirmed ? canvasFollowUp(datasetId, dataset?.version ?? metadata?.version ?? 1, confirmed, metadata, dataset?.settings) : undefined);
+      setFollowUp(confirmed ? canvasFollowUp(datasetId ?? id, dataset?.version ?? metadata?.version ?? 1, confirmed, metadata, dataset?.settings) : undefined);
       setPrepared(undefined); setStarter('none'); show(opened);
       // The board's title is its dataset ("ORD058 · v1"), as a dataset open says it; App puts a checkpoint's own name first.
       const name = datasetTitle(opened); if (name) document.title = name; setTitle(name);
@@ -201,33 +201,28 @@ function Boot() {
         void releasedRow(id).then(row => { if (row && attempt.current()) setScreen(now => now.name === 'prepare' && now.id === id ? { ...now, row } : now); });
         return;
       }
-      // Alone, the board's session is this one: a design confirmed on Prepare is confirmed on it too (with a sidecar, the
-      // sidecar's session confirms it from the project's settings, engine.mjs open).
-      // With the patient follow-up confirmed there, its time point order too (Team's longitudinal designer).
-      const design = settings?.design as { unit: string; type: string } | undefined, order = designOrder(settings);
-      if (design && !collab() && (!result.session.design?.confirmed || order && JSON.stringify(result.session.design.timepointOrder ?? []) !== JSON.stringify(order)))
-        result.session.design = await confirmDesign(result.session.sessionId, design.unit, design.type, ...(order ? [order] : [])).catch(() => result.session.design);
-      if (!attempt.current()) return;
-      const saved = validateSavedDesign(result.session.nexo?.design ?? settings?.design);
-      if (saved?.type === 'paired' && saved.followUp && settings && !result.session.nexo?.design?.followUp?.samples) {
-        // A project link skips Prepare. Read the same metadata choices for that dataset.
-        if (!choices && !saved.followUp.samples) {
-          const metadata = await openDatasetSession(id, undefined, attempt.controller.signal).catch(() => undefined);
-          if (!attempt.current()) return;
-          if (metadata?.status === 'choices') choices = metadata.choices;
-        }
-        const followUp = choices?.sampleFields ? withVisitSamples(saved.followUp, choices.sampleFields, settings.samples) : saved.followUp;
+      const design = validateSavedDesign(settings?.design), saved = validateSavedDesign(result.session.nexo?.design) ?? design;
+      const confirmed = saved?.type === 'paired' ? saved.followUp : undefined;
+      let followUp = confirmed;
+      if (saved && confirmed) {
+        choices ??= await datasetChoices(id, attempt.controller.signal);
+        if (!attempt.current()) return;
+        if (!confirmed.samples && choices?.sampleFields && settings) followUp = withVisitSamples(confirmed, choices.sampleFields, settings.samples);
         result.session.nexo = withSavedDesign(result.session.nexo ?? undefined, { ...saved, followUp });
+        if (settings && design?.followUp) settings = { ...settings, design: { ...design, confirmed: true, followUp } };
       }
+      // The sidecar confirms from the same settings when it opens the shared engine.
+      const currentDesign = result.session.design;
+      if (design && !collab() && (!currentDesign?.confirmed || followUp && JSON.stringify(currentDesign.followUp) !== JSON.stringify(followUp))) {
+        const { sessionId } = result.session;
+        result.session.design = await (followUp
+          ? confirmDesign(sessionId, design.unit, design.type, timepointOrder(followUp), followUp)
+          : confirmDesign(sessionId, design.unit, design.type)).catch(() => currentDesign);
+      }
+      if (!attempt.current()) return;
       const created = await project({ kind: 'dataset', id }, result.session, attempt.controller.signal, settings); if (!attempt.current()) return;
       setStarter(starterOpen({ kind: 'dataset', collaborating: created || !!collab(), created, reprepared: reprepared.current })); reprepared.current = false;
-      const confirmed = validateSavedDesign(settings?.design);
-      if (confirmed?.followUp) {
-        result.session.nexo = withSavedDesign(result.session.nexo ?? undefined, confirmed);
-        const metadata = choices ?? await datasetChoices(id, attempt.controller.signal);
-        if (!attempt.current()) return;
-        setFollowUp(canvasFollowUp(id, result.session.dataset.version, confirmed.followUp, metadata, settings));
-      } else setFollowUp(undefined);
+      setFollowUp(followUp ? canvasFollowUp(id, result.session.dataset.version, followUp, choices, settings) : undefined);
       const name = datasetTitle(result.session); if (name) document.title = name; setTitle(name); setPrepared(settings);
       setPreparedBy(by ?? adminDisplayName() ?? noticeStrings.theLab); setJoining(undefined); show(result.session);
       setBoard({ id, membersPrepare: false });
