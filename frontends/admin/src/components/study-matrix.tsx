@@ -1,21 +1,21 @@
 import Link from "@/components/app-link";
 import { plural } from "@/lib/samples";
-import { coverage, dayHeading, statusLabel, visitAtlasCode, type StudyOverview } from "@/lib/study-view";
+import { coverage, dayHeading, patientHref, statusLabel, visitAtlasCode, type StudyOverview } from "@/lib/study-view";
 import styles from "./study.module.css";
 
-export const patientHref = (studyCode: string, pseudonym: string) => `/studies/${studyCode}/patients/${encodeURIComponent(pseudonym)}`;
-
-// The study's coverage (phase 2C): one row per patient, one column per day seen in the study; a cell lists the
+// The study's coverage (phase 2C, 0047): one row per patient whose tubes gave samples to the study's orders (or arrived
+// with one of them), one column per day seen in the study; a cell lists the
 // visit's derived samples by matrix, with a green dot on those going to the Behaviour Atlas; a visit with none is
 // "Tube received · not split yet" (a link to its order's registry); an empty cell is no visit. Under it, the visits
-// received with day pending (no column until the clinical workbook gives their day), and the samples whose time point
-// has no day (they are on no visit).
+// received with day pending (no column until the clinical workbook gives their day), the samples whose time point
+// has no day (they are on no visit), and the client's other patients' tubes received without an order and not split yet.
 export function StudyMatrix({ overview }: { overview: StudyOverview }) {
   const { days, rows, withoutDay, pending } = coverage(overview);
   const pendingVisits = pending.reduce((sum, item) => sum + item.visits, 0);
   const linked = overview.samples.filter(item => item.visitId).length;
   const atlas = overview.samples.filter(item => item.atlas).length;
   const noDay = withoutDay.reduce((sum, draw) => sum + draw.samples.length, 0);
+  const unsplit = (overview.unsplit ?? []).reduce((sum, item) => sum + item.tubes, 0);
   return <>
     <p className={styles.summary}>
       {plural(rows.length, "patient")} · {plural(days.length, "day")} · {plural(linked, "sample")} on a visit · {atlas} for the Atlas{" "}
@@ -24,11 +24,11 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
       {noDay > 0 && <>{" · "}{plural(noDay, "sample")} whose time point has no day</>}
     </p>
     {rows.length === 0
-      ? <p className="empty-state">No patient yet: save the samples of an order in this study in the registry to link them to visits.</p>
+      ? <p className="empty-state">No patient yet: save the samples of an order in this study in the registry to link them to the client&apos;s tubes.</p>
       : <div className={styles.scroll}><table className={`registry-table ${styles.matrix}`} aria-label="Coverage">
         <thead><tr><th scope="col">Patient</th>{days.map(day => <th scope="col" key={day}>{dayHeading(day)}</th>)}</tr></thead>
         <tbody>{rows.map(({ patient, cells }) => <tr key={patient.id}>
-          <th scope="row"><Link className="mono" href={patientHref(overview.study.code, patient.code)}>{patient.code}</Link><span className={styles.status}>{statusLabel(patient.status)}</span></th>
+          <th scope="row"><Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link><span className={styles.status}>{statusLabel(patient.status)}</span></th>
           {cells.map(cell => <td key={cell.day}>
             {!cell.visit
               ? <span className={styles.noDraw} aria-label="No visit">·</span>
@@ -42,6 +42,9 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
           </td>)}
         </tr>)}</tbody>
       </table></div>}
+    {unsplit > 0 && <p className="muted">{plural(unsplit, "received tube")} not split yet{" · "}
+      {overview.unsplit!.map((item, index) => <span key={item.patient.id}>{index > 0 && ", "}<Link className="mono" href={patientHref(overview.study.clientId, item.patient.code)}>{item.patient.code}</Link></span>)}
+    </p>}
     {withoutDay.length > 0 && <details>
       <summary>Samples whose time point has no day ({noDay})</summary>
       <ul aria-label="Samples whose time point has no day">{withoutDay.map(draw => <li key={`${draw.patientTerm}-${draw.timePointTerm}`}>
@@ -51,7 +54,7 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
     {pendingVisits > 0 && <details>
       <summary>{plural(pendingVisits, "visit")} with day pending</summary>
       <ul aria-label="Visits with day pending">{pending.map(({ patient, visits }) => <li key={patient.id}>
-        <Link className="mono" href={patientHref(overview.study.code, patient.code)}>{patient.code}</Link> · {plural(visits, "visit")} with day pending
+        <Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link> · {plural(visits, "visit")} with day pending
       </li>)}</ul>
     </details>}
   </>;

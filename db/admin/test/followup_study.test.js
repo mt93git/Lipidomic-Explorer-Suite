@@ -62,7 +62,7 @@ describe('0043: studies, patients, visits', () => {
 
     await as(db, null);
     expect((await db.query('SELECT code, title, client_id FROM admin.study WHERE id = $1', [study])).rows).toEqual([{ code: 'STD003', title: 'Synthetic SCD follow-up', client_id: C.A }]);
-    expect((await db.query('SELECT p.code, p.status, v.day, v.label FROM admin.visit v JOIN admin.patient p ON p.id = v.patient_id WHERE p.study_id = $1 ORDER BY p.code, v.day', [study])).rows).toEqual([
+    expect((await db.query('SELECT p.code, p.status, v.day, v.label FROM admin.visit v JOIN admin.patient p ON p.id = v.patient_id WHERE p.client_id = $1 AND p.code LIKE $2 ORDER BY p.code, v.day', [C.A, 'Yale-%'])).rows).toEqual([
       { code: 'Yale-001', status: 'pending_clinical', day: 0, label: 'BL' },
       { code: 'Yale-001', status: 'pending_clinical', day: 7, label: null },
       { code: 'Yale-002', status: 'pending_clinical', day: -3, label: null },
@@ -78,7 +78,8 @@ describe('0043: studies, patients, visits', () => {
     expect(await rpc('assign_order_visits', o2)).toMatchObject({ linked: 2, visits: 2, patients_created: 0, visits_created: 1 });
     expect(await rpc('assign_order_visits', o)).toMatchObject({ linked: 5, visits: 4, patients_created: 0, visits_created: 0 });
     await as(db, null);
-    expect((await db.query('SELECT count(*)::int AS n FROM admin.patient WHERE study_id = $1', [study])).rows[0].n).toBe(2);
+    // 0047: the patients are the client's (no study on the patient row).
+    expect((await db.query("SELECT count(*)::int AS n FROM admin.patient WHERE client_id = $1 AND code LIKE 'Yale-%' AND study_id IS NULL", [C.A])).rows[0].n).toBe(2);
   });
 
   test('refusals: client roles, another client\'s study, an order outside a study, a date as a pseudonym', async () => {

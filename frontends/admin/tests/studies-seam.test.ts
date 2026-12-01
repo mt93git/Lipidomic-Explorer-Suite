@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cookies } from "next/headers";
 import { registerSamplesAction } from "@/app/(workspace)/sample-registry/actions";
-import { addOrderToStudy, assignOrderVisits, getOrderStudy } from "@/lib/data/studies";
+import { addOrderToStudy, assignOrderVisits, getOrderStudy, getPatientOverview, getStudyOverview } from "@/lib/data/studies";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import type { SampleInput } from "@/lib/samples";
@@ -32,18 +32,18 @@ const sample = (full_name: string, patient_term: string | null, time_point_term:
 const redirected = (promise: Promise<unknown>) => promise.then(value => ({ value }), (error: Error) => ({ redirect: error.message.replace(/^redirect:/, "") }));
 
 describe("demo mode", () => {
-  it("knows the synthetic study: two orders of Example Cedar, their linked samples and visits", async () => {
-    expect(await getOrderStudy("ORD044")).toMatchObject({ study: { code: "STD001", title: "Synthetic follow-up study" }, choices: [{ code: "STD001" }], linked: { samples: 16, visits: 8 } });
+  it("knows the synthetic studies: three orders of Example Cedar, their linked samples and the client's tubes", async () => {
+    expect(await getOrderStudy("ORD044")).toMatchObject({ study: { code: "STD001", title: "Synthetic follow-up study" }, choices: [{ code: "STD001" }, { code: "STD002" }], linked: { samples: 16, visits: 8 } });
     expect(await getOrderStudy("ORD057")).toMatchObject({ study: { code: "STD001" }, linked: { samples: 8, visits: 4 } });
-    // Another order of the same client may join it; another client's order has no study and no choice.
-    expect(await getOrderStudy("ORD047")).toMatchObject({ study: null, choices: [{ code: "STD001" }], linked: { samples: 0, visits: 0 } });
+    // STD002's monocytes come from the same tubes as STD001's days 0 and 7; another client's order has no study and no choice.
+    expect(await getOrderStudy("ORD047")).toMatchObject({ study: { code: "STD002" }, linked: { samples: 8, visits: 8 } });
     expect(await getOrderStudy("ORD043")).toMatchObject({ study: null, choices: [] });
   });
 
   it("adds an order to a new or an existing study of its client, refuses another client's study", async () => {
     await expect(addOrderToStudy("ORD043", { studyId: "example-study-1" })).rejects.toThrow(/study not found for the client of ORD043/);
     await addOrderToStudy("ORD043", { title: "  Synthetic pilot follow-up " });
-    expect(await getOrderStudy("ORD043")).toMatchObject({ study: { code: "STD002", title: "Synthetic pilot follow-up", clientId: "example-meridian" } });
+    expect(await getOrderStudy("ORD043")).toMatchObject({ study: { code: "STD003", title: "Synthetic pilot follow-up", clientId: "example-meridian" } });
     await addOrderToStudy("ORD047", { studyId: "example-study-1" });
     expect(await getOrderStudy("ORD047")).toMatchObject({ study: { code: "STD001" } });
     await expect(addOrderToStudy("ORD043", { title: " " })).rejects.toThrow(/Enter the study title/);
@@ -79,5 +79,65 @@ describe("live mode", () => {
     rpc.mockResolvedValueOnce({ data: { linked: 2, visits: 1, patients_created: 1, visits_created: 1, without_day: [{ sample_code: "ORD061-S003", time_point_term: "Crisis" }], without_patient: [] }, error: null });
     expect(await assignOrderVisits("ORD061")).toEqual({ linked: 2, visits: 1, patientsCreated: 1, visitsCreated: 1, withoutDay: [{ sampleCode: "ORD061-S003", timePointTerm: "Crisis" }], withoutPatient: [] });
     expect(rpc).toHaveBeenCalledWith("assign_order_visits", { p_order_id: "o-1" });
+  });
+
+  // 0047: client C-1's patient SYN-001 gave tubes on days 0 and 7. Day 0's plasma went to an order of STD004, day 7's
+  // monocytes to an order of STD005; SYN-002's only tube (day 3) went to STD005. A tube received with STD004's order and
+  // not split yet (SYN-003, day pending) still shows in STD004.
+  const liveTables = (moreVisits: Record<string, unknown>[] = []) => fakePostgrest({
+    study: [{ id: "s-4", client_id: "c-1", code: "STD004", title: "Synthetic lipidomics", study_number: 4 }, { id: "s-5", client_id: "c-1", code: "STD005", title: "Synthetic Atlas cohort", study_number: 5 }],
+    order: [{ id: "o-1", code: "ORD061", client_id: "c-1", study_id: "s-4" }, { id: "o-2", code: "ORD062", client_id: "c-1", study_id: "s-5" }],
+    patient: [
+      { id: "p-1", client_id: "c-1", code: "SYN-001", status: "pending_clinical", disease_category: null, archived_at: null },
+      { id: "p-2", client_id: "c-1", code: "SYN-002", status: "complete", disease_category: "Type A", archived_at: null },
+      { id: "p-3", client_id: "c-1", code: "SYN-003", status: "pending_clinical", disease_category: null, archived_at: null },
+    ],
+    visit: [
+      { id: "v-1", patient_id: "p-1", day: 0, label: null, order_id: null, archived_at: null }, { id: "v-2", patient_id: "p-1", day: 7, label: null, order_id: null, archived_at: null },
+      { id: "v-3", patient_id: "p-2", day: 3, label: null, order_id: null, archived_at: null }, { id: "v-4", patient_id: "p-3", day: null, label: null, order_id: "o-1", archived_at: null },
+      ...moreVisits,
+    ],
+    sample: [
+      { id: "x-1", sample_code: "ORD061-S001", order_id: "o-1", matrix: "plasma", visit_id: "v-1", patient_term: "SYN-001", time_point_term: "D0", archived_at: null },
+      { id: "x-2", sample_code: "ORD062-S001", order_id: "o-2", matrix: "monocytes", visit_id: "v-2", patient_term: "SYN-001", time_point_term: "D7", archived_at: null },
+      { id: "x-3", sample_code: "ORD062-S002", order_id: "o-2", matrix: "monocytes", visit_id: "v-3", patient_term: "SYN-002", time_point_term: "D3", archived_at: null },
+    ],
+    sample_destination: [{ sample_id: "x-2", destination: "behaviour_atlas", unmarked_at: null }],
+  });
+
+  it("builds a study's matrix from its orders' samples → their tubes → the client's patients", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.supabase.co", anonKey: "public-example" });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: liveTables().from }) } as never);
+    const std4 = (await getStudyOverview("std004"))!;
+    expect(std4.patients.map(item => item.code)).toEqual(["SYN-001", "SYN-003"]);
+    expect(std4.visits.map(item => [item.id, item.day, item.orderCode ?? null]).sort()).toEqual([["v-1", 0, null], ["v-4", null, "ORD061"]]);
+    expect(std4.samples).toEqual([expect.objectContaining({ code: "ORD061-S001", visitId: "v-1", studyId: "s-4", atlas: false })]);
+    const std5 = (await getStudyOverview("STD005"))!;
+    expect(std5.patients.map(item => item.code)).toEqual(["SYN-001", "SYN-002"]);
+    expect(std5.samples.map(item => [item.code, item.visitId, item.atlas])).toEqual([["ORD062-S001", "v-2", true], ["ORD062-S002", "v-3", false]]);
+    expect(await getStudyOverview("STD999")).toBeNull();
+  });
+
+  it("adds the client's tubes received without an order and not split yet: in the matrix for the study's patients, else counted", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.supabase.co", anonKey: "public-example" });
+    const tables = liveTables([{ id: "v-5", patient_id: "p-1", day: 14, label: null, order_id: null, archived_at: null },
+      { id: "v-6", patient_id: "p-2", day: 10, label: null, order_id: null, archived_at: null }]);
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: tables.from }) } as never);
+    const std4 = (await getStudyOverview("STD004"))!;
+    expect(std4.visits.map(item => item.id).sort()).toEqual(["v-1", "v-4", "v-5"]);
+    expect(std4.unsplit).toEqual([{ patient: expect.objectContaining({ code: "SYN-002" }), tubes: 1 }]);
+    const std5 = (await getStudyOverview("STD005"))!;
+    expect(std5.visits.map(item => item.id).sort()).toEqual(["v-2", "v-3", "v-5", "v-6"]);
+    expect(std5.unsplit).toEqual([]);
+  });
+
+  it("shows one patient of the client with its tubes and the samples of every study they went to", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.supabase.co", anonKey: "public-example" });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: liveTables().from }) } as never);
+    const one = (await getPatientOverview({ id: "c-1", name: "Synthetic Lab Alpha" }, "syn-001"))!;
+    expect(one.patient).toMatchObject({ code: "SYN-001", clientId: "c-1" });
+    expect(one.studies.map(item => item.code)).toEqual(["STD004", "STD005"]);
+    expect(one.samples.map(item => [item.code, item.studyId, item.orderCode])).toEqual([["ORD061-S001", "s-4", "ORD061"], ["ORD062-S001", "s-5", "ORD062"]]);
+    expect(await getPatientOverview({ id: "c-2", name: "Synthetic Company Beta" }, "SYN-001")).toBeNull();
   });
 });

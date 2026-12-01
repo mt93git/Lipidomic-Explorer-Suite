@@ -33,20 +33,29 @@ export const ALL_TABLES = [
   'name_map', 'dataset', 'signature', 'audit_event', 'job', 'release_policy', 'invitation', 'shipping_instructions', 'access_request', 'deliverable',
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
+  'client_clinical_source', 'client_clinical_sync',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
 
-export async function freshDb({ seed = true } = {}) {
+const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
+
+// before: stop before the migration whose file name starts with it (no seed then), to test a migration on older data
+// with applyMigrations(db, before).
+export async function freshDb({ seed = true, before = null } = {}) {
   const db = new PGlite();
   await db.exec(read('test/auth_stub.sql'));
   await db.exec(read('test/pilot_stub.sql')); // Team's library tables live in the same database
   await db.exec(read('test/storage_stub.sql')); // so does Supabase Storage (bucket admin-files, 0006)
-  for (const f of readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort()) {
+  for (const f of migrations()) {
+    if (before && f >= before) return db;
     await db.exec(read('migrations/' + f));
   }
   if (seed) await seedAll(db);
   return db;
+}
+export async function applyMigrations(db, from) {
+  for (const f of migrations().filter((f) => f >= from)) await db.exec(read('migrations/' + f));
 }
 
 // Switch identity. `null` = migration owner (superuser, bypasses RLS, auth.uid() is null).
@@ -94,7 +103,8 @@ async function seedAll(db) {
     await q("INSERT INTO admin.shipment_tube(id, client_id, shipment_id, sample_id, condition, box, position) VALUES ($1, $2, $3, $4, 'intact', $5, 'A1')", [id(b + 14), c, id(b + 2), id(b + 3), `RCV-${k}`]);
     // 0043: a follow-up study (id k15) with one pseudonymous patient (k16) and its baseline visit (k17); no order in it.
     await q("INSERT INTO admin.study(id, client_id, title) VALUES ($1, $2, 'Synthetic follow-up')", [id(b + 15), c]);
-    await q("INSERT INTO admin.patient(id, client_id, study_id, code) VALUES ($1, $2, $3, $4)", [id(b + 16), c, id(b + 15), `SYN-00${k}`]);
+    // 0047: the patient is the client's (no study on the patient); it is in the study through its samples' orders.
+    await q("INSERT INTO admin.patient(id, client_id, code) VALUES ($1, $2, $3)", [id(b + 16), c, `SYN-00${k}`]);
     await q("INSERT INTO admin.visit(id, client_id, patient_id, day, label) VALUES ($1, $2, $3, 0, 'Baseline')", [id(b + 17), c, id(b + 16)]);
     // 0044: the first sample (k03) was drawn at that visit and goes to the Behaviour Atlas (id k18, code SYN-00k-D0).
     await q('UPDATE admin.sample SET visit_id = $1 WHERE id = $2', [id(b + 17), id(b + 3)]);
@@ -103,6 +113,12 @@ async function seedAll(db) {
     await q("INSERT INTO admin.clinical_workbook(id, client_id, study_id, sha256, applied_at, applied_by) VALUES ($1, $2, $3, $4, now(), $5)", [id(b + 19), c, id(b + 15), String(k).repeat(64), U.operator]);
     // 0046: the automatic sync read it (timestamps only).
     await q('INSERT INTO admin.clinical_workbook_sync(study_id, checked_at) VALUES ($1, now())', [id(b + 15)]);
+    // 0047: the same hash at client level (id k20), the client's sync state, and its hospital workbook source (on for A,
+    // off for B; a synthetic SharePoint site and file GUID).
+    await q("INSERT INTO admin.clinical_workbook(id, client_id, sha256, applied_at, applied_by) VALUES ($1, $2, $3, now(), $4)", [id(b + 20), c, String(k).repeat(64), U.operator]);
+    await q('INSERT INTO admin.client_clinical_sync(client_id, checked_at) VALUES ($1, now())', [c]);
+    await q("INSERT INTO admin.client_clinical_source(client_id, site, file_id, enabled, set_by) VALUES ($1, $2, $3, $4, $5)",
+      [c, `https://synthetic${k}-my.sharepoint.com/personal/synthetic_person_${k}`, `0a1b2c3d-0000-4000-8000-00000000000${k}`, k === 1, U.admin]);
   }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);

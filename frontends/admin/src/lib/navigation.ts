@@ -11,7 +11,7 @@ export const navigation: NavGroup[] = [
     { label: "Pipeline", href: "/pipeline", phase: "Phase 1 · Wave 1", description: "Every client's orders, what needs you now, and each order's next gate.", ready: true },
     { label: "New order", href: "/new-order", phase: "Phase 1 · Wave 2", description: "Create an order and define its requested panel.", ready: true },
     { label: "Receive shipment", href: "/receive-shipment", phase: "Phase 1 · Wave 2", description: "Record arrival, condition, and shipment contents.", ready: true },
-    { label: "Receive a study tube", href: "/receive", phase: "Phase 2 · Follow-up studies", description: "Read a tube's patient ID into a client's study, with its study day or Day pending.", ready: true },
+    { label: "Receive a tube", href: "/receive", phase: "Phase 2 · Follow-up studies", description: "Read a client's patient ID from a blood tube, with its day or Day pending; no study is chosen.", ready: true },
     { label: "Sample registry", href: "/sample-registry", phase: "Phase 1 · Wave 2", description: "Register samples and review their identifiers.", ready: true },
     { label: "Batch builder", href: "/batch-builder", phase: "Phase 1 · Wave 3", description: "Assemble a batch with samples, blanks, and pooled QC.", ready: true },
     // After Batch builder: a sample's aliquot exists once its batch is saved.

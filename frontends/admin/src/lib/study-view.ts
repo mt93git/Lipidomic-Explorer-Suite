@@ -1,14 +1,22 @@
-// What the study pages show (phase 2C): the Behaviour Atlas code of a draw, the study's coverage matrix (patients ×
-// days) and one patient's timeline of visits. Pure functions over a StudyOverview; the data layer (data/studies.ts)
-// reads it from the database or the demo store. The Atlas mark itself is admin.sample_destination (0044).
+// What the study and patient pages show (phase 2C, 0047): the Behaviour Atlas code of a draw, the study's coverage matrix
+// (patients × days, built from the study's orders' samples → their visits → their patients) and one patient's tubes,
+// each with its derived samples grouped by study and order. Pure functions over a StudyOverview or a PatientOverview;
+// the data layer (data/studies.ts) reads them from the database or the demo store. The Atlas mark is
+// admin.sample_destination (0044).
 import { demoStudyDrawsWithoutDay, demoStudySamples, visitDay, type DemoStudyState, type Patient, type Study, type Visit } from "./study";
 
-// One sample of the study's orders (a derived sample: plasma, neutrophils...) and the visit (draw) it came from.
+// One derived sample (plasma, neutrophils...) of an order, the visit (tube) it came from, and its order's study.
 export type DerivedSample = {
   code: string; orderCode: string; matrix: string | null; visitId: string | null;
-  patientTerm: string | null; timePointTerm: string | null; atlas: boolean;
+  patientTerm: string | null; timePointTerm: string | null; atlas: boolean; studyId?: string | null;
 };
-export type StudyOverview = { study: Study; patients: Patient[]; visits: Visit[]; samples: DerivedSample[] };
+// patients and visits: those the study's samples (and the tubes received with its orders) come from. unsplit: the
+// client's other patients with tubes received without an order and not split yet (withUnsplitTubes).
+export type StudyOverview = { study: Study; patients: Patient[]; visits: Visit[]; samples: DerivedSample[]; unsplit?: UnsplitTubes[] };
+export type UnsplitTubes = { patient: Pick<Patient, "id" | "code">; tubes: number };
+// One patient of a client: its tubes (visits) and every sample derived from them, in whichever study; studies: those
+// samples' orders' studies.
+export type PatientOverview = { clientId: string; clientName: string; patient: Patient; visits: Visit[]; samples: DerivedSample[]; studies: Study[] };
 
 // ---------------------------------------------------------------- Behaviour Atlas code
 
@@ -83,16 +91,41 @@ export function coverage(overview: StudyOverview): Coverage {
   return { days, rows, withoutDay: [...draws.values()], pending };
 }
 
-export type TimelineVisit = { visit: Visit; atlas: AtlasCode; samples: DerivedSample[] };
-// One patient's visits by day, each with its Atlas code and derived samples.
-export function patientTimeline(overview: StudyOverview, patientId: string): TimelineVisit[] {
-  return overview.visits.filter(item => item.patientId === patientId).sort((a, b) => (a.day ?? Number.MAX_SAFE_INTEGER) - (b.day ?? Number.MAX_SAFE_INTEGER)).map(visit => ({
-    visit, atlas: visitAtlasCode(overview, visit.id), samples: overview.samples.filter(item => item.visitId === visit.id).sort(byMatrix),
-  }));
+// A tube received without an order and not split yet (no derived sample in any order) is tied to no study yet. tubes:
+// the client's such tubes; a patient already in the study shows them in its row ("Tube received · not split yet"), the
+// client's other patients are counted under the matrix with a link to their page.
+export function withUnsplitTubes(overview: StudyOverview, patients: readonly Patient[], tubes: readonly Visit[]): StudyOverview {
+  const inStudy = new Set(overview.patients.map(item => item.id));
+  const known = new Set(overview.visits.map(item => item.id));
+  const fresh = tubes.filter(item => !known.has(item.id));
+  const unsplit = patients.filter(item => !inStudy.has(item.id)).sort(byCode)
+    .map(patient => ({ patient: { id: patient.id, code: patient.code }, tubes: fresh.filter(item => item.patientId === patient.id).length }))
+    .filter(item => item.tubes > 0);
+  return { ...overview, visits: [...overview.visits, ...fresh.filter(item => inStudy.has(item.patientId))], unsplit };
 }
 
-export const findPatient = (overview: StudyOverview, pseudonym: string) =>
-  overview.patients.find(item => item.code.toLowerCase() === pseudonym.trim().toLowerCase()) ?? null;
+// A tube's derived samples of one order (and its study, or none when the order is in no study).
+export type TubeGroup = { study: Study | null; orderCode: string; samples: DerivedSample[] };
+export type PatientTube = { visit: Visit; atlas: AtlasCode; groups: TubeGroup[] };
+// One patient's tubes by day (Day pending last), each with its Atlas code and its samples grouped by study then order.
+export function patientTubes(overview: PatientOverview): PatientTube[] {
+  const studies = new Map(overview.studies.map(item => [item.id, item]));
+  return overview.visits.filter(item => item.patientId === overview.patient.id)
+    .sort((a, b) => (a.day ?? Number.MAX_SAFE_INTEGER) - (b.day ?? Number.MAX_SAFE_INTEGER))
+    .map(visit => {
+      const groups = new Map<string, TubeGroup>();
+      for (const item of overview.samples.filter(sample => sample.visitId === visit.id).sort(byMatrix)) {
+        const study = item.studyId ? studies.get(item.studyId) ?? null : null;
+        const key = `${study?.code ?? "~"}\u0000${item.orderCode}`;
+        const group = groups.get(key) ?? { study, orderCode: item.orderCode, samples: [] };
+        group.samples.push(item);
+        groups.set(key, group);
+      }
+      return { visit, atlas: atlasCode(overview.patient.code, visit.day), groups: [...groups.entries()].sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([, group]) => group) };
+    });
+}
+
+export const patientHref = (clientId: string, pseudonym: string) => `/patients/${encodeURIComponent(pseudonym)}?client=${encodeURIComponent(clientId)}`;
 
 export const dayHeading = (day: number | null) => day === null ? "Day pending" : `D${day}`;
 export const statusLabel = (status: Patient["status"]) => status === "complete" ? "Complete" : "Pending clinical";
@@ -102,25 +135,41 @@ export const statusLabel = (status: Patient["status"]) => status === "complete" 
 // A demo sample the study pages can show: the synthetic study's samples and the ones this browser registered.
 export type PoolSample = { code: string; orderCode: string; matrix: string | null; patient_term: string | null; time_point_term: string | null };
 
-// The synthetic study's samples (STD001), with their order and matrix.
+// The synthetic studies' samples (STD001, STD002), with their order and matrix.
 export const demoStudyPool = (): PoolSample[] => [...Object.values(demoStudySamples).flat(), ...demoStudyDrawsWithoutDay]
   .map(item => ({ code: item.code, orderCode: item.code.replace(/-S\d+$/, ""), matrix: item.matrix, patient_term: item.patient_term, time_point_term: item.time_point_term }));
 
-// The overview of one study over the demo's records; null when the demo has no study with that code.
+const derived = (state: DemoStudyState, item: PoolSample): DerivedSample => ({
+  code: item.code, orderCode: item.orderCode, matrix: item.matrix, visitId: state.sampleVisit[item.code] ?? null,
+  patientTerm: item.patient_term, timePointTerm: item.time_point_term, atlas: (state.atlas ?? []).includes(item.code), studyId: state.orderStudy[item.orderCode] ?? null,
+});
+
+// The overview of one study over the demo's records (its orders' samples → their visits → their patients); null when
+// the demo has no study with that code.
 export function demoOverview(state: DemoStudyState, code: string, pool: PoolSample[]): StudyOverview | null {
   const study = state.studies.find(item => item.code.toLowerCase() === code.toLowerCase());
   if (!study) return null;
-  const patients = state.patients.filter(item => item.studyId === study.id);
-  const ids = new Set(patients.map(item => item.id));
-  const visits = state.visits.filter(item => ids.has(item.patientId));
+  const orders = new Set(Object.entries(state.orderStudy).filter(([, id]) => id === study.id).map(([order]) => order));
+  const samples = pool.filter(item => orders.has(item.orderCode)).map(item => derived(state, item));
+  const visitIds = new Set(samples.map(item => item.visitId).filter(Boolean));
+  const visits = state.visits.filter(item => visitIds.has(item.id) || (item.orderCode && orders.has(item.orderCode)));
+  const patientIds = new Set(visits.map(item => item.patientId));
+  const clientPatients = state.patients.filter(item => item.clientId === study.clientId);
+  const ofClient = new Set(clientPatients.map(item => item.id));
+  const split = new Set(Object.values(state.sampleVisit));
+  const tubes = state.visits.filter(item => !item.orderCode && !split.has(item.id) && ofClient.has(item.patientId));
+  return withUnsplitTubes({ study, patients: state.patients.filter(item => patientIds.has(item.id)), visits, samples }, clientPatients, tubes);
+}
+
+// One patient of a client over the demo's records; null when the client has no such patient.
+export function demoPatientOverview(state: DemoStudyState, client: { id: string; name: string }, pseudonym: string, pool: PoolSample[]): PatientOverview | null {
+  const patient = state.patients.find(item => item.clientId === client.id && item.code.toLowerCase() === pseudonym.trim().toLowerCase());
+  if (!patient) return null;
+  const visits = state.visits.filter(item => item.patientId === patient.id);
   const visitIds = new Set(visits.map(item => item.id));
-  const marked = new Set(state.atlas ?? []);
-  const samples = pool.filter(item => visitIds.has(state.sampleVisit[item.code]) || state.orderStudy[item.orderCode] === study.id)
-    .map(item => ({
-      code: item.code, orderCode: item.orderCode, matrix: item.matrix, visitId: visitIds.has(state.sampleVisit[item.code]) ? state.sampleVisit[item.code] : null,
-      patientTerm: item.patient_term, timePointTerm: item.time_point_term, atlas: marked.has(item.code),
-    }));
-  return { study, patients, visits, samples };
+  const samples = pool.filter(item => visitIds.has(state.sampleVisit[item.code])).map(item => derived(state, item));
+  const studyIds = new Set(samples.map(item => item.studyId).filter(Boolean));
+  return { clientId: client.id, clientName: client.name, patient, visits, samples, studies: state.studies.filter(item => studyIds.has(item.id)) };
 }
 
 // admin.set_sample_destination over the demo's records: marking needs the sample's visit to give a valid Atlas code.

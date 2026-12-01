@@ -23,13 +23,13 @@ describe("assigning samples to visits (demo, as admin.assign_order_visits)", () 
   it("creates pending patients and one visit per patient and day; another matrix of the same draw shares the visit", () => {
     const base = { ...emptyStudyState(), studies: [{ id: "s-1", clientId: "c-1", code: "STD001", title: "Synthetic follow-up" }] };
     const samples = [sample(1, "Yale-001", "BL"), sample(2, "yale-001", "Day 0"), sample(3, "Yale-001", "D7"), sample(4, "Yale-002", "Crisis"), sample(5, " ", "D14")];
-    const { state, report } = assignVisits(base, "s-1", samples, counter());
+    const { state, report } = assignVisits(base, "c-1", samples, counter());
     expect(report).toEqual({ linked: 3, visits: 2, patientsCreated: 1, visitsCreated: 2, withoutDay: [{ sampleCode: "ORD043-S004", timePointTerm: "Crisis" }], withoutPatient: ["ORD043-S005"] });
-    expect(state.patients).toEqual([{ id: "id-1", studyId: "s-1", code: "Yale-001", status: "pending_clinical", diseaseCategory: null }]);
+    expect(state.patients).toEqual([{ id: "id-1", clientId: "c-1", code: "Yale-001", status: "pending_clinical", diseaseCategory: null }]);
     expect(state.visits.map(({ day, label }) => ({ day, label }))).toEqual([{ day: 0, label: "BL" }, { day: 7, label: null }]);
     expect(state.sampleVisit["ORD043-S001"]).toBe(state.sampleVisit["ORD043-S002"]);
     // Running again creates nothing new.
-    expect(assignVisits(state, "s-1", samples, counter()).report).toMatchObject({ linked: 3, visits: 2, patientsCreated: 0, visitsCreated: 0 });
+    expect(assignVisits(state, "c-1", samples, counter()).report).toMatchObject({ linked: 3, visits: 2, patientsCreated: 0, visitsCreated: 0 });
   });
 
   it("says what happened in one line", () => {
@@ -40,18 +40,19 @@ describe("assigning samples to visits (demo, as admin.assign_order_visits)", () 
 });
 
 describe("demo study", () => {
-  it("is one synthetic study of Example Cedar over two orders: 4 patients, days 0/7/14, plasma and neutrophils from the same draw", () => {
+  it("is Example Cedar's 4 patients whose tubes (days 0/7/14) feed two studies: plasma and neutrophils to STD001, monocytes to STD002", () => {
     const seed = seedDemoStudies();
-    expect(seed.studies).toEqual([{ id: "example-study-1", clientId: "example-cedar", code: "STD001", title: "Synthetic follow-up study" }]);
-    expect(Object.entries(seed.orderStudy)).toEqual([["ORD044", "example-study-1"], ["ORD057", "example-study-1"]]);
-    expect(seed.patients.map(patient => patient.code)).toEqual(["SYN-001", "SYN-002", "SYN-003", "SYN-004"]);
+    expect(seed.studies.map(({ code, clientId }) => ({ code, clientId }))).toEqual([{ code: "STD001", clientId: "example-cedar" }, { code: "STD002", clientId: "example-cedar" }]);
+    expect(Object.entries(seed.orderStudy)).toEqual([["ORD044", "example-study-1"], ["ORD057", "example-study-1"], ["ORD047", "example-study-2"]]);
+    expect(seed.patients.map(patient => [patient.code, patient.clientId])).toEqual(["SYN-001", "SYN-002", "SYN-003", "SYN-004"].map(code => [code, "example-cedar"]));
     expect([...new Set(seed.visits.map(visit => visit.day))].sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([0, 7, 14]);
-    expect(seed.visits).toHaveLength(12);
+    expect(seed.visits).toHaveLength(12); // one tube per patient and day, shared by both studies
     const all = Object.values(demoStudySamples).flat();
-    expect(all).toHaveLength(24);
-    expect(Object.keys(seed.sampleVisit)).toHaveLength(24);
+    expect(all).toHaveLength(32);
+    expect(Object.keys(seed.sampleVisit)).toHaveLength(32);
     const draw = all.filter(item => item.patient_term === "SYN-002" && item.time_point_term === "D7");
-    expect(draw.map(item => item.matrix)).toEqual(["plasma", "neutrophils"]);
+    expect(draw.map(item => item.matrix)).toEqual(["plasma", "neutrophils", "monocytes"]);
     expect(new Set(draw.map(item => seed.sampleVisit[item.code])).size).toBe(1);
+    expect(seed.sources?.["example-cedar"]).toMatchObject({ enabled: true, fileId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   });
 });

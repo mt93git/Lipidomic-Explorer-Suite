@@ -1,11 +1,12 @@
-// Patient follow-up studies (0043): a study groups several orders of one client; a patient is the client's pseudonym
-// inside a study (never a name or a date); a visit is one blood draw (a study day); the samples derived from that draw
-// (plasma, neutrophils, ...) point at their visit. Pure functions here; the data layer is in data/studies.ts.
+// Patient follow-up studies (0043, 0047): a study groups several orders of one client; a patient is the client's
+// pseudonym (never a name or a date), unique per client ignoring case; a visit is one blood tube (the mother sample, a
+// day); the samples derived from that tube (plasma, neutrophils, ...) point at their visit and belong to orders, so a
+// patient is in every study whose orders hold samples of their tubes. Pure functions here; data layer: data/studies.ts.
 import { dayLabel } from "./sample-checks";
 import { plural } from "./samples";
 
 export type Study = { id: string; clientId: string; code: string; title: string };
-export type Patient = { id: string; studyId: string; code: string; status: "pending_clinical" | "complete"; diseaseCategory: string | null } & Partial<PatientClinical>;
+export type Patient = { id: string; clientId: string; code: string; status: "pending_clinical" | "complete"; diseaseCategory: string | null } & Partial<PatientClinical>;
 // 0045: day null is "Day pending" (a tube received before its day is known); orderCode: the order it arrived with.
 export type Visit = { id: string; patientId: string; day: number | null; label: string | null; orderCode?: string | null; collectionTime?: string | null };
 // 0045: the approved clinical fields besides disease_category (age 90 = 90 or older).
@@ -19,10 +20,14 @@ export type VisitReport = {
   withoutDay: { sampleCode: string; timePointTerm: string | null }[]; withoutPatient: string[];
 };
 // The demo's records. orderStudy: order code → study id; sampleVisit: sample code → visit id; atlas: the sample codes
-// marked as going to the Behaviour Atlas (0044; absent in a state saved before it).
+// marked as going to the Behaviour Atlas (0044; absent in a state saved before it); sources: each client's clinical
+// metadata source and its sync state (0047).
 export type DemoStudyState = {
   studies: Study[]; patients: Patient[]; visits: Visit[]; orderStudy: Record<string, string>; sampleVisit: Record<string, string>; atlas?: string[];
+  sources?: Record<string, DemoClinicalSource>;
 };
+// checkedAt null: the demo says the last sync was at the top of the current hour while the source is on.
+export type DemoClinicalSource = { site: string; fileId: string; enabled: boolean; setAt: string | null; setBy?: string | null; checkedAt: string | null; syncAppliedAt: string | null };
 export type StudySample = { code: string; sampleNumber: number; patient_term: string | null; time_point_term: string | null };
 
 export const emptyStudyState = (): DemoStudyState => ({ studies: [], patients: [], visits: [], orderStudy: {}, sampleVisit: {} });
@@ -50,9 +55,9 @@ export function visitLabel(term: string | null | undefined): string | null {
   return visitDay(text) === null || BASELINE.test(text) ? text : null;
 }
 
-// admin.assign_order_visits over the demo's records: the missing patients (pending_clinical) and visits are created
-// and each sample whose term gives a day points at its visit; the others are left as they are and reported.
-export function assignVisits(state: DemoStudyState, studyId: string, samples: StudySample[], nextId: () => string): { state: DemoStudyState; report: VisitReport } {
+// admin.assign_order_visits over the demo's records: the missing patients of the client (pending_clinical) and visits
+// are created and each sample whose term gives a day points at its visit; the others are left as they are and reported.
+export function assignVisits(state: DemoStudyState, clientId: string, samples: StudySample[], nextId: () => string): { state: DemoStudyState; report: VisitReport } {
   const patients = [...state.patients];
   const visits = [...state.visits];
   const sampleVisit = { ...state.sampleVisit };
@@ -63,9 +68,9 @@ export function assignVisits(state: DemoStudyState, studyId: string, samples: St
     const code = (item.patient_term ?? "").trim();
     const day = visitDay(item.time_point_term);
     if (!code || day === null) continue;
-    let patient = patients.find(p => p.studyId === studyId && p.code.toLowerCase() === code.toLowerCase());
+    let patient = patients.find(p => p.clientId === clientId && p.code.toLowerCase() === code.toLowerCase());
     if (!patient) {
-      patient = { id: nextId(), studyId, code, status: "pending_clinical", diseaseCategory: null };
+      patient = { id: nextId(), clientId, code, status: "pending_clinical", diseaseCategory: null };
       patients.push(patient);
       patientsCreated += 1;
     }
@@ -102,16 +107,21 @@ export function visitLinkMessage(counts: VisitCounts): string {
   return parts.join(" · ");
 }
 
-// ---------------------------------------------------------------- demo study (synthetic)
-// Example Cedar's follow-up study over two of its example orders: 4 pseudonymous patients, days 0, 7 and 14, and
-// from every draw a plasma and a neutrophil sample. ORD044 holds days 0 and 7, ORD057 day 14.
-const DEMO_STUDY: Study = { id: "example-study-1", clientId: "example-cedar", code: "STD001", title: "Synthetic follow-up study" };
+// ---------------------------------------------------------------- demo studies (synthetic)
+// Example Cedar's patients SYN-001..004: their tubes of days 0, 7 and 14 each give a plasma and a neutrophil sample to
+// the lipidomics follow-up STD001 (ORD044 holds days 0 and 7, ORD057 day 14) and, from the same tubes of days 0 and 7,
+// a monocyte sample to a second study, STD002 (ORD047). So every patient appears in two studies.
+export const DEMO_CLIENT = "example-cedar";
+const DEMO_STUDIES: Study[] = [
+  { id: "example-study-1", clientId: DEMO_CLIENT, code: "STD001", title: "Synthetic follow-up study" },
+  { id: "example-study-2", clientId: DEMO_CLIENT, code: "STD002", title: "Synthetic monocyte study" },
+];
 type DemoStudySample = StudySample & { matrix: string };
-function demoSamples(orderCode: string, days: number[]): DemoStudySample[] {
+function demoSamples(orderCode: string, days: number[], matrices: string[]): DemoStudySample[] {
   const rows: DemoStudySample[] = [];
   for (const patient of ["SYN-001", "SYN-002", "SYN-003", "SYN-004"]) {
     for (const day of days) {
-      for (const matrix of ["plasma", "neutrophils"]) {
+      for (const matrix of matrices) {
         const n = rows.length + 1;
         rows.push({ code: `${orderCode}-S${String(n).padStart(3, "0")}`, sampleNumber: n, patient_term: patient, time_point_term: day === 0 ? "BL" : `D${day}`, matrix });
       }
@@ -119,18 +129,30 @@ function demoSamples(orderCode: string, days: number[]): DemoStudySample[] {
   }
   return rows;
 }
-export const demoStudySamples: Record<string, DemoStudySample[]> = { ORD044: demoSamples("ORD044", [0, 7]), ORD057: demoSamples("ORD057", [14]) };
+export const demoStudySamples: Record<string, DemoStudySample[]> = {
+  ORD044: demoSamples("ORD044", [0, 7], ["plasma", "neutrophils"]),
+  ORD057: demoSamples("ORD057", [14], ["plasma", "neutrophils"]),
+  ORD047: demoSamples("ORD047", [0, 7], ["monocytes"]),
+};
 // One more draw of ORD057 whose time point gives no day ("Crisis"): on no visit, counted under the matrix.
 export const demoStudyDrawsWithoutDay: DemoStudySample[] = [
   { code: "ORD057-S009", sampleNumber: 9, patient_term: "SYN-003", time_point_term: "Crisis", matrix: "plasma" },
 ];
 // Two plasma samples go to the Behaviour Atlas: SYN-001's baseline (SYN-001-D0) and SYN-002's day 7 (SYN-002-D7).
 export const demoAtlasSamples = ["ORD044-S001", "ORD044-S007"];
+// Example Cedar's clinical metadata source: the hospital workbook through the lab's browser (a synthetic site and GUID).
+export const demoClinicalSource = (): DemoClinicalSource => ({
+  site: "https://example-cedar-my.sharepoint.com/personal/synthetic_clinician", fileId: "0a1b2c3d-0000-4000-8000-000000000047", enabled: true,
+  setAt: null, checkedAt: null, syncAppliedAt: null,
+});
 
 export function seedDemoStudies(): DemoStudyState {
-  let state: DemoStudyState = { ...emptyStudyState(), studies: [DEMO_STUDY], orderStudy: { ORD044: DEMO_STUDY.id, ORD057: DEMO_STUDY.id } };
+  let state: DemoStudyState = {
+    ...emptyStudyState(), studies: [...DEMO_STUDIES],
+    orderStudy: { ORD044: DEMO_STUDIES[0].id, ORD057: DEMO_STUDIES[0].id, ORD047: DEMO_STUDIES[1].id },
+  };
   let n = 0;
   const nextId = () => `example-study-record-${++n}`;
-  for (const samples of Object.values(demoStudySamples)) state = assignVisits(state, DEMO_STUDY.id, samples, nextId).state;
-  return { ...state, atlas: [...demoAtlasSamples] };
+  for (const samples of Object.values(demoStudySamples)) state = assignVisits(state, DEMO_CLIENT, samples, nextId).state;
+  return { ...state, atlas: [...demoAtlasSamples], sources: { [DEMO_CLIENT]: demoClinicalSource() } };
 }
