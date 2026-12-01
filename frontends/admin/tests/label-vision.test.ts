@@ -47,7 +47,7 @@ describe("label vision adapter", () => {
     const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn"), vi.spyOn(console, "info")];
     answer = { status: 200, content: "```\nPatient ID: YALE012\n```" };
     const result = await readLabelPhoto(photo, { env: env() });
-    expect(result).toEqual({ text: "YALE012", reading: { label: { patient: "Yale-012", raw: "YALE012" }, nearMisses: [] } });
+    expect(result).toEqual({ text: "YALE012", reading: { label: { patient: "YALE-012", raw: "YALE012" }, nearMisses: [] } });
     const [call] = received;
     expect(call.body).toMatchObject({ model: "synthetic-vision", temperature: 0, messages: [{ role: "system", content: VISION_PROMPT }, { role: "user" }] });
     const parts = (call.body.messages as { content: unknown }[])[1].content as { type: string; image_url?: { url: string } }[];
