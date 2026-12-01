@@ -29,6 +29,7 @@ These rules apply to every change, with or without a skill. If a request conflic
 - Admin, in `frontends/admin` (after `npm ci && npm run build` in `packages/admin-ingest`): `npx tsc --noEmit`, `npx vitest run`.
 - R: `Rscript --vanilla tests/test_recursive_syntax.R`, `Rscript --vanilla tests/test_restore_helper.R`, and the `tests/dual-ui/test_*.R` of every area you touched.
 - Guardrails: `bash tests/test_git_guardrails.sh`.
+- GitHub runs these same checks (`.github/workflows/lab-checks.yml`) on every pull request into `lab/main`; it must be green before merging.
 - Paste the commands and their results in the pull request. A failing test is never skipped or deleted to get green.
 
 ## Privacy
