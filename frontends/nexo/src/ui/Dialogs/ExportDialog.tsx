@@ -1,3 +1,5 @@
+import { chartKind } from '../../followUpCharts/model';
+import { chartCsv } from '../../followUpCharts/data';
 import { exportReceipts } from '../../export/changedNotice';
 import { useEffect, useId, useRef, useState } from 'react';
 import { cardCsv, exportBundle, getExportPresets, type FileDownload, type Node } from '../../api';
@@ -125,7 +127,7 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
         <button className="primary" disabled={busy || !node || !!plotProblems.length} onClick={() => node && void run(() => plotImage(node, 'png', plot.widthMm, plot.heightMm, plot.dpi, clear))}>{s.exportPng}</button>
         <button disabled={busy || !node || !!noSvg} aria-describedby={noSvg ? `${title}-svg` : undefined} onClick={() => node && void run(() => plotImage(node, 'svg', plot.widthMm, plot.heightMm, plot.dpi, clear))}>{s.exportSvg}</button>
         <button disabled={busy || !node || !!plotProblems.length} onClick={() => node && void run(() => plotImage(node, 'pdf', plot.widthMm, plot.heightMm, plot.dpi, { presented }))}>{s.exportPdf}</button>
-        {node?.kind==='plot'&&<button disabled={busy} onClick={() => void run(() => cardCsv(session.sessionId, cardInstanceId(node)))}>{s.exportCsv}</button>}
+        {node?.kind==='plot'&&<button disabled={busy} onClick={() => void run(() => chartKind(node.instance?.source) ? chartCsv(session,node,followUp?.day) : cardCsv(session.sessionId, cardInstanceId(node)))}>{s.exportCsv}</button>}
         <button disabled={busy || !node || !!plotProblems.length} onClick={() => setPreview(true)}>{x.preview}</button>
       </footer>
       {preview && node && <PreviewDialog node={node} sessionId={session.sessionId} widthMm={plot.widthMm} heightMm={plot.heightMm} dpi={plot.dpi} transparent={transparent && !node.finished} presented={presented} onClose={() => setPreview(false)}/>}

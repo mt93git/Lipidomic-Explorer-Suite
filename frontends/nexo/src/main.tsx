@@ -22,6 +22,7 @@ import { CheckScreen, boardSettings } from './ui/entry/CheckScreen';
 import { BoardNotice, decideSettings, noticeStrings } from './ui/entry/BoardNotice';
 import { JoinCard } from './ui/entry/JoinCard';
 import { mountUpdateBar } from './ui/UpdateBar';
+import { unpackCharts } from './followUpCharts/checkpoint';
 import { fromCanvasV1 } from './state/serialize';
 import { initReadOnly, isReadOnly } from './state/readonly';
 import { collab, initCollab } from './collab/mode';
@@ -78,7 +79,7 @@ function Boot() {
       opened.nexo = { version: 1, nodes: {}, ...opened.nexo, dataset: receipt };
     }
     opened.canvas ??= { version: '1', libraryHidden: false, nodes: [] };
-    if (opened.canvas.version === '1') opened.canvas = fromCanvasV1(opened.canvas);
+    if (opened.canvas.version === '1') opened.canvas = fromCanvasV1(unpackCharts(opened.canvas as import('./state/document').CanvasState,opened.nexo));
     setSession(opened);
   }
   // Signed out of Admin (admin-identity.md): the sign-in screen; any other failure: the status card with its sentence.

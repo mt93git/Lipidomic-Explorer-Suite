@@ -1,9 +1,10 @@
+import { chartKind } from '../followUpCharts/model';
 // Validation rules and messages ported from www/team/js/canvas.js.
 // Dynamic checkpoint records stay internal; public entry points accept unknown.
 import { sanitizeEditor, sanitizeStatistics } from './validate-support';
 const illustrationIds: any = new Set('cohort-donor whole-blood serum-vial pipette microplate extraction-tubes centrifuge cold-storage lc-ms lipid-bilayer neutrophil macrophage workflow-arrow workflow-overview lipid-class-taxonomy study-workflow-scd donor-person cohort-label connector-arrow lipid-class-chip sample-vial-component'.split(' '));
 function illustrationEntry(id: any): any { return illustrationIds.has(id); }
-function instanceSupported(id: any): any { return /^cell_(lipid|profile|class|comparison)_plot$/.test(id) || /^(results_dashboard|qc_pca_tab|barchart|heatmap_barchart_tab|volcano_tab|lsea_tab|structural_tab|structural_grid_tab|logratio_tab|group_comparison_tab|fla_tab|longitudinal_tab|pathway_tab|cellular_org_tab)-/.test(id); }
+function instanceSupported(id: any): any { return !!chartKind(id) || /^cell_(lipid|profile|class|comparison)_plot$/.test(id) || /^(results_dashboard|qc_pca_tab|barchart|heatmap_barchart_tab|volcano_tab|lsea_tab|structural_tab|structural_grid_tab|logratio_tab|group_comparison_tab|fla_tab|longitudinal_tab|pathway_tab|cellular_org_tab)-/.test(id); }
   function unsafeSvgReference(value: any): any {
     // Strip only exact, local URL references. Optional-quote negative
     // lookaheads can backtrack and reject safe url('#id') references.

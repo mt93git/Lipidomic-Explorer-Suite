@@ -1,3 +1,5 @@
+import { chartKind } from '../../followUpCharts/model';
+import { chartCsv } from '../../followUpCharts/data';
 import { notifyFailure } from '../model';
 import { useContext, useEffect, useId, useState } from 'react';
 import { cardDownload, cardDownloads, type Node } from '../../api';
@@ -38,12 +40,14 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
   const [downloads,setDownloads] = useState<CardDownload[]|null>(null);
   // A card that draws a module placeholder cannot make the module's files: say why instead of failing on click.
   const body = useCardBody(node.id), blocked = node.finished ? null : downloadBlockedReason(body), noSvg = svgReason(node, presented);
+  const followUpKind = chartKind(node.instance?.source);
   useEffect(() => {
+    if (followUpKind) { setDownloads(node.finished ? null : [{id:'rows',label:'Download rows (CSV)'}]); return; }
     if (!session || node.finished || node.kind !== 'plot') { setDownloads(null); return; }
     let live = true; setDownloads(null);
     cardDownloads(session, instance).then(r => { if (live) setDownloads(r.downloads); }, () => { if (live) setDownloads([]); });
     return () => { live = false; };
-  }, [session, instance, inputs, !!node.finished, node.kind]);
+  }, [session, instance, inputs, !!node.finished, node.kind, followUpKind]);
   const [format,setFormat] = useState<Format>('png'), svgBlocked = format === 'svg' && !!noSvg;
   return <div aria-busy={busy} className="export-tab">
     <section className="inspector-section" data-section="figure"><h3>{is.exportFigure}</h3>
@@ -54,7 +58,7 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
       {noSvg && format === 'svg' && <p id={svgReasonId} className="export-reason">{noSvg}</p>}
     </section>
     {downloads && downloads.length > 0 && <DataFiles downloads={downloads} busy={busy} blocked={blocked} reasonId={reasonId}
-      onDownload={d => void run(async () => saveFile(await cardDownload(session, instance, d.id)), s.failDownload)}/>}
+      onDownload={d => void run(async () => saveFile(followUpKind ? await chartCsv(handle.getSession(),node,handle.followUpView?.()?.selection.day) : await cardDownload(session, instance, d.id)), s.failDownload)}/>}
     <details className="inspector-more"><summary>{is.more}</summary>
       {live && <button type="button" onClick={() => void run(async () => {
         const gd=live as HTMLElement & {data?:unknown;layout?:unknown};
