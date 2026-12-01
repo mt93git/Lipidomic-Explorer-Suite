@@ -22,6 +22,29 @@ local({
  cat("PASS Team workbook is staged for normal preparation\n")
 })
 local({
+ # A workbook in the standard Admin/Team format: every choice is read from its standard name, in one round.
+ e <- expect_choices(api_upload_read(fixture, "synthetic.xlsx", list()))
+ detected <- vapply(e$missing, function(m) m$detected %||% NA_character_, character(1))
+ names(detected) <- vapply(e$missing, `[[`, character(1), "name")
+ stopifnot(identical(detected, c(sheet = "Abundance", metadataSheet = "Metadata", idColumn = "FullName", mapGroup1 = "Group1Term",
+  mapGroup2 = "Group2Term", mapReplicate = "ReplicateTerm", mapPatientNumber = "PatientTerm", mapTimePoint = "__none__")))
+ cat("PASS standard workbook is read from its standard names in one round (its empty TimePointTerm reads as none)\n")
+ d <- api_upload_read(fixture, "synthetic.xlsx", as.list(detected)); on.exit(unlink(d))
+ parsed <- api_dataset_read(d); on.exit(unlink(parsed$abundance), add = TRUE)
+ stopifnot(identical(unique(parsed$snapshot$data$Group1Term), c("Control", "Treated")), identical(unique(parsed$snapshot$data$Group2Term), "Plasma"))
+ cat("PASS confirming the detected choices stages the workbook\n")
+ # Only what is genuinely missing is asked: a metadata sheet with a non-standard condition column.
+ odd <- tempfile(fileext = ".xlsx"); on.exit(unlink(odd), add = TRUE)
+ wb <- openxlsx::loadWorkbook(fixture); meta <- openxlsx::readWorkbook(wb, "Metadata")
+ names(meta)[names(meta) == "Group1Term"] <- "Condition"
+ openxlsx::removeWorksheet(wb, "Metadata"); openxlsx::addWorksheet(wb, "Metadata"); openxlsx::writeData(wb, "Metadata", meta)
+ openxlsx::saveWorkbook(wb, odd, overwrite = TRUE)
+ e <- expect_choices(api_upload_read(odd, "synthetic.xlsx", list()))
+ asked <- Filter(function(m) is.null(m$detected), e$missing)
+ stopifnot(length(asked) == 1L, identical(asked[[1L]]$name, "mapGroup1"), "Condition" %in% asked[[1L]]$choices)
+ cat("PASS only the field without a standard column is asked\n")
+})
+local({
  bad <- tempfile(fileext = ".xlsx"); writeLines("not a workbook", bad); on.exit(unlink(bad))
  team <- tryCatch(team_sheet_list(bad, "synthetic.xlsx"), error = conditionMessage)
  err <- tryCatch(api_upload_read(bad, "synthetic.xlsx", list()), api_dataset_choices = identity)

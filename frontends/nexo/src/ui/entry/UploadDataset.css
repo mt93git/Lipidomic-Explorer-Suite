@@ -10,3 +10,6 @@
 @media (max-width:600px) { .upload-dataset { padding:24px; } .upload-dataset input,.upload-dataset select,.upload-dataset button { min-height:44px; font-size:16px; } }
 
 .upload-dataset button:disabled { opacity:.55; }
+.upload-dataset .upload-read { margin:16px 0; padding:12px; border-radius:6px; background:#f3f6f9; }
+.upload-dataset button.link { min-height:0; padding:0 2px; border:0; background:none; color:#245b80; font-weight:700; text-decoration:underline; text-underline-offset:2px; }
+@media (max-width:600px) { .upload-dataset button.link { min-height:44px; } }
