@@ -105,6 +105,22 @@ it('shows Team\'s counts from the preview', async () => {
   expect(text(tree.filter(e => e.type === 'dd')[2])).toBe('PC 38:0, PS 36:1');
 });
 
+it('the histogram\'s detection axis labels never overlap: every bar of 30 samples, a label only every few', async () => {
+  edge.datasetPreview.mockResolvedValue({ kept: 30, total: 30, leftOut: [], samples: 30, missing: { values: 0, cells: 900 },
+    histogram: Array.from({ length: 31 }, (_, n) => ({ detectedIn: n, kept: n === 30 ? 30 : 0, leftOut: 0 })) });
+  render(); await settle();
+  const svg = render().find(e => e.type === 'svg' && e.props.className === 'chart')!;
+  const inside = elements(svg.props.children);
+  expect(inside.filter(e => e.type === 'rect' && e.props.className === 'hit')).toHaveLength(31);
+  // The x axis labels: centred numbers on the lowest row (the chart text is 11px in a 332-wide viewBox; a digit is under 7).
+  const numbers = inside.filter(e => e.type === 'text' && e.props.textAnchor === 'middle' && e.props.className !== 'lbl' && /^\d+$/.test(text(e)));
+  const row = Math.max(...numbers.map(e => e.props.y));
+  const ticks = numbers.filter(e => e.props.y === row).sort((a, b) => a.props.x - b.props.x);
+  expect(text(ticks[0])).toBe('0');
+  expect(text(ticks.at(-1))).toBe('30');
+  for (let i = 1; i < ticks.length; i++) expect(ticks[i].props.x - ticks[i - 1].props.x).toBeGreaterThanOrEqual((text(ticks[i]).length + text(ticks[i - 1]).length) / 2 * 7 + 4);
+});
+
 it('a failed preview shows the settings without counts, and Prepare and check still prepares', async () => {
   render(); await settle();
   const tree = render();
