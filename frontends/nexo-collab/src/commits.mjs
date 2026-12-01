@@ -164,13 +164,15 @@ const kinds = {
     return () => { doc.getMap('nodes').delete(nodeId); doc.getMap('nexo').get('nodes')?.delete(nodeId); };
   },
   // Global settings: meta holds the body engine.mjs recovery re-sends; nexo.design is what a checkpoint saves.
-  async design({ doc, call, payload: { unit, type } }) {
-    const answer = await call('/design', { unit, type, confirm: true });
+  async design({ doc, call, payload: { unit, type, timepointOrder } }) {
+    const answer = await call('/design', { unit, type, confirm: true, timepointOrder });
     const unapplied = unapplyAll(doc);
     return () => {
       unapplied();
-      doc.getMap('meta').set('design', { unit, type, confirmed: answer.confirmed === true });
-      doc.getMap('nexo').set('design', { unit, type });
+      const followUp = answer.followUp;
+      const design = { unit, type, ...(followUp && { followUp }) };
+      doc.getMap('meta').set('design', { ...design, confirmed: answer.confirmed === true });
+      doc.getMap('nexo').set('design', design);
     };
   },
   async analysis({ doc, call, payload }) {
