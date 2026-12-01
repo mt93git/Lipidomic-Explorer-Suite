@@ -1,36 +1,34 @@
 import "server-only";
+import { clinicalSourceSite, GUID } from "./clinical-source";
 
 // The clinical workbook through the lab's open, signed-in Chrome on the RTX (the Behaviour Atlas's OneDrive pattern):
 // that Chrome listens for the DevTools protocol (CDP) on WORKBOOK_CDP_URL. A page script runs INSIDE its SharePoint tab
 // and fetches the file by its id with the session the person opened there (credentials: "include"): no token, no
 // password and no path lives on this server. The file comes back base64-encoded to memory only; it is never written to
 // disk, the database or a log, and the errors below name a status, never a URL with the file or a byte of it.
-// The site and the file id come from the environment only (they name a person's OneDrive): nothing of them is in the code.
+// The site and the file id come from the client's clinical metadata source (admin.client_clinical_source, 0047, set by a
+// lab Owner or Admin on the client page): nothing of them is in the code. Only the CDP address is this server's
+// (WORKBOOK_CDP_URL).
 
 export class SessionRefused extends Error { name = "SessionRefused"; }
 export class ChromeUnreachable extends Error { name = "ChromeUnreachable"; }
 
 type Env = Record<string, string | undefined>;
 export const MAX_SYNC_BYTES = 20 * 1024 * 1024;
-const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SITE = /^\/(personal|sites|teams)\/[A-Za-z0-9_.-]+$/;
 
 // origin: the SharePoint tab's origin (https://<tenant>.sharepoint.com); site: its path (/personal/<name>).
 export type WorkbookCdpConfig = { cdp: string; origin: string; site: string; fileId: string };
 
-// The configuration, checked before anything goes into the page script. CLINICAL_WORKBOOK_SITE is the OneDrive site's
-// address, https://<tenant>.sharepoint.com/personal/<name> (or /sites/<name>); CLINICAL_WORKBOOK_FILE_ID must be a GUID.
-export function workbookCdpConfig(env: Env = process.env): WorkbookCdpConfig {
+// The configuration, checked again before anything goes into the page script: the source's site is the OneDrive site's
+// address, https://<tenant>.sharepoint.com/personal/<name> (or /sites/<name>), and its file ID a GUID.
+export function workbookCdpConfig(source: { site: string; fileId: string }, env: Env = process.env): WorkbookCdpConfig {
   const cdp = env.WORKBOOK_CDP_URL?.trim() || "http://127.0.0.1:9334";
-  const fileId = env.CLINICAL_WORKBOOK_FILE_ID?.trim() ?? "";
-  if (!GUID.test(fileId)) throw new Error("CLINICAL_WORKBOOK_FILE_ID is not set to a GUID");
-  let site: URL;
-  try { site = new URL(env.CLINICAL_WORKBOOK_SITE?.trim() ?? ""); } catch { throw new Error("CLINICAL_WORKBOOK_SITE is not set to the OneDrive site's address"); }
-  const path = site.pathname.replace(/\/+$/, "");
-  if (site.protocol !== "https:" || !site.hostname.endsWith(".sharepoint.com") || site.port || site.search || site.hash || !SITE.test(path)) {
-    throw new Error("CLINICAL_WORKBOOK_SITE is not an https://<tenant>.sharepoint.com/personal/<name> address");
-  }
-  return { cdp: cdp.replace(/\/+$/, ""), origin: site.origin, site: path, fileId };
+  const fileId = source.fileId.trim();
+  if (!GUID.test(fileId)) throw new Error("the source's file ID is not a GUID");
+  const clean = clinicalSourceSite(source.site);
+  if (!clean) throw new Error("the source's site is not an https://<tenant>.sharepoint.com/personal/<name> address");
+  const site = new URL(clean);
+  return { cdp: cdp.replace(/\/+$/, ""), origin: site.origin, site: site.pathname, fileId };
 }
 
 // The page script: GetFileById(...)/$value with the tab's session; refuses more than 20 MB; answers {b64, modified}
@@ -96,8 +94,8 @@ async function evaluate(tab: Target, expression: string, deps: Deps, timeoutMs =
 
 // The workbook's bytes, in memory. 401/403 (or no SharePoint tab): SessionRefused; no answer from Chrome:
 // ChromeUnreachable; anything else: an Error naming the status.
-export async function fetchWorkbookBytes(env: Env = process.env, deps: Deps = {}): Promise<{ bytes: Uint8Array; modified: string | null }> {
-  const config = workbookCdpConfig(env);
+export async function fetchWorkbookBytes(source: { site: string; fileId: string }, env: Env = process.env, deps: Deps = {}): Promise<{ bytes: Uint8Array; modified: string | null }> {
+  const config = workbookCdpConfig(source, env);
   const tab = await sharepointTab(config.cdp, config.origin, deps);
   const answer = JSON.parse(await evaluate(tab, workbookScript(config), deps)) as { b64?: string; modified?: string | null; status?: number };
   if (answer.b64 !== undefined) {

@@ -22,3 +22,6 @@
 .toggle[aria-pressed="true"] .atlas { background: white; }
 .toggle:disabled { cursor: not-allowed; opacity: .7; }
 .error { color: var(--danger); font-size: var(--text-xs); }
+/* 0047: a tube's samples, grouped by study and order. */
+.group { margin: 8px 0 0; }
+.group h4 { margin: 0 0 2px; font-size: var(--text-sm); color: var(--muted); font-weight: 600; }

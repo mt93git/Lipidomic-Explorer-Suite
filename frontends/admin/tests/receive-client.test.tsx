@@ -1,11 +1,10 @@
-// "Receive a tube" from the sidebar (/receive): client → study (or a new one) → the tube label panel, in the demo
-// (Example Cedar / STD001). The confirm step is the same as /studies/[code]/receive. Synthetic data only.
+// "Receive a tube" from the sidebar (/receive, 0047): client → the tube label panel (no study step), in the demo (Example
+// Cedar, whose patients feed STD001 and STD002). Synthetic data only.
 import { fireEvent, render, screen } from "@testing-library/react";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createReceiveStudyAction } from "@/app/(workspace)/receive/actions";
 import ReceivePage from "@/app/(workspace)/receive/page";
-import { getStudyIntake } from "@/lib/data/study-intake";
+import { getClientIntake } from "@/lib/data/study-intake";
 import { demoClients, demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { sidebarNavigation } from "@/lib/navigation";
@@ -27,28 +26,24 @@ beforeEach(() => {
 });
 const page = async (search: Record<string, string>) => render(await ReceivePage({ searchParams: Promise.resolve(search) }));
 
-describe("Receive a study tube from the sidebar", () => {
+describe("Receive a tube from the sidebar", () => {
   it("is a lab staff entry, after Receive shipment", () => {
     const items = sidebarNavigation("staff", "Operator").groups[0].items.map(item => item.href);
     expect(items.slice(items.indexOf("/receive-shipment"), items.indexOf("/receive-shipment") + 2)).toEqual(["/receive-shipment", "/receive"]);
     expect(sidebarNavigation("client", "Requester").groups.flatMap(group => group.items).some(item => item.href === "/receive")).toBe(false);
   });
 
-  it("client → study → tube label → Confirm records the visit", async () => {
+  it("client → tube label → day → Confirm records the client's patient and tube; no study is chosen", async () => {
     const step1 = await page({});
     expect(screen.getByRole("heading", { name: "Client" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Example Cedar" })).toHaveAttribute("href", "/receive?client=example-cedar");
     step1.unmount();
 
-    const step2 = await page({ client: "example-cedar" });
-    expect(screen.getByRole("heading", { name: "Study" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "STD001 · Synthetic follow-up study" })).toHaveAttribute("href", "/receive?client=example-cedar&study=STD001");
-    expect(screen.getByLabelText("Or a new study")).toBeVisible();
-    step2.unmount();
-
-    await page({ client: "example-cedar", study: "STD001" });
+    await page({ client: "example-cedar" });
+    expect(screen.queryByRole("heading", { name: "Study" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Tube label" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Change study" })).toHaveAttribute("href", "/receive?client=example-cedar");
+    expect(screen.getByRole("heading", { name: "4 patients" })).toBeVisible(); // Example Cedar's, whichever study their samples went to
+    expect(screen.getByRole("link", { name: "SYN-003" })).toHaveAttribute("href", "/patients/SYN-003?client=example-cedar");
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "syn-003" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     expect(screen.getByText("Patient SYN-003")).toBeVisible();
@@ -56,28 +51,21 @@ describe("Receive a study tube from the sidebar", () => {
     expect(screen.getByLabelText("Study day")).toHaveValue(21);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByText("Last recorded: SYN-003 · day 21")).toBeVisible();
-    expect((await getStudyIntake("STD001"))!.patients.find(patient => patient.code === "SYN-003")?.days).toContain(21);
+    expect((await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.find(patient => patient.code === "SYN-003")?.days).toContain(21);
+    // Another client has its own patients: a new SYN-003 there is another person.
+    expect((await getClientIntake({ id: "example-atlas", name: "Example Atlas" })).patients).toEqual([]);
   });
 
-  it("a new study of the client goes straight to its tube label; a study of another client is not offered", async () => {
-    await expect(createReceiveStudyAction({}, Object.assign(new FormData(), { _: 0 }))).resolves.toEqual({ error: "Choose the client first.", title: "" });
-    const form = new FormData();
-    form.set("client", "example-cedar");
-    form.set("title", "");
-    expect(await createReceiveStudyAction({}, form)).toEqual({ error: "Enter the study title (200 characters at most).", title: "" });
-    form.set("title", "Second synthetic study");
-    await expect(createReceiveStudyAction({}, form)).rejects.toThrow("redirect:/receive?client=example-cedar&study=STD002");
-    expect((await getStudyIntake("STD002"))!.study).toMatchObject({ clientId: "example-cedar", title: "Second synthetic study" });
-
-    await page({ client: "example-atlas", study: "STD001" });
-    expect(screen.getByRole("alert")).toHaveTextContent("Study STD001 is not a study of Example Atlas");
+  it("an unknown client is refused with the client list", async () => {
+    await page({ client: "not-a-client" });
+    expect(screen.getByRole("alert")).toHaveTextContent("That client is not one you can receive tubes for");
     expect(screen.queryByRole("heading", { name: "Tube label" })).not.toBeInTheDocument();
   });
 
   it("picks the client when the person has only one", async () => {
     vi.mocked(requireWorkspace).mockResolvedValue({ ...demoSession, clients: [demoClients[1]] });
     await page({});
-    expect(screen.getByRole("heading", { name: "Study" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Tube label" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Change client" })).not.toBeInTheDocument();
   });
 });

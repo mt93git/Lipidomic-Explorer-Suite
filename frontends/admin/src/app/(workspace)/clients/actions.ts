@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { archiveClient, createClient, DataError, setClientMembersPrepare, setClientNexoAccess, updateClient } from "@/lib/data/clients";
+import { setClinicalSource } from "@/lib/data/clinical-source";
 import { getAppSession } from "@/lib/session";
 
 export type ClientActionState = { error?: string };
@@ -59,4 +60,16 @@ export async function setMembersPrepareAction(_previous: ClientActionState, form
   catch (error) { if (error instanceof DataError) return { error: error.message }; throw error; }
   revalidatePath(`/clients/${encodeURIComponent(clientId)}`);
   return redirectAfterAction(`/clients/${encodeURIComponent(clientId)}?prepare=${enabled ? "on" : "off"}`);
+}
+// "Clinical metadata source" on the client page (0047): the hospital workbook's SharePoint site and file GUID, and the
+// hourly sync on or off. Lab Owner or Admin (admin.set_client_clinical_source checks the role again).
+export async function setClinicalSourceAction(_previous: ClientActionState, form: FormData): Promise<ClientActionState> {
+  await authorize();
+  const clientId = value(form, "clientId");
+  const enabled = value(form, "enabled") === "on" || value(form, "enabled") === "true";
+  try { await setClinicalSource(clientId, { site: value(form, "site"), fileId: value(form, "fileId"), enabled }); }
+  catch (error) { if (error instanceof DataError) return { error: error.message }; throw error; }
+  revalidatePath(`/clients/${encodeURIComponent(clientId)}`);
+  revalidatePath(`/clients/${encodeURIComponent(clientId)}/clinical`);
+  return redirectAfterAction(`/clients/${encodeURIComponent(clientId)}?source=${enabled ? "on" : "off"}#clinical-source`);
 }

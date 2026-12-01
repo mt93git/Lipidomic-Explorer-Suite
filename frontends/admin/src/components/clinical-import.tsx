@@ -7,9 +7,9 @@ import { PATIENT_FIELD_NAMES, previewSummary, type ClinicalPreview, type Patient
 type PreviewState = { ok: true; preview: ClinicalPreview; sha256: string } | { ok: false; error: string };
 type ApplyState = { ok: true; message: string } | { ok: false; error: string };
 type Props = {
-  study: string;
+  client: string;
   preview: (form: FormData) => Promise<PreviewState>;
-  apply: (input: { study: string; rows: unknown; sha256: string | null }) => Promise<ApplyState>;
+  apply: (input: { client: string; rows: unknown; sha256: string | null }) => Promise<ApplyState>;
 };
 
 const fieldName = (field: string) => PATIENT_FIELD_NAMES[field as PatientField] ?? field.replace(/_/g, " ").replace(/^./, first => first.toUpperCase());
@@ -17,7 +17,7 @@ const fieldName = (field: string) => PATIENT_FIELD_NAMES[field as PatientField] 
 // The clinical workbook import: upload the .xlsx (or paste its rows; the fallback when the hourly sync cannot read it), see what would
 // change — "N patients updated, M visits get a day, K conflicts" — then Apply. Conflicts are never applied: a stored
 // value stays as it is. The preview holds only the approved fields; the page never shows a dropped column's values.
-export function ClinicalImport({ study, preview, apply }: Props) {
+export function ClinicalImport({ client, preview, apply }: Props) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [applied, setApplied] = useState<ApplyState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,14 +31,14 @@ export function ClinicalImport({ study, preview, apply }: Props) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    form.set("study", study);
+    form.set("client", client);
     void run(form);
     event.currentTarget.reset(); // the file and the paste are not kept in the page
   }
   async function confirm(current: Extract<PreviewState, { ok: true }>) {
     setBusy(true);
     try {
-      const outcome = await apply({ study, rows: current.preview.rows, sha256: current.sha256 });
+      const outcome = await apply({ client, rows: current.preview.rows, sha256: current.sha256 });
       setApplied(outcome);
       setState(null);
       if (outcome.ok) router.refresh(); // the counts above the form
@@ -83,7 +83,7 @@ export function ClinicalImport({ study, preview, apply }: Props) {
         </tr>)}</tbody>
       </table>}
       {ready.preview.conflicts.length > 0 && <p className="field-hint">Fix it in the hospital workbook; the next sync picks it up.</p>}
-      {ready.preview.unknownPatients.length > 0 && <p className="field-hint">Not in this study (nothing is created from the workbook): {ready.preview.unknownPatients.join(", ")}.</p>}
+      {ready.preview.unknownPatients.length > 0 && <p className="field-hint">Not a patient of this client (nothing is created from the workbook): {ready.preview.unknownPatients.join(", ")}.</p>}
       {ready.preview.dateColumns.length > 0 && <p className="field-hint">Dates used only to count days, never kept: {ready.preview.dateColumns.join(", ")}.</p>}
       {ready.preview.ignoredColumns.length > 0 && <p className="field-hint">{ready.preview.ignoredColumns.length} {ready.preview.ignoredColumns.length === 1 ? "column" : "columns"} ignored on purpose (never read): {ready.preview.ignoredColumns.join(", ")}.</p>}
       {ready.preview.skippedRows.length > 0 && <ul className="notice">{ready.preview.skippedRows.map((row, index) => <li key={`${row.row}-${index}`}>Row {row.row}: {row.reason}.</li>)}</ul>}

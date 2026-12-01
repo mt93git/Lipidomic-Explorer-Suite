@@ -36,7 +36,7 @@ export const kindInfo: Record<NotificationKind, { label: string; event: string; 
   order_requested: { label: "A client requests an order", event: "Order requested", description: "When a client asks for a new order. You accept or decline it on the order.", views: ["staff"] },
   request_answered: { label: "My order request is answered", event: "Order request answered", description: "When the lab accepts or declines an order you asked for. A decline gives the lab's reason; an accept links to the shipping instructions.", views: ["staff", "client"] },
   access_requested: { label: "Someone requests access", event: "Access requested", description: "When someone asks for access on the public Request access page. A lab Owner or Admin answers it in People.", views: ["staff"] },
-  clinical_workbook_changed: { label: "A clinical workbook changes", event: "Clinical workbook changed", description: "When the hourly sync applies a new version of a study's clinical workbook (listing the patients made complete and the conflicts it left for you), or cannot read it because the RTX browser must sign in again.", views: ["staff"] },
+  clinical_workbook_changed: { label: "A clinical workbook changes", event: "Clinical workbook changed", description: "When the hourly sync applies a new version of a client's clinical workbook (listing the patients made complete and the conflicts it left for you), or cannot read it because the RTX browser must sign in again.", views: ["staff"] },
 };
 // The matrix's event label; the results check names its delay ("No results TXT 3 days after acquisition").
 export const eventLabel = (kind: NotificationKind, days: number | null = null) =>
@@ -122,10 +122,11 @@ export type NotificationEvent =
   | ({ kind: "gate_failed"; gate: string; stepOwner: string | null; scope?: Scope } & (OrderFacts | { orderId: null; code: string; clientId: null; clientName: null; requestedBy?: null }))
   | ({ kind: "batch_acquired"; batch: string; scope: Scope } & (OrderFacts | { orderId: null; code: string; clientId: null; clientName: null; requestedBy?: null; orders: string[] }))
   | ({ kind: "results_missing"; title: string | null; days: number; acquiredAt: string } & OrderFacts)
-  // 0045/0046: code is the study's (STD001). The hourly sync applied a new workbook: counts, the pseudonyms made
-  // complete and, per pseudonym, the names of the fields left as they were (conflicts); never a workbook value. Or it
-  // could not read the workbook because SharePoint refused the RTX browser's session.
-  | ({ kind: "clinical_workbook_changed"; orderId: null; code: string; title: string; clientId: string; clientName: string; requestedBy?: null }
+  // 0045-0047: the client's clinical metadata source (its hospital workbook); code is the client's name (the log's
+  // reference). The hourly sync applied a new workbook: counts, the pseudonyms made complete and, per pseudonym, the
+  // names of the fields left as they were (conflicts); never a workbook value. Or it could not read the workbook because
+  // SharePoint refused the RTX browser's session.
+  | ({ kind: "clinical_workbook_changed"; orderId: null; code: string; clientId: string; clientName: string; requestedBy?: null }
     & ({ sync: "applied"; patients: number; visits: number; times: number; completed: string[]; conflicts: { patient: string; fields: string[] }[] } | { sync: "session_refused" }));
 
 // The client whose members may be recipients (admin.notification_audience's argument); none for an access request or
@@ -272,17 +273,17 @@ export function buildMessage(event: NotificationEvent, origin: string | null, ba
     case "clinical_workbook_changed":
       if (event.sync === "session_refused") {
         subject = "Clinical workbook: sign in again in the RTX browser";
-        body = [[`The hourly sync could not read the clinical workbook of study ${withTitle(event.code, event.title)} of ${event.clientName}: SharePoint refused the session of the browser on the RTX.`],
-          ["Sign in again in the RTX browser (the Chrome window kept open for the workbook). The next hourly run reads it; until then, the workbook can be uploaded on the study's clinical page."],
-          [origin ? "The study's clinical page:" : "The study's clinical page is in Lipidomics Admin."], link(`/studies/${encodeURIComponent(event.code)}/clinical`)];
+        body = [[`The hourly sync could not read the clinical workbook of ${event.clientName}: SharePoint refused the session of the browser on the RTX.`],
+          ["Sign in again in the RTX browser (the Chrome window kept open for the workbook). The next hourly run reads it; until then, the workbook can be uploaded on the client's clinical page."],
+          [origin ? "The client's clinical page:" : "The client's clinical page is in Lipidomics Admin."], link(`/clients/${encodeURIComponent(event.clientId)}/clinical`)];
         break;
       }
-      subject = `Clinical workbook synced for ${event.code}`;
-      body = [[`The hourly sync read a new version of the clinical workbook of study ${withTitle(event.code, event.title)} of ${event.clientName} and applied what did not conflict: `
+      subject = `Clinical workbook synced for ${oneLine(event.clientName)}`;
+      body = [[`The hourly sync read a new version of the clinical workbook of ${event.clientName} and applied what did not conflict: `
         + `${event.patients} ${event.patients === 1 ? "patient" : "patients"} updated, ${event.visits} ${event.visits === 1 ? "visit got its" : "visits got their"} day, ${event.times} ${event.times === 1 ? "collection time" : "collection times"} set.`]];
       if (event.completed.length) body.push([`Now complete: ${event.completed.map(oneLine).join(", ")}.`]);
       if (event.conflicts.length) body.push([`Not applied, for you to decide (two different values in the workbook, or a value already stored): ${event.conflicts.map(item => `${oneLine(item.patient)} (${item.fields.map(oneLine).join(", ")})`).join("; ")}.`]);
-      body.push([origin ? "The study's clinical page:" : "The study's clinical page is in Lipidomics Admin."], link(`/studies/${encodeURIComponent(event.code)}/clinical`));
+      body.push([origin ? "The client's clinical page:" : "The client's clinical page is in Lipidomics Admin."], link(`/clients/${encodeURIComponent(event.clientId)}/clinical`));
       break;
     case "access_requested":
       subject = `New access request ${event.reference}`;

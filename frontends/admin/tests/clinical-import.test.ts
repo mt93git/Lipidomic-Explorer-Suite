@@ -1,5 +1,5 @@
 // @vitest-environment node
-// The clinical workbook import (0045) end to end in demo mode: a SYNTHETIC .xlsx shaped like the hospital's, with
+// The clinical workbook import (0045; per client since 0047) end to end in demo mode: a SYNTHETIC .xlsx shaped like the hospital's, with
 // columns that must never be read (MRN, names, birth date, race, ethnicity, history, medications) and real-looking
 // dates, goes through the preview action and Apply. Proves that dropped columns and dates never appear in the preview,
 // in the applied rows or in the demo store, and that a pending visit gets its day from the order's received date.
@@ -7,7 +7,7 @@
 import ExcelJS from "exceljs";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { applyClinicalAction, previewClinicalAction } from "@/app/(workspace)/studies/[code]/clinical/actions";
+import { applyClinicalAction, previewClinicalAction } from "@/app/(workspace)/clients/[id]/clinical/actions";
 import { receiveTube } from "@/lib/data/study-intake";
 import { readDemoStudies } from "@/lib/data/demo-store";
 import { demoSession } from "@/lib/demo";
@@ -29,7 +29,8 @@ beforeEach(() => {
 });
 
 const utc = (iso: string) => new Date(`${iso}Z`);
-// The demo study STD001: SYN-001..004 with visits on days 0, 7 and 14; its order ORD057 was received 2026-11-02.
+// Example Cedar's patients SYN-001..004 (in STD001 and STD002) with tubes of days 0, 7 and 14; its order ORD057 was
+// received 2026-11-02.
 const HEADER = ["MRN", "First name", "Last name", "Patient ID", "DOB", "Race", "Ethnicity", "ED arrival date", "Collection date", "Collection time",
   "Discharge date", "Disease category", "Diagnosis", "Age", "Sex", "Hospitalized", "Care level", "Died in hospital", "History", "Medications"];
 const ROWS: unknown[][] = [
@@ -53,9 +54,9 @@ async function workbook(): Promise<File> {
 
 describe("clinical workbook import (demo)", () => {
   it("previews and applies only the allowlist; dropped columns and real dates never reach the preview, the rows or the store", async () => {
-    await receiveTube("STD001", { patient: "SYN-002", day: null, orderCode: "ORD057" });
+    await receiveTube("example-cedar", { patient: "SYN-002", day: null, orderCode: "ORD057" });
     const form = new FormData();
-    form.set("study", "STD001");
+    form.set("client", "example-cedar");
     form.set("workbook", await workbook());
     const result = await previewClinicalAction(form);
     if (!result.ok) throw new Error(result.error);
@@ -76,7 +77,7 @@ describe("clinical workbook import (demo)", () => {
     expect(sent).not.toMatch(SECRETS);
     for (const day of epochDays) expect(sent).not.toContain(day);
 
-    expect(await applyClinicalAction({ study: "STD001", rows: preview.rows, sha256: result.sha256 }))
+    expect(await applyClinicalAction({ client: "example-cedar", rows: preview.rows, sha256: result.sha256 }))
       .toEqual({ ok: true, message: "Applied: 2 patients updated, 1 visit dated, 3 collection times set, 2 patients now complete." });
     const stored = await readDemoStudies();
     const syn2 = stored!.patients.find(patient => patient.code === "SYN-002")!;
@@ -87,12 +88,13 @@ describe("clinical workbook import (demo)", () => {
   });
 
   it("Apply re-reads the rows: smuggled keys and date-shaped values are dropped before they are stored", async () => {
-    const result = await applyClinicalAction({ study: "STD001", sha256: null, rows: [
+    const result = await applyClinicalAction({ client: "example-cedar", sha256: null, rows: [
       { patient: "SYN-003", mrn: "MRN-SYN-40003", ed_date: "2026-10-01", diagnosis: "seen 10/01/2026", care_level: "ICU", draws: [{ day: 0, collection_time: "07:00", collection_date: "2026-10-01" }], visit_days: [] },
     ] });
     expect(result).toMatchObject({ ok: true });
     const kept = JSON.stringify(await readDemoStudies());
     expect(kept).not.toMatch(SECRETS);
     expect(kept).toContain("ICU");
+    expect(await applyClinicalAction({ client: "not-a-client", sha256: null, rows: [] })).toEqual({ ok: false, error: "That client is not valid." });
   });
 });

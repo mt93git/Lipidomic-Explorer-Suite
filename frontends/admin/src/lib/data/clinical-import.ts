@@ -8,9 +8,10 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import type { DemoStudyState, Patient } from "../study";
 import { readDemoState, writeDemoStudies } from "./demo-store";
-import { adminDb, demoStudyState, liveStudy, refusal } from "./study-intake";
+import { adminDb, demoStudyState, refusal } from "./study-intake";
 
-// The clinical workbook import (0045) for /studies/[code]/clinical and the hourly sync (data/clinical-sync.ts). The
+// The clinical workbook import (0045, per client since 0047) for /clients/[id]/clinical and the hourly sync
+// (data/clinical-sync.ts): it applies to all the client's patients, whichever studies their samples went to. The
 // workbook (a paste, an uploaded .xlsx, or the bytes the sync read through the RTX browser) is read in memory and dropped; parseClinicalSheet keeps the
 // approved allowlist, and the order received dates it needs to date a pending visit are handed to it in memory too.
 // Only the preview (allowlisted values, counts, header names) leaves this module. Live: reads through the signed-in
@@ -18,7 +19,8 @@ import { adminDb, demoStudyState, liveStudy, refusal } from "./study-intake";
 const live = () => !getEnvironment().mock;
 
 export type WorkbookSource = { kind: "paste"; text: string } | { kind: "xlsx"; bytes: Uint8Array };
-export type ClinicalSnapshot = { study: { id: string; code: string; title: string }; stored: StoredPatient[]; pending: PendingVisit[] };
+export type ClinicalClient = { id: string; name: string };
+export type ClinicalSnapshot = { client: ClinicalClient; stored: StoredPatient[]; pending: PendingVisit[] };
 export type ApplyResult = { patientsUpdated: number; visitsDated: number; timesSet: number; conflicts: number; complete: number; unknown: number };
 
 // The lab's calendar day of an instant (YYYY-MM-DD), in memory only.
@@ -43,26 +45,18 @@ export function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[]
   return { stored, pending };
 }
 
-// Live: the study's patients and visits, and for each pending visit its order's received date (the newest shipment).
-// Through the signed-in user's client (RLS).
-// What admin.clinical_sync_snapshot (0046) returns for the hourly sync, which runs as the service role (no SELECT on
-// these tables): the same snapshot, plus the client's name for the email.
-export type SyncSnapshotRow = {
-  study: { id: string; client_id: string; code: string; title: string }; client_name: string;
-  patients: PatientRow[]; visits: (VisitRow & { received_at: string | null })[];
-};
-export function snapshotFromSync(row: SyncSnapshotRow): ClinicalSnapshot & { clientId: string; clientName: string } {
-  return {
-    study: { id: row.study.id, code: row.study.code, title: row.study.title }, clientId: row.study.client_id, clientName: row.client_name,
-    ...snapshotOf(row.patients, row.visits.map(({ received_at, ...visit }) => ({ ...visit, receivedOn: labDate(received_at) }))),
-  };
+// What admin.clinical_sync_snapshot (0047) returns for the hourly sync, which runs as the service role (no SELECT on
+// these tables): the client, its live patients and their live visits with a pending visit's order received time.
+export type SyncSnapshotRow = { client: ClinicalClient; patients: PatientRow[]; visits: (VisitRow & { received_at: string | null })[] };
+export function snapshotFromSync(row: SyncSnapshotRow): ClinicalSnapshot {
+  return { client: row.client, ...snapshotOf(row.patients, row.visits.map(({ received_at, ...visit }) => ({ ...visit, receivedOn: labDate(received_at) }))) };
 }
 
-export async function liveSnapshot(db: Db, code: string): Promise<ClinicalSnapshot | null> {
-  const study = await liveStudy(db, code);
-  if (!study) return null;
+// Live: the client's patients and visits, and for each pending visit its order's received date (the newest shipment).
+// Through the signed-in user's client (RLS).
+export async function liveSnapshot(db: Db, client: ClinicalClient): Promise<ClinicalSnapshot> {
   const patients = await db.from("patient").select("id, code, status, disease_category, diagnosis, age, sex, hospitalized, care_level, died_in_hospital, days_to_discharge")
-    .eq("study_id", study.id).is("archived_at", null);
+    .eq("client_id", client.id).is("archived_at", null);
   if (patients.error) throw refusal(patients.error);
   const patientRows = (patients.data ?? []) as PatientRow[];
   const visits = patientRows.length
@@ -79,10 +73,7 @@ export async function liveSnapshot(db: Db, code: string): Promise<ClinicalSnapsh
   for (const row of (shipments.data ?? []) as { order_id: string; received_at: string }[]) {
     if (!received.has(row.order_id) || received.get(row.order_id)! < row.received_at) received.set(row.order_id, row.received_at);
   }
-  return {
-    study: { id: study.id, code: study.code, title: study.title },
-    ...snapshotOf(patientRows, visitRows.map(row => ({ ...row, receivedOn: row.order_id ? labDate(received.get(row.order_id)) : null }))),
-  };
+  return { client, ...snapshotOf(patientRows, visitRows.map(row => ({ ...row, receivedOn: row.order_id ? labDate(received.get(row.order_id)) : null }))) };
 }
 
 const demoPatientRow = (patient: Patient): PatientRow => ({
@@ -91,22 +82,20 @@ const demoPatientRow = (patient: Patient): PatientRow => ({
   days_to_discharge: patient.daysToDischarge ?? null,
 });
 
-async function demoSnapshot(code: string): Promise<{ snapshot: ClinicalSnapshot; state: DemoStudyState } | null> {
+async function demoSnapshot(client: ClinicalClient): Promise<{ snapshot: ClinicalSnapshot; state: DemoStudyState }> {
   const state = await demoStudyState();
-  const study = state.studies.find(item => item.code === code);
-  if (!study) return null;
   const orders = applyDemoState(demoOrders, await readDemoState());
-  const patients = state.patients.filter(patient => patient.studyId === study.id);
+  const patients = state.patients.filter(patient => patient.clientId === client.id);
   const visits = state.visits.filter(visit => patients.some(patient => patient.id === visit.patientId)).map(visit => ({
     id: visit.id, patient_id: visit.patientId, day: visit.day, collection_time: visit.collectionTime ?? null, order_id: visit.orderCode ?? null,
     receivedOn: orders.find(order => order.code === visit.orderCode)?.received ?? null,
   }));
-  return { state, snapshot: { study: { id: study.id, code: study.code, title: study.title }, ...snapshotOf(patients.map(demoPatientRow), visits) } };
+  return { state, snapshot: { client, ...snapshotOf(patients.map(demoPatientRow), visits) } };
 }
 
-export async function clinicalSnapshot(code: string): Promise<ClinicalSnapshot | null> {
-  if (live()) return liveSnapshot(await adminDb(), code);
-  return (await demoSnapshot(code))?.snapshot ?? null;
+export async function clinicalSnapshot(client: ClinicalClient): Promise<ClinicalSnapshot> {
+  if (live()) return liveSnapshot(await adminDb(), client);
+  return (await demoSnapshot(client)).snapshot;
 }
 
 // ---------------------------------------------------------------- preview and apply
@@ -129,21 +118,20 @@ export function previewFor(table: Awaited<ReturnType<typeof readSource>>["table"
   return planClinicalImport(sheet, snapshot.stored);
 }
 
-export async function previewClinical(code: string, source: WorkbookSource): Promise<{ preview: ClinicalPreview; sha256: string } | { error: string }> {
-  const snapshot = await clinicalSnapshot(code);
-  if (!snapshot) throw new DataError(`Study ${code} was not found.`);
+export async function previewClinical(client: ClinicalClient, source: WorkbookSource): Promise<{ preview: ClinicalPreview; sha256: string } | { error: string }> {
+  const snapshot = await clinicalSnapshot(client);
   const read = await readSource(source);
   const preview = previewFor(read.table, snapshot);
   return "error" in preview ? preview : { preview, sha256: read.sha256 };
 }
 
 // admin.apply_clinical over the demo's records: only empty values are filled; a pending visit gets its day when free.
-function applyInDemo(state: DemoStudyState, studyId: string, rows: ApplyRow[]): { state: DemoStudyState; result: ApplyResult } {
+function applyInDemo(state: DemoStudyState, clientId: string, rows: ApplyRow[]): { state: DemoStudyState; result: ApplyResult } {
   const result: ApplyResult = { patientsUpdated: 0, visitsDated: 0, timesSet: 0, conflicts: 0, complete: 0, unknown: 0 };
   const patients = state.patients.map(patient => ({ ...patient }));
   const visits = state.visits.map(visit => ({ ...visit }));
   for (const row of rows) {
-    const patient = patients.find(item => item.studyId === studyId && item.code.toLowerCase() === row.patient.toLowerCase());
+    const patient = patients.find(item => item.clientId === clientId && item.code.toLowerCase() === row.patient.toLowerCase());
     if (!patient) { result.unknown++; continue; }
     const pairs: [keyof Patient, unknown][] = [["diseaseCategory", row.disease_category], ["diagnosis", row.diagnosis], ["age", row.age], ["sex", row.sex],
       ["hospitalized", row.hospitalized], ["careLevel", row.care_level], ["diedInHospital", row.died_in_hospital], ["daysToDischarge", row.days_to_discharge]];
@@ -178,22 +166,17 @@ function applyInDemo(state: DemoStudyState, studyId: string, rows: ApplyRow[]): 
   return { state: { ...state, patients, visits }, result };
 }
 
-export async function applyClinical(code: string, input: unknown, workbookSha: string | null): Promise<ApplyResult> {
+export async function applyClinical(client: ClinicalClient, input: unknown, workbookSha: string | null): Promise<ApplyResult> {
   const rows = applyRowsFrom(input);
   if (!rows) throw new DataError("The preview is not valid any more. Preview the workbook again.");
   const sha = workbookSha && /^[0-9a-f]{64}$/.test(workbookSha) ? workbookSha : null;
   if (live()) {
-    const db = await adminDb();
-    const study = await liveStudy(db, code);
-    if (!study) throw new DataError(`Study ${code} was not found.`);
-    const { data, error } = await db.rpc("apply_clinical", { p_study_id: study.id, p_rows: rows, p_sha256: sha });
+    const { data, error } = await (await adminDb()).rpc("apply_clinical", { p_client_id: client.id, p_rows: rows, p_sha256: sha });
     if (error) throw refusal(error);
     const row = data as { patients_updated: number; visits_dated: number; times_set: number; conflicts: number; complete: number; unknown: number };
     return { patientsUpdated: row.patients_updated, visitsDated: row.visits_dated, timesSet: row.times_set, conflicts: row.conflicts, complete: row.complete, unknown: row.unknown };
   }
-  const demo = await demoSnapshot(code);
-  if (!demo) throw new DataError(`Study ${code} was not found.`);
-  const { state, result } = applyInDemo(demo.state, demo.snapshot.study.id, rows);
+  const { state, result } = applyInDemo(await demoStudyState(), client.id, rows);
   await writeDemoStudies(state);
   return result;
 }
