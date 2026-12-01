@@ -35,6 +35,8 @@ const queries = [
   ['freezer', 'lab/storage'], ['check in tubes', 'lab/receive-shipment'], ['instrument profile', 'lab/instruments-panels'], ['remind', 'lab/activation-email'],
   ['receive a tube', 'followup/receive-tube'], ['day pending', 'followup/receive-tube'], ['clinical workbook', 'followup/clinical-source'],
   ['patient timeline', 'followup/patient-page'], ['publish study dataset', 'followup/study-dataset'], ['paired design', 'followup/nexo-followup'],
+  ['compare visits', 'followup/nexo-followup-analyses'], ['follow-up volcano', 'followup/nexo-followup-analyses'],
+  ['change from baseline', 'followup/nexo-followup-analyses'], ['wilcoxon', 'followup/nexo-followup-analyses'],
 ];
 for (const [query, expected] of queries) assert.equal(search.search(index, query).hits[0]?.id, expected, query);
 assert.equal(search.search(index, 'zzxqzzxq').hits.length, 0);

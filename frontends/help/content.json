@@ -1855,7 +1855,8 @@
           "notes": [
             "The paired design is a suggestion: check it. Paired means the same patient was measured more than once, which changes which tests are valid.",
             "**Redraw plots with version N** keeps your plots, study design, analysis settings, targeted lipids and colours, and draws them on the new version. Nothing changes until you press it.",
-            "On a reopened board Nexo may ask you to **Confirm study design** again before differential plots."
+            "On a reopened board Nexo may ask you to **Confirm study design** again before differential plots.",
+            "To compare the visits, add the follow-up cards: see [Compare visits in Nexo](#followup/nexo-followup-analyses)."
           ],
           "shots": [
             {
@@ -1867,6 +1868,72 @@
               "file": "nexo-followup-canvas",
               "caption": "A saved board reopened: version 2 brings new visits, and patient P01 is highlighted.",
               "alt": "The Nexo Canvas of the follow-up dataset: under the toolbar, 62 lipids · 30 samples, Day set to All days, Patient set to P01, and the notice Version 2 adds 8 samples (2 new visits: P01 Day 42, P02 Day 42). Plots still show version 1, with Redraw plots with version 2 and Dismiss. On the board, the Principal components plot with P01’s four points outlined and the other samples muted, beside the Composition overview and PCA score analysis cards. On a phone the controls and the notice wrap above smaller cards."
+            }
+          ]
+        },
+        {
+          "slug": "nexo-followup-analyses",
+          "title": "Compare visits in Nexo",
+          "keywords": [
+            "follow-up volcano",
+            "follow-up heatmap",
+            "patient trajectories",
+            "paired change",
+            "change from baseline",
+            "baseline",
+            "compare visits",
+            "paired t-test",
+            "Wilcoxon",
+            "q value",
+            "BH",
+            "log2",
+            "mean change",
+            "pairs"
+          ],
+          "what": "Four cards compare each patient’s later visits with their baseline: **Follow-up volcano**, **Follow-up heatmap**, **Patient trajectories** and **Paired change**. A change is the patient’s value at the visit minus their value at baseline, on the log2 scale.",
+          "who": [
+            "lab-owner",
+            "lab-admin",
+            "operator",
+            "client-admin",
+            "requester",
+            "viewer"
+          ],
+          "whoNote": "Adding and changing cards works as in [Add a plot and finish it](#analysis/nexo-add-plot): by default the lab edits the board.",
+          "when": "Once the follow-up is confirmed and the data prepared, to see what changed between visits.",
+          "steps": [
+            "Press **+ Add plot**. In the **Plot library**, press **Follow-up** and add the cards you need.",
+            "**Follow-up volcano** shows one visit against baseline, one point per feature, for example “Day 28 vs BL”. In the side panel, choose the **Level** (class, subclass or lipid), the **Test** (**Paired t-test** or **Wilcoxon signed-rank test**) and the **Significance axis** (q or p). Under **Highlight thresholds**, a point is coloured when its q is at most the **q threshold** and its change at least the **Absolute change**.",
+            "**Follow-up heatmap** shows the mean change of each class, or subclass, at every visit: red is up, blue is down. A dot marks q < 0.05.",
+            "**Patient trajectories** shows one feature across the visits, one line per patient. Choose the **Feature**, then **Value** or **Change from baseline**; the change view adds the mean ± SD band.",
+            "**Paired change** shows, for one feature and one visit, each patient’s baseline (open circle) joined to their value at the visit, with the paired test’s p, q and number of pairs.",
+            "Use **Day** and **Patient** under the toolbar. The volcano and the paired card show the chosen day, unless the card’s **Time point** pins one; the trajectories mark it. The chosen patient stands out on the trajectories and the paired card.",
+            "To keep the numbers, open the card’s **Export** tab and press **Download rows (CSV)**."
+          ],
+          "notes": [
+            "Changes are on the log2 scale: +1 means the value doubled, −1 that it halved.",
+            "**Patients need both visits.** Only a patient with a value at baseline and at the visit counts as a pair. With fewer than 3 pairs there is no p or q.",
+            "q is the p value adjusted for the many features tested (Benjamini–Hochberg, **BH**), separately for each visit.",
+            "When the study design does not allow statistics, the side panel says “Statistics are off for this design: showing changes only”. The volcano then lists the features ranked by their change, and no card shows p or q.",
+            "The volcano and the heatmap summarise all patients: they say “All patients (Patient lens not applied)”. The heatmap always shows every visit.",
+            "On **Patient trajectories**, a visit without a day, such as Relapse, comes after the dated visits, on a dashed line.",
+            "The numbers come from the lab’s analysis service, from the prepared data; the cards draw them."
+          ],
+          "shots": [
+            {
+              "file": "nexo-followup-library",
+              "caption": "The **Follow-up** group of the Plot library: the four cards.",
+              "alt": "Nexo’s Plot library over an empty canvas, with the Follow-up family chosen: the Follow-up group, 4 cards, with Follow-up volcano, Follow-up heatmap, Patient trajectories and Paired change, and the hint Drag a plot onto the canvas, or press Enter to add. On a phone the library covers most of the screen."
+            },
+            {
+              "file": "nexo-followup-cards",
+              "caption": "The four cards on ORD058 · v1, with the volcano’s settings: Day 28 against baseline, paired t-test, q value.",
+              "alt": "The Nexo Canvas of ORD058 · v1 with four cards. Follow-up volcano, Day 28 vs BL: Paired t-test, coloured when q ≤ 0.05 and |change| ≥ 0.58, with lipids such as Cer 42:2 and PE O-38:4 in blue and PC O-36:2 and SM 34:1 in red, against −log10(q) and Mean change (log2). Follow-up heatmap, Mean change from BL: the classes PC, PE, TG, SM, Cer and LPC by D7, Day 28 and Relapse, red and blue, with dots for q < 0.05 (BH). Patient trajectories of PC: one line per patient, P01 to P08, over BL, D7, Day 28 and Relapse, dashed to Relapse, which has no day. Paired change, PC · Day 28 vs BL: Paired t-test p = 0.0000105, q = 0.0000628, 8 pairs, each patient’s BL and Day 28 joined by a line. The side panel of the volcano: Time point Follow canvas · Day 28, Level Lipid, Test Paired t-test, Significance axis q value (BH), Highlight thresholds with Absolute change 0.58 and q threshold 0.05, and All patients (Patient lens not applied). On a phone the side panel takes the lower half, below small cards."
+            },
+            {
+              "file": "nexo-followup-patient",
+              "caption": "Day D7 and patient P01: P01 stands out on both cards, and the trajectories show the change from baseline.",
+              "alt": "The Nexo Canvas with Day set to D7 and Patient set to P01, and two cards. Patient trajectories of PC as Change from baseline (log2): a black Mean change ± SD line with a grey band, P01’s line in full colour and the other patients faded, and a dotted line at D7. Paired change, PC · D7 vs BL: Paired t-test p = 0.00217, q = 0.0117, 7 pairs, with P01’s pair in full colour and the others faded. The side panel of the trajectories: Level Class, Feature PC, and Value or Change from baseline, with Change from baseline chosen. On a phone the side panel takes the lower half."
             }
           ]
         }
