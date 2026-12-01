@@ -27,7 +27,7 @@ export type DemoStudyState = {
   sources?: Record<string, DemoClinicalSource>;
 };
 // checkedAt null: the demo says the last sync was at the top of the current hour while the source is on.
-export type DemoClinicalSource = { site: string; fileId: string; enabled: boolean; setAt: string | null; checkedAt: string | null; syncAppliedAt: string | null };
+export type DemoClinicalSource = { site: string; fileId: string; enabled: boolean; setAt: string | null; setBy?: string | null; checkedAt: string | null; syncAppliedAt: string | null };
 export type StudySample = { code: string; sampleNumber: number; patient_term: string | null; time_point_term: string | null };
 
 export const emptyStudyState = (): DemoStudyState => ({ studies: [], patients: [], visits: [], orderStudy: {}, sampleVisit: {} });

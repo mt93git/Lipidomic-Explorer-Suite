@@ -10,6 +10,7 @@ import { clinicalSourceInput } from "@/lib/clinical-source";
 import { getClinicalSyncState, setClinicalSource } from "@/lib/data/clinical-source";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
+import { formatLabInstant } from "@/lib/lab-time";
 import { getAppSession } from "@/lib/session";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
@@ -46,7 +47,11 @@ describe("clinical metadata source", () => {
     expect(await setClinicalSourceAction({}, form)).toEqual({ error: expect.stringMatching(/SharePoint address/) });
     form.set("site", SITE);
     await expect(setClinicalSourceAction({}, form)).rejects.toThrow("redirect:/clients/example-atlas?source=on#clinical-source");
-    expect((await getClinicalSyncState("example-atlas")).source).toMatchObject({ site: SITE, fileId: FILE.toLowerCase(), enabled: true });
+    const saved = await getClinicalSyncState("example-atlas");
+    expect(saved.source).toMatchObject({ site: SITE, fileId: FILE.toLowerCase(), enabled: true, setBy: "Demo Operator", setAt: expect.any(String) });
+    const card = render(<ClinicalSourceCard clientId="example-atlas" clientName="Example Atlas" state={saved} canEdit />);
+    expect(screen.getByText("Saved").nextElementSibling).toHaveTextContent(`on ${formatLabInstant(saved.source!.setAt!)} by Demo Operator`);
+    card.unmount();
     await setClinicalSource("example-atlas", { site: SITE, fileId: FILE, enabled: false });
     expect((await getClinicalSyncState("example-atlas")).source?.enabled).toBe(false);
   });
@@ -60,6 +65,7 @@ describe("clinical metadata source", () => {
     expect(screen.getByLabelText("Workbook site (SharePoint)")).toHaveValue(state.source!.site);
     expect(screen.getByLabelText("Workbook file ID (GUID)")).toHaveValue(state.source!.fileId);
     expect(screen.getByLabelText("Sync automatically every hour")).toBeChecked();
+    expect(screen.queryByText(/^Saved$|^Set$/)).not.toBeInTheDocument(); // never saved in the app yet: no row
     expect(screen.getByRole("link", { name: /Clinical workbook: status and manual upload/ })).toHaveAttribute("href", "/clients/example-cedar/clinical");
     view.unmount();
     render(<ClinicalSourceCard clientId="example-atlas" clientName="Example Atlas" state={{ source: null, checkedAt: null, refusedSince: null, syncAppliedAt: null }} canEdit={false} />);

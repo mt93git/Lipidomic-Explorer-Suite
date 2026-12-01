@@ -19,7 +19,7 @@ export function ClinicalSourceCard({ clientId, clientName, state, canEdit, class
       {source && <dl className="facts">
         <div className="fact-row"><dt>Site</dt><dd className="mono">{source.site}</dd></div>
         <div className="fact-row"><dt>File ID</dt><dd className="mono">{source.fileId}</dd></div>
-        <div className="fact-row"><dt>Set</dt><dd>{source.setAt ? formatLabInstant(source.setAt) : "—"}</dd></div>
+        {source.setAt && <div className="fact-row"><dt>Saved</dt><dd>on {formatLabInstant(source.setAt)}{source.setBy ? ` by ${source.setBy}` : ""}</dd></div>}
       </dl>}
       {canEdit
         ? <ActionForm action={setClinicalSourceAction} submit={source ? "Save source" : "Set source"} pendingLabel="Saving…" keepValues className={formClassName}>

@@ -2,7 +2,8 @@
 // for now is the hospital workbook, read hourly through the lab's signed-in browser (lib/workbook-cdp.ts): its
 // SharePoint site address and the file's GUID, set on the client page by a lab Owner or Admin. Pure functions; the data
 // layer is data/clinical-source.ts. Same rules as admin.set_client_clinical_source and admin.sharepoint_site_ok.
-export type ClinicalSource = { clientId: string; kind: "hospital_workbook"; site: string; fileId: string; enabled: boolean; setAt: string | null };
+// setBy: the name of the lab staff member who saved it last (null when unknown).
+export type ClinicalSource = { clientId: string; kind: "hospital_workbook"; site: string; fileId: string; enabled: boolean; setAt: string | null; setBy?: string | null };
 
 export const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SITE = /^https:\/\/([A-Za-z0-9-]+\.)+sharepoint\.com\/(personal|sites|teams)\/[A-Za-z0-9_.-]+$/;
