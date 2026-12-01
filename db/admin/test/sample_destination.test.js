@@ -61,3 +61,32 @@ describe('0044: sample destination', () => {
     await expect(db.query("INSERT INTO admin.sample_destination(client_id, sample_id, destination) VALUES ($1, $2, 'behaviour_atlas')", [C.B, id(104)])).rejects.toThrow(/foreign key/);
   });
 });
+
+test('0049: automatic marking is audited and skips invalid draws and staff unmarks', async () => {
+  db = await freshDb();
+  const autoMark = (...samples) => db.query('SELECT admin.auto_mark_atlas_samples($1::uuid[])', [samples]);
+  await as(db, U.aAdmin);
+  await expect(autoMark(id(104))).rejects.toThrow(/only lab staff/);
+  await as(db, U.operator);
+  await autoMark(id(104)); // unlinked
+  expect(await rows(id(104))).toEqual([]);
+  await linkSeededSample();
+  await db.query('UPDATE admin.visit SET day = NULL WHERE id = $1', [id(117)]);
+  await as(db, U.operator);
+  await autoMark(id(104)); // pending day has no Atlas code
+  expect(await rows(id(104))).toEqual([]);
+  await as(db, null);
+  await db.query('UPDATE admin.visit SET day = 0 WHERE id = $1', [id(117)]);
+  await as(db, U.operator);
+  await autoMark(id(104));
+  expect(await rows(id(104))).toEqual([{ destination: 'behaviour_atlas', marked_by: U.operator, unmarked: false }]);
+  await mark(id(104), false);
+  await as(db, U.admin);
+  await autoMark(id(104), id(103));
+  expect(await rows(id(104))).toEqual([{ destination: 'behaviour_atlas', marked_by: U.operator, unmarked: true }]);
+  await as(db, null);
+  const audit = await db.query("SELECT count(*)::int AS n FROM admin.audit_event WHERE entity = 'sample_destination' AND entity_id = $1", [
+    (await db.query("SELECT id FROM admin.sample_destination WHERE sample_id = $1", [id(104)])).rows[0].id,
+  ]);
+  expect(audit.rows).toEqual([{ n: 2 }]);
+});
