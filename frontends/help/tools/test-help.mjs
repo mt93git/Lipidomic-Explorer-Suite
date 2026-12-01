@@ -25,6 +25,7 @@ assert.ok(imageBytes <= 7_000_000, `Screenshot budget: ${imageBytes} bytes`);
 
 // These are reader questions, not copies of the scoring implementation.
 const queries = [
+  ['We read', 'analysis/nexo-upload-workbook'],
   ['request an order', 'client/client-request-order'], ['password reset', 'client/client-sign-in'],
   ['QC review', 'lab/qc-review'], ['where are my aliquots', 'lab/storage'], ['move aliquot', 'lab/storage'],
   ['invite a colleague', 'lab/invite-people'], ['release policy', 'lab/release-policy'],

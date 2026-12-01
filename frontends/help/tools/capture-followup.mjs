@@ -11,6 +11,7 @@
 // HELP_PARTS=analyses (the follow-up cards, Nexo only); the default is admin,nexo,analyses.
 import { createRequire } from 'node:module';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 
 const [evidence, modules] = process.argv.slice(2);
@@ -87,6 +88,41 @@ async function openFollowUpCanvas(board, { recordPrepare = false } = {}) {
   await board.waitForFunction(() => window.__nexo?.store?.get()?.nodes?.length >= 3, null, { timeout: 60_000 });
 }
 try {
+  // Upload uses the HTTP client because VITE_API_MOCK=1 skips straight to Prepare.
+  // Start a second local Vite with VITE_API_MOCK=0 on port 3121, then run HELP_PARTS=upload.
+  if (parts.has('upload')) {
+    const page = await browser.newPage({ viewport: DESKTOP });
+    await page.route('**/admin/api/session-token', route => route.fulfill({
+      json: { accessToken: 'synthetic', expiresAt: Math.floor(Date.now() / 1000) + 3600, view: 'staff' },
+    }));
+    await page.route('**/api/v1/datasets', route => route.fulfill({ json: { datasets: [] } }));
+    await page.route('**/api/v1/checkpoints', route => route.fulfill({ json: [] }));
+    // The first response for admin-dataset-v1-synthetic.xlsx in test_api_dataset_upload.R.
+    const sheets = ['Abundance', 'Metadata', 'Internal_Standards', 'QC_Injections', 'Provenance'];
+    const fields = [
+      ['mapGroup1', 'Condition / Group 1', 'Group1Term'], ['mapGroup2', 'Tissue / Group 2', 'Group2Term'],
+      ['mapReplicate', 'Replicate', 'ReplicateTerm'], ['mapPatientNumber', 'Donor / Patient number', 'PatientTerm'],
+      ['mapTimePoint', 'Time point', 'TimePointTerm'],
+    ];
+    const columns = fields.map(([, , column]) => column);
+    const missing = [
+      { name: 'sheet', label: 'Abundance worksheet', choices: [...sheets, '__all__'], detected: 'Abundance' },
+      { name: 'metadataSheet', label: 'Sample labels worksheet', choices: [...sheets, '__none__'], detected: 'Metadata' },
+      { name: 'idColumn', label: 'Column containing sample identifier', choices: ['FullName', ...columns], detected: 'FullName' },
+      ...fields.map(([name, label, column]) => ({ name, label, choices: ['__none__', ...columns], detected: name === 'mapTimePoint' ? '__none__' : column })),
+    ];
+    await page.route('**/api/v1/datasets/upload', route => route.fulfill({ status: 422, json: { reason: 'upload_choices_required', missing } }));
+    await page.goto(process.env.HELP_UPLOAD_URL || 'http://localhost:3121/nexo/');
+    await page.getByRole('button', { name: 'Upload an Excel workbook' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Upload an Excel workbook' });
+    await dialog.getByLabel('Excel workbook', { exact: true }).setInputFiles(
+      fileURLToPath(new URL('../../../tests/dual-ui/fixtures/admin-dataset-v1-synthetic.xlsx', import.meta.url)));
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    await dialog.getByRole('button', { name: 'Change how the workbook is read' }).waitFor();
+    await shot(page, 'nexo-upload-summary', analysis('Upload: the sheets and columns read from a standard workbook'), { clip: around('.upload-dataset') });
+    await page.close();
+  }
+
   // ---------------------------------------------------------------- Admin, example workspace
   if (parts.has('admin')) {
     const page = await browser.newPage({ viewport: DESKTOP });

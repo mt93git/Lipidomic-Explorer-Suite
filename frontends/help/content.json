@@ -1433,6 +1433,35 @@
           ]
         },
         {
+          "slug": "nexo-upload-workbook",
+          "title": "Upload an Excel workbook",
+          "keywords": ["We read", "column mapping"],
+          "what": "Nexo reads the sheet and column names in a standard workbook and shows what it found.",
+          "who": [
+            "lab-owner",
+            "lab-admin",
+            "operator",
+            "client-admin",
+            "requester",
+            "viewer"
+          ],
+          "whoNote": "Lab staff can upload a workbook. Client members can upload one if the lab lets them prepare data.",
+          "when": "When you want to prepare a workbook of your own.",
+          "steps": [
+            "On **Start**, press **Upload an Excel workbook**. Choose the **Excel workbook** and press **Continue**.",
+            "Check the **We read:** summary. It lists the data sheet, the metadata sheet and the columns Nexo recognised. Press **Change** to edit a choice.",
+            "If a column is missing or has a different name, Nexo asks only for the choices it still needs. Choose the matching column, or **Not in this workbook** if the field is absent.",
+            "Press **Continue** to [prepare the data](#analysis/nexo-prepare)."
+          ],
+          "shots": [
+            {
+              "file": "nexo-upload-summary",
+              "caption": "The standard workbook is ready to confirm. **Change** opens the sheet and column choices.",
+              "alt": "Upload an Excel workbook with the We read summary naming Abundance, Metadata and the detected columns. Change is beside the summary and Continue is below."
+            }
+          ]
+        },
+        {
           "slug": "nexo-prepare",
           "title": "Prepare the data",
           "keywords": [
