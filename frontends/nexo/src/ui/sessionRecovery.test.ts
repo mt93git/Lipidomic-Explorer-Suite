@@ -11,7 +11,7 @@ describe('reopenSession', () => {
   beforeEach(() => Object.values(api).forEach(f => f.mockClear()));
   it('reopens the checkpoint, confirms the design again, replays held edits and puts every card back', async () => {
     api.openSession.mockResolvedValue({sessionId:'s2', canvas:{nodes:[plot('n1',{id:'tcinstance_a', source:'src_a', inputs:{x:1, y:2}})]}});
-    const next = await reopenSession('s1', {checkpoint:'ck', design:{allowed:true, unit:'Sample', type:'independent', confirmed:true},
+    const next = await reopenSession('s1', {checkpoint:'ck', design:{allowed:true, unit:'Sample', type:'independent', confirmed:true, timepointOrder:['BL', 'D7', 'Day 28']},
       nodes:[plot('n1',{id:'tcinstance_a', source:'src_a', inputs:{x:1, y:3}}), plot('n2',{instanceId:'tcinstance_b', source:'src_b', inputs:{z:4}}), plot('results_dashboard-plot_pca')],
       nexoInputs:id => id === 'n2' ? {customCol_Control:'#aa3300'} : id === 'results_dashboard-plot_pca' ? {top_n:10} : undefined});
     expect(next).toBe('s2');

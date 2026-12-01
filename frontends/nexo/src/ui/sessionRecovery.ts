@@ -41,8 +41,10 @@ export async function reopenSession(lost: string, ctx: RecoveryContext): Promise
 }
 
 export async function restoreDesign(opened: Session, design: Design | undefined) {
-  if (design?.confirmed && design.unit && design.type)
-    opened.design = await confirmDesign(opened.sessionId, design.unit, design.type, ...(design.timepointOrder?.length ? [design.timepointOrder] : []));
+  if (design?.confirmed && design.unit && design.type) {
+    const order = design.type === 'independent' ? undefined : design.timepointOrder;
+    opened.design = await confirmDesign(opened.sessionId, design.unit, design.type, ...(order?.length ? [order] : []));
+  }
 }
 
 export async function restoreSessionCards(opened: Session, ctx: Pick<RecoveryContext, 'nodes' | 'nexoInputs' | 'nexoActions'>, strict = false) {
