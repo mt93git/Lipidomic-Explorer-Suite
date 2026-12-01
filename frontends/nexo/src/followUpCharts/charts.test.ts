@@ -47,7 +47,7 @@ it('keeps visit order, null cells and API values, marking only significant cells
 it('labels a reported zero as infinite significance without changing the API hover value', () => {
   const {data,layout} = volcano([{...base,q:0},base],options,true,'D7');
   expect(data[0].y.every(Number.isFinite)).toBe(true);
-  expect(data[0].customdata[0][3]).toBe(0);
+  expect(data[0].customdata[0][3]).toBe('0'); // the API's zero, printed as such
   expect(layout.yaxis.ticktext.at(-1)).toBe('∞');
 });
 

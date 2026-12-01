@@ -53,3 +53,14 @@ export function placeLabels(marks: Mark[], wanted: number[], area: {width: numbe
   }
   return placed;
 }
+
+/** Longest label drawn whole; a longer name is cut with an ellipsis (the full name is on hover). */
+export const LABEL_CHARS = 18;
+export const shortLabel = (text: string) => text.length > LABEL_CHARS ? text.slice(0, LABEL_CHARS - 1) + '…' : text;
+/** A p or q value as the hover prints it: three significant digits, scientific below 0.001, the API's zero as 0. The
+ *  value itself is untouched (the CSV keeps it whole). */
+export function readable(value: number | null): string {
+  if (value === null) return '—';
+  if (value === 0) return '0';
+  return Math.abs(value) < 1e-3 ? value.toExponential(2) : String(Number(value.toPrecision(3)));
+}
