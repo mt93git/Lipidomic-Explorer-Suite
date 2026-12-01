@@ -8,6 +8,7 @@ import { deduceDesign, PATIENT_FIELD, initialFollowUp, patientFields, patientSta
 import { validateSavedDesign, type FollowUp } from '../../state/nexo';
 import { datasetStrings as d } from '../strings';
 import { prepareStrings as p } from './strings';
+import { relationshipLabel } from '../designLabels';
 import './entry.css';
 import './PrepareScreen.css';
 // Team's imputation seed (R/utils_preparation.R); the 422 does not ask it, so it is sent only when changed.
@@ -173,7 +174,7 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
             <div className="frow"><div><h2>{p.design}</h2><p>{p.designHelp}</p></div><div className="ctl">
               <div className={reason ? "pair inferred-design" : "pair"}>
                 <label>{p.unit}<select className="input" value={unit} onChange={e => setUnit(e.target.value)}><option value="">{p.chooseUnit}</option>{p.units.map(u => <option key={u}>{u}</option>)}</select></label>
-                <label>{p.relationship}<select className="input" aria-label={p.relationship} aria-describedby={suggested ? `${id}-design-suggested ${id}-design-note` : `${id}-design-note`} value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{reason && v === 'paired' ? 'Paired (same patient over time)' : l}</option>)}</select></label>
+                <label>{p.relationship}<select className="input" aria-label={p.relationship} aria-describedby={suggested ? `${id}-design-suggested ${id}-design-note` : `${id}-design-note`} value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.keys(p.relationships).map(v => <option key={v} value={v}>{relationshipLabel(v, !!reason)}</option>)}</select></label>
               </div>
               {suggested && <p className="help" id={`${id}-design-suggested`}>{p.designSuggested}</p>}
               <p className="help" id={`${id}-design-note`}>{suggested ? reason : p.designNote}</p></div></div>

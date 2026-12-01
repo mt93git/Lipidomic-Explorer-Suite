@@ -1,3 +1,4 @@
+import { relationshipLabels } from '../designLabels';
 // Copy of the entry screens ENTRY-1 owns (nexo-entry-build.md C6: each owner keeps its own strings, not ui/strings.ts).
 /** Scene 3 of docs/integration/nexo-entry-proposal/prototype.html: Prepare the data. */
 export const prepareStrings = {
@@ -17,8 +18,8 @@ export const prepareStrings = {
   relationship: 'Sample relationship', chooseRelationship: 'Choose a design', designNote: 'You can also confirm it later on the Canvas.',
   designSuggested: 'Suggested from follow-up — check it',
   units: ['Animal', 'Human', 'Cell line', 'Donor'],
-  // The two relationships Nexo's design route knows (ui/Dialogs/DesignDialog.tsx), in words.
-  relationships: { independent: 'Independent experimental units', paired: 'Matched or repeated measurements' } as Record<string, string>,
+  // The two relationships Nexo's design route knows, in the words the Design dialog shows too (ui/designLabels.ts).
+  relationships: relationshipLabels as Record<string, string>,
   more: 'More settings', moreDefault: 'Team’s defaults', moreChanged: (n: number) => `${n} changed`,
   dropNonDetected: 'Leave out lipids never detected in the selected samples',
   imputeZerosPerFile: 'For each file, set entirely missing lipids to zero',
