@@ -96,7 +96,7 @@ async function send<T>(path: string, body?: unknown, method = body === undefined
 function enqueue<T>(run: () => Promise<T>, options?: RequestOptions): Promise<T> {
   return requestQueue.add(run, options);
 }
-function request<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
+export function request<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
 // Checkpoint routes: the same request with the signed-in Admin user's token (none signed out: the API decides).
 function scoped<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
 const mock = import.meta.env.VITE_API_MOCK === '1';
