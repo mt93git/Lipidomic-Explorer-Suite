@@ -442,6 +442,7 @@ export class Card {
   setZoom(scale: number) {
     if (this.zoom === scale) return;
     this.zoom = scale;
+    this.followUpNote.style.setProperty('--card-scale', String(scale));
     const thumb = isThumb(scale);
     this.el.classList.toggle('card-thumb', thumb);
     this.el.querySelector('header')!.inert = thumb;

@@ -740,4 +740,4 @@ a.sign-in:hover{background:var(--navy);border-color:var(--navy);color:var(--pape
 .follow-up-control{display:flex;align-items:center;gap:var(--space-1);padding:0 var(--space-1);color:var(--muted);white-space:nowrap}
 .follow-up-control select{height:var(--control);max-width:14ch}
 @media(max-width:600px){.follow-up-control select{max-width:11ch}}
-.card-follow-up-note{position:absolute;bottom:var(--space-1);left:var(--space-2);pointer-events:none;padding:0 var(--space-1);background:var(--paper);color:var(--muted);font-size:var(--font-small)}
+.card-follow-up-note{position:absolute;bottom:var(--space-1);left:var(--space-2);pointer-events:none;padding:0 var(--space-1);background:var(--paper);color:var(--muted);font-size:calc(var(--font-small) / var(--card-scale, 1));max-width:calc(100% - 2 * var(--space-2));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
