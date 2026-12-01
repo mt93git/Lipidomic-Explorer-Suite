@@ -7,7 +7,7 @@ import { analysisGeneration } from '../analysisGeneration';
 import type { Session } from './types';
 import { mockFollowUpChange, mockFollowUpInfo, mockFollowUpTrajectories } from '../mock/followUp';
 
-export type Level = 'class' | 'subclass' | 'lipid';
+export type Level = 'category' | 'class' | 'subclass' | 'lipid';
 export type Test = 't' | 'wilcoxon';
 /** A visit in Team's saved order; `day` is null for an undated visit, `patients` its coverage before pairing. */
 export interface Visit { label: string; day: number | null; patients: number }

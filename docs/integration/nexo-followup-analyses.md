@@ -5,11 +5,13 @@ The Nexo API computes follow-up results from Team's prepared abundance matrix, s
 ## Measurements and pairing
 
 - A lipid measurement is `log2(prepared value)`. Missing, non-finite and nonpositive lipid values have no finite log2 measurement.
-- A class uses Team's `hyperclass` annotation and a subclass uses `subclass`. For each sample, the measurement is `log2(sum of the group's prepared lipid values + 1)`. Team's longitudinal sum skips missing constituent values, so a group with all constituents missing in a sample has a sum of zero and a log2 value of zero.
+- The group levels follow Team's annotation and the names the rest of Nexo uses. A category is Team's `hyperclass` (`GP`, `SP`, `GL`). A subclass is Team's `subclass` without its category prefix (`GP_PE_P` is `PE_P`, `SP_SM_dh` is `SM_dh`). A class is that subclass with Team's plasmalogen (`_P`), ether (`_E`) and dihydro (`_dh`) refinements folded back into the main class (`PC`, `PE`, `LPC`, `SM`, `Cer`, `TAG`), the classes the Composition overview shows. Lipids without an annotation are left out of the group levels. For each sample, the measurement is `log2(sum of the group's prepared lipid values + 1)`. Team's longitudinal sum skips missing constituent values, so a group with all constituents missing in a sample has a sum of zero and a log2 value of zero.
 - The API averages finite log2 measurements across replicates of the same patient and visit. It uses Team's matching rule, which drops leading `P` or `p` and leading zeros. A trajectory uses the first stored spelling for that patient across visits.
 - Each change is the patient's visit value minus their reference value. Both values must be finite for the patient to count in `nPairs`. `meanChange` is the arithmetic mean of those differences and `sd` is their sample standard deviation. The mean is `null` for zero pairs and the SD is `null` below two pairs. A change of `+1` corresponds to doubling the lipid abundance or doubling the quantity `group sum + 1`. Averaging on the log2 scale corresponds to a geometric mean on the original scale.
 - The paired t-test and paired Wilcoxon signed-rank test (`exact = FALSE`) are two-sided. Below three complete pairs, or when a test yields no finite result, `p` and `q` are `null`. Benjamini–Hochberg (`BH`) adjusts finite p-values across the features of the requested level separately for each non-reference visit.
 - Availability requires patient and visit mappings for at least two visits in the prepared data, with a saved Nexo follow-up or evidence of a patient at multiple visits. The separate Team gate `inference_allowed(paired = TRUE)` controls p and q. When the gate is closed, descriptive changes, pair counts and trajectories are still available.
+
+Until December 2026 the `class` level grouped by Team's `hyperclass`, so it returned categories (`GP`, `SP`, `GL`) and each row's `class` was the category. That grouping is now the `category` level; `class` returns main classes, and `subclass` rows drop the category prefix. The `subclass` and `lipid` values are unchanged.
 
 ## API contract
 
@@ -29,7 +31,7 @@ The API lists observed time points in Team's saved order when present. Other tim
     { "label": "BL", "day": 0, "patients": 8 },
     { "label": "D7", "day": 7, "patients": 8 }
   ],
-  "levels": ["class", "subclass", "lipid"],
+  "levels": ["category", "class", "subclass", "lipid"],
   "revision": "prepared-revision"
 }
 ```
@@ -38,7 +40,7 @@ The API lists observed time points in Team's saved order when present. Other tim
 
 ### `POST /api/v1/sessions/{id}/followup/change`
 
-Send `{"level":"lipid","reference":"BL","test":"t"}`. The allowed levels are `class`, `subclass` and `lipid`. The allowed tests are `t` and `wilcoxon`. The reference must be an observed label. The response has one row per feature at the requested level and non-reference visit. In each row `class` is the feature's hyperclass.
+Send `{"level":"lipid","reference":"BL","test":"t"}`. The allowed levels are `category`, `class`, `subclass` and `lipid`. The allowed tests are `t` and `wilcoxon`. The reference must be an observed label. The response has one row per feature at the requested level and non-reference visit. In each row `class` is the feature's class; a category row repeats its category.
 
 ```json
 {
