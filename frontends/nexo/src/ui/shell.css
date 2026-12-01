@@ -721,6 +721,8 @@ a.sign-in:hover{background:var(--navy);border-color:var(--navy);color:var(--pape
 #inspector .group-swatches li{display:inline-flex;align-items:center;gap:var(--space-1);min-width:0;overflow-wrap:anywhere}
 #inspector .group-swatch{display:block;flex:none;width:14px;height:14px;border:1px solid var(--line);border-radius:3px}
 #inspector .stats-field{display:grid;margin:var(--space-2) 0}
+#inspector .stats-field+datalist+.field-error{margin:calc(-1 * var(--space-1)) 0 var(--space-2);color:var(--red-fg);font-size:var(--font-small)}
+#inspector .stats-field+datalist+.field-error:empty{margin:0}
 #inspector .stats-check{display:flex}
 #inspector .gc-swatch{display:inline-flex;align-items:center;gap:var(--space-1);margin:0 var(--space-2) var(--space-1) 0}
 #inspector .gc-report{white-space:pre-wrap}
