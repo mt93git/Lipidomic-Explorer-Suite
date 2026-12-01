@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { addToStudyAction, type StudyState } from "@/app/(workspace)/orders/[code]/actions";
 import Link from "@/components/app-link";
+import { CopyAtlasCodes } from "@/components/copy-atlas-codes";
 import { FormAlert } from "@/components/error-summary";
 import { plural } from "@/lib/samples";
 import type { Study } from "@/lib/study";
@@ -10,14 +11,16 @@ import type { Study } from "@/lib/study";
 type Value = { study: Study | null; choices: Study[]; linked: { samples: number; visits: number } };
 
 // The order's follow-up study (0043), in the lab's Order facts: "Study: none · Add to study" (one of the client's
-// studies, or a new one), or the study's code and title with how many of the order's samples point at a visit.
-export function OrderStudyLine({ code, value }: { code: string; value: Value }) {
+// studies, or a new one), or the study's code and title with how many of the order's samples point at a visit, and the
+// Atlas codes of its samples going to the Behaviour Atlas (0044) to copy.
+export function OrderStudyLine({ code, value, atlas = [] }: { code: string; value: Value; atlas?: string[] }) {
   const [state, action, pending] = useActionState<StudyState, FormData>(addToStudyAction, {});
   const { study, choices, linked } = value;
   if (study) {
     return <div className="study-line" role="group" aria-label="Study">
       <p><strong>Study:</strong> <Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</p>
       {linked.samples > 0 && <p className="muted"><small>{plural(linked.samples, "sample")} linked to {plural(linked.visits, "visit")}</small></p>}
+      {linked.samples > 0 && <CopyAtlasCodes codes={atlas} />}
     </div>;
   }
   return <div className="study-line" role="group" aria-label="Study">

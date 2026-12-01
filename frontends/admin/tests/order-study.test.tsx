@@ -25,5 +25,13 @@ describe("order page: the order's follow-up study", () => {
     expect(line).toHaveTextContent("16 samples linked to 8 visits");
     expect(within(line).getByRole("link", { name: "STD001" })).toHaveAttribute("href", "/studies/STD001");
     expect(within(line).queryByRole("form")).toBeNull();
+    expect(line).toHaveTextContent("No sample of this order goes to the Atlas yet");
+  });
+
+  it("offers to copy the Atlas codes of the order's samples going to the Atlas", () => {
+    render(<OrderStudyLine code="ORD044" value={{ study, choices: [study], linked: { samples: 16, visits: 8 } }} atlas={["SYN-001-D0", "SYN-002-D7"]} />);
+    const line = screen.getByRole("group", { name: "Study" });
+    expect(within(line).getByRole("button", { name: "Copy Atlas codes" })).toBeInTheDocument();
+    expect(line).toHaveTextContent("SYN-001-D0, SYN-002-D7");
   });
 });
