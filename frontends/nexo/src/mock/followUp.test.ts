@@ -10,7 +10,7 @@ afterEach(() => { delete (globalThis as {window?:unknown}).window; });
 it('answers GET /followup like the API for the follow-up dataset, its second release and an unrelated dataset', () => {
   const first = mockFollowUpInfo(open(1));
   expect(Object.keys(first)).toEqual(['available','reason','inference','inferenceReason','patients','reference','timepoints','levels','revision']);
-  expect(first).toMatchObject({available:true,reason:null,inference:true,inferenceReason:null,patients:8,reference:'BL',levels:['class','subclass','lipid']});
+  expect(first).toMatchObject({available:true,reason:null,inference:true,inferenceReason:null,patients:8,reference:'BL',levels:['category','class','subclass','lipid']});
   expect(first.timepoints).toEqual([{label:'BL',day:0,patients:8},{label:'D7',day:7,patients:7},{label:'Day 28',day:28,patients:8},{label:'Relapse',day:null,patients:7}]);
   expect(mockFollowUpInfo(open(2)).timepoints.map(t => [t.label,t.patients])).toEqual([['BL',8],['D7',7],['Day 28',8],['Day 42',2],['Relapse',7]]);
   expect(mockFollowUpInfo(open(0))).toMatchObject({available:false,reason:expect.any(String),reference:null,timepoints:[]});
@@ -47,12 +47,12 @@ it('returns stored change rows with the contract keys, nulls below three pairs a
 
 it('returns trajectory points with finite values, changes against BL and a 404 for an unknown feature', () => {
   const info = mockFollowUpInfo(open(1));
-  const result = mockFollowUpTrajectories(info,{level:'subclass',feature:'Ether PC'});
+  const result = mockFollowUpTrajectories(info,{level:'subclass',feature:'PE_E'});
   expect(Object.keys(result)).toEqual(['level','feature','points','provenance']);
   expect(Object.keys(result.points[0])).toEqual(['patient','timepoint','day','value','change']);
   expect(result.points.every(p => Number.isFinite(p.value))).toBe(true);
   expect(result.points.filter(p => p.timepoint === 'BL').every(p => p.change === 0)).toBe(true);
   expect(result.points.some(p => p.timepoint === 'Day 42')).toBe(false);
   expect(result.points.some(p => p.patient === 'P04' && p.timepoint === 'D7')).toBe(false);
-  expect(() => mockFollowUpTrajectories(info,{level:'class',feature:'Ether PC'})).toThrow(expect.objectContaining({status:404}));
+  expect(() => mockFollowUpTrajectories(info,{level:'class',feature:'PE_E'})).toThrow(expect.objectContaining({status:404}));
 });

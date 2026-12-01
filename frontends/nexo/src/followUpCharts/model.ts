@@ -39,7 +39,7 @@ export const lensNotes = (kind: ChartKind, selection: FollowUpSelection) => [
 export const showsOneVisit = (kind: ChartKind) => kind === 'volcano' || kind === 'paired';
 /** Kinds that draw one feature for each patient. */
 export const showsOneFeature = (kind: ChartKind) => kind === 'trajectories' || kind === 'paired';
-export const levelsFor = (kind: ChartKind): Level[] => kind === 'heatmap' ? ['class','subclass'] : ['class','subclass','lipid'];
+export const levelsFor = (kind: ChartKind): Level[] => kind === 'heatmap' ? ['category','class','subclass'] : ['category','class','subclass','lipid'];
 
 /** The title row of each card: the visit or the feature it draws, against the reference. */
 export function figureTitle(kind: ChartKind, at: {day: string; reference: string; feature: string}) {

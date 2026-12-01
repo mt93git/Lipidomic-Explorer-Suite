@@ -8,17 +8,31 @@ import { deduceDesign, PATIENT_FIELD, initialFollowUp, patientFields, patientSta
 import { validateSavedDesign, type FollowUp } from '../../state/nexo';
 import { datasetStrings as d } from '../strings';
 import { prepareStrings as p } from './strings';
+import { relationshipLabel } from '../designLabels';
 import './entry.css';
 import './PrepareScreen.css';
 // Team's imputation seed (R/utils_preparation.R); the 422 does not ask it, so it is sent only when changed.
 const teamSeed = '42';
 const groupColour = (i: number) => ['var(--s1,#2a78d6)', 'var(--s2,#eb6834)'][i] ?? 'var(--muted)';
+const tickDigitWidth = 7;
+
+/** The detection counts labelled under n + 1 bars `band` wide: every 1, 2, 5, 10… so that no two labels (11px digits, under 7
+ * wide, plus a gap) overlap at any width (the chart scales as one), always with 0 and n; every bar keeps its tip and table row. */
+function axisTicks(n: number, band: number): Set<number> {
+  const room = String(n).length * tickDigitWidth + 6, step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find(s => s * band >= room) ?? Math.ceil(room / band);
+  const ticks: number[] = [];
+  for (let k = 0; k <= n; k += step) ticks.push(k);
+  if (ticks.at(-1) !== n) { if ((n - ticks.at(-1)!) * band < room) ticks.pop(); ticks.push(n); }
+  return new Set(ticks);
+}
 
 /** Lipids by how many samples detect them (Team's preview): kept in blue under left out in gray, with its table twin. */
 function histogram(preview: DatasetPreview) {
-  const W = 332, H = 150, L = 28, R = 4, T = 14, B = 30, n = preview.histogram.length - 1, band = (W - L - R) / (n + 1), bw = Math.min(24, band - 4);
+  const W = 332, H = 150, L = 28, T = 14, B = 30, n = preview.histogram.length - 1;
+  const R = Math.max(4, String(n).length * tickDigitWidth / 2), band = (W - L - R) / (n + 1);
+  const bw = Math.min(24, band - Math.min(4, band / 2));
   const max = Math.max(10, Math.ceil(Math.max(...preview.histogram.map(h => h.kept + h.leftOut)) / 10) * 10), y = (v: number) => T + (H - T - B) * (1 - v / max), base = y(0);
-  const top = preview.histogram.reduce((a, h, k) => h.kept + h.leftOut > preview.histogram[a].kept + preview.histogram[a].leftOut ? k : a, 0);
+  const ticks = axisTicks(n, band), top = preview.histogram.reduce((a, h, k) => h.kept + h.leftOut > preview.histogram[a].kept + preview.histogram[a].leftOut ? k : a, 0);
   return <>
     <p className="ctitle">{p.chart}</p>
     <div className="legend"><span><i className="dot kept"/>{p.keptKey}</span><span><i className="dot off"/>{p.leftOutKey}</span></div>
@@ -29,7 +43,7 @@ function histogram(preview: DatasetPreview) {
           {h.kept > 0 && <rect className="kept" x={x} y={y(h.kept)} width={bw} height={base - y(h.kept)}/>}
           {h.leftOut > 0 && <rect className="off" x={x} y={y(h.kept + h.leftOut)} width={bw} height={y(h.kept) - y(h.kept + h.leftOut)}/>}
           {k === top && h.kept + h.leftOut > 0 && <text className="lbl" x={x + bw / 2} y={y(h.kept + h.leftOut) - 4} textAnchor="middle">{h.kept + h.leftOut}</text>}
-          <text x={x + bw / 2} y={base + 13} textAnchor="middle">{h.detectedIn}</text>
+          {ticks.has(h.detectedIn) && <text x={x + bw / 2} y={base + 13} textAnchor="middle">{h.detectedIn}</text>}
           <rect className="hit" x={L + band * k} y={T - 10} width={band} height={base - T + 10} tabIndex={0} role="img" aria-label={tip}><title>{tip}</title></rect>
         </g>; })}
       <text x={L + (W - L - R) / 2} y={H - 2} textAnchor="middle">{p.axis(n)}</text>
@@ -173,7 +187,7 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
             <div className="frow"><div><h2>{p.design}</h2><p>{p.designHelp}</p></div><div className="ctl">
               <div className={reason ? "pair inferred-design" : "pair"}>
                 <label>{p.unit}<select className="input" value={unit} onChange={e => setUnit(e.target.value)}><option value="">{p.chooseUnit}</option>{p.units.map(u => <option key={u}>{u}</option>)}</select></label>
-                <label>{p.relationship}<select className="input" aria-label={p.relationship} aria-describedby={suggested ? `${id}-design-suggested ${id}-design-note` : `${id}-design-note`} value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.entries(p.relationships).map(([v, l]) => <option key={v} value={v}>{reason && v === 'paired' ? 'Paired (same patient over time)' : l}</option>)}</select></label>
+                <label>{p.relationship}<select className="input" aria-label={p.relationship} aria-describedby={suggested ? `${id}-design-suggested ${id}-design-note` : `${id}-design-note`} value={relationship} onChange={e => chooseRelationship(e.target.value)}><option value="">{p.chooseRelationship}</option>{Object.keys(p.relationships).map(v => <option key={v} value={v}>{relationshipLabel(v, !!reason)}</option>)}</select></label>
               </div>
               {suggested && <p className="help" id={`${id}-design-suggested`}>{p.designSuggested}</p>}
               <p className="help" id={`${id}-design-note`}>{suggested ? reason : p.designNote}</p></div></div>

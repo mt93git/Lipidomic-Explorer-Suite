@@ -6,7 +6,7 @@ import type { Node } from '../../api';
 import { chartOptions, chooseFeature, featuresOf, levelsFor, selectedDay, showsOneFeature, showsOneVisit,
   changesOnly, patientNote, summarisesPatients, type ChartOptions, type ChartKind } from '../../followUpCharts/model';
 
-const levelNames: Record<Level,string> = {class:'Class', subclass:'Subclass', lipid:'Lipid'};
+const levelNames: Record<Level,string> = {category:'Category', class:'Class', subclass:'Subclass', lipid:'Lipid'};
 interface Fields {
   kind: ChartKind; options: ChartOptions; days: string[]; day: string; inference: boolean;
   /** The levels the API offers; the card may draw fewer. */

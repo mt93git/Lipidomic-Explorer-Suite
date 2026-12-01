@@ -17,6 +17,25 @@ it('shows the visit, test and thresholds on the volcano, and aggregate levels on
   expect(fields('heatmap')).not.toContain('Lipid');
 });
 
+it('lists the levels as the rest of Nexo names them, category first, and keeps a saved category level', () => {
+  const session = {sessionId:'mock-followup', dataset:{adminDatasetId:mockDatasets[1].adminDatasetId}} as Session;
+  const info = mockFollowUpInfo(session);
+  expect(info.levels).toEqual(['category','class','subclass','lipid']);
+  const levels = (kind: 'volcano'|'heatmap'|'trajectories'|'paired', level?: string) => {
+    const html = renderToStaticMarkup(<ChartFields kind={kind} options={chartOptions(kind,level ? {level} : {})} days={['D7']} day="D7"
+      inference={true} levels={info.levels} features={['PC']} feature="PC" change={() => {}}/>);
+    const select = html.match(/<select aria-label="Level"[^>]*>(.*?)<\/select>/)![1];
+    return [...select.matchAll(/<option value="(\w+)"[^>]*>([^<]*)<\/option>/g)].map(m => m[1] + ':' + m[2]);
+  };
+  expect(levels('heatmap')).toEqual(['category:Category','class:Class','subclass:Subclass']);
+  for (const kind of ['volcano','trajectories','paired'] as const)
+    expect(levels(kind)).toEqual(['category:Category','class:Class','subclass:Subclass','lipid:Lipid']);
+  expect(chartOptions('heatmap',{level:'category'}).level).toBe('category');
+  expect(chartOptions('heatmap',{}).level).toBe('class');
+  expect(mockFollowUpChange(info,{level:'category',test:'t',reference:'BL'}).rows.map(r => r.feature))
+    .toEqual(expect.arrayContaining(['GP','SP','GL']));
+});
+
 it('offers searchable features from the chosen level and the non-reference visits for paired changes', () => {
   const session = {sessionId:'mock-followup', dataset:{adminDatasetId:mockDatasets[1].adminDatasetId}} as Session;
   const info = mockFollowUpInfo(session);

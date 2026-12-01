@@ -1,6 +1,9 @@
 // The mock follow-up routes. followUpData.json holds the answers of the real routes (frontends/nexo-api/followup.R,
 // through plumber with Team's serializer) for invented log2 measurements of the mock follow-up dataset: P01–P08 at
 // BL, D7, Day 28 and Relapse (P04 missed D7, P07 missed Relapse) and the second release's Day 42 draws for P01 and P02.
+// The lipids carry Team's annotation (GP_PC, GP_PE_E, GL_TAG, SP_SM, ...), so the levels are categories (GP, SP, GL),
+// classes (PC, PE, TAG, ...), subclasses (PE_E) and lipids. The group levels were rebuilt through the real routes from
+// the lipid values, with the Day 42 replicate draws taken as one draw at their log2 mean.
 // Rows are [feature, class, timepoint, nPairs, meanChange, sd, t p, t q, Wilcoxon p, Wilcoxon q] against BL; points
 // are [patient, timepoint, value, change]. Nothing here computes a statistic: it filters the stored answers.
 import data from './followUpData.json';
@@ -49,7 +52,7 @@ export function mockFollowUpInfo(session: Session): FollowUpInfo {
   return {available, reason:available ? null : unavailable, inference,
     inferenceReason:available && !inference ? 'Team does not allow paired inference for this preparation and design.' : null,
     patients:available ? visitsOf.size : 0, reference:reference?.label ?? null, timepoints:available ? timepoints : [],
-    levels:['class','subclass','lipid'], revision:record?.sha256 ?? ''};
+    levels:['category','class','subclass','lipid'], revision:record?.sha256 ?? ''};
 }
 const provenance = (info: FollowUpInfo): Provenance => ({source:'nexo-api follow-up', revision:info.revision, scale:'log2'});
 // The stored answers are against BL, the default reference of the mock dataset.

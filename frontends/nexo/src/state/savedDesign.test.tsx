@@ -45,7 +45,7 @@ describe('Confirm study design on reopen', () => {
   it('opens prefilled with the saved unit and type and says where they come from', () => {
     const html = renderToStaticMarkup(<DesignDialog sessionId="s" saved={{ unit: 'Human', type: 'paired' }} onConfirmed={() => {}} onClose={() => {}}/>);
     expect(html).toMatch(/<option selected="">Human<\/option>/);
-    expect(html).toMatch(/<option selected="">paired<\/option>/);
+    expect(html).toMatch(/<option value="paired" selected="">Matched or repeated measurements<\/option>/);
     expect(html).toContain('Saved with this design by the author; confirm to enable differential plots');
     expect(s.designSaved).toBe('Saved with this design by the author; confirm to enable differential plots.');
   });

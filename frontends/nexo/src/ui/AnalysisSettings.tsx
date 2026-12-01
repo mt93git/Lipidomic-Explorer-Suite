@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useContext, useEffect, useReducer, useRef, useState } from 'react';
 import { getAnalysis, updateAnalysis, type AnalysisSettings as Settings, type Session } from '../api';
 import { SchemaForm } from './forms/SchemaForm.jsx';
 import { diffInputs } from './forms/schemaForm';
@@ -7,7 +7,11 @@ import { notify, ui } from './model';
 import { Toast } from './Toast';
 import { strings as s } from './strings';
 import { withTimePoints } from '../catalog';
-export function AnalysisSettings({session, onClose, onApplied}: {session:Session; onClose:()=>void; onApplied:()=>void}) {
+import { CanvasHandleContext } from '../canvas/handle';
+import { relationshipLabel } from './designLabels';
+/** onDesign: opens the Design dialog (App), so a confirmed design can still be changed from the Canvas. */
+export function AnalysisSettings({session, onClose, onApplied, onDesign}: {session:Session; onClose:()=>void; onApplied:()=>void; onDesign?:()=>void}) {
+ const handle=useContext(CanvasHandleContext), design=session.design;
  const ref=useRef<HTMLDialogElement>(null);
  const [schema,setSchema]=useState<Settings|null>(null), [error,setError]=useState(''), [busy,setBusy]=useState(false);
  const [state,dispatch]=useReducer(analysisReducer,{applied:{},draft:{}});
@@ -42,6 +46,9 @@ export function AnalysisSettings({session, onClose, onApplied}: {session:Session
  }
  return <dialog className="analysis-sheet" ref={ref} aria-labelledby="analysis-title" onCancel={e=>{e.preventDefault();onClose();}}>
   <header><h2 id="analysis-title">{s.analysisSettings}</h2><button type="button" onClick={onClose} aria-label={s.closeAnalysisSettings} data-tip={s.closeAnalysisSettings}>{s.close}</button></header>
+  {onDesign && <section className="analysis-design" aria-labelledby="analysis-design-title"><h3 id="analysis-design-title">{s.studyDesign}</h3>
+   <p>{design?.confirmed && design.type ? `${relationshipLabel(design.type,!!handle?.savedDesign?.()?.followUp)}${design.unit ? ` · ${design.unit}` : ''}` : s.studyDesignNotConfirmed}</p>
+   <button type="button" disabled={busy} onClick={()=>{onClose();onDesign();}}>{s.studyDesignOpen}</button></section>}
   <div className="analysis-content" aria-busy={busy}>{!schema && !error && <p role="status">{s.analysisLoading}</p>}
   {schema?.sections.map(section=><details key={section.title} open={section.title==='Differential Expression' ? true : undefined}>
    <summary>{section.title}</summary><fieldset disabled={busy}><SchemaForm schema={{controls:section.controls.filter(c=>conditionVisible(c.condition,state.draft)),actions:[],tabs:{}}} sessionId={session.sessionId} instanceId="" draftValues={state.draft} onDraftChange={inputs=>dispatch({type:'change',inputs})} onUpdated={async()=>{}} onStatus={()=>{}}/></fieldset>

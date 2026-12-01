@@ -88,8 +88,11 @@ export const undated = (followUp: FollowUp): string[] => followUp.timepoints.fil
 export const timepointOrder = (followUp: FollowUp): string[] => followUp.timepoints.map(t => t.label);
 /** The confirmed follow-up of a project's settings (meta.origin.settings.design.followUp), validated; undefined without one. */
 export const settingsFollowUp = (settings?: Record<string, unknown>): FollowUp | undefined => validateSavedDesign(settings?.design)?.followUp;
-/** Its time point order, for confirmDesign on a reopen. */
-export const designOrder = (settings?: Record<string, unknown>): string[] | undefined => { const f = settingsFollowUp(settings); return f && timepointOrder(f); };
+/** The order to confirm with a paired design on reopen. */
+export function designOrder(settings?: Record<string, unknown>): string[] | undefined {
+  const design = validateSavedDesign(settings?.design);
+  if (design?.type === 'paired' && design.followUp) return timepointOrder(design.followUp);
+}
 
 /** Only the two confirmed metadata values of selected samples travel with a checkpoint. */
 export function withVisitSamples(followUp: FollowUp, fields: SampleFields, selected: readonly string[]): FollowUp {
