@@ -5,6 +5,7 @@ import type { SavedDesign } from '../../state/nexo';
 import { ui } from '../model';
 import { strings as s } from '../strings';
 import { relationshipLabel, relationshipLabels } from '../designLabels';
+import { timepointOrder } from '../followUp';
 const UNITS = ['Animal', 'Human', 'Cell line', 'Donor'];
 
 /** saved: the design the checkpoint was saved with (Nexo's member, Steph review rows 2/12): prefilled, one click. */
@@ -25,10 +26,10 @@ export function DesignDialog({ sessionId, onConfirmed, onClose, saved }: {
   async function confirm() {
     setBusy(true); setError('');
     try {
-      // A saved patient follow-up (Prepare) stays with a paired design, its time point order confirmed with it.
-      const followUp = type === 'paired' ? saved?.followUp : undefined;
-      const design = await confirmDesign(sessionId, unit, type, ...(followUp ? [followUp.timepoints.map(t => t.label)] : []));
-      // Kept in Nexo's member, so whoever reopens the checkpoint is offered this design (not confirmed for them).
+      const followUp = saved?.followUp;
+      const order = type === 'paired' && followUp ? timepointOrder(followUp) : undefined;
+      const design = await confirmDesign(sessionId, unit, type, ...(order ? [order] : []));
+      // Keep the Prepare metadata in the checkpoint across changes to the study design.
       if (type === 'independent' || type === 'paired') handle?.saveDesign?.({ unit, type, ...(followUp && { followUp }) });
       ui({ design }); onConfirmed(design); window.dispatchEvent(new CustomEvent('nexo-design-confirmed')); onClose();
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
