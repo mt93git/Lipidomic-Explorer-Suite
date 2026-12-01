@@ -28,7 +28,8 @@ export function Library() {
     load();
     const off = session && onAnalysisChange(session.sessionId, load);
     return () => { active = false; off?.(); };
-  }, [handle]);
+    // A confirmed or saved follow-up design can make the Follow-up group appear.
+  }, [handle, state.design]);
   useEffect(() => {
     if (!handle) return;
     const sync = () => {

@@ -1,8 +1,0 @@
-01-before.png — The original canvas after preparing the synthetic P01–P08 follow-up dataset.
-02-prepare-reference.png — The existing Prepare screen with the follow-up design confirmed.
-03-follow-up-library.png — The Follow-up group offers the volcano and heatmap on the prepared board.
-04-volcano.png — The lipid volcano opens on Day 28, the latest dated visit, with the default q axis and thresholds.
-05-volcano-pinned.png — Relapse is pinned while the canvas shows D7 and P03. The volcano uses the p axis and Wilcoxon test.
-06-heatmap.png — Class changes across D7, Day 28 and Relapse. Dots mark cells with q below 0.05.
-07-changes-only.png — With inference off, the volcano becomes a ranked dot plot of mean changes.
-08-checkpoint-reopened.png — The reopened checkpoint restores the volcano’s pinned visit, test and significance axis.

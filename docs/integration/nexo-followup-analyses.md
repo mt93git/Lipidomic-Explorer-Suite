@@ -1,6 +1,6 @@
 # Nexo follow-up analyses
 
-The Nexo API computes follow-up results from Team's prepared abundance matrix, sample metadata and lipid annotations. Nexo uses the change rows for the volcano and class-by-visit heatmap and uses the trajectory points for patient lines. Nexo-owned cards are stored in the Nexo member of the checkpoint, alongside the ledger cards.
+The Nexo API computes follow-up results from Team's prepared abundance matrix, sample metadata and lipid annotations. Nexo uses the change rows for the volcano and class-by-visit heatmap, and the trajectory points for patient lines and for the paired change card, which also shows the change row of its visit. Nexo-owned cards are stored in the Nexo member of the checkpoint, alongside the ledger cards.
 
 ## Measurements and pairing
 

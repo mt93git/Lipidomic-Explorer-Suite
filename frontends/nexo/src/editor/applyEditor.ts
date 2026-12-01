@@ -88,7 +88,7 @@ export const supportsHeatScale=(t:PlotObject)=>t.type==='heatmap'&&!t.coloraxis&
 const fillPath=(t:PlotObject)=>['bar','histogram'].includes(t.type)?'marker.color':'fillcolor';
 const borderPath=(t:PlotObject)=>['bar','histogram'].includes(t.type)?'marker.line':'line';
 const alpha=(v:unknown)=>typeof v==='string'?Number(v.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([.\d]+)\s*\)$/)?.[1]??1):1;
-const rgba=(hex:string,a:number)=>`rgba(${[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(',')},${a})`;
+export const rgba=(hex:string,a:number)=>`rgba(${[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(',')},${a})`;
 const darker=(hex:string,f:number)=>'#'+[1,3,5].map(i=>Math.round(parseInt(hex.slice(i,i+2),16)*(1-f)).toString(16).padStart(2,'0')).join('');
 const safeText=(v:string)=>v.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 export function orientationSupported(f:Figure):boolean{return f.data.every(t=>['scatter','scattergl','bar','box','violin','heatmap','contour','histogram','histogram2d'].includes(t.type||'scatter')&&!t.transforms)&&!(f.layout.shapes||[]).some((s:PlotObject)=>s.type==='path')&&!f.layout.scene&&!f.layout.polar;}

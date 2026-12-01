@@ -55,3 +55,14 @@ export function unpackCharts(state: CanvasState, nexo?: Nexo | null): CanvasStat
     return validateState({...canvas,nodes}).ok ? canvas : state;
   } catch { return state; }
 }
+/** The live board keeps follow-up cards on the canvas: drop their saved copies (and the empty slots a shared board
+ *  keeps after an undo) from Nexo's member, so a removed card never comes back from a stale copy. */
+export function liveMember<T extends Nexo | null | undefined>(nexo: T): T {
+  if (!nexo?.nodes || !Object.values(nexo.nodes).some(entry => entry && 'followUpCard' in entry)) return nexo;
+  const nodes = {...nexo.nodes};
+  for (const [id,entry] of Object.entries(nodes)) if (entry && 'followUpCard' in entry) {
+    const {followUpCard:_,...rest} = entry;
+    if (Object.keys(rest).length) nodes[id] = rest; else delete nodes[id];
+  }
+  return {...nexo,nodes};
+}

@@ -1,5 +1,5 @@
 import { chartKind } from '../followUpCharts/model';
-import { packCharts, unpackCharts } from '../followUpCharts/checkpoint';
+import { liveMember, packCharts, unpackCharts } from '../followUpCharts/checkpoint';
 import type { CanvasState as SavedCanvas } from '../state/document';
 import * as Y from 'yjs';
 import type { Command } from '../state/commands';
@@ -63,14 +63,10 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
           return out as unknown as Node;
         });
         const shared = structuredClone(nexo.toJSON()) as Nexo;
-        const nexoNodes = {...shared.nodes};
-        for (const [id,entry] of Object.entries(nexoNodes)) if ('followUpCard' in entry) {
-          const {followUpCard:_,...style} = entry;
-          if (Object.keys(style).length) nexoNodes[id] = style; else delete nexoNodes[id];
-        }
+        const nexoNodes = liveMember(shared).nodes ?? {};
         const design = shared.design ?? state.nexo?.design, starter = shared.starter ?? state.nexo?.starter;
         const board = { ...state, libraryHidden: canvas.get('libraryHidden') as boolean, nodes: next,
-          document: figure.size ? structuredClone(figure.toJSON()) : null,
+          document: figure.size ? structuredClone(figure.toJSON()) as import('../state/document').Document : null,
           nexo: { version: 1 as const, nodes: nexoNodes, ...(design !== undefined ? { design } : {}), ...(starter === true ? { starter } : {}) } };
         const joined = unpackCharts({...board,version:'1',tabs:structuredClone(tabs.toJSON())} as unknown as SavedCanvas,shared);
         return { ...board,nodes:joined.nodes,document:joined.document, tabs: tabsOf({ ...board,nodes:joined.nodes, tabs:joined.tabs }, (state.tabs as TabState | null | undefined)?.active) } as unknown as S;

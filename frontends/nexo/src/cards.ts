@@ -1,5 +1,6 @@
 import { chartFigure } from './followUpCharts/data';
-import { chartKind, changesOnly, patientNote } from './followUpCharts/model';
+import { chartKind, changesOnly, patientNote, showsOneVisit } from './followUpCharts/model';
+import { trajectoryLens } from './followUpCharts/trajectories';
 import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
@@ -343,9 +344,10 @@ export class Card {
     this.lensStyle = style;
     const raw = this.figure as import('./editor/applyEditor').Figure | undefined;
     const kind = chartKind(this.node.instance?.source);
-    if (kind) {
+    // Patient trajectories take the canvas lens like a Team plot; the other follow-up cards redraw for a new Day.
+    if (kind && kind !== 'trajectories') {
       this.showFollowUpNote(false);
-      if (!this.node.finished && kind === 'volcano' && !this.node.instance?.inputs?.timepoint && previous.day !== selection.day) this.reload();
+      if (!this.node.finished && showsOneVisit(kind) && !this.inputs.timepoint && previous.day !== selection.day) this.reload();
       return;
     }
     const viewed = raw && this.view(selection, raw);
@@ -362,9 +364,10 @@ export class Card {
 
   private showFollowUpNote(show: boolean) {
     const kind = chartKind(this.node.instance?.source);
+    const summary = kind !== 'trajectories';
     const notes = kind && !this.node.finished ? [
-      this.figure?.layout?.meta && (this.figure.layout.meta as {followUpInference?:boolean}).followUpInference === false ? changesOnly : '',
-      this.followUpSelection.patient ? patientNote : '',
+      summary && this.figure?.layout?.meta && (this.figure.layout.meta as {followUpInference?:boolean}).followUpInference === false ? changesOnly : '',
+      summary && this.followUpSelection.patient ? patientNote : '',
       kind === 'heatmap' && this.followUpSelection.day ? 'All days (Day filter not applied)' : '',
     ].filter(Boolean).join(' · ') : '';
     if (!(kind ? notes : show)) { this.followUpNote.remove(); return; }
@@ -375,7 +378,9 @@ export class Card {
   }
 
   private view(selection = this.followUpSelection, figure = this.edited()) {
-    if (chartKind(this.node.instance?.source)) return {figure:figure as import('./editor/applyEditor').Figure,showsAllDays:false,caption:''};
+    const kind = chartKind(this.node.instance?.source);
+    if (kind === 'trajectories') return trajectoryLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1, this.lensStyle?.outline ?? '');
+    if (kind) return {figure:figure as import('./editor/applyEditor').Figure,showsAllDays:false,caption:''};
     return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection, this.lensStyle);
   }
 
@@ -390,9 +395,9 @@ export class Card {
     if (!raw || this.renderKind !== 'plotly' || !(chart || this.followUpSelection.day || this.followUpSelection.patient)) return;
     const original = this.edited(raw) as import('./editor/applyEditor').Figure;
     if (chart) {
-      const meta = original.layout.meta;
-      const caption = [meta?.followUpCaption,meta?.followUpInference === false && changesOnly].filter(Boolean).join(' · ');
-      return {figure:original,original,caption};
+      const meta = original.layout.meta, lens = chart === 'trajectories' ? this.view(this.followUpSelection, original) : undefined;
+      const caption = [meta?.followUpCaption,lens?.caption,meta?.followUpInference === false && chart !== 'trajectories' && changesOnly].filter(Boolean).join(' · ');
+      return {figure:lens?.figure ?? original,original,caption};
     }
     const { figure, caption } = this.view(this.followUpSelection, original);
     if (caption) return { figure, caption, original };
@@ -697,7 +702,7 @@ export class Card {
       const key = this.key();
       let pending = this.cache.get(key);
       if (!pending) {
-        pending = chartFigure(this.session,this.node,this.followUpSelection.day);
+        pending = chartFigure(this.session,{label:this.node.label,instance:{source:this.node.instance?.source,inputs:{...this.inputs}}},this.followUpSelection.day,this.followUp);
         this.cache.set(key,pending);
         pending.catch(() => { if (this.cache.get(key) === pending) this.cache.delete(key); });
       }
