@@ -356,7 +356,8 @@ export class Card {
     const viewed = raw && this.view(selection, raw);
     this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!viewed?.showsAllDays));
     if (this.renderKind !== 'plotly' || previous.day === selection.day && previous.patient === selection.patient) return;
-    if (raw && !(kind && summarisesPatients(kind)) && !viewed?.caption && !this.view(previous, raw).caption) return;
+    // The paired card gets here only for a new Patient: it redraws even without a caption (its "no pair" lens note).
+    if (raw && !(kind && (summarisesPatients(kind) || kind === 'paired')) && !viewed?.caption && !this.view(previous, raw).caption) return;
     this.png = undefined; this.pngFor = undefined;
     const tier = this.current;
     if (tier === 'live' || tier === 'frozen') {

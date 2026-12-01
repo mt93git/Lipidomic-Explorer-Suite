@@ -172,13 +172,16 @@ function Boot() {
       const shared = !update && await project({ kind: 'checkpoint', id }, opened, attempt.controller.signal);
       if (!attempt.current()) return;
       if (lookup) void lookup.then(next => { if (attempt.current()) setDatasetUpdate(next); });
-      const dataset = (opened as Partial<DatasetSession>).dataset;
+      // A checkpoint opened alone names its dataset only in its Nexo member (show() merges it the same way).
+      const dataset = (opened as Partial<DatasetSession>).dataset ?? saved;
       const datasetId = dataset?.adminDatasetId ?? url.searchParams.get('dataset');
       const confirmed = validateSavedDesign(opened.nexo?.design)?.followUp;
       const metadata = datasetId && confirmed ? await datasetChoices(datasetId, attempt.controller.signal) : undefined;
       if (!attempt.current()) return;
       setFollowUp(datasetId && confirmed ? canvasFollowUp(datasetId, dataset?.version ?? metadata?.version ?? 1, confirmed, metadata, dataset?.settings) : undefined);
       setPrepared(undefined); setStarter('none'); show(opened);
+      // The board's title is its dataset ("ORD058 · v1"), as a dataset open says it; App puts a checkpoint's own name first.
+      const name = datasetTitle(opened); if (name) document.title = name; setTitle(name);
       if (!shared) { url.searchParams.set('checkpoint', id); history.replaceState(null, '', url); }
     }
     catch (e) { if (attempt.current()) fail(e); }

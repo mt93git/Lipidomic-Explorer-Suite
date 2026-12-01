@@ -15,15 +15,19 @@ interface Fields {
   features?: string[]; feature?: string;
   change: (patch: Partial<ChartOptions>) => void;
 }
-/** A searchable feature list: a choice is sent only when it names a feature of the level. */
-function FeatureField({features,feature,change}:{features:string[];feature:string;change:Fields['change']}) {
-  const [query,setQuery] = useState(feature), list = useId();
-  useEffect(() => setQuery(feature),[feature]);
+/** A searchable feature list: a choice is sent only when it names a feature of the level. Any other name keeps the
+ *  drawn feature and says so under the field (on leaving it, or on Enter, which keeps the text to correct). */
+export function FeatureField({features,feature,change}:{features:string[];feature:string;change:Fields['change']}) {
+  const [query,setQuery] = useState(feature), [missing,setMissing] = useState(''), id = useId();
+  useEffect(() => { setQuery(feature); setMissing(''); },[feature]);
+  const check = () => { const name = query.trim(); setMissing(name && !features.includes(name) ? name : ''); };
   return <>
-    <label className="stats-field">Feature<input aria-label="Feature" list={list} value={query} autoComplete="off"
-      onFocus={e => e.target.select()} onBlur={() => setQuery(feature)}
-      onChange={e => { const value = e.target.value; setQuery(value); if (features.includes(value)) change({feature:value}); }}/></label>
-    <datalist id={list}>{features.map(f => <option key={f} value={f}/>)}</datalist>
+    <label className="stats-field">Feature<input aria-label="Feature" list={id + 'list'} value={query} autoComplete="off"
+      aria-invalid={missing ? true : undefined} aria-describedby={id + 'note'}
+      onFocus={e => e.target.select()} onBlur={() => { check(); setQuery(feature); }} onKeyDown={e => { if (e.key === 'Enter') check(); }}
+      onChange={e => { const value = e.target.value; setQuery(value); setMissing(''); if (features.includes(value)) change({feature:value}); }}/></label>
+    <datalist id={id + 'list'}>{features.map(f => <option key={f} value={f}/>)}</datalist>
+    <p id={id + 'note'} className="field-error" aria-live="polite">{missing && 'No feature called ‘' + missing + '’ at this level'}</p>
   </>;
 }
 /** The Plotted data section of every follow-up card. */

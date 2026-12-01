@@ -339,6 +339,25 @@ test('back from the check, Prepare gets the settings it confirmed (the follow-up
   shown(screens.CheckScreen)!.props.onBack();
   await vi.waitFor(() => expect(shown(screens.PrepareScreen)?.props.saved).toEqual({ ...prepared, design }));
 });
+test('a follow-up board reopened from its checkpoint alone keeps the canvas Day and Patient lens', async () => {
+  // Start's "Your checkpoints" opens ?checkpoint= only; the API names the dataset in the checkpoint's Nexo member.
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=saved'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  const receipt = { adminDatasetId: 'upload-synthetic', orderCode: 'Uploaded workbook', version: 1, settings: { samples: ['P1_BL', 'P1_D7'], design } };
+  edge.openSession.mockResolvedValue({ sessionId: 'reopened', nexo: { version: 1, nodes: {}, dataset: receipt, design }, canvas: { nodes: [] } });
+  edge.openDatasetSession.mockResolvedValue({ status: 'choices', choices: { availableSamples: ['P1_BL', 'P1_D7'],
+    sampleFields: { PatientNumber: { P1_BL: 'P1', P1_D7: 'P1' }, TimePoint: { P1_BL: 'BL', P1_D7: 'D7' } } } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe('reopened'));
+  expect(edge.openDatasetSession).toHaveBeenCalledWith('upload-synthetic', undefined, expect.any(AbortSignal));
+  expect(shown(screens.App)!.props.followUp?.index).toMatchObject({ days: ['BL', 'D7', 'D28'], patients: ['P1'] });
+});
 test('a board session Prepare confirmed the design on is not asked again', async () => {
   const design = { unit: 'Animal', type: 'paired', confirmed: true };
   await newDataset();
@@ -578,4 +597,22 @@ test('a saved checkpoint opened against a newer release keeps its original sessi
   expect(edge.openDatasetSession).toHaveBeenCalledTimes(1);
   expect(edge.openDatasetSession).toHaveBeenCalledWith('v2', undefined, expect.any(AbortSignal));
   expect(edge.fetch).not.toHaveBeenCalled();
+});
+
+// A reopened checkpoint (an autosave too) titles the board with its dataset ("ORD058 · v1"), as a dataset open does.
+test('a reopened checkpoint names the board with its dataset', async () => {
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=synthetic-autosave'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  const title = { value: '' };
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } }, set title(v: string) { title.value = v; }, get title() { return title.value; } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const receipt = { adminDatasetId: 'synthetic-dataset', orderCode: 'ORD058', version: 1, settings: { samples: ['P01_BL'] } };
+  edge.openSession.mockResolvedValue({ sessionId: 'reopened', nexo: { version: 1, nodes: {}, dataset: receipt }, canvas: { nodes: [] } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(shown(screens.App)!.props.title).toBe('ORD058 · v1');
+  expect(title.value).toBe('ORD058 · v1');
 });
