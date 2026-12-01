@@ -48,7 +48,7 @@ describe("Receive a tube from the sidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     expect(screen.getByText("Patient SYN-003")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: 21" }));
-    expect(screen.getByLabelText("Study day")).toHaveValue(21);
+    expect(screen.getByLabelText("Day of the visit")).toHaveValue(21);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByText("Last recorded: SYN-003 · day 21")).toBeVisible();
     expect((await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.find(patient => patient.code === "SYN-003")?.days).toContain(21);

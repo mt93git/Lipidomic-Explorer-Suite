@@ -65,24 +65,24 @@ describe("receive a tube (demo store)", () => {
     // waits for a day or Day pending.
     readLabel("SYN-001");
     expect(screen.getByText("Patient SYN-001")).toBeVisible();
-    expect(screen.getByLabelText("Study day")).toHaveValue(null);
+    expect(screen.getByLabelText("Day of the visit")).toHaveValue(null);
     expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
     expect(screen.getByText("(last visit 14 + usual gap 7)")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: 21" }));
-    expect(screen.getByLabelText("Study day")).toHaveValue(21);
+    expect(screen.getByLabelText("Day of the visit")).toHaveValue(21);
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("Study day"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "" } });
     expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.change(screen.getByLabelText("Study day"), { target: { value: "21" } });
+    fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(await screen.findByText("Last recorded: SYN-001 · day 21")).toBeVisible();
 
     // A new patient: no suggestion; Day pending.
     readLabel("Yale-012");
-    expect(screen.getByLabelText("Study day")).toHaveValue(null);
+    expect(screen.getByLabelText("Day of the visit")).toHaveValue(null);
     expect(screen.queryByRole("button", { name: /Use suggested/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/Day pending/));
@@ -128,13 +128,13 @@ describe("receive a tube (demo store)", () => {
     const intake = (await intakeOf());
     render(<ReceiveTube client={CEDAR} orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
     expect(within(side()).getByRole("heading")).toHaveTextContent("4 patients");
-    expect(side()).toHaveTextContent("Usual gap between tubes: 7 days.");
+    expect(side()).toHaveTextContent("Usual gap between visits: 7 days.");
     readLabel("syn-002");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByText("Last recorded: SYN-002 · day pending");
     expect(patientDays("SYN-002")).toHaveTextContent(/^Days 0, 7, 14 · 1 pending$/);
-    expect(side()).toHaveTextContent("Usual gap between tubes: 7 days · 1 tube with day pending.");
+    expect(side()).toHaveTextContent("Usual gap between visits: 7 days · 1 tube with day pending.");
     readLabel("Yale-012");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
@@ -184,7 +184,7 @@ describe("Photo (optional)", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={vi.fn()} readPhoto={readPhoto} />);
     fireEvent.change(screen.getByLabelText("Label photo"), { target: { files: [new File([new Uint8Array([1, 2, 3])], "label.jpg", { type: "image/jpeg" })] } });
     expect(await screen.findByText("Patient Yale-012")).toBeVisible();
-    expect(screen.getByLabelText("Study day")).toBeVisible();
+    expect(screen.getByLabelText("Day of the visit")).toBeVisible();
     expect((readPhoto.mock.calls[0][0] as FormData).get("image")).toBeInstanceOf(File);
   });
 });

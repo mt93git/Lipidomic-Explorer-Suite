@@ -77,7 +77,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     <section className="panel" aria-labelledby="receive-tube-patients">
       <div className="eyebrow">Patients of {client.name}</div>
       <h2 id="receive-tube-patients">{plural(patients.length, "patient")}</h2>
-      <p className="field-hint">Usual gap between tubes: {gap === null ? "not known yet" : plural(gap, "day")}{pending ? ` · ${plural(pending, "tube")} with day pending` : ""}.</p>
+      <p className="field-hint">Usual gap between visits: {gap === null ? "not known yet" : plural(gap, "day")}{pending ? ` · ${plural(pending, "tube")} with day pending` : ""}.</p>
       {patients.length
         ? <dl className="facts" aria-label="Patients and their tubes">
           {patients.map(patient => <div className="fact-row" key={patient.code}>

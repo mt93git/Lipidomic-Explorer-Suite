@@ -156,7 +156,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
     <p><strong>{formatSampleLabel(review)}</strong></p>
     <small className="field-hint">Label text: <span className="mono">{review.raw}</span></small>
     <div className="field">
-      <label className="field-label" htmlFor="label-capture-day">Study day</label>
+      <label className="field-label" htmlFor="label-capture-day">Day of the visit</label>
       <input id="label-capture-day" type="number" inputMode="numeric" step={1} value={pending ? "" : dayText} disabled={pending}
         onChange={event => { setDayText(event.target.value); setDayError(null); }} aria-describedby="label-capture-day-hint" />
       {suggestion?.day != null && !pending && <div className="form-row">
