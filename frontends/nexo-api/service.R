@@ -37,7 +37,7 @@ api_session_caller <- function(req) {
   method <- toupper(req$REQUEST_METHOD %||% "GET")
   path <- req$PATH_INFO %||% ""
   read <- method == "GET" || (method == "POST" &&
-    (grepl("/render$|/plots/results_dashboard/[^/]+$", path) ||
+    (grepl("/render$|/plots/results_dashboard/[^/]+$|/followup/(change|trajectories)$", path) ||
       (grepl("/statistics/violin$", path) && req$body$mode %in% c("describe", "check", "verify"))))
   id <- sub("^/api/v1/sessions/([^/]+).*$", "\\1", path)
   session <- if (exists(id, api_sessions, inherits = FALSE)) api_sessions[[id]] else NULL
