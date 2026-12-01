@@ -33,7 +33,7 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
   async function run(action:()=>Promise<void>, what:string) { setBusy(true); try {await action(); onStatus(s.upToDate);} catch(e) {notifyFailure(what, e);} finally {setBusy(false);} }
   const live = node.finished ? undefined : Array.from(document.querySelectorAll<HTMLElement>('.card')).find(el => el.dataset.id === node.id)?.querySelector<HTMLElement>('.js-plotly-plot');
   const presented = handle?.presentedPlot?.(node.id);
-  const size = cardExportMm(node), image = (format:Format) => run(async () => saveFile(await plotImage(node, format, size.widthMm, size.heightMm, 300, { presented: handle?.presentedPlot?.(node.id) }), node), format === 'png' ? s.failPng : format === 'svg' ? s.failSvg : s.failPdf);
+  const image = (format:Format) => run(async () => { const size = cardExportMm(node, { format }); saveFile(await plotImage(node, format, size.widthMm, size.heightMm, 300, { presented: handle?.presentedPlot?.(node.id) }), node); }, format === 'png' ? s.failPng : format === 'svg' ? s.failSvg : s.failPdf);
   // Team mirrors the module's own download buttons that sit with the plot; a finished figure offers its snapshot only.
   const session = handle?.getSession().sessionId ?? '', instance = cardInstanceId(node), inputs = JSON.stringify(node.instance?.inputs ?? null);
   const [downloads,setDownloads] = useState<CardDownload[]|null>(null);
@@ -47,7 +47,7 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
     cardDownloads(session, instance).then(r => { if (live) setDownloads(r.downloads); }, () => { if (live) setDownloads([]); });
     return () => { live = false; };
   }, [session, instance, inputs, !!node.finished, node.kind, followUpKind]);
-  const [format,setFormat] = useState<Format>('png'), svgBlocked = format === 'svg' && !!noSvg;
+  const [format,setFormat] = useState<Format>('png'), svgBlocked = format === 'svg' && !!noSvg, size = cardExportMm(node, { format });
   return <div aria-busy={busy} className="export-tab">
     <section className="inspector-section" data-section="figure"><h3>{is.exportFigure}</h3>
       <div className="export-formats" role="radiogroup" aria-label={is.exportFormat}>{FORMATS.map(([f, label]) =>

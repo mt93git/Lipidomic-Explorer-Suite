@@ -45,7 +45,9 @@ export async function plotImage(node: Node, format: 'png' | 'svg' | 'pdf', width
   const size = imageSize(widthMm, heightMm, dpi), filename = `${node.label}.${format}`, gd = livePlot(node);
   if ((gd || options.presented) && window.Plotly) {
     const presented = options.presented;
-    const view = presented ? withFollowUpCaption(presented.figure, presented.caption) : gd!;
+    // No caption (the follow-up cards' title and note rows say it all): a PNG keeps no line for one, so no blank band
+    // under the plot. The SVG export is unchanged.
+    const view = presented ? presented.caption.trim() || format === 'svg' ? withFollowUpCaption(presented.figure, presented.caption) : presented.figure : gd!;
     const figure = clear && 'data' in view && view.data ? { data: view.data, layout: transparentLayout(view.layout ?? {}) } : view;
     const url = await window.Plotly.toImage(figure, { format, width: size.width, height: size.height, scale: format === 'png' ? size.scale : 1 });
     return { blob: await (await fetch(url)).blob(), filename };
@@ -60,11 +62,12 @@ export async function plotImage(node: Node, format: 'png' | 'svg' | 'pdf', width
   ctx.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
   return { blob: await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode the PNG.')), 'image/png')), filename };
 }
-/** The plot's size in mm at 96 px per inch: the card without its title bar (the plot is drawn at width × (height − chrome)),
- *  so the PNG has the plot's shape and no blank band. The quick export keeps 40 to 250 mm. */
-export const cardExportMm = (node: Pick<Node, 'width' | 'height'>, clamp = true) => {
+/** A card's quick-export size in mm at 96 px per inch. PNG and PDF: the plot without the card's title bar (the plot is
+ *  drawn at width × (height − chrome)), so the image has the plot's shape and no blank band. SVG keeps the card's size, as
+ *  before. `clamp`: the quick export's 40 to 250 mm. */
+export const cardExportMm = (node: Pick<Node, 'width' | 'height'>, { clamp = true, format }: { clamp?: boolean; format?: 'png' | 'svg' | 'pdf' } = {}) => {
   const mm = (px: number) => { const v = Math.round(px / 96 * 25.4); return clamp ? Math.min(250, Math.max(40, v)) : v; };
-  return { widthMm: mm(node.width), heightMm: mm(node.height - CARD_CHROME) };
+  return { widthMm: mm(node.width), heightMm: mm(format === 'svg' ? node.height : node.height - CARD_CHROME) };
 };
 const pxSummary = (widthMm: number, heightMm: number, dpi: number) => {
   const { px } = imageSize(widthMm, heightMm, dpi);
@@ -89,7 +92,7 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
     let active = true;
     void getExportPresets().then(p => { if (!active) return; setPresets(p); setForm(defaultForm(p)); 
       // The plot export starts at the plot's on-screen size (96 px per inch), within the server limits.
-      if (node) setPlot(v => { const { widthMm, heightMm } = clampForm({ ...defaultForm(p), ...cardExportMm(node, false) }, p); return { ...v, widthMm, heightMm }; }); })
+      if (node) setPlot(v => { const { widthMm, heightMm } = clampForm({ ...defaultForm(p), ...cardExportMm(node, { clamp: false }) }, p); return { ...v, widthMm, heightMm }; }); })
       .catch(e => active && setError(message(e)));
     return () => { active = false; };
   }, []);

@@ -1,15 +1,14 @@
 // A card's PNG export has no blank band at the bottom (Export tab "Download figure", Export selected plot…). The image is
 // the plot's own size, not the card with its title bar, and a follow-up figure without a caption keeps no room for one.
-// Synthetic data only. SVG and CSV keep their own paths; only the size and the caption room are checked here.
+// The SVG export stays as it was (the card's size, the caption room). Synthetic data only.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Node } from '../api';
 import { CARD_CHROME } from '../cards';
 import { ExportTab } from '../ui/Inspector/ExportTab';
-import { cardExportMm } from '../ui/Dialogs/ExportDialog';
+import { cardExportMm, plotImage } from '../ui/Dialogs/ExportDialog';
 import { imageSize } from './presets';
-import { withFollowUpCaption } from '../followUpView/model';
 
 const card = (width: number, height: number): Node => ({ kind: 'plot', id: 'comp', label: 'Synthetic composition', x: 0, y: 0, width, height, visual: {},
   instance: { id: 'tcinstance_comp', source: 'results_dashboard-plot_comp', inputs: {} } } as Node);
@@ -34,16 +33,34 @@ describe('PNG export size', () => {
   });
 });
 
+describe('SVG export is unchanged', () => {
+  it('keeps the card size, title bar included', () => {
+    expect(cardExportMm(card(440, 560), { format: 'svg' })).toEqual({ widthMm: 116, heightMm: 148 });
+  });
+});
+
 describe('follow-up export caption', () => {
   const figure = { data: [], layout: { margin: { l: 52, r: 20, t: 52, b: 68 }, annotations: [{ text: 'Paired t-test · 8 pairs' }] } };
-  it('an empty caption adds no bottom margin and no annotation', () => {
+  // plotImage on a follow-up card's presented figure, with Plotly and fetch stubbed: the figure and size Plotly is asked for.
+  async function exported(format: 'png' | 'svg', caption: string) {
+    const toImage = vi.fn(async () => 'data:image/png;base64,AA==');
+    vi.stubGlobal('document', { querySelectorAll: () => [] });
+    vi.stubGlobal('window', { Plotly: { toImage } });
+    vi.stubGlobal('fetch', async () => ({ blob: async () => new Blob() }));
+    await plotImage(card(440, 400), format, 116, 96, 300, { presented: { figure, caption } });
+    return toImage.mock.calls[0] as unknown as [typeof figure, { height: number }];
+  }
+  it('a PNG with an empty caption keeps no room for it', async () => {
     for (const caption of ['', '  ']) {
-      const exported = withFollowUpCaption(figure, caption);
-      expect(exported.layout.margin).toEqual(figure.layout.margin);
-      expect(exported.layout.annotations).toEqual(figure.layout.annotations);
+      const [sent] = await exported('png', caption);
+      expect(sent.layout.margin).toEqual(figure.layout.margin);
+      expect(sent.layout.annotations).toEqual(figure.layout.annotations);
     }
   });
-  it('a caption still gets its line under the plot', () => {
-    expect(withFollowUpCaption(figure, 'Patient P01 highlighted').layout.margin.b).toBe(68 + 24);
+  it('a PNG with a caption still gets its line under the plot', async () => {
+    expect((await exported('png', 'Patient P01 highlighted'))[0].layout.margin.b).toBe(68 + 24);
+  });
+  it('an SVG keeps the caption room as before', async () => {
+    expect((await exported('svg', ''))[0].layout.margin.b).toBe(68 + 24);
   });
 });
