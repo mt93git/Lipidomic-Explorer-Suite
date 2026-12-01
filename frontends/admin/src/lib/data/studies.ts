@@ -1,10 +1,11 @@
 import "server-only";
+import { goesToAtlasByMatrix } from "../atlas-matrix";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
-import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
+import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, visitAtlasCode, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -50,8 +51,7 @@ async function demoOrder(code: string) {
 }
 // The samples this browser registered for the order (the synthetic study's orders keep their seeded links).
 async function demoOrderSamples(code: string) {
-  return (await readDemoState()).samples.filter(sample => sample.orderCode === code)
-    .map(sample => ({ code: sample.code, sampleNumber: sample.sampleNumber, patient_term: sample.patient_term, time_point_term: sample.time_point_term }));
+  return (await readDemoState()).samples.filter(sample => sample.orderCode === code);
 }
 
 // ---------------------------------------------------------------- reads and writes
@@ -123,6 +123,16 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
     const { data, error } = await db.rpc("assign_order_visits", { p_order_id: order.id });
     if (error) throw refusal(error);
     const row = data as ReportRow;
+    if (row.linked > 0) {
+      const samples = await db.from("sample").select("id, matrix").eq("order_id", order.id).is("archived_at", null).not("visit_id", "is", null);
+      if (samples.error) throw refusal(samples.error);
+      const eligible = ((samples.data ?? []) as Pick<SampleRow, "id" | "matrix">[])
+        .filter(sample => goesToAtlasByMatrix(sample.matrix)).map(sample => sample.id);
+      if (eligible.length) {
+        const marks = await db.rpc("auto_mark_atlas_samples", { p_sample_ids: eligible });
+        if (marks.error) throw refusal(marks.error);
+      }
+    }
     return {
       linked: row.linked, visits: row.visits, patientsCreated: row.patients_created, visitsCreated: row.visits_created,
       withoutDay: row.without_day.map(item => ({ sampleCode: item.sample_code, timePointTerm: item.time_point_term })), withoutPatient: row.without_patient,
@@ -130,8 +140,15 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
   }
   const [order, state] = await Promise.all([demoOrder(code), demoState()]);
   if (!state.orderStudy[code]) return null;
-  const result = assignVisits(state, order.clientId, await demoOrderSamples(code), () => crypto.randomUUID());
-  await writeDemoStudies(result.state);
+  const samples = await demoOrderSamples(code);
+  const result = assignVisits(state, order.clientId, samples, () => crypto.randomUUID());
+  const atlas = new Set(state.atlas ?? []);
+  const unmarked = new Set(state.atlasUnmarked ?? []);
+  for (const sample of samples) {
+    if (goesToAtlasByMatrix(sample.matrix) && !unmarked.has(sample.code)
+      && visitAtlasCode(result.state, result.state.sampleVisit[sample.code]).error === null) atlas.add(sample.code);
+  }
+  await writeDemoStudies({ ...result.state, atlas: [...atlas] });
   return result.report;
 }
 

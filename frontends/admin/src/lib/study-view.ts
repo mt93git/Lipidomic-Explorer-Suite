@@ -175,10 +175,12 @@ export function demoPatientOverview(state: DemoStudyState, client: { id: string;
 // admin.set_sample_destination over the demo's records: marking needs the sample's visit to give a valid Atlas code.
 export function markDemoAtlas(state: DemoStudyState, sampleCode: string, on: boolean): { state: DemoStudyState } | { error: string } {
   const marked = new Set(state.atlas ?? []);
+  const unmarked = new Set(state.atlasUnmarked ?? []);
   if (on) {
     const atlas = visitAtlasCode(state, state.sampleVisit[sampleCode] ?? null);
     if (atlas.error !== null) return { error: atlas.error };
     marked.add(sampleCode);
-  } else marked.delete(sampleCode);
-  return { state: { ...state, atlas: [...marked] } };
+    unmarked.delete(sampleCode);
+  } else if (marked.delete(sampleCode)) unmarked.add(sampleCode);
+  return { state: { ...state, atlas: [...marked], atlasUnmarked: [...unmarked] } };
 }
