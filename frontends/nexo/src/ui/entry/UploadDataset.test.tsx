@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { UploadChoices, UploadDataset } from './UploadDataset';
-import { changeUploadChoice, uploadReadSummary, withDetected, type UploadChoice } from '../../api/datasetUpload';
+import { changeUploadChoice, mergeUploadChoices, uploadReadSummary, withDetected, type UploadChoice } from '../../api/datasetUpload';
 it('offers an Excel workbook dialog', () => {
  const html = renderToStaticMarkup(createElement(UploadDataset, { onUploaded() {}, onCancel() {} }));
  expect(html).toContain('Upload an Excel workbook');
@@ -27,7 +27,10 @@ it('reads a standard workbook without asking: one summary and a Change link', ()
  expect(html).not.toContain('<select');
  expect(html).toMatch(/<button type="button"[^>]*>Change<\/button>/);
  // It appears after the round trip while focus stays on Continue: a screen reader hears it.
- expect(html).toMatch(/<p class="upload-read" role="status">We read:/);
+ expect(html).toMatch(/<span role="status">We read:[^<]+<\/span> <button/);
+});
+it('has a status region ready for the workbook summary before the first response', () => {
+ expect(choicesView([], false)).toContain('<span role="status"></span>');
 });
 it('asks only what it could not read', () => {
  const html = choicesView([...standard.slice(0, 3), { name: 'mapGroup1', label: 'Condition / Group 1', choices: ['__none__', 'Condition'] }], false);
@@ -55,4 +58,14 @@ it('changing a sheet or the identifier column reads the later choices again; cha
  const field = changeUploadChoice(answers, standard, 'mapGroup1', '__none__');
  expect(field.choices).toEqual({ ...answers, mapGroup1: '__none__' });
  expect(field.missing).toBe(standard);
+});
+it('keeps earlier choices editable and asks only unanswered questions on the next response', () => {
+ const id = { ...standard[2], choices: ['FullName', 'Sample name'], detected: undefined };
+ const previous = [...standard.slice(0, 2), id];
+ const answers = { ...withDetected({}, previous), idColumn: 'Sample name' };
+ const condition = { ...standard[3], choices: ['__none__', 'Condition'], detected: undefined };
+ const missing = mergeUploadChoices(previous, [condition, standard[4]], answers);
+ expect(choicesView(missing, false).match(/<select/g)).toHaveLength(1);
+ expect(choicesView(missing, true).match(/<select/g)).toHaveLength(5);
+ expect(uploadReadSummary(missing)).toContain('Metadata sheet Metadata, columns Sample name (sample ID)');
 });

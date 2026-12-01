@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { changeUploadChoice, uploadDataset, uploadReadSummary, withDetected, type UploadAnswers, type UploadChoice } from '../../api/datasetUpload';
+import { changeUploadChoice, mergeUploadChoices, uploadDataset, uploadReadSummary, withDetected, type UploadAnswers, type UploadChoice } from '../../api/datasetUpload';
 import './UploadDataset.css';
 export function UploadDataset({ onUploaded, onCancel, workspace }: { onUploaded(adminDatasetId: string): void; onCancel(): void; workspace?: string }) {
  const dialog = useRef<HTMLDialogElement>(null);
@@ -20,7 +20,11 @@ export function UploadDataset({ onUploaded, onCancel, workspace }: { onUploaded(
   try {
    const result = await uploadDataset(file, choices, workspace, metadataFile);
    if (result.status === 'ready') onUploaded(result.adminDatasetId);
-   else { setMissing(result.missing); setChoices(withDetected(choices, result.missing)); setChanging(false); }
+   else {
+    setMissing(mergeUploadChoices(missing, result.missing, choices));
+    setChoices(withDetected(choices, result.missing));
+    setChanging(false);
+   }
   } catch (e) { setError((e as Error).message); }
   finally { setBusy(false); }
  }
@@ -43,11 +47,22 @@ export function UploadDataset({ onUploaded, onCancel, workspace }: { onUploaded(
 export function UploadChoices({ missing, choices, changing, busy, onChoose, onChange }: { missing: UploadChoice[]; choices: UploadAnswers; changing: boolean; busy: boolean;
  onChoose(name: string, value: string): void; onChange(): void }) {
  const summary = changing ? null : uploadReadSummary(missing);
+ const firstChoice = useRef<HTMLSelectElement>(null);
+ useEffect(() => { if (changing) firstChoice.current?.focus(); }, [changing]);
+ const visible = missing.filter(choice => changing || choice.detected === undefined);
  const none = (name: string) => name === 'metadataSheet' ? 'Continue without sample labels' : 'Not in this workbook';
  return <>
-  {summary && <p className="upload-read" role="status">{summary} <button type="button" className="link" disabled={busy} aria-label="Change how the workbook is read" onClick={onChange}>Change</button></p>}
-  {missing.filter(choice => changing || choice.detected === undefined).map(choice => <label key={choice.name}>{choice.label}<select required value={typeof choices[choice.name] === 'string' ? choices[choice.name] as string : ''} disabled={busy} onChange={e => onChoose(choice.name, e.target.value)}>
-   <option value="">Choose an option</option>{choice.choices.map(value => <option key={value} value={value}>{value === '__none__' ? none(choice.name) : value === '__all__' ? 'All sheets combined' : value}</option>)}
-  </select></label>)}
+  <div className={summary ? 'upload-read' : undefined}>
+   <span role="status">{summary}</span>
+   {summary && <> <button type="button" className="link" disabled={busy} aria-label="Change how the workbook is read" onClick={onChange}>Change</button></>}
+  </div>
+  {visible.map((choice, index) => {
+   const answer = choices[choice.name];
+   return <label key={choice.name}>{choice.label}
+    <select ref={index === 0 ? firstChoice : undefined} required value={typeof answer === 'string' ? answer : ''} disabled={busy} onChange={e => onChoose(choice.name, e.target.value)}>
+     <option value="">Choose an option</option>{choice.choices.map(value => <option key={value} value={value}>{value === '__none__' ? none(choice.name) : value === '__all__' ? 'All sheets combined' : value}</option>)}
+    </select>
+   </label>;
+  })}
  </>;
 }

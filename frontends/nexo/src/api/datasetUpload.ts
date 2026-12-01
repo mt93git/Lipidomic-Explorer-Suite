@@ -1,5 +1,5 @@
 import { adminHeaders, AdminSignInRequired } from './adminToken';
-/** A choice the API needs; `detected` is what it read from the standard Admin/Team name, for the user to confirm or change. */
+/** A workbook choice, with a value already read or confirmed when available. */
 export type UploadChoice = { name: string; label: string; choices: string[]; detected?: string };
 export type UploadAnswers = Record<string, string | Record<string, string>>;
 export type UploadResult = { status: 'ready'; adminDatasetId: string } | { status: 'choices'; missing: UploadChoice[] };
@@ -27,9 +27,18 @@ export function withDetected(choices: UploadAnswers, missing: UploadChoice[]): U
  for (const m of missing) if (m.detected !== undefined && out[m.name] === undefined) out[m.name] = m.detected;
  return out;
 }
+/** Keep the choices already sent to the API so Change can reopen them after another round. */
+export function mergeUploadChoices(previous: UploadChoice[], missing: UploadChoice[], answers: UploadAnswers): UploadChoice[] {
+ const pending = new Set(missing.map(choice => choice.name));
+ const confirmed = previous.flatMap(choice => {
+  const answer = answers[choice.name];
+  return typeof answer === 'string' && !pending.has(choice.name) ? [{ ...choice, detected: answer }] : [];
+ });
+ return [...confirmed, ...missing];
+}
 /** One line for what the API read: "We read: Data sheet …, Metadata sheet …, columns …"; null when it read nothing. */
 export function uploadReadSummary(missing: UploadChoice[]): string | null {
- const read = missing.filter(m => m.detected !== undefined);
+ const read = missing.filter(m => m.detected !== undefined && m.name !== 'workspace');
  if (!read.length) return null;
  const parts: string[] = [], columns: string[] = [];
  for (const { name, label, detected: v } of read) {
