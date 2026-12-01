@@ -13,11 +13,12 @@ import './PrepareScreen.css';
 // Team's imputation seed (R/utils_preparation.R); the 422 does not ask it, so it is sent only when changed.
 const teamSeed = '42';
 const groupColour = (i: number) => ['var(--s1,#2a78d6)', 'var(--s2,#eb6834)'][i] ?? 'var(--muted)';
+const tickDigitWidth = 7;
 
 /** The detection counts labelled under n + 1 bars `band` wide: every 1, 2, 5, 10… so that no two labels (11px digits, under 7
  * wide, plus a gap) overlap at any width (the chart scales as one), always with 0 and n; every bar keeps its tip and table row. */
 function axisTicks(n: number, band: number): Set<number> {
-  const room = String(n).length * 7 + 6, step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find(s => s * band >= room) ?? Math.ceil(room / band);
+  const room = String(n).length * tickDigitWidth + 6, step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500].find(s => s * band >= room) ?? Math.ceil(room / band);
   const ticks: number[] = [];
   for (let k = 0; k <= n; k += step) ticks.push(k);
   if (ticks.at(-1) !== n) { if ((n - ticks.at(-1)!) * band < room) ticks.pop(); ticks.push(n); }
@@ -26,7 +27,9 @@ function axisTicks(n: number, band: number): Set<number> {
 
 /** Lipids by how many samples detect them (Team's preview): kept in blue under left out in gray, with its table twin. */
 function histogram(preview: DatasetPreview) {
-  const W = 332, H = 150, L = 28, R = 4, T = 14, B = 30, n = preview.histogram.length - 1, band = (W - L - R) / (n + 1), bw = Math.min(24, band - 4);
+  const W = 332, H = 150, L = 28, T = 14, B = 30, n = preview.histogram.length - 1;
+  const R = Math.max(4, String(n).length * tickDigitWidth / 2), band = (W - L - R) / (n + 1);
+  const bw = Math.min(24, band - Math.min(4, band / 2));
   const max = Math.max(10, Math.ceil(Math.max(...preview.histogram.map(h => h.kept + h.leftOut)) / 10) * 10), y = (v: number) => T + (H - T - B) * (1 - v / max), base = y(0);
   const ticks = axisTicks(n, band), top = preview.histogram.reduce((a, h, k) => h.kept + h.leftOut > preview.histogram[a].kept + preview.histogram[a].leftOut ? k : a, 0);
   return <>
