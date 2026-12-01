@@ -7,8 +7,8 @@ import { volcano } from './volcano';
 import { heatmap } from './heatmap';
 import { trajectories } from './trajectories';
 import { pairedChange, pairedLens, pairsFor } from './pairedChange';
-import { chartKinds, chartOptions, chooseFeature, entries, figureTitle, patientNote } from './model';
-import { withTitle } from './frame';
+import { chartKinds, chartOptions, chooseFeature, dayNote, entries, figureTitle, lensNotes, patientNote } from './model';
+import { withLensNotes, withTitle } from './frame';
 import { iconFor } from '../ui/Library/icons';
 import { ChartFields } from '../ui/Inspector/FollowUpSection';
 import { mockFollowUpChange, mockFollowUpInfo, mockFollowUpTrajectories } from '../mock/followUp';
@@ -99,4 +99,45 @@ it('names the Patient lens like the Day filter note, only on the cards that summ
   expect(fields('volcano')).toContain(patientNote);
   expect(fields('heatmap')).toContain(patientNote);
   expect(fields('paired')).not.toContain(patientNote);
+});
+
+// Each text row of the title block, in px from the figure's top: the title (container top + pad) and every note row
+// anchored on the plot's top edge (paper y = 1, bottom, shifted up). Plotly draws a line of text at 1.3 × its font size.
+type Note = {text:string; xref:string; yref:string; y:number; yanchor:string; yshift:number; font:{size:number}};
+function titleRows(figure: {layout: {title: {text:string; pad:{t:number}; font:{size:number}}; margin:{t:number}; annotations: Note[]}}) {
+  const {title, margin, annotations} = figure.layout;
+  const rows = annotations.filter(a => a.yref === 'paper' && a.y === 1 && a.yanchor === 'bottom')
+    .map(a => ({text:a.text, top:margin.t - a.yshift - 1.3 * a.font.size, bottom:margin.t - a.yshift}));
+  return [{text:title.text, top:title.pad.t, bottom:title.pad.t + 1.3 * title.font.size}, ...rows].sort((a,b) => a.top - b.top);
+}
+it('sets the canvas lens notes in the figure, each on its own line under the subtitle, never over the title', () => {
+  expect(lensNotes('volcano', {day:'D7', patient:'P01'})).toEqual([patientNote]);
+  expect(lensNotes('heatmap', {day:'D7', patient:'P01'})).toEqual([patientNote, dayNote]);
+  expect(lensNotes('heatmap', {day:'D7'})).toEqual([dayNote]);
+  expect(lensNotes('trajectories', {day:'D7', patient:'P01'})).toEqual([]);
+  expect(lensNotes('paired', {day:'D7', patient:'P01'})).toEqual([]);
+  expect(dayNote).toBe('All days (Day filter not applied)');
+  const volcanoFigure = withTitle(volcano(rows, {...chartOptions('volcano', {}), level:'class'}, true, 'D7'), 'D7 vs BL');
+  const heatmapFigure = withTitle(heatmap(rows, days, true), 'Mean change from BL');
+  for (const [figure, kind] of [[volcanoFigure,'volcano'], [heatmapFigure,'heatmap']] as const) {
+    const before = structuredClone(figure);
+    const shown = withLensNotes(figure, lensNotes(kind, {day:'D7', patient:'P01'}));
+    expect(figure).toEqual(before); // the card's own figure is untouched: the notes are a view of it
+    expect(shown.data).toEqual(figure.data);
+    expect(shown.layout.title).toEqual(figure.layout.title);
+    const rowsShown = titleRows(shown as never);
+    // Title first, then the test subtitle, then one line per lens note, all above the plot and none overlapping.
+    expect(rowsShown.map(r => r.text)).toEqual([figure.layout.title.text, notes(figure)[0], ...lensNotes(kind, {day:'D7', patient:'P01'})]);
+    for (const [i, row] of rowsShown.entries()) {
+      expect(row.top).toBeGreaterThanOrEqual(i ? rowsShown[i-1].bottom : 0);
+      expect(row.bottom).toBeLessThanOrEqual(shown.layout.margin.t);
+    }
+    // Sized like the figure's other notes (px in the figure, so they scale with the card), left-aligned in the plot's width.
+    const lens = shown.layout.annotations.filter((a: Note) => a.text.endsWith('not applied)'));
+    expect(lens.length).toBe(kind === 'heatmap' ? 2 : 1);
+    for (const note of lens) expect(note).toMatchObject({xref:'paper', yref:'paper', x:0, xanchor:'left', font:{size:10}});
+    // 10 px text is at most ~0.6 em per character: each note fits the plot's width on a standard 440 px card.
+    for (const note of lens) expect(note.text.length * 6).toBeLessThan(440 - shown.layout.margin.l - shown.layout.margin.r);
+  }
+  expect(withLensNotes(heatmapFigure, [])).toBe(heatmapFigure);
 });

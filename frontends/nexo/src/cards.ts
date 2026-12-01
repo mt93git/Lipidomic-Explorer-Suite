@@ -1,5 +1,6 @@
 import { chartFigure } from './followUpCharts/data';
-import { chartKind, patientNote, showsOneVisit, summarisesPatients } from './followUpCharts/model';
+import { chartKind, dayNote, lensNotes, showsOneVisit, summarisesPatients } from './followUpCharts/model';
+import { withLensNotes } from './followUpCharts/frame';
 import { trajectoryLens } from './followUpCharts/trajectories';
 import { pairedLens } from './followUpCharts/pairedChange';
 import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
@@ -346,16 +347,16 @@ export class Card {
     const raw = this.figure as import('./editor/applyEditor').Figure | undefined;
     const kind = chartKind(this.node.instance?.source);
     // Patient trajectories and paired changes take the canvas Patient lens like a Team plot; the cards that show one
-    // visit redraw for a new Day unless they pin one.
+    // visit redraw for a new Day unless they pin one; the volcano and the heatmap redraw when their lens notes change.
     if (kind && kind !== 'trajectories') {
-      this.showFollowUpNote(false);
       if (!this.node.finished && showsOneVisit(kind) && !this.inputs.timepoint && previous.day !== selection.day) { this.reload(); return; }
-      if (kind !== 'paired' || previous.patient === selection.patient) return;
+      if (kind === 'paired' ? previous.patient === selection.patient
+        : lensNotes(kind,previous).join('\n') === lensNotes(kind,selection).join('\n')) return;
     }
     const viewed = raw && this.view(selection, raw);
     this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!viewed?.showsAllDays));
     if (this.renderKind !== 'plotly' || previous.day === selection.day && previous.patient === selection.patient) return;
-    if (raw && !viewed?.caption && !this.view(previous, raw).caption) return;
+    if (raw && !(kind && summarisesPatients(kind)) && !viewed?.caption && !this.view(previous, raw).caption) return;
     this.png = undefined; this.pngFor = undefined;
     const tier = this.current;
     if (tier === 'live' || tier === 'frozen') {
@@ -365,15 +366,10 @@ export class Card {
   }
 
   private showFollowUpNote(show: boolean) {
-    const kind = chartKind(this.node.instance?.source);
-    // "Statistics are off" is in the follow-up figure's own note row; the lens notes sit in its title row, clear of the axes.
-    const notes = kind && !this.node.finished ? [
-      summarisesPatients(kind) && this.followUpSelection.patient ? patientNote : '',
-      kind === 'heatmap' && this.followUpSelection.day ? 'All days (Day filter not applied)' : '',
-    ].filter(Boolean).join('\n') : '';
-    if (!(kind ? notes : show)) { this.followUpNote.remove(); return; }
-    this.followUpNote.className = kind ? 'card-follow-up-note card-follow-up-note-top' : 'card-follow-up-note';
-    this.followUpNote.textContent = notes || 'All days (Day filter not applied)';
+    // A follow-up card says what the lens leaves out in its own figure, under its subtitle (frame.ts withLensNotes).
+    if (!show || chartKind(this.node.instance?.source)) { this.followUpNote.remove(); return; }
+    this.followUpNote.className = 'card-follow-up-note';
+    this.followUpNote.textContent = dayNote;
     this.followUpNote.title = this.followUpNote.textContent;
     if (!this.followUpNote.isConnected) this.el.append(this.followUpNote);
   }
@@ -382,7 +378,7 @@ export class Card {
     const kind = chartKind(this.node.instance?.source);
     if (kind === 'trajectories') return trajectoryLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1, this.lensStyle?.outline ?? '');
     if (kind === 'paired') return pairedLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1);
-    if (kind) return {figure:figure as import('./editor/applyEditor').Figure,showsAllDays:false,caption:''};
+    if (kind) return {figure:withLensNotes(figure as import('./editor/applyEditor').Figure, lensNotes(kind,selection)),showsAllDays:false,caption:''};
     return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection, this.lensStyle);
   }
 

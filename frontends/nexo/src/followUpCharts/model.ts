@@ -1,5 +1,6 @@
 import type { CatalogEntry } from '../api/types';
 import type { ChangeRow, Level, Test, Visit } from '../api/followUp';
+import type { FollowUpSelection } from '../followUpView/model';
 
 /** The four Nexo-owned follow-up cards. A card's node carries instance.source `nexo_followup-<kind>` and its settings in
  *  instance.inputs; the node itself is kept in Nexo's checkpoint member (checkpoint.ts), never in Team's canvas. */
@@ -27,6 +28,13 @@ export const changesOnly = 'Statistics are off for this design: showing changes 
 export const patientNote = 'All patients (Patient lens not applied)';
 /** Kinds that summarise all patients: the canvas Patient lens does not apply to them. */
 export const summarisesPatients = (kind: ChartKind) => kind === 'volcano' || kind === 'heatmap';
+/** The heatmap shows every visit whatever the canvas Day, worded like Team's note. */
+export const dayNote = 'All days (Day filter not applied)';
+/** What the canvas Day and Patient do not change on this card, one note per line under its subtitle (frame.ts). */
+export const lensNotes = (kind: ChartKind, selection: FollowUpSelection) => [
+  ...(summarisesPatients(kind) && selection.patient ? [patientNote] : []),
+  ...(kind === 'heatmap' && selection.day ? [dayNote] : []),
+];
 /** Kinds that show one visit: they follow the canvas Day unless the card pins one. */
 export const showsOneVisit = (kind: ChartKind) => kind === 'volcano' || kind === 'paired';
 /** Kinds that draw one feature for each patient. */
