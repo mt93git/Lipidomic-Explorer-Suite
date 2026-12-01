@@ -12,12 +12,29 @@ describe("sample label reader", () => {
     ["Yale-003-D5-T2", "Yale-003", 5, 2],
     ["YALE 003 DAY 12 tube 4", "Yale-003", 12, 4],
     ["Yale-003-D5 #3", "Yale-003", 5, 3],
-  ])("reads %j as %s day %i", (text, patient, day, tube) => {
-    expect(parseSampleLabel(text)).toEqual({ patient, day, raw: text, ...(tube === undefined ? {} : { tube }) });
+    // The tubes carry only the patient ID: the day is optional.
+    ["Yale-012", "Yale-012", undefined, undefined],
+    ["YALE012", "Yale-012", undefined, undefined],
+    [" yale 012\n", "Yale-012", undefined, undefined],
+    ["Yale-12345", "Yale-12345", undefined, undefined],
+    ["Yale-012-T2", "Yale-012", undefined, 2],
+  ])("reads %j as %s day %s", (text, patient, day, tube) => {
+    expect(parseSampleLabel(text)).toEqual({ patient, raw: text, ...(day === undefined ? {} : { day }), ...(tube === undefined ? {} : { tube }) });
+  });
+
+  // The Behaviour Atlas reads a patient ID with ^([A-Za-z]+)-?(\d+) and an optional -D(\d+): every ID it reads must give
+  // the same patient (prefix and number as written) and day here.
+  it("agrees with the Behaviour Atlas pattern on every ID it reads", () => {
+    const atlas = /^([A-Za-z]+)-?(\d+)(?:-D(\d+))?$/;
+    for (const id of ["Yale-012", "Yale012", "yale-7", "YALE-0003", "Yale-012-D5", "Yale012-D14", "Ab-1-D0", "Site-123456"]) {
+      const [, prefix, number, day] = atlas.exec(id)!;
+      const read = parseSampleLabel(id);
+      expect(read?.patient.toLowerCase(), id).toBe(`${prefix}-${number}`.toLowerCase());
+      expect(read?.day, id).toBe(day === undefined ? undefined : Number(day));
+    }
   });
 
   it.each([
-    ["Yale-003", /no day/i, undefined],
     ["Yale-003-D", /day without a number/i, undefined],
     ["Yale-003-D5 extra", /after the label/i, "Yale-003"],
     ["Sample: Yale-003-D5", /inside other text/i, "Yale-003"],
@@ -35,6 +52,8 @@ describe("sample label reader", () => {
   it("formats what was read for the confirm step and maps patient IDs with or without a day", () => {
     expect(formatSampleLabel({ patient: "Yale-003", day: 5, raw: "x" })).toBe("Patient Yale-003 · Day 5");
     expect(formatSampleLabel({ patient: "Yale-003", day: 5, tube: 2, raw: "x" })).toBe("Patient Yale-003 · Day 5 · Tube 2");
+    expect(formatSampleLabel({ patient: "Yale-012", raw: "x" })).toBe("Patient Yale-012");
+    expect(formatSampleLabel({ patient: "Yale-012", day: null })).toBe("Patient Yale-012");
     expect(parsePatientId("YALE 003")).toEqual({ patient: "Yale-003" });
     expect(parsePatientId("Yale-003-D5")).toEqual({ patient: "Yale-003", day: 5 });
     expect(parsePatientId("Yale 003 notes")).toBeNull();
