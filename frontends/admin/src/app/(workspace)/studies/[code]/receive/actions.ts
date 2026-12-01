@@ -31,8 +31,8 @@ export async function receiveTubeAction(input: { study: string; order: string | 
   }
 }
 
-// "Take photo" (only shown when LABEL_VISION_URL is set): the photo is read in memory by the local vision model and only
-// the text it read comes back, to go through the same confirm step. Nothing of the photo is kept or logged.
+// "Take photo" (only shown when lib/label-vision.ts is configured: a local model or the OpenAI API): the photo is read in
+// memory by the vision model and only the text it read comes back, to go through the same confirm step. Nothing of the photo is kept or logged.
 export async function readLabelPhotoAction(form: FormData): Promise<{ text: string } | { error: string }> {
   const session = await getAppSession();
   if (!session) return redirectAfterAction("/sign-in");

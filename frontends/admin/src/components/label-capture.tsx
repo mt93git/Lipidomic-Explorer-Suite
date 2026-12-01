@@ -9,7 +9,7 @@ import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabe
 // Privacy: the camera frame is read in the browser only. The detector looks at the live <video>; no frame is drawn,
 // stored or uploaded, the camera is stopped as soon as a code is read, and this component makes no network call
 // (tests/label-capture.test.tsx checks the source for upload APIs). "Take photo" appears only when the caller passes
-// readPhoto (the server has a local vision model, LABEL_VISION_URL): the chosen photo is handed to it as is, never kept
+// readPhoto (the server has a vision model, lib/label-vision.ts): the chosen photo is handed to it as is, never kept
 // here, and whatever comes back goes through the same reader and confirm step.
 
 // What Confirm hands over: the label with the day picked (null = Day pending).
@@ -116,7 +116,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props)
     }
   }
 
-  // The photo goes to the caller (a local model on the server) and is dropped here at once; its text is read as typed.
+  // The photo goes to the caller (the server's vision model) and is dropped here at once; its text is read as typed.
   async function photo(file: File | undefined) {
     if (photoInput.current) photoInput.current.value = "";
     if (!file || !readPhoto) return;

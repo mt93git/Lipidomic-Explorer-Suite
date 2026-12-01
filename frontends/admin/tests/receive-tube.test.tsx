@@ -103,17 +103,21 @@ describe("study page", () => {
 });
 
 describe("Take photo", () => {
-  it("is shown only when the server has LABEL_VISION_URL; what the model read goes to the same confirm step", async () => {
-    vi.stubEnv("LABEL_VISION_URL", "");
-    const { unmount } = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
-    expect(screen.getByRole("heading", { name: "Receive a tube" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Take photo" })).not.toBeInTheDocument();
-    unmount();
-
-    vi.stubEnv("LABEL_VISION_URL", "http://127.0.0.1:9/v1/chat/completions");
-    const { unmount: unmountPage } = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
-    expect(screen.getByRole("button", { name: "Take photo" })).toBeVisible();
-    unmountPage();
+  it("is shown only when the server has a vision model (a local URL or an OpenAI key, and a model); what it read goes to the same confirm step", async () => {
+    const takePhoto = async (env: Record<string, string>) => {
+      for (const name of ["LABEL_VISION_URL", "LABEL_VISION_API_KEY", "LABEL_VISION_MODEL"]) vi.stubEnv(name, env[name] ?? "");
+      const view = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
+      expect(screen.getByRole("heading", { name: "Receive a tube" })).toBeVisible();
+      const shown = screen.queryByRole("button", { name: "Take photo" }) !== null;
+      view.unmount();
+      return shown;
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await takePhoto({})).toBe(false);
+    expect(await takePhoto({ LABEL_VISION_API_KEY: "fake" })).toBe(false); // no model
+    expect(await takePhoto({ LABEL_VISION_URL: "http://127.0.0.1:9/v1/chat/completions" })).toBe(false); // no model
+    expect(await takePhoto({ LABEL_VISION_URL: "http://127.0.0.1:9/v1/chat/completions", LABEL_VISION_MODEL: "synthetic-vision" })).toBe(true);
+    expect(await takePhoto({ LABEL_VISION_API_KEY: "fake", LABEL_VISION_MODEL: "synthetic-vision" })).toBe(true);
     vi.unstubAllEnvs();
 
     const readPhoto = vi.fn().mockResolvedValue({ text: "Yale-012" });

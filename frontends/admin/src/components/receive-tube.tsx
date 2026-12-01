@@ -10,11 +10,11 @@ type Props = {
   orders: IntakeOrder[];
   patients: IntakePatient[];
   receive: (input: { study: string; order: string | null; patient: string; day: number | null }) => Promise<ReceiveResult>;
-  // Only when the server has a local vision model (LABEL_VISION_URL); see lib/label-vision.ts.
+  // Only when the server has a vision model configured (a local one or the OpenAI API); see lib/label-vision.ts.
   readPhoto?: (form: FormData) => Promise<{ text: string } | { error: string }>;
 };
 
-// "Receive a tube" on a study: read the tube's patient ID (scan, type, or photo with a local model), pick the day at
+// "Receive a tube" on a study: read the tube's patient ID (scan, type, or photo read by a vision model), pick the day at
 // the confirm step (suggested from the patient's last visit and the study's usual gap) or Day pending, choose the
 // order it arrived with, and Confirm creates the patient if new and the visit. Each confirmed tube updates the
 // suggestions for the next one.
