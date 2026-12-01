@@ -498,7 +498,8 @@ dialog.analysis-sheet { position:fixed; inset:0 0 0 auto; margin:0; width:380px;
 .tile-count{position:absolute;top:-6px;right:-7px;min-width:18px;height:18px;padding:0 4px;border:2px solid var(--paper);border-radius:var(--radius-pill);background:var(--green-strong);color:var(--paper);font-size:11px;font-weight:700;line-height:14px;text-align:center}
 .library-row.tile strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-size:var(--font-small);font-weight:500;color:var(--ink)}
 .library-row.tile[data-state=Added] strong{color:var(--navy);font-weight:600}
-.library-row.tile small{display:block;font-size:var(--font-label);line-height:1.25;color:var(--muted)}
+/* UX6-A: the caption sits in the tile's button (button{white-space:nowrap}): it wraps and clamps inside the tile, as the name does. */
+.library-row.tile small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-size:var(--font-label);line-height:1.25;color:var(--muted)}
 .library-row.tile[data-state="Requires configuration"] small{color:var(--amber-fg)}
 .library-row.tile .tile-more,.library-row.tile .tile-cancel{position:absolute;top:2px;left:2px;width:22px;height:22px;padding:0;display:grid;place-items:center;border:1px solid var(--line-strong);border-radius:var(--radius-pill);background:var(--paper);color:var(--accent);font-size:14px;font-weight:400;line-height:1}
 .library-row.tile .tile-more{opacity:0;transition:opacity var(--motion-hover) var(--ease)}
