@@ -10,6 +10,7 @@ import ReceiveTubeRedirect from "@/app/(workspace)/studies/[code]/receive/page";
 import StudyPage from "@/app/(workspace)/studies/[code]/page";
 import { ReceiveTube } from "@/components/receive-tube";
 import { ReceiveTubePanel } from "@/components/receive-tube-panel";
+import { getAtlasMovieCounts } from "@/lib/data/atlas-movies";
 import { getClientIntake } from "@/lib/data/study-intake";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
@@ -18,6 +19,7 @@ import { suggestDay, usualGap } from "@/lib/study-intake";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
+vi.mock("@/lib/data/atlas-movies", () => ({ getAtlasMovieCounts: vi.fn() }));
 vi.mock("@/lib/session", () => ({ getAppSession: vi.fn(), requireWorkspace: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("not-found"); }, redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
@@ -170,6 +172,16 @@ describe("study page", () => {
     expect(screen.getByRole("link", { name: "Clinical workbook" })).toHaveAttribute("href", "/clients/example-cedar/clinical");
     await expect(ReceiveTubeRedirect({ params: Promise.resolve({ code: "STD002" }) })).rejects.toThrow("redirect:/receive?client=example-cedar");
     await expect(ReceiveTubeRedirect({ params: Promise.resolve({ code: "STD999" }) })).rejects.toThrow("not-found");
+  });
+
+  it("filters to marked Atlas codes and reads only their movie counts", async () => {
+    vi.mocked(getAtlasMovieCounts).mockReturnValueOnce({ "SYN-001-D0": 2, "SYN-002-D7": 1 });
+    render(await StudyPage({ params: Promise.resolve({ code: "STD001" }), searchParams: Promise.resolve({ atlas: "1" }) }));
+    expect(screen.getByRole("link", { name: "Atlas" })).toHaveAttribute("aria-current", "page");
+    expect(getAtlasMovieCounts).toHaveBeenCalledWith(["SYN-001-D0", "SYN-002-D7"]);
+    const codes = screen.getByRole("list", { name: "Atlas codes" });
+    expect(within(codes).getAllByRole("listitem").map(item => item.textContent)).toEqual(["SYN-001-D0 · 2 movies", "SYN-002-D7 · 1 movie"]);
+    expect(screen.queryByRole("table", { name: "Coverage" })).toBeNull();
   });
 });
 

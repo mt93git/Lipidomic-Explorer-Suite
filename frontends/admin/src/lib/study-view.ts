@@ -45,11 +45,18 @@ export function visitAtlasCode(overview: Pick<StudyOverview, "patients" | "visit
 // One line of "Copy Atlas codes": a sample of the order marked for the Atlas, with its visit's Atlas code and matrix.
 export type AtlasLine = { code: string; sample: string; matrix: string | null };
 // The order's samples marked for the Atlas (those whose visit gives an Atlas code), sorted by code then sample.
-export function orderAtlasLines(overview: StudyOverview, orderCode: string): AtlasLine[] {
+function atlasLines(overview: StudyOverview, samples: DerivedSample[]): AtlasLine[] {
   const numeric = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
-  return overview.samples.filter(item => item.atlas && item.orderCode === orderCode)
+  return samples.filter(item => item.atlas)
     .flatMap(item => { const code = visitAtlasCode(overview, item.visitId).code; return code ? [{ code, sample: item.code, matrix: item.matrix }] : []; })
     .sort((a, b) => numeric(a.code, b.code) || numeric(a.sample, b.sample));
+}
+export function orderAtlasLines(overview: StudyOverview, orderCode: string): AtlasLine[] {
+  return atlasLines(overview, overview.samples.filter(item => item.orderCode === orderCode));
+}
+export function studyAtlasCodes(overview: StudyOverview): string[] {
+  const codes = atlasLines(overview, overview.samples).map(line => line.code);
+  return [...new Set(codes.filter(code => ATLAS_PATTERN.test(code)))];
 }
 // "<Atlas code>\t<sample ID>\t<matrix>", one line per sample, as the clipboard gets it (pastes into three columns).
 export const atlasClipboard = (lines: readonly AtlasLine[]): string => lines.map(line => `${line.code}\t${line.sample}\t${line.matrix ?? ""}`).join("\n");
