@@ -10,7 +10,7 @@ import { datasetTitle } from './ui/datasetPrepare';
 import { findDatasetUpdate } from './ui/reopenDatasetVersion';
 import type { DatasetUpdate } from './ui/datasetVersion';
 import { savedDataset } from './state/savedDataset';
-import { designOrder } from './ui/followUp';
+import { designOrder, withVisitSamples } from './ui/followUp';
 import { validateSavedDesign, withSavedDesign } from './state/nexo';
 import { followUpIndex } from './followUpView/model';
 import type { CanvasFollowUp } from './followUpView/preference';
@@ -200,6 +200,17 @@ function Boot() {
       if (design && !collab() && (!result.session.design?.confirmed || order && JSON.stringify(result.session.design.timepointOrder ?? []) !== JSON.stringify(order)))
         result.session.design = await confirmDesign(result.session.sessionId, design.unit, design.type, ...(order ? [order] : [])).catch(() => result.session.design);
       if (!attempt.current()) return;
+      const saved = validateSavedDesign(result.session.nexo?.design ?? settings?.design);
+      if (saved?.type === 'paired' && saved.followUp && settings && !result.session.nexo?.design?.followUp?.samples) {
+        // A project link skips Prepare. Read the same metadata choices for that dataset.
+        if (!choices && !saved.followUp.samples) {
+          const metadata = await openDatasetSession(id, undefined, attempt.controller.signal).catch(() => undefined);
+          if (!attempt.current()) return;
+          if (metadata?.status === 'choices') choices = metadata.choices;
+        }
+        const followUp = choices?.sampleFields ? withVisitSamples(saved.followUp, choices.sampleFields, settings.samples) : saved.followUp;
+        result.session.nexo = withSavedDesign(result.session.nexo ?? undefined, { ...saved, followUp });
+      }
       const created = await project({ kind: 'dataset', id }, result.session, attempt.controller.signal, settings); if (!attempt.current()) return;
       setStarter(starterOpen({ kind: 'dataset', collaborating: created || !!collab(), created, reprepared: reprepared.current })); reprepared.current = false;
       const confirmed = validateSavedDesign(settings?.design);

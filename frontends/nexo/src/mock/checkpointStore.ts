@@ -9,9 +9,9 @@ const persist=()=>sessionStorage.setItem(key,JSON.stringify(saved));
 // Start's empty state (sessionStorage 'nexo-mock-entry' = 'empty', mock/entry.ts) has no checkpoints either.
 const emptyEntry=()=>{try{return sessionStorage.getItem('nexo-mock-entry')==='empty';}catch{return false;}};
 export const checkpointRecords=():Checkpoint[]=>emptyEntry()?[]:[...initial.map(c=>({...c,sizeBytes:c.bytes,createdAt:'2026-01-01T00:00:00Z',source:'folder' as const})),...saved.map(c=>c.record)];
+export const checkpointDataset=(id:string)=>structuredClone(saved.find(c=>c.record.id===id)?.dataset);
 export const checkpointCanvas=(id:string)=>structuredClone(saved.find(c=>c.record.id===id)?.state);
 export const checkpointNexo=(id:string)=>structuredClone(saved.find(c=>c.record.id===id)?.nexo);
-export const checkpointDataset=(id:string)=>structuredClone(saved.find(c=>c.record.id===id)?.dataset);
 export async function putCheckpoint(name:string,state:unknown,nexo?:import('../state/nexo').Nexo,dataset?:DatasetSession['dataset']):Promise<Checkpoint>{
  if(!name.trim()||Array.from(name.trim()).length>80)throw Error('Checkpoint name must be 1–80 characters');
  const bytes=new Uint8Array(await checkpointZip(state,name.trim(),nexo).arrayBuffer());const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');

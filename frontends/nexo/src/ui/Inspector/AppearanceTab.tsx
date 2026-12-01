@@ -3,6 +3,8 @@ import type {Node,Visual} from '../../state/document';
 import type {CanvasHandle} from '../../canvas/handle';
 import {type Figure,type Preset,presetEditor} from '../../editor/applyEditor';
 import {isHex,reduceEditor,serializeEditor,type EditorAction,type EditorState} from '../../editor/editorState';
+import { hasVisitScores } from '../../editor/patientVisits';
+import { scoreFollowUp } from '../../pcaDesign';
 import PlotEditor from '../PlotEditor/PlotEditor';
 import type {AppearancePatch} from '../../state/visualCommands';
 import {SizeSection} from './SizeSection';
@@ -46,7 +48,7 @@ export function AppearanceTab({node,handle}:{node:import('../../api').Node;handl
  const size=<SizeSection geometry={{width:current.width,height:current.height,x:current.x,y:current.y}} onSize={size=>handle.setCardSize(node.id,size)} onPosition={pos=>handle.setCardPosition(node.id,pos)}/>;
  const sizeSummary=`${Math.round(current.width)} × ${Math.round(current.height)} px`;
  const styleBar=<StyleBar id={node.id} handle={handle} hasFigure={!!figure} flush={flush}/>;
- if(figure)return <PlotEditor styleHost={{handle,id:node.id,flush}} nexoStyle={handle.nexoStyle(node.id)} onNexoStyle={style=>handle.setNexoStyle(node.id,style)} teamView={handle.isTeamView(node.id)} onTeamView={show=>handle.showAsTeam(node.id,show)} figure={figure} traces={figure.data} legendGroups={legendGroupsOf(figure)} editor={editor} onChange={change} onUndo={()=>change({type:'undo'})} onRedo={()=>change({type:'redo'})} onReset={()=>change({type:'reset'})} onMatchFonts={matchFonts} onPreset={(preset:Preset)=>change({type:'replace',editor:presetEditor(preset,figure,editor)})}
+ if(figure)return <PlotEditor canConnectVisits={hasVisitScores(figure,scoreFollowUp(current.instance?.source ?? current.id,handle.savedDesign?.()))} styleHost={{handle,id:node.id,flush}} nexoStyle={handle.nexoStyle(node.id)} onNexoStyle={style=>handle.setNexoStyle(node.id,style)} teamView={handle.isTeamView(node.id)} onTeamView={show=>handle.showAsTeam(node.id,show)} figure={figure} traces={figure.data} legendGroups={legendGroupsOf(figure)} editor={editor} onChange={change} onUndo={()=>change({type:'undo'})} onRedo={()=>change({type:'redo'})} onReset={()=>change({type:'reset'})} onMatchFonts={matchFonts} onPreset={(preset:Preset)=>change({type:'replace',editor:presetEditor(preset,figure,editor)})}
   cardBackground={background} sizeFields={size} sizeSummary={sizeSummary} styleBar={styleBar}/>;
  // An image card (a PNG from Team): what can still change.
  return <div className="plot-editor"><p className="style-note">{is.imageNote}</p>
