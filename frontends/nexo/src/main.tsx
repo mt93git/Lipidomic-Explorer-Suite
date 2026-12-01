@@ -179,6 +179,8 @@ function Boot() {
       if (!attempt.current()) return;
       setFollowUp(datasetId && confirmed ? canvasFollowUp(datasetId, dataset?.version ?? metadata?.version ?? 1, confirmed, metadata, dataset?.settings) : undefined);
       setPrepared(undefined); setStarter('none'); show(opened);
+      // The board's title is its dataset ("ORD058 · v1"), as a dataset open says it; App puts a checkpoint's own name first.
+      const name = datasetTitle(opened); if (name) document.title = name; setTitle(name);
       if (!shared) { url.searchParams.set('checkpoint', id); history.replaceState(null, '', url); }
     }
     catch (e) { if (attempt.current()) fail(e); }

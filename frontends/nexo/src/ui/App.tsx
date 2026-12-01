@@ -108,9 +108,10 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
   const collaborating = !!collab(), unsynced = useRef(false), resyncing = useRef<() => boolean>(() => false);
   const [collabText, setCollabText] = useState('Connecting'), [engineText, setEngineText] = useState('');
   const saver=useRef<ReturnType<typeof createAutosave> | null>(null);
-  // The top bar names the checkpoint this page opened (or last saved by name), or the dataset it was prepared from; autosave keeps it.
+  // The top bar names the checkpoint this page opened (or last saved by name), or the dataset it was prepared from; an
+  // autosave never names it (checkpointLabel).
   const [projectName,setProjectName]=useState<string>(title ?? s.project);
-  useEffect(()=>{const id=new URL(location.href).searchParams.get('checkpoint');if(!id)return;let live=true;void listCheckpoints().then(list=>{if(live)setProjectName(name=>name===s.project?checkpointLabel(list,id,s.project):name);}).catch(()=>{});return()=>{live=false;};},[]);
+  useEffect(()=>{const id=new URL(location.href).searchParams.get('checkpoint');if(!id)return;let live=true;void listCheckpoints().then(list=>{if(live)setProjectName(name=>name===s.project||name===title?checkpointLabel(list,id,name):name);}).catch(()=>{});return()=>{live=false;};},[]);
   async function saveSnapshot(source: Session, label: string, token = `checkpoint-${crypto.randomUUID()}`) {
     if (!handle?.snapshotState) throw Error(s.canvasNotReady);
     const snapshot = handle.snapshotState(), receipt = savedDataset(source.dataset);
