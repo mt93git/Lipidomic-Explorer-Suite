@@ -17,14 +17,14 @@ afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, "medi
 
 function typeLabel(text: string) {
   fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
-  fireEvent.click(screen.getByRole("button", { name: "Read label" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
 }
 
 describe("label capture", () => {
   it("without a barcode reader, reads a typed label and only uses it after Confirm", () => {
     const onConfirm = vi.fn();
     render(<LabelCapture onConfirm={onConfirm} />);
-    expect(screen.queryByRole("button", { name: "Scan label" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Scan barcode" })).not.toBeInTheDocument();
     typeLabel("YALE 003 D5");
     expect(screen.getByText("Patient YALE-003 · Day 5")).toBeVisible();
     expect(onConfirm).not.toHaveBeenCalled();
@@ -32,10 +32,10 @@ describe("label capture", () => {
     expect(onConfirm).toHaveBeenCalledWith({ patient: "YALE-003", day: 5, raw: "YALE 003 D5" });
   });
 
-  it("Edit goes back to the text with what was read; a near-miss offers its suggestion", () => {
+  it("Change ID goes back to the text with what was read; a near-miss offers its suggestion", () => {
     render(<LabelCapture onConfirm={vi.fn()} />);
     typeLabel("Yale-003-D5");
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
     expect(screen.getByLabelText("Label text")).toHaveValue("Yale-003-D5");
     typeLabel("Sample: Yale-003-D5");
     expect(screen.getByText(/inside other text/)).toBeVisible();
@@ -51,7 +51,7 @@ describe("label capture", () => {
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop }] }) } });
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
     render(<LabelCapture onConfirm={vi.fn()} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Scan label" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Scan barcode" }));
     expect(await screen.findByText("Patient Yale-003 · Day 5")).toBeVisible();
     expect(screen.getByRole("button", { name: "Confirm" })).toBeVisible();
     expect(stop).toHaveBeenCalled();

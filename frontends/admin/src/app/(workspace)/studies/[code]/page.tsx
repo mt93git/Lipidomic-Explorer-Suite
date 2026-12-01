@@ -27,7 +27,7 @@ export default async function StudyPage({ params }: Props) {
         <p>{overview.study.title}{orders.length > 0 && <> · Orders {orders.map((order, i) => <span key={order}>{i > 0 && ", "}<Link className="mono" href={`/orders/${order}`}>{order}</Link></span>)}</>}</p>
       </div>
       <div className="form-row">
-        <Link className="button" href={`/studies/${overview.study.code}/receive`}>Receive a tube</Link>
+        <Link className="button" href={`/studies/${overview.study.code}/receive`}>Receive a study tube</Link>
         <Link className="button secondary" href={`/studies/${overview.study.code}/clinical`}>Clinical workbook</Link>
       </div>
     </div>

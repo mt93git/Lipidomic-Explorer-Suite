@@ -5,13 +5,13 @@ import { ReceiveTubePanel } from "@/components/receive-tube-panel";
 import { getStudyIntake, listClientStudies } from "@/lib/data/study-intake";
 import { requireWorkspace } from "@/lib/session";
 
-export const metadata: Metadata = { title: "Receive a tube" };
+export const metadata: Metadata = { title: "Receive a study tube" };
 
 type Search = { client?: string | string[]; study?: string | string[] };
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 const STUDY = /^STD\d{3,}$/;
 
-// "Receive a tube" from the sidebar (0045): pick the client (picked already when there is only one), then one of its
+// "Receive a study tube" from the sidebar (0045): pick the client (picked already when there is only one), then one of its
 // studies or a new one, then the same tube label panel as /studies/[code]/receive. Each step is a link with the choice
 // in the URL (?client=…&study=…), so a choice survives a reload and the study page's link presets both.
 export default async function ReceivePage({ searchParams }: { searchParams: Promise<Search> }) {
@@ -28,9 +28,9 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow">Lab work / Receive a tube{client && <> / <Link href={href({ client: client.id })}>{client.name}</Link></>}{study && <> / <Link href={`/studies/${study.study.code}`}>{study.study.code}</Link></>}</div>
-        <h1>Receive a tube</h1>
-        <p>Choose the client and the study, then scan or type the patient ID on the tube and pick the study day of the draw, or leave it pending until the clinical workbook gives it. Confirm records the patient (if new) and the visit.</p>
+        <div className="eyebrow">Lab work / Receive a study tube{client && <> / <Link href={href({ client: client.id })}>{client.name}</Link></>}{study && <> / <Link href={`/studies/${study.study.code}`}>{study.study.code}</Link></>}</div>
+        <h1>Receive a study tube</h1>
+        <p>Choose the client and the study, then type or scan the patient ID on the tube and pick the study day of the visit, or leave it pending until the clinical workbook gives it. Confirm records the patient (if new) and the visit.</p>
       </div>
       {client && clients.length > 1 && <Link className="button secondary" href="/receive">Change client</Link>}
     </div>

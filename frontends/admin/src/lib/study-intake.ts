@@ -10,7 +10,7 @@ export type StudyIntake = { study: { id: string; clientId: string; code: string;
 export type TubeInput = { patient: string; day: number | null; orderCode: string | null };
 export type TubeResult = { patient: string; day: number | null; patientCreated: boolean; visitCreated: boolean };
 
-// The study's usual gap between two draws of a patient: the most frequent difference between consecutive dated visits
+// The study's usual gap between two visits of a patient: the most frequent difference between consecutive dated visits
 // (the smaller one on a tie), or null while no patient has two dated visits.
 export function usualGap(patients: readonly IntakePatient[]): number | null {
   const counts = new Map<number, number>();
@@ -23,15 +23,15 @@ export function usualGap(patients: readonly IntakePatient[]): number | null {
   return best ? best[0] : null;
 }
 
-// The day the confirm step suggests: the patient's last visit day plus the usual gap; empty for a new patient, a
-// patient without a dated visit, or a study without a usual gap yet.
+// The day the confirm step offers ("Use suggested: 21 (last visit 14 + usual gap 7)"): the patient's last visit day plus
+// the usual gap; none for a new patient, a patient without a dated visit, or a study without a usual gap yet.
 export function suggestDay(code: string, patients: readonly IntakePatient[], gap: number | null): { day: number | null; note: string } {
   const patient = patients.find(item => item.code.toLowerCase() === code.toLowerCase());
-  if (!patient) return { day: null, note: "New patient in this study: enter the day of this draw." };
-  if (!patient.days.length) return { day: null, note: "This patient has no visit with a day yet: enter the day of this draw." };
+  if (!patient) return { day: null, note: "New patient in this study: enter the day of this visit." };
+  if (!patient.days.length) return { day: null, note: "This patient has no visit with a day yet: enter the day of this visit." };
   const last = Math.max(...patient.days);
   if (gap === null) return { day: null, note: `Last visit: day ${last}. The study has no usual gap yet: enter the day.` };
-  return { day: last + gap, note: `Suggested: last visit day ${last} + the study's usual gap of ${gap} ${gap === 1 ? "day" : "days"}.` };
+  return { day: last + gap, note: `(last visit ${last} + usual gap ${gap})` };
 }
 
 // The intake's view of a study's patients and visits.
@@ -61,8 +61,8 @@ export function receiveTubeInDemo(state: DemoStudyState, studyId: string, input:
   };
 }
 
-// "Yale-012 · new patient · visit day 14 created" for the page after Confirm.
+// "Yale-012 · day pending" or "SYN-001 · day 21" for "Last recorded: …" after Confirm (the side panel shows a new patient).
 export function tubeMessage(result: TubeResult): string {
-  const visit = result.day === null ? "visit with day pending created" : result.visitCreated ? `visit day ${result.day} created` : `visit day ${result.day} already there (same draw)`;
-  return `${result.patient}${result.patientCreated ? " · new patient (pending clinical data)" : ""} · ${visit}`;
+  const visit = result.day === null ? "day pending" : `day ${result.day}${result.visitCreated ? "" : " (visit already there)"}`;
+  return `${result.patient} · ${visit}`;
 }

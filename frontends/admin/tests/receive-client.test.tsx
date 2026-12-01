@@ -27,7 +27,7 @@ beforeEach(() => {
 });
 const page = async (search: Record<string, string>) => render(await ReceivePage({ searchParams: Promise.resolve(search) }));
 
-describe("Receive a tube from the sidebar", () => {
+describe("Receive a study tube from the sidebar", () => {
   it("is a lab staff entry, after Receive shipment", () => {
     const items = sidebarNavigation("staff", "Operator").groups[0].items.map(item => item.href);
     expect(items.slice(items.indexOf("/receive-shipment"), items.indexOf("/receive-shipment") + 2)).toEqual(["/receive-shipment", "/receive"]);
@@ -50,11 +50,12 @@ describe("Receive a tube from the sidebar", () => {
     expect(screen.getByRole("heading", { name: "Tube label" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Change study" })).toHaveAttribute("href", "/receive?client=example-cedar");
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "syn-003" } });
-    fireEvent.click(screen.getByRole("button", { name: "Read label" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     expect(screen.getByText("Patient SYN-003")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Use suggested: 21" }));
     expect(screen.getByLabelText("Study day")).toHaveValue(21);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText(/Recorded: SYN-003 · visit day 21 created/)).toBeVisible();
+    expect(await screen.findByText("Last recorded: SYN-003 · day 21")).toBeVisible();
     expect((await getStudyIntake("STD001"))!.patients.find(patient => patient.code === "SYN-003")?.days).toContain(21);
   });
 

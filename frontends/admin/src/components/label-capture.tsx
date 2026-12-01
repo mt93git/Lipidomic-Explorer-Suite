@@ -4,13 +4,14 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
 
 // Reads a tube label by camera (the browser's BarcodeDetector, when it has one) or by typing/pasting, then always shows
-// what was read with Confirm / Edit before the caller gets it. The confirm step has a day picker: the label's day, else
-// the caller's suggestion (suggestDay: the patient's next day), else empty; or "Day pending" (day null).
+// what was read with Confirm / Change ID before the caller gets it. The confirm step has a day picker: the label's day,
+// else empty with the caller's suggestion one click away ("Use suggested: 21"), or "Day pending" (day null); Confirm
+// waits for one of them. last: the caller's one line on the previous tube, shown above the label field.
 // Privacy: the camera frame is read in the browser only. The detector looks at the live <video>; no frame is drawn,
 // stored or uploaded, the camera is stopped as soon as a code is read, and this component makes no network call
 // (tests/label-capture.test.tsx checks the source for upload APIs). "Take photo" appears only when the caller passes
 // readPhoto (the server has a vision model, lib/label-vision.ts): the chosen photo is handed to it as is, never kept
-// here, and whatever comes back goes through the same reader and confirm step.
+// here, and whatever comes back goes through the same reader and confirm step. "Photo (optional)" is that button.
 
 // What Confirm hands over: the label with the day picked (null = Day pending).
 export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null };
@@ -21,6 +22,10 @@ type Props = {
   // The stored spelling of a patient already known (matched ignoring case); a new one keeps what was typed.
   spell?: (patient: string) => string;
   readPhoto?: (photo: File) => Promise<{ text: string } | { error: string }>;
+  // The caller's line on the last tube recorded ("Last recorded: Yale-012 · day pending"), and onRead to clear it when
+  // the next label is read.
+  last?: string | null;
+  onRead?: () => void;
 };
 const DAY_TEXT = /^-?\d{1,5}$/;
 
@@ -35,7 +40,7 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
   return (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
 }
 
-export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props) {
+export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, onRead }: Props) {
   const [text, setText] = useState("");
   const [review, setReviewState] = useState<SampleLabel | null>(null);
   const [dayText, setDayText] = useState("");
@@ -46,21 +51,20 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props)
   const [formats, setFormats] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const [confirmed, setConfirmed] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const cancelled = useRef(false);
   const photoInput = useRef<HTMLInputElement>(null);
 
-  // A label to confirm: the day field starts at the label's day, else the suggestion for that patient, else empty.
+  // A label to confirm: the day field starts at the label's day, else empty (the suggestion is a button, never pre-filled).
   function setReview(read: SampleLabel | null) {
     const label = read && spell ? { ...read, patient: spell(read.patient) } : read;
     setReviewState(label);
     setPending(false);
     setDayError(null);
     if (!label) return;
-    const day = label.day ?? suggestDay?.(label.patient).day ?? null;
-    setDayText(day === null ? "" : String(day));
+    onRead?.();
+    setDayText(label.day === undefined ? "" : String(label.day));
   }
   const suggestion = review && review.day === undefined ? suggestDay?.(review.patient) ?? null : null;
 
@@ -86,7 +90,6 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props)
 
   function read(value: string) {
     const reading = readSampleLabel(value);
-    setConfirmed(null);
     setReview(reading.label);
     setNearMisses(reading.nearMisses);
     if (!reading.label) setText(value);
@@ -143,7 +146,6 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props)
     if (day !== null && !DAY_TEXT.test(day)) { setDayError("Enter the study day (a whole number) or choose Day pending."); return; }
     const confirmedLabel: ConfirmedLabel = { ...label, day: day === null ? null : Number(day) };
     onConfirm(confirmedLabel);
-    setConfirmed(`${formatSampleLabel(confirmedLabel)}${day === null ? " · Day pending" : ""}`);
     setReview(null);
     setText("");
     setNearMisses([]);
@@ -157,22 +159,26 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props)
       <label className="field-label" htmlFor="label-capture-day">Study day</label>
       <input id="label-capture-day" type="number" inputMode="numeric" step={1} value={pending ? "" : dayText} disabled={pending}
         onChange={event => { setDayText(event.target.value); setDayError(null); }} aria-describedby="label-capture-day-hint" />
-      <small className="field-hint" id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.note ?? "Enter the day of this draw."}</small>
+      {suggestion?.day != null && !pending && <div className="form-row">
+        <button type="button" className="button secondary" onClick={() => { setDayText(String(suggestion.day)); setDayError(null); }}>Use suggested: {suggestion.day}</button>
+        <small className="field-hint">{suggestion.note}</small>
+      </div>}
+      <small className="field-hint" id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.day == null ? suggestion?.note ?? "Enter the day of this visit." : "Enter the day of this visit."}</small>
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={pending} onChange={event => { setPending(event.target.checked); setDayError(null); }} /> Day pending (the clinical workbook gives it later)</label>
       {dayError && <p className="field-error" role="alert">{dayError}</p>}
     </div>
     <div className="form-row">
-      <button type="button" className="button" onClick={() => confirm(review)}>Confirm</button>
-      <button type="button" className="button secondary" onClick={() => { setText(review.raw); setReview(null); }}>Edit</button>
+      <button type="button" className="button" disabled={!pending && !dayText.trim()} onClick={() => confirm(review)}>Confirm</button>
+      <button type="button" className="button secondary" onClick={() => { setText(review.raw); setReview(null); }}>Change ID</button>
     </div>
   </div>;
 
   return <form className="record-form" onSubmit={submit}>
-    {confirmed && <p className="notice success" role="status">{confirmed}</p>}
+    {last && <p className="notice success" role="status">{last}</p>}
     <div className="field">
       <label className="field-label" htmlFor="label-capture-text">Label text</label>
       <input id="label-capture-text" className="mono" autoComplete="off" value={text} onChange={event => setText(event.target.value)} placeholder="e.g. Yale-012" />
-      <small className="field-hint">{formats.length ? "Scan the tube label or type the patient ID." : "Type or paste the patient ID on the tube."}</small>
+      <small className="field-hint">Type or paste the patient ID on the tube, or scan its barcode.</small>
     </div>
     {nearMisses.length > 0 && <ul className="notice" aria-live="polite">
       {nearMisses.map(miss => <li key={miss.message}>{miss.message}
@@ -182,12 +188,12 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto }: Props)
     {cameraError && <p className="field-error" role="alert">{cameraError}</p>}
     <video ref={video} hidden={!scanning} muted playsInline aria-label="Camera preview" style={{ maxWidth: "100%" }} />
     <div className="form-row">
-      <button className="button">Read label</button>
+      <button className="button">Use this ID</button>
       {formats.length > 0 && (scanning
         ? <button type="button" className="button secondary" onClick={stopCamera}>Stop camera</button>
-        : <button type="button" className="button secondary" onClick={scan}>Scan label</button>)}
+        : <button type="button" className="button secondary" onClick={scan}>Scan barcode</button>)}
       {readPhoto && <>
-        <button type="button" className="button secondary" disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Take photo"}</button>
+        <button type="button" className="button secondary" disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Photo (optional)"}</button>
         <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} />
       </>}
     </div>

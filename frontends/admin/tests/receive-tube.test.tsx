@@ -1,7 +1,7 @@
-// "Receive a tube" (0045): a tube label with the patient ID only goes to the confirm step's day picker (the label's day,
-// else the patient's next day, else empty, or Day pending), and Confirm creates the patient and the visit in this
-// browser's demo store. Synthetic data only.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+// "Receive a study tube" (0045): a tube label with the patient ID only goes to the confirm step's day picker (the label's
+// day, else empty with "Use suggested: <the patient's next day>", or Day pending), and Confirm creates the patient and the
+// visit in this browser's demo store; the "In this study" panel and "Last recorded" follow. Synthetic data only.
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { receiveTubeAction } from "@/app/(workspace)/studies/[code]/receive/actions";
@@ -30,8 +30,10 @@ beforeEach(() => {
 
 function readLabel(text: string) {
   fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
-  fireEvent.click(screen.getByRole("button", { name: "Read label" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
 }
+const side = () => screen.getByRole("heading", { name: /patients?$/ }).closest("section")!;
+const patientDays = (code: string) => within(side()).getByText(code).nextSibling;
 
 describe("day suggestion", () => {
   it("is the last visit day plus the study's usual gap, or empty", () => {
@@ -48,25 +50,36 @@ describe("receive a tube (demo store)", () => {
   it("ID only → day picker → Confirm creates the patient and its visit; Day pending makes a visit without a day", async () => {
     const intake = (await getStudyIntake("STD001"))!;
     expect(intake.usualGap).toBe(7);
-    render(<ReceiveTube study="STD001" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
+    render(<ReceiveTube study="STD001" title="Synthetic follow-up study" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
     expect(screen.getByLabelText("Arrived with order")).toHaveValue("ORD057");
 
-    // A known patient: the day field starts at the suggestion (last day 14 + gap 7).
+    // A known patient: the day field starts empty, the suggestion (last day 14 + gap 7) is one click away, and Confirm
+    // waits for a day or Day pending.
     readLabel("SYN-001");
     expect(screen.getByText("Patient SYN-001")).toBeVisible();
+    expect(screen.getByLabelText("Study day")).toHaveValue(null);
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    expect(screen.getByText("(last visit 14 + usual gap 7)")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Use suggested: 21" }));
     expect(screen.getByLabelText("Study day")).toHaveValue(21);
-    expect(screen.getByText(/last visit day 14 \+ the study's usual gap of 7 days/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Study day"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.change(screen.getByLabelText("Study day"), { target: { value: "21" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText(/Recorded: SYN-001 · visit day 21 created/i)).toBeVisible();
+    expect(await screen.findByText("Last recorded: SYN-001 · day 21")).toBeVisible();
 
-    // A new patient: no suggestion, an empty day is refused, Day pending is accepted.
+    // A new patient: no suggestion; Day pending.
     readLabel("Yale-012");
     expect(screen.getByLabelText("Study day")).toHaveValue(null);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Day pending/);
+    expect(screen.queryByRole("button", { name: /Use suggested/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText(/Recorded: Yale-012 · new patient \(pending clinical data\) · visit with day pending created/)).toBeVisible();
+    expect(await screen.findByText("Last recorded: Yale-012 · day pending")).toBeVisible();
 
     const after = (await getStudyIntake("STD001"))!;
     expect(after.patients.find(patient => patient.code === "SYN-001")?.days).toEqual([0, 7, 14, 21]);
@@ -75,16 +88,52 @@ describe("receive a tube (demo store)", () => {
 
   it("shows a known patient with its stored spelling, and keeps a new one as typed (dashes and spaces normalised)", async () => {
     const intake = (await getStudyIntake("STD001"))!;
-    render(<ReceiveTube study="STD001" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
+    render(<ReceiveTube study="STD001" title="Synthetic follow-up study" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
     readLabel("syn-002");
     expect(screen.getByText("Patient SYN-002")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
     readLabel("SYN 099");
     expect(screen.getByText("Patient SYN-099")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText(/Recorded: SYN-099 · new patient/)).toBeVisible();
+    expect(await screen.findByText("Last recorded: SYN-099 · day pending")).toBeVisible();
     expect((await getStudyIntake("STD001"))!.patients.map(patient => patient.code)).toContain("SYN-099");
+  });
+
+  it("clears the last tube's line as soon as the next label is read, and shows it as one line above the label field", async () => {
+    const intake = (await getStudyIntake("STD001"))!;
+    render(<ReceiveTube study="STD001" title="Synthetic follow-up study" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
+    readLabel("Yale-012");
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    const last = await screen.findByText("Last recorded: Yale-012 · day pending");
+    expect(last).toHaveAttribute("role", "status");
+    expect(last.compareDocumentPosition(screen.getByLabelText("Label text")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    readLabel("SYN-002");
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeVisible();
+    expect(screen.queryByText(/Last recorded/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    expect(screen.queryByText(/Last recorded/)).not.toBeInTheDocument();
+  });
+
+  it("refreshes the In this study panel after every Confirm, Day pending included", async () => {
+    const intake = (await getStudyIntake("STD001"))!;
+    render(<ReceiveTube study="STD001" title="Synthetic follow-up study" orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
+    expect(within(side()).getByRole("heading")).toHaveTextContent("4 patients");
+    expect(side()).toHaveTextContent("Usual gap between visits: 7 days.");
+    readLabel("syn-002");
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText("Last recorded: SYN-002 · day pending");
+    expect(patientDays("SYN-002")).toHaveTextContent(/^Days 0, 7, 14 · 1 pending$/);
+    expect(side()).toHaveTextContent("Usual gap between visits: 7 days · 1 visit with day pending.");
+    readLabel("Yale-012");
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText("Last recorded: Yale-012 · day pending");
+    expect(within(side()).getByRole("heading")).toHaveTextContent("5 patients");
+    expect(patientDays("Yale-012")).toHaveTextContent(/^1 visit, day pending$/);
+    expect(side()).toHaveTextContent("2 visits with day pending");
   });
 
   it("refuses what is not a patient ID before reaching the store", async () => {
@@ -95,20 +144,20 @@ describe("receive a tube (demo store)", () => {
 });
 
 describe("study page", () => {
-  it("links to Receive a tube and the Clinical workbook of the study", async () => {
+  it("links to Receive a study tube and the Clinical workbook of the study", async () => {
     render(await StudyPage({ params: Promise.resolve({ code: "STD001" }) }));
-    expect(screen.getByRole("link", { name: "Receive a tube" })).toHaveAttribute("href", "/studies/STD001/receive");
+    expect(screen.getByRole("link", { name: "Receive a study tube" })).toHaveAttribute("href", "/studies/STD001/receive");
     expect(screen.getByRole("link", { name: "Clinical workbook" })).toHaveAttribute("href", "/studies/STD001/clinical");
   });
 });
 
-describe("Take photo", () => {
+describe("Photo (optional)", () => {
   it("is shown only when the server has a vision model (a local URL or an OpenAI key, and a model); what it read goes to the same confirm step", async () => {
     const takePhoto = async (env: Record<string, string>) => {
       for (const name of ["LABEL_VISION_URL", "LABEL_VISION_API_KEY", "LABEL_VISION_MODEL"]) vi.stubEnv(name, env[name] ?? "");
       const view = render(await ReceiveTubePage({ params: Promise.resolve({ code: "STD001" }) }));
-      expect(screen.getByRole("heading", { name: "Receive a tube" })).toBeVisible();
-      const shown = screen.queryByRole("button", { name: "Take photo" }) !== null;
+      expect(screen.getByRole("heading", { name: "Receive a study tube" })).toBeVisible();
+      const shown = screen.queryByRole("button", { name: "Photo (optional)" }) !== null;
       view.unmount();
       return shown;
     };
@@ -121,7 +170,7 @@ describe("Take photo", () => {
     vi.unstubAllEnvs();
 
     const readPhoto = vi.fn().mockResolvedValue({ text: "Yale-012" });
-    render(<ReceiveTube study="STD001" orders={[]} patients={[]} receive={vi.fn()} readPhoto={readPhoto} />);
+    render(<ReceiveTube study="STD001" title="Synthetic follow-up study" orders={[]} patients={[]} receive={vi.fn()} readPhoto={readPhoto} />);
     fireEvent.change(screen.getByLabelText("Label photo"), { target: { files: [new File([new Uint8Array([1, 2, 3])], "label.jpg", { type: "image/jpeg" })] } });
     expect(await screen.findByText("Patient Yale-012")).toBeVisible();
     expect(screen.getByLabelText("Study day")).toBeVisible();
