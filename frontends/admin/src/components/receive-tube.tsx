@@ -82,9 +82,10 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
         ? <dl className="facts" aria-label="Patients and their tubes">
           {patients.map(patient => <div className="fact-row" key={patient.code}>
             <dt className="mono"><Link href={patientHref(client.id, patient.code)}>{patient.code}</Link></dt>
-            <dd>{patient.days.length
-              ? `Days ${[...patient.days].sort((a, b) => a - b).join(", ")}${patient.pending ? ` · ${patient.pending} pending` : ""}`
-              : patient.pending ? `${plural(patient.pending, "tube")}, day pending` : "No tube yet"}</dd>
+            <dd>{patient.days.length + patient.pending
+              ? [patient.days.length ? `Days ${[...patient.days].sort((a, b) => a - b).join(", ")}` : null, plural(patient.days.length + patient.pending, "tube"),
+                patient.pending ? `${plural(patient.pending, "day")} pending` : null].filter(Boolean).join(" · ")
+              : "No tube yet"}</dd>
           </div>)}
         </dl>
         : <p className="empty-state">No patient yet: the first tube creates one.</p>}

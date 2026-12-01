@@ -133,15 +133,26 @@ describe("receive a tube (demo store)", () => {
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByText("Last recorded: SYN-002 · day pending");
-    expect(patientDays("SYN-002")).toHaveTextContent(/^Days 0, 7, 14 · 1 pending$/);
+    expect(patientDays("SYN-002")).toHaveTextContent(/^Days 0, 7, 14 · 4 tubes · 1 day pending$/);
     expect(side()).toHaveTextContent("Usual gap between visits: 7 days · 1 tube with day pending.");
     readLabel("Yale-012");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await screen.findByText("Last recorded: Yale-012 · day pending");
     expect(within(side()).getByRole("heading")).toHaveTextContent("5 patients");
-    expect(patientDays("Yale-012")).toHaveTextContent(/^1 tube, day pending$/);
+    expect(patientDays("Yale-012")).toHaveTextContent(/^1 tube · 1 day pending$/);
     expect(side()).toHaveTextContent("2 tubes with day pending");
+  });
+
+  it("the side panel counts each patient's tubes beside their days", async () => {
+    const intake = (await intakeOf());
+    render(<ReceiveTube client={CEDAR} orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
+    expect(patientDays("SYN-003")).toHaveTextContent(/^Days 0, 7, 14 · 3 tubes$/);
+    readLabel("SYN-003");
+    fireEvent.click(screen.getByRole("button", { name: "Use suggested: 21" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText("Last recorded: SYN-003 · day 21");
+    expect(patientDays("SYN-003")).toHaveTextContent(/^Days 0, 7, 14, 21 · 4 tubes$/);
   });
 
   it("refuses what is not a patient ID before reaching the store", async () => {
