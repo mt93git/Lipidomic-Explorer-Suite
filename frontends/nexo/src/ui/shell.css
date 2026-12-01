@@ -736,6 +736,7 @@ a.sign-in:hover{background:var(--navy);border-color:var(--navy);color:var(--pape
 #inspector .export-files .link{text-align:left;white-space:normal}
 #inspector [role=tabpanel]>fieldset>div.export-tab{display:block}
 
+.status-band:has(.follow-up-control){height:auto;min-height:var(--bar-status);flex-wrap:wrap;padding-block:var(--space-1)}
 .follow-up-control{display:flex;align-items:center;gap:var(--space-1);padding:0 var(--space-1);color:var(--muted);white-space:nowrap}
 .follow-up-control select{height:var(--control);max-width:14ch}
 @media(max-width:600px){.follow-up-control select{max-width:11ch}}

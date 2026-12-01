@@ -8,7 +8,7 @@ it('renders the canvas day options in confirmed order and only for a confirmed f
     selection={{ day: 'D7', patient: 'P01' }} onChange={() => {}}/>);
   expect(html).toContain('aria-label="Day"');
   expect(html).toContain('aria-label="Patient"');
-  expect(html).toMatch(/None.*P01.*P02/);
+  expect(html).toMatch(/All patients.*P01.*P02/);
   expect(html).toContain('<option selected="">P01</option>');
   expect(html).toMatch(/All days.*BL.*D7.*Day 28.*Relapse/);
   expect(html).toContain('<option selected="">D7</option>');
