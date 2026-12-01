@@ -21,7 +21,7 @@ const index = JSON.parse(await readFile(join(site, 'search-index.json'), 'utf8')
 const stepIds = content.parts.flatMap(part => part.steps.map(step => `${part.id}/${step.slug}`));
 const imageFiles = [...new Set(content.parts.flatMap(part => part.steps.flatMap(step => step.shots.map(shot => shot.file))))];
 const imageBytes = (await Promise.all(['desktop', 'mobile'].flatMap(folder => imageFiles.map(file => stat(join(site, 'screenshots', folder, `${file}.webp`)))))).reduce((n, file) => n + file.size, 0);
-assert.ok(imageBytes <= 6_000_000, `Screenshot budget: ${imageBytes} bytes`);
+assert.ok(imageBytes <= 7_000_000, `Screenshot budget: ${imageBytes} bytes`);
 
 // These are reader questions, not copies of the scoring implementation.
 const queries = [
@@ -33,6 +33,8 @@ const queries = [
   ['viewer request order', 'client/client-request-order'], ['nexo access', 'lab/nexo-access'],
   ['regster samples', 'lab/register-samples'], ['place an order', 'lab/place-order'], ['audit log', 'lab/audit-log'],
   ['freezer', 'lab/storage'], ['check in tubes', 'lab/receive-shipment'], ['instrument profile', 'lab/instruments-panels'], ['remind', 'lab/activation-email'],
+  ['receive a tube', 'followup/receive-tube'], ['day pending', 'followup/receive-tube'], ['clinical workbook', 'followup/clinical-source'],
+  ['patient timeline', 'followup/patient-page'], ['publish study dataset', 'followup/study-dataset'], ['paired design', 'followup/nexo-followup'],
 ];
 for (const [query, expected] of queries) assert.equal(search.search(index, query).hits[0]?.id, expected, query);
 assert.equal(search.search(index, 'zzxqzzxq').hits.length, 0);
