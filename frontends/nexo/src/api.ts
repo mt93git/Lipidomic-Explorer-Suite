@@ -27,13 +27,14 @@ import { mockPcaScore, mockPcaScoreFigure } from './mock/pcaScore';
 import { mockCompanionAsk } from './mock/companion';
 import type { Catalog, CardResult, CardUpdate, CardRender, DatasetOpen, DatasetSession, DatasetSettings, Design, Inputs, Node, Session, PlotResult } from './api/types';
 import { interpretDatasetResponse } from './api/datasetSession';
+import { mockFollowUpScores } from './mock/followUpScores';
 import { mockDatasetRecord, mockDatasetChoices, mockPreparedCounts, mockDatasetCounters } from './mock/dataset';
 import { adminHeaders, forgetAdminToken, useAdminTokenFetch, AdminSignInRequired } from './api/adminToken';
 import { mockAdminTokenFetch, mockAdminToken } from './mock/adminToken';
 export { AdminSignInRequired, adminSignInUrl, knownAdminView, type AdminView } from './api/adminToken';
 import { datasetStrings } from './ui/strings';
 export type * from './api/types';
-import { checkpointRecords, checkpointCanvas, checkpointNexo, putCheckpoint, removeCheckpoint } from './mock/checkpointStore';
+import { checkpointRecords, checkpointDataset, checkpointCanvas, checkpointNexo, putCheckpoint, removeCheckpoint } from './mock/checkpointStore';
 import type { Checkpoint } from './api/types';
 import session from './mock/session.json';
 import pca from './mock/pca.json';
@@ -202,6 +203,7 @@ export const openSession = (checkpointId: string, signal?: AbortSignal): Promise
   if (sessionMock.failReopen) throw new Error('The analysis could not be reopened (mock).');
   if (!checkpointRecords().some(c => c.id === checkpointId)) throw new Error('Unknown checkpoint');
   const value = structuredClone(session) as Session;
+  Object.assign(value, {dataset:checkpointDataset(checkpointId)});
   value.canvas = checkpointCanvas(checkpointId) ?? value.canvas; value.nexo=checkpointNexo(checkpointId)??null;
   // Mock only: localStorage nexo.mock.nearLimit=1 opens a checkpoint whose project records are near Team's limit.
   if (globalThis.localStorage?.getItem('nexo.mock.nearLimit') === '1') value.near_limit = true;
@@ -367,13 +369,17 @@ const renderCardRoute = sessionRoute('renderCard', (id: string, instance: string
   if (/^structural_(grid_)?tab-/.test(card.source)) { const shown = card.source === 'structural_tab-summaryPlot' && !mockPressed.get(`${id}/${instance}`)?.has('runAnalysis') ? {label:MOCK_STRUCTURAL_PLACEHOLDER} : mockComputedLabel(card.source, entry.label, card.inputs, instance); mockCounters.labels[instance] = shown.label; return {render:card.render, figure:mockStructureFigure(card.source, shown.label), provenance:{mock:true}}; }
   if (card.render === 'table') return {render:card.render, figure:mockLedger(), provenance:{mock:true}};
   if (card.render === 'png') { const shown = mockComputedLabel(card.source, entry.label, card.inputs, instance, sessionPaletteFamily(card.source) ? mockPaletteOverride(id, 'Control') : undefined); mockCounters.labels[instance] = shown.label; (mockCounters.pngRenders ??= []).push({instance,width,height,dpr}); return {blob:await mockPng(shown.label,width,height,shown.fill,dpr), revision:'1'}; }
+  if (card.source === 'results_dashboard-plot_pca' || card.source === 'qc_pca_tab-pca3dPlot') {
+    const figure = mockFollowUpScores((mockSession(id) as DatasetSession).dataset, card.source === 'qc_pca_tab-pca3dPlot');
+    if (figure) return {render:card.render, figure, provenance:{mock:true}};
+  }
   if (/3dPlot$/.test(card.source)) return {render:card.render, figure:mockScene3d(entry.label), provenance:{mock:true}};
   if (card.source === 'results_dashboard-plot_pcascore') return {render:card.render, figure:mockPcaScoreFigure(card.inputs), provenance:{mock:true}};
   if (entry.clickSource) return {render:card.render, figure:mockClickFigure(instance, entry, card.inputs), provenance:{mock:true}};
   const dashboard = card.source.match(/^results_dashboard-plot_(pca|violin|dist|comp|heat)$/)?.[1] as PlotId | undefined;
   return {render:card.render, figure: card.render === 'visnetwork' ? {nodes:[{id:1,label:'Lipid'},{id:2,label:'Pathway'}],edges:[{from:1,to:2}]} : card.render === 'html' ? mockComparison(id,instance) : (dashboard ? mockSessionColours(id, structuredClone(plots[dashboard])) : {data:[{type:'scatter',x:[1,2,3],y:[2,1,3]}],layout:{title:(mockCounters.labels[instance] = mockComputedLabel(card.source, entry.label, card.inputs).label)}}), provenance:{mock:true}};
 }, {...options, shared:true})) : request(`${path(id)}/cards/${encodeURIComponent(instance)}/render`, {width,height,format,...(dpr !== 1 ? {dpr} : {})}, undefined, undefined, {...options, shared:true}));
-export const getPlot = sessionRoute('getPlot', (id: string, plot: PlotId, inputs: Inputs, width: number, options?: RequestOptions): Promise<PlotResult> => mock ? enqueue(async () => (mockCounters.renders++, {figure:mockSessionColours(id, structuredClone(plots[plot])),provenance:{mock:true}}), {...options, shared:true}) : request(`${path(id)}/plots/results_dashboard/${plot}`, {inputs,width}, undefined, undefined, {...options, shared:true}));
+export const getPlot = sessionRoute('getPlot', (id: string, plot: PlotId, inputs: Inputs, width: number, options?: RequestOptions): Promise<PlotResult> => mock ? enqueue(async () => (mockCounters.renders++, {figure:(plot === 'pca' ? mockFollowUpScores((mockSession(id) as DatasetSession).dataset) : undefined) ?? mockSessionColours(id, structuredClone(plots[plot])),provenance:{mock:true}}), {...options, shared:true}) : request(`${path(id)}/plots/results_dashboard/${plot}`, {inputs,width}, undefined, undefined, {...options, shared:true}));
 
 export const getCardSchema = sessionRoute('getCardSchema', (id: string, instance: string): Promise<import('./api/types').CardSchema> => mock ? enqueue(async () => {
   const card = cards.get(id + '/' + instance);
@@ -402,7 +408,7 @@ export const validateCanvas = sessionRoute('validateCanvas', (id:string, token:s
 export const saveCheckpoint = sessionRoute('saveCheckpoint', (id:string,label:string,canvas:{token:string;state:unknown},nexo?:import('./state/nexo').Nexo): Promise<Checkpoint> => mock ? enqueue(async()=>{
  mockOutage(); if(nexo!==undefined)assertNexoMember(nexo);
  const ack=acknowledgements.get(id);if(!ack||ack.token!==canvas.token||JSON.stringify(ack.state)!==JSON.stringify(canvas.state))throw Error('Canvas validation did not ack (409)');
- acknowledgements.delete(id); await new Promise(r=>setTimeout(r,150));if(mockCounters.saveFault)throw Error(mockCounters.saveFault);return putCheckpoint(label,canvas.state,nexo).then(record=>(mockCohortSaved(id,record.id),mockPaletteSaved(id,record.id),record));
+ acknowledgements.delete(id); await new Promise(r=>setTimeout(r,150));if(mockCounters.saveFault)throw Error(mockCounters.saveFault);return putCheckpoint(label,canvas.state,nexo,(mockSession(id) as DatasetSession).dataset).then(record=>(mockCohortSaved(id,record.id),mockPaletteSaved(id,record.id),record));
 }) : checkpointRequest(`${path(id)}/checkpoints`,{label,canvas,nexo}));
 export const uploadCheckpoint = async (file:File,label:string): Promise<Checkpoint> => {
  if(mock){const state=await readCheckpointZip(file);const checked=validateState(state);if(!checked.ok)throw Error(checked.message);return putCheckpoint(label,state,validateNexo(await readCheckpointZip(file,'nexo-canvas-v1.json')));}
