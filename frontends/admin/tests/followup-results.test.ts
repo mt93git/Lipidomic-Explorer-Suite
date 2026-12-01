@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSciexTxt } from "@lipidomic/admin-ingest";
+import { checks, parseSciexTxt } from "@lipidomic/admin-ingest";
 import { followupPatients, followupVisits, resultsForFollowup } from "../e2e/live/followup-results";
 
 const samples = followupVisits.map((visit, i) => ({ ...visit, code: `ORD999-S${String(i + 1).padStart(3, "0")}` }));
@@ -19,8 +19,9 @@ describe("synthetic follow-up SCIEX results", () => {
     expect(features.length).toBeGreaterThanOrEqual(60);
     expect(new Set(features.map(row => row[0])).size).toBe(features.length);
     expect([...new Set(features.map(row => row[0].split("(")[0]))].sort()).toEqual(["Cer", "LPC", "PC", "PE", "SM", "TAG"]);
-    expect(features.every(row => row.length === header.length && row.slice(1).every(a => Number.isFinite(Number(a)) && Number(a) > 0))).toBe(true);
-    expect(() => parseSciexTxt(txt)).not.toThrow();
+    expect(features.every(row => row.length === header.length && row.slice(1, samples.length + 1).every(a => Number.isFinite(Number(a)) && Number(a) > 0))).toBe(true);
+    const parsed = parseSciexTxt(txt);
+    expect(checks(parsed, parsed.samples).filter(check => check.status === "stop")).toEqual([]);
   });
 
   it("is deterministic and gives the expected paired changes and patient offsets", () => {

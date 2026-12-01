@@ -40,7 +40,7 @@ export function resultsForFollowup(samples: PlasmaSample[], controls: Controls, 
     const mean = areas.reduce((sum, area) => sum + area, 0) / areas.length;
     return [
       `${prefix}(${chain})${ion}`, ...areas.map(area => Math.round(area)),
-      ...blanks.map(() => Math.max(1, Math.round(mean * (0.002 + uniform() * 0.003)))),
+      ...blanks.map(() => uniform() < 0.08 ? Math.max(1, Math.round(mean * 0.003)) : "N/A"),
       ...pooled.map(() => Math.round(mean * (1 + jitter(0.1)))),
     ];
   }));
