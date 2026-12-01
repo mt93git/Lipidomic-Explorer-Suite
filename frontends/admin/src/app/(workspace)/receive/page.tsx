@@ -38,7 +38,7 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
       <div className="eyebrow">Step 1 of 3</div>
       <h2 id="receive-client-title">Client</h2>
       {clients.length
-        ? <ul className="record-form" aria-label="Clients">{clients.map(item => <li key={item.id}><Link className="button secondary" href={href({ client: item.id })}>{item.name}</Link></li>)}</ul>
+        ? <ul className="record-form" style={{ listStyle: "none", padding: 0 }} aria-label="Clients">{clients.map(item => <li key={item.id}><Link className="button secondary" href={href({ client: item.id })}>{item.name}</Link></li>)}</ul>
         : <p className="empty-state">No client yet: add one in Clients first.</p>}
     </section>}
     {client && !study && <section className="panel" aria-labelledby="receive-study-title">
@@ -46,7 +46,7 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
       <h2 id="receive-study-title">Study</h2>
       {studyCode && <p className="field-error" role="alert">Study {studyCode} is not a study of {client.name}. Choose one below.</p>}
       {studies.length
-        ? <ul className="record-form" aria-label="Studies">{studies.map(item => <li key={item.id}><Link className="button secondary" href={href({ client: client.id, study: item.code })}><span className="mono">{item.code}</span> · {item.title}</Link></li>)}</ul>
+        ? <ul className="record-form" style={{ listStyle: "none", padding: 0 }} aria-label="Studies">{studies.map(item => <li key={item.id}><Link className="button secondary" href={href({ client: client.id, study: item.code })}><span className="mono">{item.code}</span> · {item.title}</Link></li>)}</ul>
         : <p className="empty-state">{client.name} has no study yet.</p>}
       <NewReceiveStudy client={client.id} />
     </section>}
