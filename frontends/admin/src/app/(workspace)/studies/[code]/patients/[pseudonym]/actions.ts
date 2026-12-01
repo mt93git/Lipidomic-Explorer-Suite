@@ -1,5 +1,6 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { setAtlasMark } from "@/lib/data/studies";
 import { DataError } from "@/lib/samples";
@@ -25,5 +26,8 @@ export async function setAtlasAction(_previous: AtlasState, form: FormData): Pro
     if (error instanceof DataError) return { error: error.message };
     throw error;
   }
+  // Next would otherwise serve the page as it was before the mark (seen once the session had written something).
+  revalidatePath(`/studies/${study}/patients/${encodeURIComponent(patient)}`);
+  revalidatePath(`/studies/${study}`);
   return redirectAfterAction(`/studies/${study}/patients/${encodeURIComponent(patient)}#${sample}`);
 }
