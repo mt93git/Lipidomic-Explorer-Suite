@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
+import { ClinicalSourceCard } from "@/components/clinical-source-card";
 import directory from "@/components/directory.module.css";
+import type { SyncState } from "@/lib/clinical-source";
+import { getClinicalSyncState } from "@/lib/data/clinical-source";
 import { billingLabels, clientPermissions, getClient, kindLabels, memberRoleLabels } from "@/lib/data/clients";
 import { listClientDocuments, type ClientDocument } from "@/lib/data/deliverables";
 import { deliverableKinds } from "@/lib/deliverables";
@@ -18,12 +21,15 @@ export const metadata: Metadata = { title: "Client details" };
 // Client detail (prototype a18): who the client's people are, its orders, and three cards: Nexo access (the
 // prototype's "Team workspace": Team is retired, Nexo is where released datasets open), Documents and Billing.
 // Editing the client and archiving it follow. No two-step column: two-step sign-in is off for everyone (2026-11-11).
-export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; created?: string; nexo?: string; prepare?: string }> }) {
+export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; created?: string; nexo?: string; prepare?: string; source?: string }> }) {
   await requireWorkspace("staff");
   const { id } = await params;
   const [client, permissions, query] = await Promise.all([getClient(id), clientPermissions(), searchParams]);
   if (!client) notFound();
-  const documents: ClientDocument[] | null = await listClientDocuments(client.id).catch(() => null);
+  const [documents, clinical] = await Promise.all([
+    listClientDocuments(client.id).catch((): ClientDocument[] | null => null),
+    getClinicalSyncState(client.id).catch((): SyncState | null => null),
+  ]);
   const canEdit = permissions.canEdit && !client.archivedAt;
   const billing = client.billingMethod ? billingLabels[client.billingMethod] ?? client.billingMethod : null;
   const facts = [client.code, kindLabels[client.kind] ?? client.kind, billing ? `billing by ${lowerFirst(billing)}` : "billing not set"].filter(Boolean).join(" · ");
@@ -43,6 +49,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
     {query.saved === "1" && <p className="notice success" role="status">Client details saved.</p>}
     {(query.nexo === "on" || query.nexo === "off") && <p className="notice success" role="status">Nexo access turned {query.nexo} for {client.name}.</p>}
     {(query.prepare === "on" || query.prepare === "off") && <p className="notice success" role="status">{client.name}&apos;s members {query.prepare === "on" ? "may now" : "may no longer"} prepare datasets in Nexo.</p>}
+    {(query.source === "on" || query.source === "off") && <p className="notice success" role="status">Clinical metadata source saved; the hourly sync is {query.source}.</p>}
     {client.archivedAt && <p className="notice">Archived {formatLabInstant(client.archivedAt)} · {client.archivedReason}</p>}
 
     <div className={directory.pair}>
@@ -113,6 +120,8 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
         </div>
       </section>
     </div>
+
+    <ClinicalSourceCard clientId={client.id} clientName={client.name} state={clinical} canEdit={canEdit} className="panel" formClassName={styles.form} />
 
     <div className={directory.manage}>
       <section className="panel" aria-labelledby="edit-client"><h2 id="edit-client">{canEdit ? "Edit client" : "Client details"}</h2>

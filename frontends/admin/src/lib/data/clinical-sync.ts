@@ -1,0 +1,140 @@
+import "server-only";
+import { PATIENT_FIELD_NAMES, type ClinicalConflict, type PatientField } from "../clinical-sheet";
+import { readWorkbookTable, sha256 } from "../clinical-workbook";
+import { getEnvironment } from "../environment";
+import type { NotificationEvent } from "../notifications";
+import { createServiceClient } from "../supabase/service";
+import { ChromeUnreachable, fetchWorkbookBytes, MAX_SYNC_BYTES, SessionRefused } from "../workbook-cdp";
+import { previewFor, snapshotFromSync, type SyncSnapshotRow } from "./clinical-import";
+import { notifyNow } from "./notifications";
+
+// The automatic clinical workbook sync (0046, per client since 0047), one pass: run hourly on the RTX by
+// scripts/sync-clinical-workbook.ts, or by POST /api/cron/clinical-workbook. For every client whose clinical metadata
+// source is on (admin.clinical_sync_sources: its SharePoint site and file GUID, set on the client page), it reads the
+// workbook once through the RTX's signed-in Chrome (lib/workbook-cdp.ts), compares its SHA-256 with the client's last
+// applied one, and when it changed parses it with the approved allowlist and applies every non-conflicting value to all
+// the client's patients through admin.sync_clinical_workbook (audited as "workbook-sync"); conflicts are left as they
+// are and listed to lab staff by pseudonym and field name in one email per client, with the patients made complete.
+// One client's failure does not stop the others. No environment variable names a workbook: only WORKBOOK_CDP_URL.
+// PRIVACY: the workbook's bytes live in memory only (never disk, database or log); the log lines carry the client's id,
+// counts, a status and the first 12 characters of the hash, never a cell value, row, name or date. The columns the
+// parser drops never leave it. Database access is the service role's, through the 0047 definer functions only.
+
+type Env = Record<string, string | undefined>;
+export type SyncStatus = "off" | "unchanged" | "applied" | "session_refused" | "chrome_unreachable" | "error";
+export type ClientSyncResult = {
+  clientId: string; status: Exclude<SyncStatus, "off">; sha?: string; patientsUpdated?: number; visitsDated?: number; timesSet?: number;
+  conflicts?: number; complete?: number; unknown?: number; notified?: boolean; error?: string;
+};
+// status: the run's, the most urgent of its clients' (error, session refused, Chrome unreachable, applied, unchanged), or
+// "off" when no client has a source turned on.
+export type SyncResult = { status: SyncStatus; clients: ClientSyncResult[] };
+export type SyncLine = Record<string, string | number | boolean | null>;
+type Rpc = (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { code?: string; message: string } | null }>;
+export type SyncSource = { client_id: string; client_name: string; site: string; file_id: string };
+export type SyncDeps = {
+  env?: Env;
+  getBytes?: (source: { site: string; fileId: string }) => Promise<Uint8Array>;
+  rpc?: Rpc;
+  notify?: (event: NotificationEvent) => Promise<void>;
+  log?: (line: SyncLine) => void;
+};
+const URGENCY: SyncStatus[] = ["error", "session_refused", "chrome_unreachable", "applied", "unchanged"];
+
+const short = (sha: string) => sha.slice(0, 12);
+const fieldName = (field: string) => PATIENT_FIELD_NAMES[field as PatientField] ?? `${field[0].toUpperCase()}${field.slice(1).replace(/_/g, " ")}`;
+
+// The conflicts, one entry per pseudonym (the study's spelling when it has the patient) with the names of its fields,
+// sorted: no value, no message, no row number.
+export function conflictFields(conflicts: readonly ClinicalConflict[], known: readonly string[] = []): { patient: string; fields: string[] }[] {
+  const spelling = new Map(known.map(code => [code.toLowerCase(), code]));
+  const byPatient = new Map<string, Set<string>>();
+  for (const item of conflicts) {
+    const patient = spelling.get(item.patient.toLowerCase()) ?? item.patient;
+    byPatient.set(patient, (byPatient.get(patient) ?? new Set()).add(fieldName(item.field)));
+  }
+  return [...byPatient].sort(([a], [b]) => a.localeCompare(b, "en", { numeric: true })).map(([patient, fields]) => ({ patient, fields: [...fields].sort() }));
+}
+
+function serviceRpc(): Rpc {
+  const service = createServiceClient();
+  if (!service) throw new Error("this server has no service key");
+  const db = service.schema("admin");
+  return (fn, args) => db.rpc(fn, args);
+}
+
+async function call<T>(rpc: Rpc, fn: string, args: Record<string, unknown>): Promise<T> {
+  const { data, error } = await rpc(fn, args);
+  if (error) throw new Error(`${fn} failed (${error.code || "no code"})`); // a code, never the message's values
+  return data as T;
+}
+
+async function syncClient(source: SyncSource, rpc: Rpc, deps: SyncDeps, env: Env): Promise<ClientSyncResult> {
+  const notify = deps.notify ?? notifyNow;
+  const clientId = source.client_id;
+  const facts = { orderId: null, code: source.client_name, clientId, clientName: source.client_name } as const;
+  const where = { site: source.site, fileId: source.file_id };
+
+  let bytes: Uint8Array;
+  try {
+    bytes = await (deps.getBytes ?? (async (target: typeof where) => (await fetchWorkbookBytes(target, env)).bytes))(where);
+  } catch (error) {
+    if (error instanceof SessionRefused) {
+      const first = await call<boolean>(rpc, "note_clinical_sync_refused", { p_client_id: clientId });
+      if (first) await notify({ kind: "clinical_workbook_changed", ...facts, sync: "session_refused" });
+      return { clientId, status: "session_refused", notified: first };
+    }
+    if (error instanceof ChromeUnreachable) return { clientId, status: "chrome_unreachable" };
+    throw error;
+  }
+
+  const sha = sha256(bytes);
+  const changed = await call<boolean>(rpc, "note_clinical_sync", { p_client_id: clientId, p_sha256: sha });
+  if (!changed) return { clientId, status: "unchanged", sha: short(sha) };
+
+  const row = await call<SyncSnapshotRow | null>(rpc, "clinical_sync_snapshot", { p_client_id: clientId });
+  if (!row) throw new Error("the client was not found");
+  const snapshot = snapshotFromSync(row);
+  const preview = previewFor(await readWorkbookTable(bytes, MAX_SYNC_BYTES), snapshot);
+  bytes = new Uint8Array(0); // the workbook is not needed any more
+  if ("error" in preview) throw new Error(`the workbook could not be read: ${preview.error}`); // parser messages quote no cell
+  const applied = await call<{ unchanged: boolean; completed?: string[]; patients_updated?: number; visits_dated?: number; times_set?: number; conflicts?: number; complete?: number; unknown?: number }>(
+    rpc, "sync_clinical_workbook", { p_client_id: clientId, p_rows: preview.rows, p_sha256: sha });
+  if (applied.unchanged) return { clientId, status: "unchanged", sha: short(sha) };
+
+  const conflicts = conflictFields(preview.conflicts, snapshot.stored.map(patient => patient.code));
+  const completed = applied.completed ?? [];
+  const counts = { patients: applied.patients_updated ?? 0, visits: applied.visits_dated ?? 0, times: applied.times_set ?? 0 };
+  const notified = counts.patients + counts.visits + counts.times > 0 || conflicts.length > 0 || completed.length > 0;
+  if (notified) await notify({ kind: "clinical_workbook_changed", ...facts, sync: "applied", ...counts, completed, conflicts });
+  return {
+    clientId, status: "applied", sha: short(sha), patientsUpdated: counts.patients, visitsDated: counts.visits, timesSet: counts.times,
+    conflicts: conflicts.reduce((sum, item) => sum + item.fields.length, 0), complete: completed.length, unknown: applied.unknown ?? 0, notified,
+  };
+}
+
+export async function syncOnce(deps: SyncDeps = {}): Promise<SyncResult> {
+  const env = deps.env ?? process.env;
+  const log = deps.log ?? (line => console.log(JSON.stringify(line)));
+  if (getEnvironment().mock) {
+    log({ event: "clinical-workbook-sync", status: "off" });
+    return { status: "off", clients: [] };
+  }
+  const rpc = deps.rpc ?? serviceRpc();
+  const sources = await call<SyncSource[]>(rpc, "clinical_sync_sources", {});
+  const clients: ClientSyncResult[] = [];
+  for (const source of sources ?? []) {
+    let result: ClientSyncResult;
+    try {
+      result = await syncClient(source, rpc, deps, env);
+    } catch (error) {
+      // The name and a message that names a step or a code; the sync's own errors never carry a workbook value.
+      result = { clientId: source.client_id, status: "error", error: error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 200) : "error" };
+    }
+    log({ event: "clinical-workbook-sync", ...result });
+    clients.push(result);
+  }
+  const status = URGENCY.find(item => clients.some(client => client.status === item)) ?? "off";
+  if (!clients.length) log({ event: "clinical-workbook-sync", status: "off" });
+  return { status, clients };
+}

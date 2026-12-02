@@ -7,9 +7,11 @@ import { formatLabInstant } from "@/lib/lab-time";
 import { stages } from "@/lib/models";
 import { columns, conditionLabels, plural, type OrderSummary, type RegistryDetail, type ShipmentRecord } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
+import { visitLinkMessage } from "@/lib/study";
 
 export const metadata: Metadata = { title: "Sample registry" };
-type Params = { order?: string; received?: string; saved?: string };
+// linked, visits, noday, nopatient: the follow-up study counts after a save (0043), only when the order is in a study.
+type Params = { order?: string; received?: string; saved?: string; linked?: string; visits?: string; noday?: string; nopatient?: string };
 
 function shipmentLine(shipment: ShipmentRecord): string {
   const parts = [[shipment.carrier, shipment.trackingNumber].filter(Boolean).join(" ") || "carrier not recorded"];
@@ -37,7 +39,9 @@ function OrderList({ orders, label }: { orders: OrderSummary[]; label: string })
 // ?order=ORD042 opens one order's registry; ?received= and ?saved= come from the two actions and only choose the banner.
 export default async function SampleRegistryPage({ searchParams }: { searchParams: Promise<Params> }) {
   await requireWorkspace("staff");
-  const { order: code, received, saved } = await searchParams;
+  const { order: code, received, saved, linked, visits, noday, nopatient } = await searchParams;
+  const count = (value?: string) => (/^\d{1,6}$/.test(value ?? "") ? Number(value) : 0);
+  const visitLine = linked !== undefined && /^\d{1,6}$/.test(linked) ? visitLinkMessage({ linked: count(linked), visits: count(visits), withoutDay: count(noday), withoutPatient: count(nopatient) }) : null;
   const candidates = await listRegistryOrders();
   const detail = code ? await getRegistryOrder(code) : null;
   const savedCount = Number(saved);
@@ -57,6 +61,7 @@ export default async function SampleRegistryPage({ searchParams }: { searchParam
     {Number.isInteger(savedCount) && savedCount > 0 && <p className="notice success" role="status">
       <strong>{plural(savedCount, "sample")} registered.</strong> {detail.order.code} is now {stages[detail.order.stage]}{codeRange(detail.samples, savedCount)} · <Link href={`/pipeline?q=${detail.order.code}`}>see it in the pipeline</Link>.
       <Link className="button" href={`/orders/${detail.order.code}`}>Order detail →</Link>
+      {visitLine && <><br />Follow-up study: {visitLine}.</>}
     </p>}
   </>;
   const facts = detail && <section className="panel facts-strip" aria-label="Order facts">
@@ -94,7 +99,8 @@ export default async function SampleRegistryPage({ searchParams }: { searchParam
   if (detail && open) return <>
     <section className="registry-screen" aria-label="Samples to register">
       <SampleRegistryGrid key={`${detail.order.code}-${detail.samples.length}`} order={detail.order} shipmentId={detail.shipment?.id ?? null} prefill={prefill}
-        existingNames={detail.samples.map(sample => sample.full_name)} nextSampleNumber={Math.max(0, ...detail.samples.map(sample => sample.sampleNumber)) + 1}
+        existingNames={detail.samples.map(sample => sample.full_name)} existingPairs={detail.samples.map(sample => ({ patient: sample.patient_term, timePoint: sample.time_point_term, matrix: sample.matrix, replicate: sample.replicate_term }))}
+        nextSampleNumber={Math.max(0, ...detail.samples.map(sample => sample.sampleNumber)) + 1}
         eyebrow={<div className="eyebrow registry-eyebrow"><span><Link href="/pipeline">Lab work / Pipeline</Link> / Sample registry</span>{changeOrder}</div>}>
         {banners}
         {facts}

@@ -1,3 +1,4 @@
+import { packCharts } from '../followUpCharts/checkpoint';
 import * as Y from 'yjs';
 import type { CanvasState, Document, Node } from '../state/document';
 import { validate, type TabState } from '../state/tabs';
@@ -30,6 +31,8 @@ export const tabMap = (tab: TabState['tabs'][number]) => new Y.Map<unknown>([['i
  *  `canvas.order` array, so every peer reads the nodes in one order. Every root value is a map key, so two
  *  concurrent writers of a whole board leave one copy (last writer per key), never two. */
 export function toDoc(state: State, tabs: TabState, nexo: Nexo, doc = new Y.Doc(), origin: unknown = null): Y.Doc {
+ const packed = packCharts({...state,tabs},nexo);
+ state = packed.state; tabs = packed.state.tabs as TabState; nexo = packed.nexo!;
  doc.transact(() => {
   const canvas = doc.getMap('canvas');
   canvas.set('version', state.version);
@@ -50,7 +53,9 @@ export function toDoc(state: State, tabs: TabState, nexo: Nexo, doc = new Y.Doc(
   const sharedNexo = doc.getMap('nexo');
   sharedNexo.set('version', nexo.version);
   sharedNexo.set('nodes', new Y.Map(Object.entries(nexo.nodes).map(([id, node]) => [id, nexoMap(node)])));
+  if (nexo.dataset) sharedNexo.set('dataset', structuredClone(nexo.dataset));
   if (nexo.design !== undefined) sharedNexo.set('design', structuredClone(nexo.design));
+  if (nexo.starter === true) sharedNexo.set('starter', true);
   for (const name of ['comments', 'renderState', 'meta']) doc.getMap(name);
  }, origin);
  return doc;

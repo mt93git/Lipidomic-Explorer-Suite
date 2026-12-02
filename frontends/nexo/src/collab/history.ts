@@ -1,8 +1,11 @@
+import { chartKind } from '../followUpCharts/model';
+import { liveMember, packCharts, unpackCharts } from '../followUpCharts/checkpoint';
+import type { CanvasState as SavedCanvas } from '../state/document';
 import * as Y from 'yjs';
 import type { Command } from '../state/commands';
 import type { CanvasState } from '../state/types';
 import type { Node } from '../state/document';
-import type { Nexo } from '../state/nexo';
+import type { Nexo, NexoNode } from '../state/nexo';
 import { moveNode, validate, type TabState } from '../state/tabs';
 import { nexoMap, nodeIds, nodeKeys, nodeMap, nodeOf, tabMap } from './schema';
 
@@ -30,6 +33,8 @@ function setIds(array: Y.Array<string>, ids: string[]) {
 export function createDocumentHistory<S extends CanvasState>(store: Store<S>, doc: Y.Doc, adopt?: (history: DocumentHistory) => void) {
   const canvas = doc.getMap('canvas'), nodes = doc.getMap<Y.Map<unknown>>('nodes'), figure = doc.getMap('document');
   const tabs = doc.getMap('tabs'), nexo = doc.getMap('nexo');
+  const chartMembers = () => nexo.get('nodes') as Y.Map<Y.Map<unknown> | NexoNode>;
+  const reserveChart = {kind:'init'};
   const local: Origin = { kind: 'local' };
   const manager = new Y.UndoManager([canvas, nodes, figure, tabs, nexo], { trackedOrigins: new Set([local]), captureTimeout: 700 });
   manager.on('stack-item-added', () => { if (manager.undoStack.length > 50) manager.undoStack.shift(); });
@@ -58,17 +63,28 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
           return out as unknown as Node;
         });
         const shared = structuredClone(nexo.toJSON()) as Nexo;
-        const nexoNodes = shared.nodes ?? {};
-        const design = shared.design ?? state.nexo?.design;
+        const nexoNodes = liveMember(shared).nodes ?? {};
+        const previousDesign = state.nexo?.design;
+        const design = shared.design ?? (tr?.changed.get(nexo as never)?.has('design') ? undefined : previousDesign);
+        // Older dataset projects can still read the visit map from their workbook on open.
+        if (design?.followUp && !design.followUp.samples && previousDesign?.followUp?.samples &&
+            design.followUp.patientField === previousDesign.followUp.patientField &&
+            same(design.followUp.timepoints, previousDesign.followUp.timepoints)) {
+          design.followUp.samples = previousDesign.followUp.samples;
+        }
+        const starter = shared.starter ?? state.nexo?.starter;
         const board = { ...state, libraryHidden: canvas.get('libraryHidden') as boolean, nodes: next,
-          document: figure.size ? structuredClone(figure.toJSON()) : null,
-          nexo: { version: 1 as const, nodes: nexoNodes, ...(design !== undefined ? { design } : {}) } };
-        return { ...board, tabs: tabsOf({ ...board, tabs: structuredClone(tabs.toJSON()) }, (state.tabs as TabState | null | undefined)?.active) } as unknown as S;
+          document: figure.size ? structuredClone(figure.toJSON()) as import('../state/document').Document : null,
+          nexo: { version: 1 as const, nodes: nexoNodes, ...(design !== undefined ? { design } : {}), ...(starter === true ? { starter } : {}) } };
+        const joined = unpackCharts({...board,version:'1',tabs:structuredClone(tabs.toJSON())} as unknown as SavedCanvas,shared);
+        return { ...board,nodes:joined.nodes,document:joined.document, tabs: tabsOf({ ...board,nodes:joined.nodes, tabs:joined.tabs }, (state.tabs as TabState | null | undefined)?.active) } as unknown as S;
       });
     } finally { origin = local; }
   }
   // Store → document: what differs from the document, field by field.
   function push(state: Board) {
+    const packed = packCharts(state as SavedCanvas,state.nexo);
+    state = {...state,...packed.state,nexo:packed.nexo};
     const ids = state.nodes.map(n => n.id), keep = new Set(ids);
     for (const id of [...nodes.keys()]) if (!keep.has(id)) nodes.delete(id);
     for (const raw of state.nodes) {
@@ -96,16 +112,27 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
       });
     }
     board.tabs.forEach((tab, i) => { setText(list.get(i).get('name') as Y.Text, tab.name); setIds(list.get(i).get('nodes') as Y.Array<string>, tab.nodes); });
-    const sharedNexo = nexo.get('nodes') as Y.Map<Y.Map<unknown>>, own = state.nexo?.nodes ?? {};
-    for (const id of [...sharedNexo.keys()]) if (!(id in own)) sharedNexo.delete(id);
+    const members = chartMembers(), own = state.nexo?.nodes ?? {};
+    for (const [id, entry] of members) if (!(id in own)) {
+      if (!(entry instanceof Y.Map)) {
+        if (entry.followUpCard) members.set(id,{followUpCard:null});
+      } else if (entry.has('followUpCard')) {
+        if (entry.get('followUpCard')) entry.set('followUpCard',null);
+        if (entry.has('style')) entry.delete('style');
+      } else members.delete(id);
+    }
     for (const [id, n] of Object.entries(own)) {
-      const entry = sharedNexo.get(id);
-      if (!entry) sharedNexo.set(id, nexoMap(n));
-      else if (!same(entry.get('style'), n.style)) { if (n.style === undefined) entry.delete('style'); else entry.set('style', structuredClone(n.style)); }
+      const entry = members.get(id);
+      if (!entry) members.set(id, nexoMap(n));
+      else if (!(entry instanceof Y.Map)) {
+        if (!same(entry,n)) members.set(id,structuredClone(n));
+      } else for (const key of ['style','followUpCard'] as const) {
+        if (!same(entry.get(key), n[key])) { if (n[key] === undefined) entry.delete(key); else entry.set(key, structuredClone(n[key])); }
+      }
     }
   }
   doc.on('afterTransaction', (tr: Y.Transaction) => {
-    if (tr.origin === local || !tr.changed.size) return;
+    if (tr.origin === local || tr.origin === reserveChart || !tr.changed.size) return;
     pull(tr.origin === manager ? 'undo' : (tr.origin as Origin | null)?.kind === 'init' ? 'init' : 'remote', tr);
   });
   const history = {
@@ -122,6 +149,13 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
       else if (cmd.coalesceKey === undefined || cmd.coalesceKey !== key) manager.stopCapturing();
       key = cmd.coalesceKey;
       origin = local;
+      // A chart owns only presentation fields. Keep its slot when creation is undone so a client
+      // never has to remove a Nexo member containing server-owned fields.
+      const members = chartMembers();
+      const addedCharts = next.nodes.filter(n => !had.has(n.id) && chartKind((n as Node).instance?.source) && !members.has(n.id));
+      if (addedCharts.length) doc.transact(() => {
+        for (const n of addedCharts) members.set(n.id,{followUpCard:null});
+      },reserveChart);
       store.set(() => next as unknown as S);
       doc.transact(() => push(next), local);
     },

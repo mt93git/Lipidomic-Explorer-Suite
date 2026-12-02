@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -19,7 +21,7 @@ describe("app shell", () => {
     expect(screen.getByText("Example data")).toBeVisible();
     expect(screen.getByText("Operator")).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search orders" })).toBeVisible();
-    expect(groupLinks("LAB WORK")).toEqual(["/pipeline", "/new-order", "/receive-shipment", "/sample-registry", "/batch-builder", "/storage", "/batch-run", "/ingest-results", "/name-dictionary", "/qc-review", "/release", "/datasets"]);
+    expect(groupLinks("LAB WORK")).toEqual(["/pipeline", "/new-order", "/receive-shipment", "/receive", "/sample-registry", "/batch-builder", "/storage", "/batch-run", "/ingest-results", "/name-dictionary", "/qc-review", "/release", "/datasets"]);
     expect(groupLinks("CLIENTS")).toEqual(["/clients"]);
     expect(groupLinks("ORGANIZATION")).toEqual(["/people", "/roles-permissions", "/audit-log", "/release-policy", "/shipping-instructions", "/instruments-panels", "/notifications"]);
     for (const name of ["Pipeline", "Receive shipment", "Sample registry", "Ingest results", "Name dictionary", "Release", "Datasets", "Audit log"]) expect(within(nav()).getByRole("link", { name })).toBeVisible();
@@ -117,5 +119,17 @@ describe("phone top bar menu", () => {
     expect(menu()).toContainElement(screen.getByRole("link", { name: /Example Atlas/ }));
     expect(screen.queryByRole("button", { name: "Lab staff" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Menu" })).toBeInTheDocument();
+  });
+});
+
+describe("Skip to content", () => {
+  // Hidden by clipping (as .sr-only) until keyboard focus, not by an offset that large text or zoom can outgrow.
+  it("is the first link and stays clipped until it has keyboard focus", () => {
+    render(<AppShell session={demoSession}><p>Page</p></AppShell>);
+    expect(screen.getAllByRole("link")[0]).toHaveTextContent("Skip to content");
+    expect(screen.getByRole("link", { name: "Skip to content" })).toHaveAttribute("href", "#main-content");
+    const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
+    expect(css).toMatch(/\n\.skip-link:not\(:focus-visible\) \{[^}]*clip: rect\(0,0,0,0\);[^}]*\}/);
+    expect(css).not.toMatch(/\.skip-link \{[^}]*top: -\d/);
   });
 });

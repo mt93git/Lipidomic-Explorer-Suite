@@ -61,3 +61,13 @@
 @media(max-width:720px){.entry .formfoot{display:block}}
 @media(max-width:600px){.entry .frow{grid-template-columns:minmax(0,1fr);gap:8px}.entry .pair>label{max-width:none;flex-basis:100%}
  .entry .seg.stack{display:flex;flex-direction:column;width:100%}.entry .seg.stack button{border-left:0;border-top:1px solid var(--line-strong);text-align:left;height:40px}.entry .seg.stack button:first-child{border-top:0}}
+/* Patient follow-up (ui/followUp.ts): the patient field, the time points with their day, the coverage line. */
+.entry .followup .pair{align-items:end}
+.entry .followup .patients{flex:1 1 160px;padding-bottom:10px}
+.entry .followup table.times{width:auto;min-width:240px}
+.entry .followup table.times td{vertical-align:middle;padding-right:16px}
+.entry .followup input.day{width:96px;height:32px}
+.entry .followup .coverage{font-size:var(--font-chrome);font-weight:600;font-variant-numeric:tabular-nums}
+.entry .msg.ok{background:var(--tint);color:var(--ink)}
+
+@media(min-width:601px){.entry .inferred-design>label:first-child{flex-basis:140px}.entry .inferred-design>label:last-child{flex:2 1 240px;max-width:none}}

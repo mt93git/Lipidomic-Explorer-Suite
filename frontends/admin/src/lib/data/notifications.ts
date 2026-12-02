@@ -33,6 +33,13 @@ export async function notify(event: NotificationEvent): Promise<void> {
   }
 }
 
+// The hourly clinical workbook sync (its script or its cron route) runs outside a person's request, where after() does
+// not exist: it sends now and waits. Errors are the caller's (they name a step, never a workbook value).
+export async function notifyNow(event: NotificationEvent): Promise<void> {
+  if (!live()) { await demoNotify(event); return; }
+  await runNotification(event, liveDeps());
+}
+
 type AudienceRow = { user_id: string; email: string | null; lab_role: string | null; client_role: string | null; off: string[] | null };
 const logRow = (entry: LogEntry) => ({
   kind: entry.kind, user_id: entry.userId, email: entry.email, subject: entry.subject, status: entry.status, error: entry.error,

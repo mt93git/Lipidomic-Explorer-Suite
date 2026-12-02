@@ -6,6 +6,9 @@ const mode = vi.hoisted(() => ({ readOnly: false, reason: null as null | 'role' 
 vi.mock('../state/readonly', () => ({ isReadOnly: () => mode.readOnly, readOnlyReason: () => mode.reason }));
 vi.mock('../collab/roles', () => ({ currentRole: () => ({ role: 'commenter' }), subscribeRole: () => () => {} }));
 import { StatusBand } from './StatusBand';
+import { Toolbar } from './Toolbar';
+import { CanvasHandleContext, type CanvasHandle } from '../canvas/handle';
+vi.mock('./toolbarOverflow', () => ({ overflowGroups: () => [] }));
 afterEach(() => { mode.readOnly = false; mode.reason = null; });
 const notice = <b className="synthetic-notice">Prepared by Ana</b>;
 it('the notice follows the dataset summary in the band', () => {
@@ -28,4 +31,22 @@ it('a commenter\'s band says the role in its own element before the notice', () 
 it('a commenter still sees what the dataset session prepared', () => {
   mode.readOnly = true; mode.reason = 'role';
   expect(renderToStaticMarkup(<StatusBand summary="76 lipids · 5 samples" notice={notice}/>)).toBe('<div class="status-band" role="status"><span class="dataset-summary">76 lipids · 5 samples</span><span>You can comment</span><b class="synthetic-notice">Prepared by Ana</b></div>');
+});
+it('puts the follow-up selects after the summary and keeps the canvas actions in the toolbar', () => {
+  const handle = {
+    followUpView: () => ({ index: { days: ['BL', 'D7'], patients: ['P01'], samples: new Map() }, selection: {} }),
+    getSession: () => ({ canvas: { nodes: [{ kind: 'plot' }] } }),
+    selection: () => [],
+  } as unknown as CanvasHandle;
+  const noop = () => {};
+  const html = renderToStaticMarkup(<CanvasHandleContext.Provider value={handle}>
+    <Toolbar onAnalysis={noop} onSave={noop} onDownload={noop} onShortcuts={noop}/>
+    <StatusBand summary="62 lipids · 30 samples" notice={notice}/>
+  </CanvasHandleContext.Provider>);
+  const [toolbar, band] = html.split('<div class="status-band">');
+  expect(toolbar).toContain('+ Add plot');
+  expect(toolbar).toContain('Draft · 1 to finish');
+  expect(toolbar).toContain('Export figure');
+  expect(toolbar).not.toContain('<select');
+  expect(band).toMatch(/62 lipids · 30 samples<\/span><label[^>]*>Day<select[^>]*aria-label="Day".*<label[^>]*>Patient<select[^>]*aria-label="Patient".*synthetic-notice/);
 });

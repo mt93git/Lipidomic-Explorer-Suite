@@ -55,7 +55,7 @@ describe("switches", () => {
   it("each view sees its own kinds, on unless turned off", () => {
     // 0040: the lab-only events (order requested, gate failed, results missing, access requested) have no client switch.
     expect(kindsFor("client")).toEqual(["shipment_received", "batch_acquired", "dataset_released", "request_answered"]);
-    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested"]);
+    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested", "clinical_workbook_changed"]);
     expect(switchesFor("client", ["dataset_released", "request_answered"]).filter(s => !s.enabled).map(s => s.kind)).toEqual(["dataset_released", "request_answered"]);
     expect(switchesFor("staff", []).every(s => s.enabled)).toBe(true);
   });
@@ -232,6 +232,7 @@ describe("the event x audience matrix (0036)", () => {
       ["Order requested", "Operator, Admin, Owner", false, false],
       ["Order request answered", "—", false, true],
       ["Access requested", "Operator, Admin, Owner", false, false],
+      ["Clinical workbook changed", "Operator, Admin", false, false], // 0045
     ]);
     // A stored row replaces its default; the order stays the matrix's.
     const changed = { ...defaultRules.gate_failed, labRoles: ["owner" as const] };

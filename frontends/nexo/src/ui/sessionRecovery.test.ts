@@ -11,7 +11,7 @@ describe('reopenSession', () => {
   beforeEach(() => Object.values(api).forEach(f => f.mockClear()));
   it('reopens the checkpoint, confirms the design again, replays held edits and puts every card back', async () => {
     api.openSession.mockResolvedValue({sessionId:'s2', canvas:{nodes:[plot('n1',{id:'tcinstance_a', source:'src_a', inputs:{x:1, y:2}})]}});
-    const next = await reopenSession('s1', {checkpoint:'ck', design:{allowed:true, unit:'Sample', type:'independent', confirmed:true},
+    const next = await reopenSession('s1', {checkpoint:'ck', design:{allowed:true, unit:'Sample', type:'independent', confirmed:true, timepointOrder:['BL', 'D7', 'Day 28']},
       nodes:[plot('n1',{id:'tcinstance_a', source:'src_a', inputs:{x:1, y:3}}), plot('n2',{instanceId:'tcinstance_b', source:'src_b', inputs:{z:4}}), plot('results_dashboard-plot_pca')],
       nexoInputs:id => id === 'n2' ? {customCol_Control:'#aa3300'} : id === 'results_dashboard-plot_pca' ? {top_n:10} : undefined});
     expect(next).toBe('s2');
@@ -23,6 +23,11 @@ describe('reopenSession', () => {
     expect(api.updateCard).toHaveBeenCalledWith('s2', 'tcinstance_b', {customCol_Control:'#aa3300'});
     expect(api.updateCard).toHaveBeenCalledWith('s2', 'tcinstance_v0_pca', {top_n:10});
     expect(api.createCard).toHaveBeenCalledTimes(1);
+  });
+  it('confirms the design again with its time point order (patient follow-up)', async () => {
+    api.openSession.mockResolvedValue({sessionId:'s2', canvas:{nodes:[]}});
+    await reopenSession('s1', {checkpoint:'ck', design:{allowed:true, unit:'Human', type:'paired', confirmed:true, timepointOrder:['BL', 'D7', 'D28']}, nodes:[], nexoInputs:() => undefined});
+    expect(api.confirmDesign).toHaveBeenCalledWith('s2', 'Human', 'paired', ['BL', 'D7', 'D28']);
   });
   it('does not confirm an unconfirmed design; a card error is not fatal, a new loss is', async () => {
     api.openSession.mockResolvedValue({sessionId:'s2', canvas:{nodes:[]}});

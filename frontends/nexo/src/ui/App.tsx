@@ -1,3 +1,5 @@
+import { packCharts } from '../followUpCharts/checkpoint';
+import { chartKind } from '../followUpCharts/model';
 import { collab } from '../collab/mode';
 import { currentRole, subscribeRole } from '../collab/roles';
 import { AnalysisSettings } from './AnalysisSettings';
@@ -11,18 +13,29 @@ import { CheckpointsDialog } from './Dialogs/CheckpointsDialog';
 import { ShortcutsDialog } from './Dialogs/ShortcutsDialog';
 import { checkpointHandle } from '../canvas/handle';
 import { validateCanvas, saveCheckpoint, checkpointDownload, listCheckpoints, setSessionRecovery, reopenLostSession } from '../api';
+import { liveSession, replaceSession } from '../api/session';
+import { invalidateAnalysis } from '../analysisGeneration';
+import { savedDataset } from '../state/savedDataset';
+import { DatasetVersionNotice } from './entry/DatasetVersionNotice';
+import type { DatasetUpdate } from './datasetVersion';
+import { prepareDatasetUpdate } from './reopenDatasetVersion';
 import { reopenSession } from './sessionRecovery';
 import { checkpointLabel } from './topBarLabel';
-import { datasetSummary } from './datasetPrepare';
+import { datasetSummary, datasetTitle } from './datasetPrepare';
 import { Inspector } from './Inspector/Inspector';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { createCard, getCatalog, type Session } from '../api';
+import { createCard, getCatalog, type Checkpoint, type Session } from '../api';
 import { mountCanvas } from '../canvas';
 import { CanvasHandleContext, tabsBridges, type Camera, type CanvasHandle } from '../canvas/handle';
 import { Library } from './Library/Library';
 import * as tabs from '../state/tabs';
 import { store, ui, useShell, proxy, notify, notifyFailure, openLibrary } from './model';
-import { TopBar } from './TopBar';
+import { withTimePoints } from '../catalog';
+import { TopBar, type BoardView } from './TopBar';
+import { retryLazy } from './retryLazy';
+import { Suspense } from 'react';
+// Diagnostics (the step after Canvas) loads on first use: the canvas never pays for it.
+const DiagnosticsPage = retryLazy(() => import('./Diagnostics/DiagnosticsPage').then(m => ({ default: m.DiagnosticsPage })));
 import { Rail } from './Rail';
 import { TabsBar } from './TabsBar';
 import { Toolbar } from './Toolbar';
@@ -36,6 +49,7 @@ import { tabsCommand, moveNodesToTab, deleteTabPlan } from './tabsWiring';
 import { isReadOnly, readOnlyReason } from '../state/readonly';
 import { selectOnEnter, watchCanvasDom } from './canvasDom';
 import { strings as s, phrases as p } from './strings';
+import { openStarter, seedStarter, type StarterOpen } from './starterCanvas';
 function ReadOnlyBanner() {
   // Journey review 9.2: compact on phones (CSS) and, once dismissed, gone for the rest of this browser session.
   const key = 'nexo-view-only-dismissed', [open, setOpen] = useState(() => { try { return sessionStorage.getItem(key) !== '1'; } catch { return true; } });
@@ -72,8 +86,9 @@ function EmptyCanvas({ handle }: { handle: CanvasHandle | null }) {
 // Live (connected, synced, every edit acknowledged) is the saved state's green dot (FIX-JOINER-PHONE: 'collab' has no
 // colour, so it was the grey default); View only and an engine wait keep the grey dot.
 const collabDot=(engine:string,text:string)=>engine?'collab':/^(Connecting|Syncing|Reconnecting)/.test(text)?'saving':/^(Offline|Signed out)/.test(text)?'paused':text.startsWith('Engine busy')?'dirty':text.startsWith('Live')?'saved':'collab';
-/** `notice`: shown in the status band (a dataset board's BoardNotice, main.tsx). */
-export function App({ session, title, notice }: { session: Session; title?: string; notice?: ReactNode }) {
+/** `notice`: shown in the status band (a dataset board's BoardNotice, main.tsx). `starter`: how main.tsx opened the board;
+ *  a new project's empty canvas, once Data and Review are done, opens with its starter cards (starterCanvas.ts). */
+export function App({ session, title, notice, datasetUpdate, starter = 'none', followUp }: { session: Session; datasetUpdate?: DatasetUpdate; followUp?: import('../followUpView/preference').CanvasFollowUp; title?: string; notice?: ReactNode; starter?: StarterOpen }) {
   const host = useRef<HTMLDivElement>(null), mounted = useRef(false), [ready, setReady] = useState(false);
   useSyncExternalStore(subscribeRole, currentRole, currentRole);
   const state = useShell(), readOnly = isReadOnly();
@@ -93,29 +108,79 @@ export function App({ session, title, notice }: { session: Session; title?: stri
   const collaborating = !!collab(), unsynced = useRef(false), resyncing = useRef<() => boolean>(() => false);
   const [collabText, setCollabText] = useState('Connecting'), [engineText, setEngineText] = useState('');
   const saver=useRef<ReturnType<typeof createAutosave> | null>(null);
-  // The top bar names the checkpoint this page opened (or last saved by name), or the dataset it was prepared from; autosave keeps it.
+  // The top bar names the checkpoint this page opened (or last saved by name), or the dataset it was prepared from; an
+  // autosave never names it (checkpointLabel).
   const [projectName,setProjectName]=useState<string>(title ?? s.project);
-  useEffect(()=>{const id=new URL(location.href).searchParams.get('checkpoint');if(!id)return;let live=true;void listCheckpoints().then(list=>{if(live)setProjectName(name=>name===s.project?checkpointLabel(list,id,s.project):name);}).catch(()=>{});return()=>{live=false;};},[]);
-  const saveNamed=async (label:string,token=`checkpoint-${crypto.randomUUID()}`)=>{
-    if(!handle?.snapshotState)throw Error(s.canvasNotReady);
-    const state=handle.snapshotState(),nexo=structuredClone(session.nexo??undefined);
-    const ack=await validateCanvas(session.sessionId,token,state);if(!ack.ok)throw Error(ack.message ?? s.validationFailed);
-    const record=await saveCheckpoint(session.sessionId,label,{token,state:ack.state},nexo);
+  useEffect(()=>{const id=new URL(location.href).searchParams.get('checkpoint');if(!id)return;let live=true;void listCheckpoints().then(list=>{if(live)setProjectName(name=>name===s.project||name===title?checkpointLabel(list,id,name):name);}).catch(()=>{});return()=>{live=false;};},[]);
+  async function saveSnapshot(source: Session, label: string, token = `checkpoint-${crypto.randomUUID()}`) {
+    if (!handle?.snapshotState) throw Error(s.canvasNotReady);
+    const snapshot = handle.snapshotState(), receipt = savedDataset(source.dataset);
+    const {state,nexo} = packCharts(snapshot, structuredClone(receipt ? { version: 1 as const, nodes: {}, ...session.nexo, dataset: receipt } : session.nexo ?? undefined));
+    const ack = await validateCanvas(source.sessionId, token, state);
+    if (!ack.ok) throw Error(ack.message ?? s.validationFailed);
+    return saveCheckpoint(source.sessionId, label, { token, state: ack.state }, nexo);
+  }
+  function showCheckpoint(record: Checkpoint) {
     setNearLimit(record.near_limit === true);
-    const url=new URL(location.href);url.searchParams.set('checkpoint',record.id);history.replaceState(null,'',url);if(label!=='autosave')setProjectName(checkpointLabel([record],record.id,s.project));return record;
+    const url = new URL(location.href);
+    url.searchParams.set('checkpoint', record.id);
+    if (session.dataset) url.searchParams.set('dataset', session.dataset.adminDatasetId);
+    history.replaceState(null, '', url);
+    if (record.name !== 'autosave') setProjectName(checkpointLabel([record], record.id, s.project));
+  }
+  const saveNamed = async (label: string, token?: string) => {
+    const original = session.dataset, record = await saveSnapshot(session, label, token);
+    if (original === session.dataset) showCheckpoint(record);
+    return record;
   };
   const [figureMode,setFigureMode]=useState(false);
+  // Canvas or Diagnostics (?view=diagnostics); the canvas stays mounted under Diagnostics, so its work and state are kept.
+  const [view,setViewState]=useState<BoardView>(()=>new URLSearchParams(location.search).get('view')==='diagnostics'?'diagnostics':'canvas');
+  const setView=(next:BoardView)=>{setViewState(next);const url=new URL(location.href);if(next==='canvas')url.searchParams.delete('view');else url.searchParams.set('view',next);history.replaceState(history.state,'',url);};
   const [handle, setHandle] = useState<CanvasHandle | null>(null);
+  const [dismissed, setDismissed] = useState(false), [updating, setUpdating] = useState(false);
+  const [redrawnVersion, setRedrawnVersion] = useState<number>();
+  const update = dismissed ? undefined : datasetUpdate;
+  async function redrawDataset() {
+    if (!handle || !update || updating || isReadOnly() || collaborating) return;
+    const oldId = liveSession(session.sessionId);
+    const original = JSON.stringify([handle.snapshotState?.(), session.nexo]);
+    setUpdating(true);
+    try {
+      const next = await prepareDatasetUpdate(session, update, handle);
+      const checkBoard = () => {
+        if (original !== JSON.stringify([handle.snapshotState?.(), session.nexo]) || oldId !== liveSession(session.sessionId))
+          throw new Error('The board changed. Try the redraw again.');
+      };
+      checkBoard();
+      const name = datasetTitle(next)!;
+      const record = await saveSnapshot(next, projectName === s.project || projectName === datasetTitle(session) ? name : projectName);
+      checkBoard();
+      replaceSession(oldId, next.sessionId);
+      const { dataset, samples, lipids, preparation, design, deState, checkpointSha256 } = next;
+      Object.assign(session, { dataset, samples, lipids, preparation, design, deState, checkpointSha256 });
+      showCheckpoint(record);
+      ui({ design });
+      invalidateAnalysis(session.sessionId);
+      document.title = name;
+      setDismissed(true);
+      setRedrawnVersion(dataset.version);
+    } catch (error) { notifyFailure('redraw the plots', error); }
+    finally { setUpdating(false); }
+  }
   useEffect(() => {
     if (mounted.current) return;
     mounted.current = true;
+    const seeding = openStarter(session, starter, readOnly);
     store.set(v => ({ ...v, tabs: tabs.validate((session.canvas as Session['canvas'] & { tabs?: unknown }).tabs, session.canvas.nodes.map(n => n.id)) }));
     // Wave 1: the canvas opens with the plots in front, both panels closed; an empty canvas opens the library
     // (on a desktop that can edit), since adding a plot is the only thing to do there.
-    ui({ design: session.design, libraryOpen: !readOnly && !matchMedia('(max-width: 600px)').matches && !session.canvas.nodes.length });
+    ui({ design: session.design, libraryOpen: !readOnly && !matchMedia('(max-width: 600px)').matches && !session.canvas.nodes.length && !seeding });
     Object.assign(session.canvas, { tabs: tabs.serialize(store.get().tabs, session.canvas.nodes.map(n => n.id)) });
-    const canvasHandle = checkpointHandle(mountCanvas(host.current!, session, { shellOwnsLibrary: true, shellOwnsInspector: true }));
+    const canvasHandle = checkpointHandle(mountCanvas(host.current!, session, { shellOwnsLibrary: true, shellOwnsInspector: true, followUp }));
     setHandle(canvasHandle);
+    // The starter cards go in through the same add as the library's (the API creates each one).
+    if (seeding) void seedStarter(canvasHandle, getCatalog).catch(error => notifyFailure(s.failAddPlot, error));
     canvasHandle.onChange(()=>setFigureMode(canvasHandle.figureMode));
     // The figure page arrives with the canvas (fromCanvasV1 keeps state.document); the store starts from it.
     const inspector = host.current!.querySelector<HTMLElement>('#inspector')!;
@@ -132,8 +197,17 @@ export function App({ session, title, notice }: { session: Session; title?: stri
     const off = canvasHandle.onChange(selection);
     const shellSubscription = store.subscribe(v => v.ui.inspectorOpen, isOpen => { if (!isOpen && previous) closed = true; if (isOpen) closed = false; });
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable],dialog,[role=dialog]')) return;
-      if (document.querySelector('.menu-wrap .menu,.card-menu:not([hidden])')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement;
+      if (target.closest('dialog,[role=dialog]') || document.querySelector('.menu-wrap .menu,.card-menu:not([hidden])')) return;
+      const followUp = canvasHandle.followUpView?.();
+      if (followUp?.selection.patient && (target.closest('.follow-up-control') || !target.closest('input,textarea,select,[contenteditable]'))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        canvasHandle.setFollowUpView?.({ ...followUp.selection, patient: undefined });
+        return;
+      }
+      if (target.closest('input,textarea,select,[contenteditable]')) return;
       if (store.get().ui.inspectorOpen) { event.stopImmediatePropagation(); event.preventDefault(); ui({inspectorOpen:false}); }
       else if (store.get().ui.libraryOpen) { event.stopImmediatePropagation(); event.preventDefault(); ui({libraryOpen:false}); viewport?.focus({preventScroll:true}); }
     };
@@ -201,7 +275,7 @@ export function App({ session, title, notice }: { session: Session; title?: stri
       else {
         ui({inspectorOpen:true});
         const source = handle?.getSession().canvas.nodes.find(n => n.id === nodeId)?.instance?.source ?? nodeId;
-        window.dispatchEvent(new CustomEvent('nexo-inspector-tab', {detail:action === 'data' ? (source.includes('group_comparison') ? 'Statistics' : 'Data') : null}));
+        window.dispatchEvent(new CustomEvent('nexo-inspector-tab', {detail:action === 'data' ? (source.includes('group_comparison') ? 'Stats' : 'Data') : null}));
         requestAnimationFrame(() => document.querySelector<HTMLElement>('#inspector [role=tab][aria-selected=true]')?.focus());
       }
     };
@@ -255,7 +329,12 @@ export function App({ session, title, notice }: { session: Session; title?: stri
     void Promise.all([import('../collab/session'),import('../collab/refused')]).then(([{followSharedSession,waitingText},refused])=>{
       if(!live)return;
       resyncing.current=refused.resyncing;const refusal=refused.takeRefusal();if(refusal)notify(refusal,true);
-      off=followSharedSession(session,{waiting:waiting=>setEngineText(waiting?waitingText:''),refresh:()=>tabsBridges.get(handle)!.document().nodes.forEach(n=>{handle.refreshCard(n.id);window.dispatchEvent(new CustomEvent('nexo-inputs-restored',{detail:n.id}));})});
+      off=followSharedSession(session,{waiting:waiting=>setEngineText(waiting?waitingText:''),refresh:()=>{
+        // The shared session's design (confirmed on the board or on Prepare) is the one the library and cards gate on.
+        ui({design:withTimePoints(session.design,session.deState)});
+        if(session.design?.confirmed){setDesignOpen(false);window.dispatchEvent(new CustomEvent('nexo-design-confirmed'));}
+        tabsBridges.get(handle)!.document().nodes.forEach(n=>{handle.refreshCard(n.id);window.dispatchEvent(new CustomEvent('nexo-inputs-restored',{detail:n.id}));});
+      }});
     });
     return()=>{live=false;off?.();};
   },[handle]);
@@ -298,7 +377,7 @@ export function App({ session, title, notice }: { session: Session; title?: stri
     const copies = [];
     for (const node of originals) {
       const duplicate = duplicateNode(node);
-      if (node.kind === 'plot') {
+      if (node.kind === 'plot' && !chartKind(node.instance?.source)) {
         const entry = catalog.find(e => e.id === node.instance?.source || e.output === node.id.replace(/^.*-plot_/, 'plot_'));
         if (!entry) throw new Error(s.unknownSource);
         const result = await createCard(session.sessionId, entry.id, node.instance?.inputs ?? handle.nexoInputs(node.id) ?? session.inputs, duplicate.instance!.instanceId);
@@ -326,7 +405,11 @@ export function App({ session, title, notice }: { session: Session; title?: stri
     setPicker(null);
   };
 
-  return <CanvasHandleContext.Provider value={handle}><TopBar nearLimit={nearLimit} projectName={projectName} onCheckpoints={()=>setCheckpointsOpen(true)} saveText={collaborating?(engineText||collabText):saveText} saveStatus={collaborating?collabDot(engineText,collabText):saveStatus} saveFailure={saveFailure} onRetrySave={()=>void saver.current?.flush()} onReopen={saveLost?()=>void reopenNow():undefined}/><div className={`shell ${state.ui.libraryOpen && !readOnly ? '' : 'library-closed'} ${state.ui.inspectorOpen || figureMode ? 'inspector-open' : ''}`}>
+  const versionNotice = update ? <DatasetVersionNotice version={update.release.version} message={update.message} busy={updating}
+    redraw={handle && !readOnly && !collaborating ? redrawDataset : undefined} dismiss={() => setDismissed(true)}/>
+    : redrawnVersion !== undefined && <div className="board-notice" role="status">Plots redrawn with version {redrawnVersion}.</div>;
+
+  return <CanvasHandleContext.Provider value={handle}><TopBar nearLimit={nearLimit} projectName={projectName} onCheckpoints={()=>setCheckpointsOpen(true)} saveText={collaborating?(engineText||collabText):saveText} saveStatus={collaborating?collabDot(engineText,collabText):saveStatus} saveFailure={saveFailure} onRetrySave={()=>void saver.current?.flush()} onReopen={saveLost?()=>void reopenNow():undefined} view={view} onView={setView}/><div className={`shell ${state.ui.libraryOpen && !readOnly ? '' : 'library-closed'} ${state.ui.inspectorOpen || figureMode ? 'inspector-open' : ''}`}>
     <Rail/>{!readOnly && <Library/>}<main className="canvas-column" aria-label={s.canvasArea}><div className="canvas-header"><TabsBar editTabs={edit} activate={id => {
         if (!handle) return;
         const next = tabs.clone(store.get().tabs); if (!tabs.setActive(next, id)) return;
@@ -339,7 +422,8 @@ export function App({ session, title, notice }: { session: Session; title?: stri
         const result = tabs.deleteTab(next, id, target);
         if (result.ok) tabsBridges.get(handle)!.dispatch(tabsCommand(next, plan.removals.length ? [removeNodes(plan.removals)] : []));
       }}/>
-      {picker && <div role="dialog" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPicker(null); } }} aria-label={picker === 'move' ? s.moveToTab : s.copyToTab}><button onClick={() => setPicker(picker === 'move' ? 'copy' : 'move')}>{picker === 'move' ? s.copyToTabMenu : s.moveToTabMenu}</button><p className="picker-heading">{picker === 'move' ? s.moveToTab : s.copyToTab}</p>{state.tabs.tabs.filter(t => picker === 'copy' || t.id !== state.tabs.active).map(t => <button key={t.id} onClick={() => move(t.id)}>{t.id === state.tabs.active ? p.currentTab(t.name) : t.name}</button>)}<button onClick={() => setPicker(null)}>{s.cancel}</button></div>}<CohortEntry sessionId={session.sessionId} onChanged={()=>saver.current?.markDirty()}/><Toolbar onAnalysis={()=>setAnalysisOpen(true)} onSave={()=>setCheckpointsOpen(true)} onDownload={()=>void download()} onShortcuts={()=>setShortcutsOpen(true)}/></div><StatusBand figureMode={figureMode} summary={datasetSummary(session)} notice={notice}/>{sessionLost && <div className="session-lost" role="alert">{s.sessionLost}<button type="button" onClick={()=>void reopenNow()}>{s.reopenSession}</button><button type="button" onClick={()=>location.reload()}>{s.reloadPage}</button></div>}{readOnly && <ReadOnlyBanner/>}<div className="canvas-body"><div id="canvas-host" role="tabpanel" aria-labelledby={state.tabs.active} ref={host}/>{ready && <ZoomPill/>}{ready && !figureMode && !(state.tabs.tabs.find(t => t.id === state.tabs.active)?.nodes.length) && <EmptyCanvas handle={handle}/>}</div>{!analysisOpen && <Toast/>}</main>
+      {picker && <div role="dialog" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPicker(null); } }} aria-label={picker === 'move' ? s.moveToTab : s.copyToTab}><button onClick={() => setPicker(picker === 'move' ? 'copy' : 'move')}>{picker === 'move' ? s.copyToTabMenu : s.moveToTabMenu}</button><p className="picker-heading">{picker === 'move' ? s.moveToTab : s.copyToTab}</p>{state.tabs.tabs.filter(t => picker === 'copy' || t.id !== state.tabs.active).map(t => <button key={t.id} onClick={() => move(t.id)}>{t.id === state.tabs.active ? p.currentTab(t.name) : t.name}</button>)}<button onClick={() => setPicker(null)}>{s.cancel}</button></div>}<CohortEntry sessionId={session.sessionId} onChanged={()=>saver.current?.markDirty()}/><Toolbar onAnalysis={()=>setAnalysisOpen(true)} onSave={()=>setCheckpointsOpen(true)} onDownload={()=>void download()} onShortcuts={()=>setShortcutsOpen(true)} report={{projectName,datasetName:datasetTitle(session),samples:session.samples,lipids:session.lipids}}/></div><StatusBand figureMode={figureMode} summary={datasetSummary(session)} notice={versionNotice ? <>{notice}{versionNotice}</> : notice}/>{sessionLost && <div className="session-lost" role="alert">{s.sessionLost}<button type="button" onClick={()=>void reopenNow()}>{s.reopenSession}</button><button type="button" onClick={()=>location.reload()}>{s.reloadPage}</button></div>}{readOnly && <ReadOnlyBanner/>}<div className="canvas-body"><div id="canvas-host" role="tabpanel" aria-labelledby={state.tabs.active} ref={host}/>{ready && <ZoomPill/>}{ready && !figureMode && !(state.tabs.tabs.find(t => t.id === state.tabs.active)?.nodes.length) && <EmptyCanvas handle={handle}/>}</div>{!analysisOpen && <Toast/>}</main>
     <aside className="inspector-column"><PanelBoundary resetKey={figureMode}>{handle && (figureMode ? <FigurePage handle={handle}/> : <Inspector handle={handle}/>)}</PanelBoundary></aside>
-  </div>{analysisOpen && <AnalysisSettings session={session} onClose={()=>setAnalysisOpen(false)} onApplied={()=>saver.current?.markDirty()}/>}{designOpen && <DesignDialog sessionId={session.sessionId} saved={handle?.savedDesign?.()} onClose={() => setDesignOpen(false)} onConfirmed={design => { session.design = design; tabsBridges.get(handle!)?.refresh(); }}/>}{shortcutsOpen && <ShortcutsDialog onClose={()=>setShortcutsOpen(false)}/>}{state.ui.paletteOpen && !readOnly && <SessionPalettePanel session={session} onClose={()=>ui({paletteOpen:false})} onApplied={()=>saver.current?.markDirty()}/>}{checkpointsOpen && <CheckpointsDialog onClose={()=>setCheckpointsOpen(false)} save={label=>saveNamed(label)}/>}</CanvasHandleContext.Provider>;
+    {view==='diagnostics' && <PanelBoundary resetKey={view}><Suspense fallback={null}><DiagnosticsPage sessionId={session.sessionId}/></Suspense></PanelBoundary>}
+  </div>{analysisOpen && <AnalysisSettings session={session} onClose={()=>setAnalysisOpen(false)} onApplied={()=>saver.current?.markDirty()} onDesign={()=>setDesignOpen(true)}/>}{designOpen && <DesignDialog sessionId={session.sessionId} saved={handle?.savedDesign?.()} onClose={() => setDesignOpen(false)} onConfirmed={design => { session.design = design; tabsBridges.get(handle!)?.refresh(); }}/>}{shortcutsOpen && <ShortcutsDialog onClose={()=>setShortcutsOpen(false)}/>}{state.ui.paletteOpen && !readOnly && <SessionPalettePanel session={session} onClose={()=>ui({paletteOpen:false})} onApplied={()=>saver.current?.markDirty()}/>}{checkpointsOpen && <CheckpointsDialog onClose={()=>setCheckpointsOpen(false)} save={label=>saveNamed(label)}/>}</CanvasHandleContext.Provider>;
 }

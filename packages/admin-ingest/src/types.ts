@@ -49,6 +49,8 @@ export interface DatasetProvenance {
   sciexOsVersion?: string;
   processingMethod?: string;
   signatures?: readonly JsonValue[];
+  /** More Key/Value rows after the standard ones (e.g. a study dataset's sources); a standard key is refused. */
+  extra?: readonly (readonly [string, string | number])[];
 }
 export interface BuildDatasetOptions {
   metadata?: readonly SampleMetadata[];

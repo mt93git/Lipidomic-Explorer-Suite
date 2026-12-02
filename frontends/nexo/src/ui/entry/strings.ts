@@ -1,3 +1,4 @@
+import { relationshipLabels } from '../designLabels';
 // Copy of the entry screens ENTRY-1 owns (nexo-entry-build.md C6: each owner keeps its own strings, not ui/strings.ts).
 /** Scene 3 of docs/integration/nexo-entry-proposal/prototype.html: Prepare the data. */
 export const prepareStrings = {
@@ -14,10 +15,11 @@ export const prepareStrings = {
   normalization: 'Normalization', normalizationHelp: 'Puts the samples on one scale.', normalizationLabel: 'Normalization method',
   method: { median: 'Median (log scale)', pqn: 'PQN (linear scale)', none: 'None' } as Record<string, string>,
   design: 'Study design', designHelp: 'Optional now. Needed before any statistics.', unit: 'Experimental unit', chooseUnit: 'Choose a unit',
-  relationship: 'Sample relationship', chooseRelationship: 'Choose a design', designNote: 'Never guessed for you. You can also confirm it later on the Canvas.',
+  relationship: 'Sample relationship', chooseRelationship: 'Choose a design', designNote: 'You can also confirm it later on the Canvas.',
+  designSuggested: 'Suggested from follow-up — check it',
   units: ['Animal', 'Human', 'Cell line', 'Donor'],
-  // The two relationships Nexo's design route knows (ui/Dialogs/DesignDialog.tsx), in words.
-  relationships: { independent: 'Independent experimental units', paired: 'Matched or repeated measurements' } as Record<string, string>,
+  // The two relationships Nexo's design route knows, in the words the Design dialog shows too (ui/designLabels.ts).
+  relationships: relationshipLabels as Record<string, string>,
   more: 'More settings', moreDefault: 'Team’s defaults', moreChanged: (n: number) => `${n} changed`,
   dropNonDetected: 'Leave out lipids never detected in the selected samples',
   imputeZerosPerFile: 'For each file, set entirely missing lipids to zero',
@@ -36,6 +38,16 @@ export const prepareStrings = {
   handling: (qrilc: boolean, zero: boolean) => qrilc ? 'estimated with QRILC' : zero ? 'set to zero' : 'stay missing',
   missingCount: (values: number, cells: number) => `${values} of ${cells} values (${cells ? (100 * values / cells).toFixed(1).replace(/\.0$/, '') : 0} %)`,
   designNotSet: 'Not set · needed before statistics',
+  pairedDesign: (unit: string) => `Paired · ${unit || 'unit not set'}`,
+  // Patient follow-up (ui/followUp.ts): shown when the samples have two or more time points.
+  followUp: 'Follow-up', followUpHelp: 'Patients sampled at several time points.', patient: 'Patient',
+  patients: (n: number, followed: number) => `${n} ${n === 1 ? 'patient' : 'patients'} · ${followed} with 2+ time points`,
+  timeHead: ['Time point', 'Day'], dayLabel: (label: string) => `Day of ${label}`, dayHelp: 'Read from the label when it names a day; type the others. The order follows the day.',
+  coverage: (patients: number, timepoints: number, missing: number, several = 0) => `${patients} ${patients === 1 ? 'patient' : 'patients'} × ${timepoints} time points · ${missing ? `${missing} missing ${missing === 1 ? 'visit' : 'visits'}` : 'no missing visits'}${several ? ` · ${several} ${several === 1 ? 'visit has' : 'visits have'} several samples` : ''}`,
+  undated: (labels: string[]) => `${labels.join(', ')} ${labels.length === 1 ? 'has' : 'have'} no day and ${labels.length === 1 ? 'keeps its' : 'keep their'} place in the order.`,
+  confirmFollowUp: 'Confirm follow-up', followUpConfirmed: 'Follow-up confirmed · relationship set to matched or repeated', undo: 'Undo',
+  followUpUnit: 'Choose the experimental unit below to finish the design.', factFollowUp: 'Follow-up', followUpNotSet: 'Not confirmed',
+  noPatientField: 'No metadata field names the patient.',
   barKept: (kept: number, total: number) => `of ${total} lipids kept`, barSamples: (n: number, total: number) => `${n} of ${total} samples selected`,
   defaults: 'All settings are Team’s defaults.', changes: (n: number) => `${n} ${n === 1 ? 'change' : 'changes'} from Team’s defaults · `, reset: 'Reset',
   cancel: 'Cancel', go: 'Prepare and check', preparing: 'Preparing with Team…', signIn: 'Sign in to Admin'

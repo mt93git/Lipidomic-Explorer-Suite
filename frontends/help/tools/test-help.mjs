@@ -21,10 +21,13 @@ const index = JSON.parse(await readFile(join(site, 'search-index.json'), 'utf8')
 const stepIds = content.parts.flatMap(part => part.steps.map(step => `${part.id}/${step.slug}`));
 const imageFiles = [...new Set(content.parts.flatMap(part => part.steps.flatMap(step => step.shots.map(shot => shot.file))))];
 const imageBytes = (await Promise.all(['desktop', 'mobile'].flatMap(folder => imageFiles.map(file => stat(join(site, 'screenshots', folder, `${file}.webp`)))))).reduce((n, file) => n + file.size, 0);
-assert.ok(imageBytes <= 6_000_000, `Screenshot budget: ${imageBytes} bytes`);
+assert.ok(imageBytes <= 7_000_000, `Screenshot budget: ${imageBytes} bytes`);
 
 // These are reader questions, not copies of the scoring implementation.
 const queries = [
+  ['category GP SP GL', 'followup/nexo-followup-analyses'],
+  ['change study design', 'analysis/nexo-study-design'],
+  ['We read', 'analysis/nexo-upload-workbook'],
   ['request an order', 'client/client-request-order'], ['password reset', 'client/client-sign-in'],
   ['QC review', 'lab/qc-review'], ['where are my aliquots', 'lab/storage'], ['move aliquot', 'lab/storage'],
   ['invite a colleague', 'lab/invite-people'], ['release policy', 'lab/release-policy'],
@@ -33,6 +36,10 @@ const queries = [
   ['viewer request order', 'client/client-request-order'], ['nexo access', 'lab/nexo-access'],
   ['regster samples', 'lab/register-samples'], ['place an order', 'lab/place-order'], ['audit log', 'lab/audit-log'],
   ['freezer', 'lab/storage'], ['check in tubes', 'lab/receive-shipment'], ['instrument profile', 'lab/instruments-panels'], ['remind', 'lab/activation-email'],
+  ['receive a tube', 'followup/receive-tube'], ['day pending', 'followup/receive-tube'], ['clinical workbook', 'followup/clinical-source'],
+  ['patient timeline', 'followup/patient-page'], ['publish study dataset', 'followup/study-dataset'], ['paired design', 'followup/nexo-followup'],
+  ['compare visits', 'followup/nexo-followup-analyses'], ['follow-up volcano', 'followup/nexo-followup-analyses'],
+  ['change from baseline', 'followup/nexo-followup-analyses'], ['wilcoxon', 'followup/nexo-followup-analyses'],
 ];
 for (const [query, expected] of queries) assert.equal(search.search(index, query).hits[0]?.id, expected, query);
 assert.equal(search.search(index, 'zzxqzzxq').hits.length, 0);
@@ -92,6 +99,12 @@ try {
     assert.equal(await page.locator('main').count(), 1);
     assert.equal(await page.locator('h1').count(), 1);
     assert.equal(await page.locator('.step').count(), stepIds.length);
+    const upload = await page.locator('[id="analysis/nexo-upload-workbook"] .how').innerText();
+    assert.match(upload, /We read:.*Change/s);
+    const design = await page.locator('[id="analysis/nexo-study-design"] .notes').innerText();
+    assert.match(design, /patient field, visit order and days/);
+    const levels = await page.locator('[id="followup/nexo-followup-analyses"] .how').innerText();
+    assert.match(levels, /Category.*GP, SP, GL.*Class.*PC, PE, LPC, SM, Cer, TAG.*Subclass.*Lipid/s);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width, `${label}: horizontal scroll`);
     const structure = await page.evaluate(() => {
       const ids = [...document.querySelectorAll('[id]')].map(el => el.id);

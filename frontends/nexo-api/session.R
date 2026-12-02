@@ -75,18 +75,27 @@ api_bus <- function() {
     if (length(values)) b$choices[[id]] <- list(values = values, labels = labels, selected = NULL)
     invisible(NULL)
   }
+  # The data a card's DT table registers for its browser (DT::renderDT keeps the rows behind a data URL;
+  # MockShinySession$registerDataObj is a no-op), by output id: the rows of a table card (cards.R api_card_render).
+  b$tables <- list()
+  b$table_data <- function(name, data) {
+    if (is.character(name) && length(name) == 1L && startsWith(name, "tcinstance_") && is.data.frame(data)) b$tables[[name]] <- data
+    invisible(NULL)
+  }
   b$echo <- function(id, message) {
+    parsed <- NULL
     if (is.character(message$options) && length(message$options) == 1L) {
       parsed <- api_option_values(message$options)
       if (length(parsed$values)) b$choices[[id]] <- parsed
     }
     key <- intersect(c("value", "selected"), names(message))
     if (length(key)) b$queue[[id]] <- list(value = message[[key[[1L]]]])
+    # Shiny replaces checkbox options with the checked states from the new markup.
+    else if (isTRUE(parsed$checkboxgroup)) b$queue[[id]] <- list(value = parsed$selected)
     # updateSelectInput(choices = ...) without a value: the browser replaces the
     # <option>s and the <select> settles on the option marked selected, else the
     # first one, then reports that value. Server-side selectize (url) is not echoed.
-    else if (is.character(message$options) && length(message$options) == 1L)
-      b$queue[[id]] <- list(options = api_option_values(message$options))
+    else if (!is.null(parsed)) b$queue[[id]] <- list(options = parsed)
     invisible(NULL)
   }
   b$drain_echo <- function(mock) {
@@ -137,6 +146,8 @@ api_option_values <- function(html) {
     labels <- vapply(boxes, function(b) trimws(xml2::xml_text(xml2::xml_parent(b))), character(1))
     labels[!nzchar(labels)] <- values[!nzchar(labels)]
     selected <- values[!is.na(xml2::xml_attr(boxes, "checked"))]
+    if (any(xml2::xml_attr(boxes, "type") == "checkbox"))
+      return(list(values = values, labels = labels, selected = selected, checkboxgroup = TRUE))
   }
   list(values = values, labels = labels, selected = if (length(selected)) selected[[1L]] else NULL)
 }
@@ -258,6 +269,7 @@ api_domain <- function(mock, bus) {
   mock$sendCustomMessage <- function(type, message) bus$push(type, message)
   mock$sendInputMessage <- function(inputId, message) bus$echo(inputId, message)
   mock$sendModal <- function(type, message) bus$send_modal(type, message)
+  mock$registerDataObj <- function(name, data, filterFunc) { bus$table_data(name, data); invisible(NULL) }
   wrap <- function(parent, nsf) proxy(parent, input = parent$input, output = parent$output,
     sendCustomMessage = function(type, message) bus$push(type, message),
     sendInputMessage = function(inputId, message) bus$echo(nsf(inputId), message),
@@ -453,7 +465,7 @@ api_session_open <- function(zip) {
   s$instance_sources <- new.env(parent = emptyenv())
   s$created <- s$last_used <- Sys.time()
   if (exists("api_cohort_restore", mode = "function")) api_cohort_restore(s, zip)
-  if (exists("api_nexo_read", mode = "function")) s$nexo <- api_nexo_read(zip)
+  if (exists("api_nexo_read", mode = "function")) { s$nexo <- api_nexo_read(zip); api_nexo_cards_open(s) }
   s$engineRevision <- 0L
   s$openedSha256 <- s$sha256
   success <- TRUE
@@ -482,21 +494,69 @@ api_de_state <- function(s) {
   messages <- s$bus$messages("team-canvas-de-state")
   if (length(messages)) tail(messages, 1L)[[1L]] else NULL
 }
-api_design_state <- function(s) api_read(s, list(
+api_saved_followup <- function(s) {
+  design <- s$nexo$design
+  if (is.list(design) && is.list(design$followUp)) design$followUp
+}
+# timepointOrder: Team's own time point order (shared data's saved_timepoint_order_prefs, what dragging the longitudinal
+# module's order list sets); present only once set, so a session without one answers as before.
+api_design_state <- function(s) api_read(s, c(list(
   allowed = isTRUE(s$shared$inference_allowed(FALSE)),
   unit = tryCatch(s$mock$input$guide_unit, error = function(e) NULL),
   type = tryCatch(s$mock$input$guide_design_type, error = function(e) NULL),
-  confirmed = isTRUE(tryCatch(s$mock$input$guide_design_confirm, error = function(e) FALSE))))
-api_design <- function(s, unit, type, confirm) {
+  confirmed = isTRUE(tryCatch(s$mock$input$guide_design_confirm, error = function(e) FALSE))),
+  local({ order <- api_timepoint_order_get(s); if (length(order)) list(timepointOrder = I(order)) else NULL }),
+  local({ followup <- api_saved_followup(s); if (!is.null(followup)) list(followUp = followup) })))
+api_timepoint_order_get <- function(s) {
+  prefs <- s$shared$saved_timepoint_order_prefs
+  if (is.function(prefs)) as.character(unlist(prefs(), use.names = FALSE)) else character()
+}
+# Nexo's Prepare follow-up (patient × time point): the confirmed labels in order, at most 50, unique, nonblank, up to 80
+# characters. Labels the data lacks are kept as Team keeps a dragged order (its designer intersects with its time points).
+api_timepoint_order_check <- function(order) {
+  if (is.list(order)) order <- if (all(vapply(order, function(x) is.character(x) && length(x) == 1L, logical(1)))) unlist(order) else NA
+  if (!is.character(order) || !length(order) || length(order) > 50L || anyNA(order) || any(!nzchar(trimws(order))) ||
+      any(nchar(order) > 80L) || anyDuplicated(order))
+    api_abort("api_bad_request", "timepointOrder must be 1 to 50 unique, nonblank time point labels (up to 80 characters).")
+  order
+}
+api_design <- function(s, unit, type, confirm, timepointOrder = NULL, followUp = NULL) {
   api_mutation(s, NULL, NULL, (function() {
   if (!is.character(unit) || length(unit) != 1L || is.na(unit) ||
       !is.character(type) || length(type) != 1L || is.na(type) ||
       !type %in% c("independent", "paired", "uncertain") ||
       !is.logical(confirm) || length(confirm) != 1L || is.na(confirm))
     api_abort("api_bad_request", "Expected unit, design type and logical confirm.")
+  order <- if (is.null(timepointOrder)) NULL else api_timepoint_order_check(timepointOrder)
+  nexo <- s$nexo
+  saved_followup <- api_saved_followup(s)
+  if (!is.null(followUp)) {
+    if (!isTRUE(confirm) || type != "paired" || !is.list(followUp) ||
+        !is.character(followUp$patientField) || length(followUp$patientField) != 1L ||
+        is.na(followUp$patientField) || !nzchar(trimws(followUp$patientField)) || nchar(followUp$patientField) > 80L ||
+        !is.list(followUp$timepoints) || length(followUp$timepoints) < 2L ||
+        !all(vapply(followUp$timepoints, function(point) is.list(point) && "day" %in% names(point) &&
+          (is.null(point$day) || (is.numeric(point$day) && length(point$day) == 1L &&
+            is.finite(point$day) && abs(point$day) <= 36500)), logical(1))))
+      api_abort("api_bad_request", "Expected confirmed paired follow-up metadata.")
+    labels <- api_timepoint_order_check(lapply(followUp$timepoints, `[[`, "label"))
+    if (!is.null(order) && !identical(order, labels)) api_abort("api_bad_request", "Follow-up visit orders disagree.")
+    order <- labels
+  }
+  followUp <- followUp %||% saved_followup
+  if (!is.null(followUp)) {
+    nexo <- nexo %||% list(version = 1L, nodes = list())
+    nexo$design <- list(unit = unit, type = type, confirmed = confirm, followUp = followUp)
+    nexo <- api_nexo_check(nexo)
+  }
+  if (!is.null(order) && !is.function(s$shared$saved_timepoint_order_prefs))
+    api_abort("api_unprocessable", "This Team version does not keep a time point order.")
   api_session_dirty(s)
   api_inputs(s, guide_unit = unit, guide_design_type = type, guide_design_confirm = confirm)
+  if (!is.null(order) && !identical(api_read(s, api_timepoint_order_get(s)), order))
+    api_read(s, s$shared$saved_timepoint_order_prefs(order))
   api_flush(s)
+  s$nexo <- nexo
   c(api_design_state(s), list(deState = api_de_state(s)))
   })())
 }

@@ -3,35 +3,38 @@ import analysisFixture from './api/mock/analysis.json';
 import { invalidateAnalysis } from './analysisGeneration';
 import {mockViolinStatistics,mockViolinPolicy} from './mock/statistics';
 import { validateState } from './state/validate';
-import {validateNexo,assertNexoMember} from './state/nexo';
+import {validateNexo,assertNexoMember,type FollowUp} from './state/nexo';
 import { checkpointZip, readCheckpointZip } from './mock/archive';
 import { mockCohortGet, mockCohortPut, mockCohortSaved, mockCohortOpened, mockCohortCounters } from './mock/cohort';
-import { mockPaletteGet, mockPalettePut, mockPaletteSaved, mockPaletteOpened, mockPaletteCounters, mockPaletteOverride, mockPaletteTeamState, mockPaletteGroups } from './mock/palette';
-import type { PaletteChange, PaletteState, SessionPalette } from './palette/sessionPalette';
-import { schemaFor, sessionPaletteFamily, mockCounters, mockActionModals, mockComputedLabel, mockHeatStatus, MOCK_HEAT_RENDER_UNAVAILABLE, MOCK_STRUCTURAL_PLACEHOLDER, mockLayoutApply, mockLayoutDownload, mockAct } from './mock/schema';
+import { mockPaletteGet, mockPalettePut, mockPaletteExport, mockPaletteSaved, mockPaletteOpened, mockPaletteCounters, mockPaletteOverride, mockPaletteTeamState, mockPaletteGroups } from './mock/palette';
+import type { PaletteChange, PaletteRecord, PaletteState, SessionPalette } from './palette/sessionPalette';
+import { schemaFor, sessionPaletteFamily, mockCounters, mockRenderRefusal, mockActionModals, mockComputedLabel, mockHeatStatus, MOCK_HEAT_RENDER_UNAVAILABLE, MOCK_STRUCTURAL_PLACEHOLDER, mockLayoutApply, mockLayoutDownload, mockAct } from './mock/schema';
 import { checkUploadFile, parseLayoutJson, refusal } from './state/layoutUpload';
 import { mockTimecourseUpdate, mockTimecourseGenerated, isLongitudinal } from './mock/timecourse';
 import { clearRunNeedIfPressed, markNewCardRunNeed, runNeedKey, UNAVAILABLE_INPUTS } from './runNeeds';
 import mockCatalog from './mock/catalog.json';
 import { mockStructureFigure } from './mock/structure';
 import { withTimePoints } from './catalog';
+import { nexoSource } from './pcaDesign';
 import { cardInstanceId } from './api/instance';
 import { withSession, liveSession } from './api/session';
 import { collab } from './collab/mode';
 import type { IntentKind } from './collab/intents';
 import { mockPng } from './mock/png';
 import { confirmedMessage, unconfirmedMessage } from './groupComparison/fixture';
+import { mockLedger } from './ledger/fixture';
 import { mockPcaScore, mockPcaScoreFigure } from './mock/pcaScore';
 import { mockCompanionAsk } from './mock/companion';
 import type { Catalog, CardResult, CardUpdate, CardRender, DatasetOpen, DatasetSession, DatasetSettings, Design, Inputs, Node, Session, PlotResult } from './api/types';
 import { interpretDatasetResponse } from './api/datasetSession';
-import { mockDatasetRecord, mockDatasetChoices, mockPreparedCounts, mockDatasetCounters } from './mock/dataset';
+import { mockFollowUpScores } from './mock/followUpScores';
+import { mockDatasetRecord, mockDatasetChoices, mockPreparedCounts, mockDatasetCounters, mockFollowUpPca } from './mock/dataset';
 import { adminHeaders, forgetAdminToken, useAdminTokenFetch, AdminSignInRequired } from './api/adminToken';
 import { mockAdminTokenFetch, mockAdminToken } from './mock/adminToken';
 export { AdminSignInRequired, adminSignInUrl, knownAdminView, type AdminView } from './api/adminToken';
 import { datasetStrings } from './ui/strings';
 export type * from './api/types';
-import { checkpointRecords, checkpointCanvas, checkpointNexo, putCheckpoint, removeCheckpoint } from './mock/checkpointStore';
+import { checkpointRecords, checkpointCanvas, checkpointNexo, checkpointDataset, putCheckpoint, removeCheckpoint } from './mock/checkpointStore';
 import type { Checkpoint } from './api/types';
 import session from './mock/session.json';
 import pca from './mock/pca.json';
@@ -93,7 +96,7 @@ async function send<T>(path: string, body?: unknown, method = body === undefined
 function enqueue<T>(run: () => Promise<T>, options?: RequestOptions): Promise<T> {
   return requestQueue.add(run, options);
 }
-function request<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
+export function request<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
 // Checkpoint routes: the same request with the signed-in Admin user's token (none signed out: the API decides).
 function scoped<T>(path: string, body?: unknown, method?: string, signal?: AbortSignal, options?: RequestOptions): Promise<T> { return enqueue(async () => { signal?.throwIfAborted(); return send<T>(path, body, method, signal, await adminHeaders(signal)); }, options); }
 const mock = import.meta.env.VITE_API_MOCK === '1';
@@ -201,6 +204,8 @@ export const openSession = (checkpointId: string, signal?: AbortSignal): Promise
   if (!checkpointRecords().some(c => c.id === checkpointId)) throw new Error('Unknown checkpoint');
   const value = structuredClone(session) as Session;
   value.canvas = checkpointCanvas(checkpointId) ?? value.canvas; value.nexo=checkpointNexo(checkpointId)??null;
+  const receipt = value.nexo?.dataset ?? checkpointDataset(checkpointId), record = receipt && mockDatasetRecord(receipt.adminDatasetId);
+  if (receipt && record && receipt.settings) Object.assign(value, mockPreparedCounts(record, receipt.settings), { dataset: receipt });
   // Mock only: localStorage nexo.mock.nearLimit=1 opens a checkpoint whose project records are near Team's limit.
   if (globalThis.localStorage?.getItem('nexo.mock.nearLimit') === '1') value.near_limit = true;
   value.sessionId = crypto.randomUUID(); value.design = {allowed:false, unit:null, type:null, confirmed:false}; value.deState = null;
@@ -246,17 +251,22 @@ export const openDatasetSession = (adminDatasetId: string, settings?: DatasetSet
 }) : enqueue(() => { signal?.throwIfAborted(); return sendDataset(settings ? { adminDatasetId, settings } : { adminDatasetId }, signal); })
   .then((result): DatasetOpen => result.status === 'ready' ? { status: 'ready', session: opened(result.session) } : result);
 // NEXO-P6 item 3: the design gates Team's statistics (FLA significance brackets, p-values): every card redraws, as on an analysis change.
-export const confirmDesign = (id: string, unit: string, type: string): Promise<Design> => (collab()
-  ? viaIntent('design', {}, {unit, type}, () => sessionRoute('joinDesign', (id: string) => mock ? enqueue(async () => structuredClone(mockSession(id).design!)) : request<Session>(`${path(id)}/join`).then(value => value.design!))(id))
-  : confirmDesignRoute(id, unit, type)).then(design => { invalidateAnalysis(id); return design; });
-const confirmDesignRoute = sessionRoute('confirmDesign', (id: string, unit: string, type: string): Promise<Design> => mock ? enqueue(async () => {
-  const design: Design = {allowed:type === 'independent', unit, type, confirmed:true, ...(prefetchMock.timePoints ? {timePointsReady:true} : {})}; mockSession(id).design = design; return design;
-}) : request<Design & {deState?: unknown}>(`${path(id)}/design`, {unit, type, confirm:true}).then(value => withTimePoints(value, value.deState)));
+/** timepointOrder: the follow-up's time points in order (Prepare, ui/followUp.ts), Team's time point order for its
+ *  longitudinal designer (nexo-api POST /design timepointOrder); absent leaves the session's order as it is. */
+export const confirmDesign = (id: string, unit: string, type: string, timepointOrder?: string[], followUp?: FollowUp): Promise<Design> => (collab()
+  ? viaIntent('design', {}, {unit, type, ...(timepointOrder?.length ? {timepointOrder} : {})}, () => sessionRoute('joinDesign', (id: string) => mock ? enqueue(async () => structuredClone(mockSession(id).design!)) : request<Session>(`${path(id)}/join`).then(value => value.design!))(id))
+  : confirmDesignRoute(id, unit, type, timepointOrder, followUp)).then(design => { invalidateAnalysis(id); return design; });
+const confirmDesignRoute = sessionRoute('confirmDesign', (id: string, unit: string, type: string, timepointOrder?: string[], followUp?: FollowUp): Promise<Design> => mock ? enqueue(async () => {
+  const kept = timepointOrder?.length ? [...timepointOrder] : mockSession(id).design?.timepointOrder;
+  const design: Design = {allowed:type === 'independent', unit, type, confirmed:true, ...(prefetchMock.timePoints ? {timePointsReady:true} : {}), ...(kept ? {timepointOrder:kept} : {}), ...(followUp && {followUp})}; mockSession(id).design = design; return design;
+}) : request<Design & {deState?: unknown}>(`${path(id)}/design`, {unit, type, confirm:true, ...(timepointOrder?.length ? {timepointOrder} : {}), ...(followUp && {followUp})}).then(value => withTimePoints(value, value.deState)));
 // As the server: a new card carries every input of its schema (Team seeds them), not only the catalog defaults.
 const schemaDefaults = (source: string): Inputs => Object.fromEntries(schemaFor(source).controls.filter(c => c.default !== undefined && !c.computed).map(c => [c.id, c.default as Inputs[string]]));
 const newInstanceId = () => `tcinstance_${Array.from(crypto.getRandomValues(new Uint8Array(6)), n => n.toString(16).padStart(2,'0')).join('')}`;
 const createCardRoute = sessionRoute('createCard', (id: string, source: string, inputs: Inputs, instanceId: string = newInstanceId(), signal?: AbortSignal): Promise<CardResult> => mock ? enqueue(async () => {
   signal?.throwIfAborted();
+  // As the API (cards.R api_card_create_requested): a QC PCA source creates the dashboard card, without QC inputs.
+  if (nexoSource(source) !== source) { source = nexoSource(source); inputs = {}; }
   mockSession(id); const entry = catalog.outputs.find(e => e.id === source); if (!entry) throw new Error('Unknown source');
   const card: CardResult = {instanceId, nodeId:`${instanceId}-${entry.output}`, source, family:entry.family, render:entry.render, allowedInputs:entry.allowedInputs, inputs:{...schemaDefaults(source),...entry.defaults,...inputs}, settled:true, error:null};
   if (entry.heightInput && typeof card.inputs[entry.heightInput] === 'number') card.plotHeight = card.inputs[entry.heightInput] as number;
@@ -355,17 +365,25 @@ const renderCardRoute = sessionRoute('renderCard', (id: string, instance: string
   // Team's heatmap with Significant only while the inference guard says no answers 422 with Team's message.
   if (card.source === 'results_dashboard-plot_heat' && card.inputs.heat_significance === 'significant' && !mockHeatAllowed(id)) throw new Error(MOCK_HEAT_RENDER_UNAVAILABLE);
   if (isLongitudinal(card.source) && !mockTimecourseGenerated(instance)) { mockCounters.refusals = (mockCounters.refusals ?? 0) + 1; throw new Error(UNAVAILABLE_INPUTS); }
-  if (/VectorPlot$/.test(card.source)) throw new Error('Editable vector view unavailable: smart repelled labels are preserved only in the original view; disable smart labels to edit this view.');
+  const refused = mockRenderRefusal(card.source); if (refused) throw new Error(refused);
   // NEXO-P2: Team draws the Structure figures as Plotly charts; Remodeling shifts shows Team's hint until its analysis runs.
   if (/^structural_(grid_)?tab-/.test(card.source)) { const shown = card.source === 'structural_tab-summaryPlot' && !mockPressed.get(`${id}/${instance}`)?.has('runAnalysis') ? {label:MOCK_STRUCTURAL_PLACEHOLDER} : mockComputedLabel(card.source, entry.label, card.inputs, instance); mockCounters.labels[instance] = shown.label; return {render:card.render, figure:mockStructureFigure(card.source, shown.label), provenance:{mock:true}}; }
+  if (card.render === 'table') return {render:card.render, figure:mockLedger(), provenance:{mock:true}};
   if (card.render === 'png') { const shown = mockComputedLabel(card.source, entry.label, card.inputs, instance, sessionPaletteFamily(card.source) ? mockPaletteOverride(id, 'Control') : undefined); mockCounters.labels[instance] = shown.label; (mockCounters.pngRenders ??= []).push({instance,width,height,dpr}); return {blob:await mockPng(shown.label,width,height,shown.fill,dpr), revision:'1'}; }
+  if (card.source === 'results_dashboard-plot_pca' || card.source === 'qc_pca_tab-pca3dPlot') {
+    const figure = mockFollowUpScores((mockSession(id) as DatasetSession).dataset, card.source === 'qc_pca_tab-pca3dPlot');
+    if (figure) return {render:card.render, figure, provenance:{mock:true}};
+  }
   if (/3dPlot$/.test(card.source)) return {render:card.render, figure:mockScene3d(entry.label), provenance:{mock:true}};
   if (card.source === 'results_dashboard-plot_pcascore') return {render:card.render, figure:mockPcaScoreFigure(card.inputs), provenance:{mock:true}};
   if (entry.clickSource) return {render:card.render, figure:mockClickFigure(instance, entry, card.inputs), provenance:{mock:true}};
+  const dataset = (mockSession(id) as Partial<DatasetSession>).dataset;
+  if (card.source === 'results_dashboard-plot_pca' && dataset)
+    return { render: card.render, figure: mockSessionColours(id, mockFollowUpPca(structuredClone(pca), dataset.adminDatasetId, dataset.settings)), provenance: { mock: true } };
   const dashboard = card.source.match(/^results_dashboard-plot_(pca|violin|dist|comp|heat)$/)?.[1] as PlotId | undefined;
   return {render:card.render, figure: card.render === 'visnetwork' ? {nodes:[{id:1,label:'Lipid'},{id:2,label:'Pathway'}],edges:[{from:1,to:2}]} : card.render === 'html' ? mockComparison(id,instance) : (dashboard ? mockSessionColours(id, structuredClone(plots[dashboard])) : {data:[{type:'scatter',x:[1,2,3],y:[2,1,3]}],layout:{title:(mockCounters.labels[instance] = mockComputedLabel(card.source, entry.label, card.inputs).label)}}), provenance:{mock:true}};
 }, {...options, shared:true})) : request(`${path(id)}/cards/${encodeURIComponent(instance)}/render`, {width,height,format,...(dpr !== 1 ? {dpr} : {})}, undefined, undefined, {...options, shared:true}));
-export const getPlot = sessionRoute('getPlot', (id: string, plot: PlotId, inputs: Inputs, width: number, options?: RequestOptions): Promise<PlotResult> => mock ? enqueue(async () => (mockCounters.renders++, {figure:mockSessionColours(id, structuredClone(plots[plot])),provenance:{mock:true}}), {...options, shared:true}) : request(`${path(id)}/plots/results_dashboard/${plot}`, {inputs,width}, undefined, undefined, {...options, shared:true}));
+export const getPlot = sessionRoute('getPlot', (id: string, plot: PlotId, inputs: Inputs, width: number, options?: RequestOptions): Promise<PlotResult> => mock ? enqueue(async () => (mockCounters.renders++, {figure:(plot === 'pca' ? mockFollowUpScores((mockSession(id) as DatasetSession).dataset) : undefined) ?? mockSessionColours(id, structuredClone(plots[plot])),provenance:{mock:true}}), {...options, shared:true}) : request(`${path(id)}/plots/results_dashboard/${plot}`, {inputs,width}, undefined, undefined, {...options, shared:true}));
 
 export const getCardSchema = sessionRoute('getCardSchema', (id: string, instance: string): Promise<import('./api/types').CardSchema> => mock ? enqueue(async () => {
   const card = cards.get(id + '/' + instance);
@@ -394,10 +412,14 @@ export const validateCanvas = sessionRoute('validateCanvas', (id:string, token:s
 export const saveCheckpoint = sessionRoute('saveCheckpoint', (id:string,label:string,canvas:{token:string;state:unknown},nexo?:import('./state/nexo').Nexo): Promise<Checkpoint> => mock ? enqueue(async()=>{
  mockOutage(); if(nexo!==undefined)assertNexoMember(nexo);
  const ack=acknowledgements.get(id);if(!ack||ack.token!==canvas.token||JSON.stringify(ack.state)!==JSON.stringify(canvas.state))throw Error('Canvas validation did not ack (409)');
- acknowledgements.delete(id); await new Promise(r=>setTimeout(r,150));if(mockCounters.saveFault)throw Error(mockCounters.saveFault);return putCheckpoint(label,canvas.state,nexo).then(record=>(mockCohortSaved(id,record.id),mockPaletteSaved(id,record.id),record));
+ acknowledgements.delete(id); await new Promise(r=>setTimeout(r,150));if(mockCounters.saveFault)throw Error(mockCounters.saveFault);return putCheckpoint(label,canvas.state,nexo,(mockSession(id) as Partial<DatasetSession>).dataset).then(record=>(mockCohortSaved(id,record.id),mockPaletteSaved(id,record.id),record));
 }) : checkpointRequest(`${path(id)}/checkpoints`,{label,canvas,nexo}));
 export const uploadCheckpoint = async (file:File,label:string): Promise<Checkpoint> => {
- if(mock){const state=await readCheckpointZip(file);const checked=validateState(state);if(!checked.ok)throw Error(checked.message);return putCheckpoint(label,state,validateNexo(await readCheckpointZip(file,'nexo-canvas-v1.json')));}
+ if(mock){const state=await readCheckpointZip(file);const checked=validateState(state);if(!checked.ok)throw Error(checked.message);const raw = await readCheckpointZip(file,'nexo-canvas-v1.json') as Session['nexo'];
+   const member = validateNexo(raw);
+   const {packCharts,unpackCharts} = await import('./followUpCharts/checkpoint');
+   const {nexo} = packCharts(unpackCharts(state as import('./state/document').CanvasState,raw),member);
+   return putCheckpoint(label,state,nexo);}
  const form=new FormData();form.append('file',file);form.append('label',label);
  return enqueue(async()=>{const headers=await adminHeaders();const response=await fetch(`${import.meta.env.VITE_API_BASE ?? '/api/v1'}/checkpoints`,{method:'POST',body:form,...(headers['X-Nexo-Admin-Token']?{headers}:{})});const value=await response.json().catch(()=>({}));adminRefused(response.status,value);if(!response.ok)throw Error(value.message ?? 'Upload failed');return value;});
 };
@@ -439,6 +461,9 @@ const violinRoute = sessionRoute('violinStatistics', (id:string, instance:string
 export const violinPolicy = sessionRoute('violinPolicy', (id:string):Promise<import('./api/types').ViolinPolicy> => mock ? enqueue(async()=>({...mockViolinPolicy})) : request(`${path(id)}/statistics/violin/policy`));
 /** NEXO-P5: Team's PCA score analysis of a dashboard PCA card (GET .../pca-score). */
 export const pcaScore = sessionRoute('pcaScore', (id:string,instance:string):Promise<import('./api/types').PcaScoreReply> => mock ? enqueue(async()=>{const card=cards.get(`${id}/${instance}`),node=card?undefined:mockSession(id).canvas.nodes.find(n=>cardInstanceId(n)===instance);if(!card&&!node)throw new Error('Unknown card');return mockPcaScore(card?.source??node!.instance?.source??node!.id,card?.inputs??node?.instance?.inputs??mockSession(id).inputs);}) : request(`${path(id)}/cards/${encodeURIComponent(instance)}/pca-score`));
+/** Report export: the 40 most significant rows of a filtered average heatmap card, read from the session (nexo-api report.R).
+ *  The mock has no differential result: the report keeps the card image. */
+export const reportHeatmap = sessionRoute('reportHeatmap', (id:string,instance:string):Promise<import('./figure/report').TopHeatmap> => mock ? enqueue(async()=>({available:false as const,reason:'The mock has no differential result.'})) : request(`${path(id)}/cards/${encodeURIComponent(instance)}/report-heatmap`));
 export const groupComparison = sessionRoute('groupComparison', (id:string,instance:string):Promise<import('./api/types').GroupComparisonReply> => mock ? enqueue(async()=>(mockCard(id,instance),mockComparison(id,instance))) : request(`${path(id)}/cards/${encodeURIComponent(instance)}/group-comparison`));
 export const confirmGroupComparison = (id:string, instance:string, token:string):Promise<import('./api/types').GroupComparisonReply> => collab()
   ? viaIntent('confirmBaseline', {instance}, {instanceId: instance, confirmationToken: token}, () => groupComparison(id, instance))
@@ -540,6 +565,8 @@ export async function updateAnalysis(id:string, inputs:Inputs):Promise<import('.
 // Team's session palette (pilot F1; frontends/nexo-api/palette.R): session-wide group colours. A change redraws every card.
 if (mock) Object.assign(window, {__nexoPaletteMock: mockPaletteCounters});
 export const getPalette = sessionRoute('getPalette', (id:string):Promise<SessionPalette> => mock ? enqueue(async () => (mockSession(id), mockPaletteGet(id))) : request(`${path(id)}/palette`));
+/** Team's "Download JSON": the palette record and the file name Team gives it (palette.R api_palette_export). */
+export const exportPalette = sessionRoute('exportPalette', (id:string):Promise<{filename:string; record:PaletteRecord}> => mock ? enqueue(async () => (mockSession(id), mockPaletteExport(id))) : request(`${path(id)}/palette/export`));
 export async function updatePalette(id:string, change:PaletteChange):Promise<SessionPalette> {
  const result = collab() ? await viaIntent('palette', {}, change, () => getPalette(id)) : await sessionRoute('updatePalette', (id:string) => mock ? enqueue(async () => (mockSession(id), mockPalettePut(id, change))) : request<SessionPalette>(`${path(id)}/palette`, change, 'PATCH'))(id);
  heldEdits(id).palette = structuredClone(result.state);

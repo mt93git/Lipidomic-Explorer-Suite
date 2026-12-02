@@ -8,12 +8,12 @@ import { hasPcaScore, pcaScoreSchema, plotsOnCanvas } from './PcaScoreSection';
 // boxplot with the group table is a canvas card of its own (results_dashboard-plot_pcascore, www/team/js/canvas.js addPcaScore).
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.resetModules(); });
 const schema = (): CardSchema => ({
-  controls: ['color_by', 'pca_transform', 'pca_scale', 'violin_lipid', 'pcs_pc', 'pcs_groups', 'pcs_test', 'pcs_corr'].map(id => ({ id, type: 'select', label: id, group: id.startsWith('pcs_') ? 'PCA score analysis' : undefined })),
+  controls: ['color_by', 'pca_transform', 'pca_scale', 'violin_lipid', 'pcs_pc', 'pcs_groups', 'pcs_ref', 'pcs_test', 'pcs_corr'].map(id => ({ id, type: 'select', label: id, group: id.startsWith('pcs_') ? 'PCA score analysis' : undefined })),
   actions: ['heat_reset'], actionControls: [{ id: 'heat_reset', label: 'Reset', tab: 'Heatmap' }], tabs: {},
 });
 it('the Statistics tab offers Team\'s four PCA score controls, in Team\'s order, and no module button', () => {
   const shown = pcaScoreSchema(schema());
-  expect(shown.controls.map(c => c.id)).toEqual(['pcs_pc', 'pcs_groups', 'pcs_test', 'pcs_corr']);
+  expect(shown.controls.map(c => c.id)).toEqual(['pcs_pc', 'pcs_groups', 'pcs_ref', 'pcs_test', 'pcs_corr']);
   expect(shown.actionControls).toEqual([]);
 });
 it('PCA and PCA score cards carry it; Plot on canvas sits on the PCA card only', () => {
@@ -51,12 +51,27 @@ it('the mock answers the report of the chosen tests without Run, and draws the P
 });
 // Team eac6bb75: the group table's dots are round legend proxies (meta.teamLegendProxy) in each box series' legend
 // group, so recolouring a series in the plot editor recolours its dot in the table (plot_editor.js syncLegendProxies).
-it('the PCA score card\'s table dots follow the series colours set in the plot editor', async () => {
+// Review 2026-11-30: the dot follows the box (fill) colour, not the sample markers' colour.
+it('the PCA score card\'s table dots follow the box colours set in the plot editor', async () => {
   const { mockPcaScoreFigure } = await import('../../mock/pcaScore');
   const { applyEditor, sourceKey } = await import('../../editor/applyEditor');
   const figure = mockPcaScoreFigure({ pcs_pc: 'PC1' }) as any, i = figure.data.findIndex((t: any) => t.type === 'box' && t.name === 'Case');
-  const out = applyEditor(figure, { traces: [{ index: i, sourceKey: sourceKey(figure.data[i], figure.data), color: '#112233' }] } as any);
+  const out = applyEditor(figure, { traces: [{ index: i, sourceKey: sourceKey(figure.data[i], figure.data), color: '#112233', fillColor: '#445566' }] } as any);
   expect(out.data[i].marker.color).toBe('#112233');
-  expect(out.data.find((t: any) => t.meta?.teamLegendProxy && t.legendgroup === 'Case')?.marker.color).toBe('#112233');
-  expect(out.data.find((t: any) => t.meta?.teamLegendProxy && t.legendgroup === 'Control')?.marker.color).toBe(figure.data.find((t: any) => t.name === 'Control')?.marker.color);
+  expect(out.data.find((t: any) => t.meta?.teamLegendProxy && t.legendgroup === 'Case')?.marker.color).toBe(out.data[i].fillcolor);
+  expect(out.data.find((t: any) => t.meta?.teamLegendProxy && t.legendgroup === 'Control')?.marker.color).toBe(figure.data.find((t: any) => t.name === 'Control')?.fillcolor);
+});
+// Review 2026-11-30: with white sample markers (the violin-style look) the table dots turned white, because a dot took the
+// marker colour of its series. A box or violin series' dot takes the box's fill colour, the colour the group is seen in.
+it('the PCA score card\'s table dots take the box colour, not the marker colour', async () => {
+  const { mockPcaScoreFigure } = await import('../../mock/pcaScore');
+  const { applyEditor, sourceKey } = await import('../../editor/applyEditor');
+  const figure = mockPcaScoreFigure({ pcs_pc: 'PC1' }) as any;
+  const boxes = figure.data.map((t: any, index: number) => ({ t, index })).filter((x: any) => x.t.type === 'box');
+  const out = applyEditor(figure, { traces: boxes.map((x: any, k: number) => ({ index: x.index, sourceKey: sourceKey(figure.data[x.index], figure.data), color: '#ffffff', fillColor: ['#7b3fbf', '#3f7bbf', '#bf7b3f'][k % 3] })) } as any);
+  for (const { t } of boxes) {
+    const box = out.data.find((d: any) => d.type === 'box' && d.name === t.name)!, dot = out.data.find((d: any) => d.meta?.teamLegendProxy && d.legendgroup === t.legendgroup)!;
+    expect(box.marker.color).toBe('#ffffff');
+    expect(dot.marker.color).toBe(box.fillcolor);
+  }
 });

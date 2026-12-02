@@ -128,3 +128,118 @@ describe("summary", () => {
     expect(summary.items[2].fixes).toEqual([{ field: "group1_term", value: "Apoptotic cells" }, { field: "group2_term", value: "WT" }]);
   });
 });
+
+// A follow-up design: the same patients sampled at several time points. Invented patients and labels.
+const visit = (patient: string, time: string, values: Partial<SampleDraft> = {}): SampleDraft => row({ full_name: `${patient}_${time.replace(/\s+/g, "")}`, group1_term: patient < "P03" ? "Drug" : "Placebo", patient_term: patient, time_point_term: time, ...values });
+const followUp = (): SampleDraft[] => [visit("P01", "D0"), visit("P01", "D2"), visit("P02", "D0"), visit("P02", "D2"), visit("P03", "D0"), visit("P03", "D2"), visit("P04", "D0"), visit("P04", "D2")];
+const onFollowUp = (issues: ReturnType<typeof checkSamples>) => issues.filter(issue => issue.field === "patient_term" || issue.field === "time_point_term");
+
+describe("patient follow-up", () => {
+  it("accepts a complete follow-up design", () => {
+    expect(onFollowUp(checkSamples(followUp()))).toEqual([]);
+  });
+  it("flags a patient and time point pair used twice on the later row", () => {
+    const drafts = [...followUp(), visit("P03", "D2", { full_name: "P03_D2_bis" })];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([
+      { severity: "error", row: 8, field: "patient_term", message: "Patient P03 already has a sample (replicate 1) at time point D2. Samples from one draw need a different Matrix or ReplicateTerm." },
+    ]);
+  });
+  it("flags a patient and time point pair already registered in the order", () => {
+    const drafts = followUp().slice(0, 4);
+    const issues = checkSamples(drafts, { existingNames: ["P05_D0", "P05_D2"], existingPairs: [{ patient: "P02", timePoint: "D2", replicate: "1" }, { patient: "P05", timePoint: "D0", replicate: "1" }, { patient: null, timePoint: "D0" }] });
+    expect(onFollowUp(issues)).toEqual([
+      { severity: "error", row: 3, field: "patient_term", message: "Patient P02 already has a registered sample (replicate 1) at time point D2 in this order." },
+    ]);
+  });
+  it("accepts several samples from one blood draw when their matrix or replicate differs", () => {
+    const drafts = [...followUp(),
+      visit("P01", "D0", { full_name: "P01_D0_neut", matrix: "Neutrophils" }), visit("P01", "D0", { full_name: "P01_D0_mono", matrix: "Monocytes" }),
+      visit("P02", "D0", { full_name: "P02_D0_neut_1", matrix: "Neutrophils", replicate_term: "1" }), visit("P02", "D0", { full_name: "P02_D0_neut_2", matrix: "Neutrophils", replicate_term: "2" })];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([]);
+  });
+  it("flags the same sample type and replicate twice for one patient and day", () => {
+    const drafts = [...followUp(), visit("P01", "D0", { full_name: "P01_D0_neut", matrix: "Neutrophils", replicate_term: "1" }), visit("P01", "D0", { full_name: "P01_D0_neut_b", matrix: "neutrophils", replicate_term: "1" })];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([
+      { severity: "error", row: 9, field: "patient_term", message: "Patient P01 already has a neutrophils sample (replicate 1) at time point D0. Samples from one draw need a different Matrix or ReplicateTerm." },
+    ]);
+  });
+  it("matches a registered sample by matrix and replicate too", () => {
+    const drafts = [visit("P01", "D0", { matrix: "Plasma" }), visit("P01", "D2", { matrix: "Plasma" })];
+    const issues = checkSamples(drafts, { existingPairs: [{ patient: "P01", timePoint: "D0", matrix: "Neutrophils", replicate: "1" }, { patient: "P01", timePoint: "D2", matrix: "plasma", replicate: "1" }] });
+    expect(onFollowUp(issues).map(issue => [issue.row, issue.message])).toEqual([[1, "Patient P01 already has a registered Plasma sample (replicate 1) at time point D2 in this order."]]);
+  });
+  it("does not pair rows whose patient or time point is empty or NA", () => {
+    const drafts = [
+      row({ full_name: "A_1", group1_term: "A", patient_term: "NA", time_point_term: "NA" }), row({ full_name: "A_2", group1_term: "A", patient_term: "NA", time_point_term: "NA" }),
+      row({ full_name: "B_1", group1_term: "B", patient_term: "P01", time_point_term: "NA" }), row({ full_name: "B_2", group1_term: "B", patient_term: "P01", time_point_term: "n/a" }),
+    ];
+    expect(checkSamples(drafts, { existingPairs: [{ patient: "P01", timePoint: "NA" }, { patient: "NA", timePoint: "NA" }] })).toEqual([]);
+  });
+  it("flags a real time point without a patient when the list has several time points", () => {
+    const drafts = followUp();
+    drafts[3].patient_term = "";
+    drafts[5].patient_term = "NA";
+    expect(onFollowUp(checkSamples(drafts))).toEqual([
+      { severity: "error", row: 3, field: "patient_term", message: "PatientTerm is empty and the list has several time points. Write whose sample it is, or NA if the samples do not follow patients." },
+      { severity: "error", row: 5, field: "patient_term", message: "PatientTerm is NA in a follow-up design. Write whose sample it is: other rows follow patients over time." },
+    ]);
+  });
+  it("does not ask for a patient with one time point, or when no row follows a patient", () => {
+    const oneTime = followUp().filter(draft => draft.time_point_term === "D0");
+    oneTime[1].patient_term = "NA";
+    oneTime[2].patient_term = "";
+    expect(onFollowUp(checkSamples(oneTime))).toEqual([]);
+    // Cells or animals sampled once each, at several time points: PatientTerm NA throughout is right.
+    expect(onFollowUp(checkSamples(example()).filter(issue => issue.row !== 4))).toEqual([]);
+  });
+  it("flags day labels spelled differently and suggests the commonest spelling", () => {
+    const drafts = ["P01", "P02", "P03", "P04", "P05", "P06"].flatMap((patient, index) => [visit(patient, "D0"), visit(patient, ["D7", "D7", "D7", "Day 7", "d07", "7"][index])]);
+    const warnings = onFollowUp(checkSamples(drafts));
+    expect(warnings).toEqual([
+      { severity: "warning", row: 7, field: "time_point_term", message: "\"Day 7\" looks like \"D7\"", fix: "D7" },
+      { severity: "warning", row: 9, field: "time_point_term", message: "\"d07\" looks like \"D7\"", fix: "D7" },
+      { severity: "warning", row: 11, field: "time_point_term", message: "\"7\" looks like \"D7\"", fix: "D7" },
+    ]);
+    expect(onFollowUp(checkSamples(applyFixes(drafts, checkSamples(drafts))))).toEqual([]);
+  });
+  it("offers no day spelling fix on a tie, and leaves hours, other days and plain numbers alone", () => {
+    const tie = [visit("P01", "D0"), visit("P01", "D7"), visit("P02", "D0"), visit("P02", "Day 7")];
+    expect(onFollowUp(checkSamples(tie)).map(issue => [issue.row, issue.message, issue.fix])).toEqual([[1, "\"D7\" looks like \"Day 7\"", undefined], [3, "\"Day 7\" looks like \"D7\"", undefined]]);
+    const fine = [visit("P01", "0h"), visit("P01", "24h"), visit("P02", "0h"), visit("P02", "24h"), visit("P03", "D0", { patient_term: "P01" }), visit("P04", "D14"), visit("P04", "D0")];
+    expect(onFollowUp(checkSamples(fine)).filter(issue => issue.severity === "warning" && issue.message.includes("looks like"))).toEqual([]);
+    const plain = [visit("P01", "7"), visit("P01", "07"), visit("P02", "7"), visit("P02", "07", { full_name: "P02_07b" })];
+    expect(onFollowUp(checkSamples(plain)).filter(issue => issue.message.includes("looks like"))).toEqual([]);
+  });
+  it("warns once, on its first row, about a patient with no sample at the earliest time point", () => {
+    const drafts = followUp().filter(draft => draft.full_name !== "P03_D0");
+    drafts.push(visit("P03", "D5"));
+    expect(onFollowUp(checkSamples(drafts))).toEqual([
+      { severity: "warning", row: 4, field: "time_point_term", message: "Patient P03 has no sample at the earliest time point, D0 (missing baseline?)" },
+    ]);
+    // Its baseline already registered in the order is not missing.
+    expect(onFollowUp(checkSamples(drafts, { existingPairs: [{ patient: "P03", timePoint: "D0" }] }))).toEqual([]);
+    expect(onFollowUp(checkSamples(drafts, { existingPairs: [{ patient: "P03", timePoint: "Day 0" }] }))).toEqual([]);
+    expect(onFollowUp(checkSamples(drafts, { existingPairs: [{ patient: "P03", timePoint: "D1" }, { patient: "P09", timePoint: "D0" }] }))).toHaveLength(1);
+  });
+  it("orders time points by their unit, and reads a baseline label as the earliest", () => {
+    const months = [visit("P01", "M3"), visit("P01", "W2"), visit("P02", "M3"), visit("P03", "W2"), visit("P03", "M3")];
+    expect(onFollowUp(checkSamples(months)).map(issue => [issue.row, issue.message])).toEqual([[2, "Patient P02 has no sample at the earliest time point, W2 (missing baseline?)"]]);
+    const baseline = [visit("P01", "Baseline"), visit("P01", "Day 7"), visit("P02", "Day 7"), visit("P03", "Baseline"), visit("P03", "24h")];
+    expect(onFollowUp(checkSamples(baseline)).map(issue => [issue.row, issue.message])).toEqual([[2, "Patient P02 has no sample at the earliest time point, Baseline (missing baseline?)"]]);
+  });
+  it("does not look for a baseline when no patient is seen at two time points", () => {
+    const drafts = [visit("P01", "0h"), visit("P02", "0h"), visit("P03", "24h"), visit("P04", "24h")];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([]);
+  });
+  it("does not guess a baseline when the time points cannot be ordered", () => {
+    const drafts = [visit("P01", "Early"), visit("P01", "Late"), visit("P02", "Late"), visit("P03", "T1"), visit("P03", "D3")];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([]);
+  });
+  it("does not flag rows whose patient or time point is NA or empty in a follow-up design", () => {
+    const drafts = [
+      ...followUp(),
+      visit("NA", "NA", { full_name: "Pool_QC_1" }), visit("", "NA", { full_name: "Pool_QC_2" }), visit("NA", "n/a", { full_name: "Blank_1" }), visit("P05", "NA", { full_name: "P05_extra" }),
+    ];
+    expect(onFollowUp(checkSamples(drafts))).toEqual([]);
+  });
+});

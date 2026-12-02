@@ -242,6 +242,26 @@ test('new dataset: Open the Canvas creates the project with the settings and sho
   expect(edge.openDatasetSession).toHaveBeenCalledTimes(1);
 });
 
+// Staging 2026-11-19: a project that lost its settings to a restore opened on Prepare every time; Prepare on the joined
+// link now writes them into the project (PUT <collab>/projects/<id>/settings), so the next open joins the board.
+test('a joined project without settings: Open the Canvas writes the settings Prepare chose into it, creates nothing', async () => {
+  page('?project=0a000000-0000-4000-8000-000000000017&dataset=synthetic-dataset');
+  edge.fetch.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === 'PUT'
+    ? new Response(JSON.stringify({ settings: prepared, filled: true }), { status: 200 })
+    : new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000017', workspace: 'nexo-client-synthetic', origin: { kind: 'dataset', id: 'synthetic-dataset' } }), { status: 200 }));
+  edge.openDatasetSession.mockImplementation(async (_id: string, settings?: unknown) => settings ? { status: 'ready', session: preparedSession } : { status: 'choices', choices });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.PrepareScreen)).toBeDefined());
+  shown(screens.PrepareScreen)!.props.onPrepared(prepared, 'synthetic-prepared', preparedSession);
+  shown(screens.CheckScreen)!.props.onOpenCanvas([]);
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  const puts = edge.fetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(puts.map(([url, init]) => [url, JSON.parse(init.body)])).toEqual([
+    ['https://synthetic.invalid/collab/projects/0a000000-0000-4000-8000-000000000017/settings', { settings: { ...prepared, outlierDecisions: [] } }]]);
+  expect(posts()).toEqual([]);
+});
+
 test('Check gets the dataset it prepares again for an exclusion', async () => {
   await newDataset();
   shown(screens.PrepareScreen)!.props.onPrepared(prepared, 'synthetic-prepared', preparedSession);
@@ -290,6 +310,53 @@ test('alone, a board session prepared again confirms the design the settings car
   shown(screens.CheckScreen)!.props.onOpenCanvas([{ sample: 'B', choice: 'exclude' }], again);
   await vi.waitFor(() => expect(shown(screens.App)?.props.session.design.confirmed).toBe(true));
   expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-again', 'Animal', 'paired');
+});
+// Patient follow-up: the time point order confirmed on Prepare travels in settings.design.followUp and is confirmed with it.
+const followUp = { patientField: 'PatientNumber', timepoints: [{ label: 'BL', day: 0 }, { label: 'D7', day: 7 }, { label: 'D28', day: 28 }] };
+test('alone, a board session prepared again confirms the follow-up\'s time point order with the design', async () => {
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  edge.confirmDesign.mockResolvedValue({ allowed: true, unit: 'Human', type: 'paired', confirmed: true, timepointOrder: ['BL', 'D7', 'D28'] });
+  await newDataset();
+  const again = { ...preparedSession, sessionId: 'synthetic-again', design: { allowed: false, unit: null, type: null, confirmed: false }, dataset: { ...preparedSession.dataset, settings: { ...prepared, samples: ['A'] } } };
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, unit: 'Human', type: 'paired', confirmed: true } });
+  shown(screens.CheckScreen)!.props.onOpenCanvas([{ sample: 'B', choice: 'exclude' }], again);
+  await vi.waitFor(() => expect(shown(screens.App)?.props.session.design.timepointOrder).toEqual(['BL', 'D7', 'D28']));
+  expect(edge.confirmDesign).toHaveBeenCalledWith('synthetic-again', 'Human', 'paired', ['BL', 'D7', 'D28'], followUp);
+});
+test('a board session already holding the follow-up is not asked again', async () => {
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  await newDataset();
+  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, ...design, timepointOrder: ['BL', 'D7', 'D28'] } });
+  shown(screens.CheckScreen)!.props.onOpenCanvas([]);
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(edge.confirmDesign).not.toHaveBeenCalled();
+});
+test('back from the check, Prepare gets the settings it confirmed (the follow-up comes back)', async () => {
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  await newDataset();
+  shown(screens.PrepareScreen)!.props.onPrepared({ ...prepared, design }, 'synthetic-prepared', { ...preparedSession, design: { allowed: true, unit: 'Human', type: 'paired', confirmed: true } });
+  shown(screens.CheckScreen)!.props.onBack();
+  await vi.waitFor(() => expect(shown(screens.PrepareScreen)?.props.saved).toEqual({ ...prepared, design }));
+});
+test('a follow-up board reopened from its checkpoint alone keeps the canvas Day and Patient lens', async () => {
+  // Start's "Your checkpoints" opens ?checkpoint= only; the API names the dataset in the checkpoint's Nexo member.
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=saved'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  const receipt = { adminDatasetId: 'upload-synthetic', orderCode: 'Uploaded workbook', version: 1, settings: { samples: ['P1_BL', 'P1_D7'], design } };
+  edge.openSession.mockResolvedValue({ sessionId: 'reopened', nexo: { version: 1, nodes: {}, dataset: receipt, design }, canvas: { nodes: [] } });
+  edge.openDatasetSession.mockResolvedValue({ status: 'choices', choices: { availableSamples: ['P1_BL', 'P1_D7'],
+    sampleFields: { PatientNumber: { P1_BL: 'P1', P1_D7: 'P1' }, TimePoint: { P1_BL: 'BL', P1_D7: 'D7' } } } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe('reopened'));
+  expect(edge.openDatasetSession).toHaveBeenCalledWith('upload-synthetic', undefined, expect.any(AbortSignal));
+  expect(shown(screens.App)!.props.followUp?.index).toMatchObject({ days: ['BL', 'D7', 'D28'], patients: ['P1'] });
 });
 test('a board session Prepare confirmed the design on is not asked again', async () => {
   const design = { unit: 'Animal', type: 'paired', confirmed: true };
@@ -478,4 +545,74 @@ test('the entry bar names the signed-in person', async () => {
   await import('./main.tsx');
   await vi.waitFor(() => expect(shown(screens.StartScreen)).toBeDefined());
   expect(view().find(e => (e.type as { name?: string }).name === 'EntryBar')!.props.account).toBe('Synthetic Person');
+});
+
+// A new project's first Canvas after Data and Review gets its starter cards (ui/starterCanvas.ts): App learns how the
+// board was opened. Only the page that created a shared project seeds it; a joiner and a checkpoint never do.
+for (const [name, search, collabUrl, expected] of [
+  ['a dataset alone', '?dataset=synthetic-origin', '', 'alone'],
+  ['a dataset that creates its shared project', '?dataset=synthetic-origin', 'wss://synthetic.invalid/collab', 'created'],
+  ['a dataset joining a shared project', '?dataset=synthetic-origin&project=0a000000-0000-4000-8000-000000000003', 'wss://synthetic.invalid/collab', 'joined'],
+  ['a checkpoint', '?checkpoint=synthetic-origin', '', 'none'],
+] as const) {
+  test(`starter cards: ${name} opens the board as ${expected}`, async () => {
+    vi.stubEnv('VITE_COLLAB_URL', collabUrl);
+    vi.stubGlobal('location', new URL(`https://synthetic.invalid/nexo/${search}`));
+    vi.stubGlobal('history', { replaceState: edge.replace });
+    vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } } });
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    vi.stubGlobal('fetch', edge.fetch);
+    const session = { sessionId: 'synthetic-session', workspace: 'nexo-client-synthetic', canvas: { version: '2', nodes: [] } };
+    edge.openSession.mockResolvedValue(session);
+    edge.openDatasetSession.mockResolvedValue({ status: 'opened', session });
+    edge.fetch.mockImplementation(async (url: string, init?: RequestInit) => init?.method === 'POST'
+      ? new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000001' }), { status: 201 })
+      : String(url).includes('/projects/') ? new Response(JSON.stringify({ settings: { design: null } }), { status: 200 })
+      : new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+    expect(shown(screens.App)!.props.starter).toBe(expected);
+  });
+}
+
+test('a saved checkpoint opened against a newer release keeps its original session until redraw', async () => {
+  vi.stubEnv('VITE_COLLAB_URL', 'wss://synthetic.invalid/collab');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=saved&dataset=v2'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const v1 = { adminDatasetId: 'v1', orderCode: 'Study A', version: 1, clientId: 'client' };
+  const receipt = { ...v1, settings: { samples: ['BL'] }, availableSamples: ['BL'] };
+  edge.openSession.mockResolvedValue({ sessionId: 'original', nexo: { version: 1, nodes: {}, dataset: receipt }, canvas: { nodes: [] } });
+  edge.listDatasets.mockResolvedValue([v1, { ...v1, adminDatasetId: 'v2', version: 2 }]);
+  edge.openDatasetSession.mockResolvedValue({ status: 'choices', choices: { availableSamples: ['BL', 'D7'] } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)?.props).toMatchObject({
+    session: { sessionId: 'original', dataset: { version: 1 } },
+    datasetUpdate: { message: 'Version 2 adds 1 sample. Plots still show version 1.' },
+  }));
+  expect(edge.openDatasetSession).toHaveBeenCalledTimes(1);
+  expect(edge.openDatasetSession).toHaveBeenCalledWith('v2', undefined, expect.any(AbortSignal));
+  expect(edge.fetch).not.toHaveBeenCalled();
+});
+
+// A reopened checkpoint (an autosave too) titles the board with its dataset ("ORD058 · v1"), as a dataset open does.
+test('a reopened checkpoint names the board with its dataset', async () => {
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=synthetic-autosave'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  const title = { value: '' };
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } }, set title(v: string) { title.value = v; }, get title() { return title.value; } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const receipt = { adminDatasetId: 'synthetic-dataset', orderCode: 'ORD058', version: 1, settings: { samples: ['P01_BL'] } };
+  edge.openSession.mockResolvedValue({ sessionId: 'reopened', nexo: { version: 1, nodes: {}, dataset: receipt }, canvas: { nodes: [] } });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(shown(screens.App)!.props.title).toBe('ORD058 · v1');
+  expect(title.value).toBe('ORD058 · v1');
 });
