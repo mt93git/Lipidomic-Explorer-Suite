@@ -13,6 +13,8 @@ format_lsea_short_name <- function(cls) {
     clean <- gsub("^PE_E$", "PE-O", clean)
     clean <- gsub("^Cer_dh$", "Cer-dh", clean)
     clean <- gsub("^SM_dh$", "SM-dh", clean)
+    clean <- gsub("_Oxylipin$", "", clean)
+    clean <- gsub("_Precursor$", "", clean)
     clean
   })
 }
@@ -140,6 +142,11 @@ lsea_server <- function(id, shared_data) {
     last_max_lipids <- reactiveVal(NULL)
     
   # --- 1. Dynamic UI ---
+    observe({
+      am <- tryCatch(shared_data$analysisMode(), error = function(e) "Global Lipidomics") %||% "Global Lipidomics"
+      target_min <- if (am == "Lipid Mediators") 2 else 3
+      updateNumericInput(session, "minClassSize", value = target_min)
+    })
     
     output$groupingModeUI <- renderUI({
        choices <- c("Lipid Main Class" = "subclass", "Lipid Category" = "hyperclass", "Single Lipid" = "Lipid_Name")

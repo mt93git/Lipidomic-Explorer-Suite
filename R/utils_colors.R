@@ -16,13 +16,19 @@ CLASS_MAP_COLORS <- c(
   "SP_GlcCer"="#5C4F3D", "SP_LacCer"="#499894", 
   "SP_SM"="#9C755F", "SP_SM_dh"="#79706E", # <- Contiguous SM!
   "GL_DAG"="#FFC300", "GL_TAG"="#2ECC71", 
+  "Prostanoid"="#D95F02", "Leukotriene"="#E7298A", "Lipoxin"="#66A61E",
+  "Resolvin_E"="#1B9E77", "Resolvin_D"="#2B83BA", "Protectin"="#7570B3",
+  "Maresin"="#008080", "HETE_Oxylipin"="#E6AB02", "HEPE_Oxylipin"="#66C2A5",
+  "HDHA_Oxylipin"="#3288BD", "PUFA_Precursor"="#A6761D", "Oxysterol"="#8C510A",
+  "Sphingoid_Phosphate"="#984EA3", "Endocannabinoid_PAF"="#B2DF8A",
   "Misc"="#B0B0B0"
 )
 
 HYPERCLASS_MAP_COLORS <- c(
   "GP" = "#4E79A7", "FA" = "#59A14F", "ST" = "#9C755F",
   "SP" = "#B07AA1", "GL" = "#F1C40F", "Misc" = "#B0B0B0",
-  "AA" = "#E15759", "EPA" = "#76B7B2", "DHA" = "#EDC948", "DPA" = "#F28E2B"
+  "AA" = "#E15759", "EPA" = "#76B7B2", "DHA" = "#EDC948", "DPA" = "#F28E2B",
+  "Sterol" = "#8C510A", "Sphingoid" = "#984EA3"
 )
 
 #' Initialize Color Map

@@ -215,6 +215,11 @@ CLASS_MAP_COLORS <- c(
   "SP_GlcCer"="#5C4F3D", "SP_LacCer"="#499894", 
   "SP_SM"="#9C755F", "SP_SM_dh"="#79706E", # <- Contiguous SM!
   "GL_DAG"="#FFC300", "GL_TAG"="#2ECC71", 
+  "Prostanoid"="#D95F02", "Leukotriene"="#E7298A", "Lipoxin"="#66A61E",
+  "Resolvin_E"="#1B9E77", "Resolvin_D"="#2B83BA", "Protectin"="#7570B3",
+  "Maresin"="#008080", "HETE_Oxylipin"="#E6AB02", "HEPE_Oxylipin"="#66C2A5",
+  "HDHA_Oxylipin"="#3288BD", "PUFA_Precursor"="#A6761D", "Oxysterol"="#8C510A",
+  "Sphingoid_Phosphate"="#984EA3", "Endocannabinoid_PAF"="#B2DF8A",
   "Misc"="#B0B0B0"
 )
 HYPERCLASS_MAP <- list(
@@ -222,7 +227,12 @@ HYPERCLASS_MAP <- list(
   "FA"=c("FA_ACar", "FA_FA"), 
   "ST"=c("ST_CE"), 
   "SP"=c("SP_Cer","SP_GlcCer","SP_LacCer","SP_SM","SP_Cer_dh","SP_SM_dh", "SP_HexCer", "SP_CerP"), 
-  "GL"=c("GL_DAG","GL_TAG", "GL_DG", "GL_TG", "GL_MG", "GL_MAG")
+  "GL"=c("GL_DAG","GL_TAG", "GL_DG", "GL_TG", "GL_MG", "GL_MAG"),
+  "AA"=c("Prostanoid", "Leukotriene", "Lipoxin", "HETE_Oxylipin", "PUFA_Precursor", "Endocannabinoid_PAF"),
+  "EPA"=c("Resolvin_E", "HEPE_Oxylipin"),
+  "DHA"=c("Resolvin_D", "Protectin", "Maresin", "HDHA_Oxylipin"),
+  "Sterol"=c("Oxysterol"),
+  "Sphingoid"=c("Sphingoid_Phosphate")
 )
 class_map <- c(
   "LPC"="GP_LPC", "LPE"="GP_LPE", "LPG"="GP_LPG", "LPI"="GP_LPI", "LPS"="GP_LPS",
@@ -325,6 +335,22 @@ get_full_class_name <- function(x) {
     "EPA"  = "Eicosapentaenoic Acid",
     "DHA"  = "Docosahexaenoic Acid",
     "DPA"  = "Docosapentaenoic Acid",
+    "Sterol" = "Oxysterol Pathway",
+    "Sphingoid" = "Sphingoid Signaling",
+    "Prostanoid" = "Prostanoid (COX)",
+    "Leukotriene" = "Leukotriene (5-LOX)",
+    "Lipoxin" = "Lipoxin (ALOX5/15)",
+    "Resolvin_E" = "E-Series Resolvin",
+    "Resolvin_D" = "D-Series Resolvin",
+    "Protectin" = "Protectin / Neuroprotectin",
+    "Maresin" = "Maresin (ALOX12)",
+    "HETE_Oxylipin" = "HETE / EET Oxylipin (AA)",
+    "HEPE_Oxylipin" = "HEPE Oxylipin (EPA)",
+    "HDHA_Oxylipin" = "HDHA Oxylipin (DHA)",
+    "PUFA_Precursor" = "PUFA Precursor",
+    "Oxysterol" = "Oxysterol",
+    "Sphingoid_Phosphate" = "Sphingoid-1-Phosphate",
+    "Endocannabinoid_PAF" = "Endocannabinoid / PAF",
     
     # Other fallback terms
     "Misc" = "Miscellaneous",
@@ -440,6 +466,22 @@ get_short_class_name <- function(x) {
     "EPA"  = "Eicosapentaenoic Acid",
     "DHA"  = "Docosahexaenoic Acid",
     "DPA"  = "Docosapentaenoic Acid",
+    "Sterol" = "Oxysterol Pathway",
+    "Sphingoid" = "Sphingoid Signaling",
+    "Prostanoid" = "Prostanoid (COX)",
+    "Leukotriene" = "Leukotriene (5-LOX)",
+    "Lipoxin" = "Lipoxin (ALOX5/15)",
+    "Resolvin_E" = "E-Series Resolvin",
+    "Resolvin_D" = "D-Series Resolvin",
+    "Protectin" = "Protectin / Neuroprotectin",
+    "Maresin" = "Maresin (ALOX12)",
+    "HETE_Oxylipin" = "HETE / EET Oxylipin (AA)",
+    "HEPE_Oxylipin" = "HEPE Oxylipin (EPA)",
+    "HDHA_Oxylipin" = "HDHA Oxylipin (DHA)",
+    "PUFA_Precursor" = "PUFA Precursor",
+    "Oxysterol" = "Oxysterol",
+    "Sphingoid_Phosphate" = "Sphingoid-1-Phosphate",
+    "Endocannabinoid_PAF" = "Endocannabinoid / PAF",
     
     # Other fallback terms
     "Misc" = "Miscellaneous",
@@ -1009,6 +1051,12 @@ parse_lipid_names_bulk <- function(lipid_names, mode = "Global Lipidomics", cust
         Immune_Role = NA_character_, Biosynthetic_Origin = NA_character_
       ))
     }
+
+    if (exists("is_lipid_mediator_species") && isTRUE(is_lipid_mediator_species(lipid_name))) {
+      med_parsed <- parse_lipid_name_mediator(lipid_name)
+      med_parsed$Lipid_Name <- lipid_name
+      return(med_parsed)
+    }
     
     # Tier 1: Pre-Cleaner & Adduct / Isotope Detection
     clean_res <- clean_lipid_name(lipid_name)
@@ -1358,6 +1406,8 @@ assign("render_tab_intro_card", render_tab_intro_card, envir = .GlobalEnv)
 # --- 3. SOURCE MODULES & OTHER R FILES ---
 # Load Modules
 source("R/core/hooks.R")
+source("R/core/utils_mediators.R")
+source("R/core/mediators_loader.R")
 source("R/utils_lipid_genes.R")
 source("R/utils_data.R")
 source("R/utils_preparation.R")
@@ -1382,6 +1432,7 @@ source("R/modules/7_lsea_module.R")
 source("R/modules/8_structural_module.R")
 source("R/modules/9_logratio_module.R")
 source("R/modules/10_fla_module.R")
+source("R/modules/22_global_mediator_coupling_module.R")
 source("R/modules/11_longitudinal_module.R")
 source("R/modules/12_structural_grid_module.R")
 source("R/modules/98_system_debug_module.R")

@@ -2551,21 +2551,25 @@
       .shiny-progress-container {
         top: 15px !important;
         right: 20px !important;
+        min-width: 360px !important;
+        z-index: 99999 !important;
       }
       .shiny-progress .progress {
-        height: 8px !important;
+        height: 16px !important;
         border-radius: 9999px !important;
+        margin-bottom: 6px !important;
       }
       .shiny-progress .progress-text {
         background-color: #ffffff !important;
         border: 1px solid #cbd5e1 !important;
         border-left: 4px solid #2563EB !important;
         border-radius: 8px !important;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08) !important;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12) !important;
         color: #0f172a !important;
         font-weight: 600 !important;
         font-size: 12.5px !important;
-        padding: 8px 14px !important;
+        padding: 10px 14px !important;
+        min-width: 360px !important;
       }
 
       /* ==========================================================================
@@ -4085,6 +4089,19 @@ body.modal-open .bslib-sidebar-layout > .collapse-toggle {
 }
 #secondary_subtab_bar[data-workflow="targeted"] .subnavbar-category-indicator i {
   color: #7c3aed !important;
+}
+
+#secondary_subtab_bar[data-workflow="multiomics"] .subtab-pill.active {
+  background: rgba(2, 132, 199, 0.08) !important;
+  color: #0369a1 !important;
+  border-color: rgba(2, 132, 199, 0.30) !important;
+  box-shadow: 0 1px 3px rgba(2, 132, 199, 0.08) !important;
+}
+#secondary_subtab_bar[data-workflow="multiomics"] .subtab-pill.active i {
+  color: #0284c7 !important;
+}
+#secondary_subtab_bar[data-workflow="multiomics"] .subnavbar-category-indicator i {
+  color: #0284c7 !important;
 }
 
 /* Completely suppress floating dropdown menus and carets in primary navbar */
@@ -8013,3 +8030,80 @@ body.modal-open .targeted-scope-tooltip-balloon {
     transform: translateY(0);
   }
 }
+
+/* ============================================================================
+   Natural Main-Window Scrolling & Unclipped Plot Cards Across All Tabs
+   Ensures the main browser scrollbar always extends to the true bottom of all
+   heatmaps, multi-panel plots, bottom statistical notes, and bottom accordions.
+   ============================================================================ */
+html,
+body,
+body.bslib-page-fill {
+  height: auto !important;
+  min-height: 100vh !important;
+  max-height: none !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}
+
+body.bslib-page-fill > .html-fill-item,
+body.bslib-page-fill > .html-fill-container,
+body.bslib-page-fill > div > .bslib-sidebar-layout,
+.bslib-sidebar-layout,
+.bslib-sidebar-layout > .main,
+main.bslib-page-main,
+main.bslib-page-main > .tab-content,
+main.bslib-page-main > .tab-content > .tab-pane,
+.tab-pane .bslib-sidebar-layout,
+.tab-pane .bslib-sidebar-layout > .main,
+.tab-pane .bslib-grid,
+.tab-pane .card.bslib-card,
+.tab-pane .card.bslib-card > .card-body,
+.tab-pane .card.bslib-card > .tab-content,
+.tab-pane .card.bslib-card > .tab-content > .tab-pane,
+.tab-pane .card.bslib-card > .tab-content > .tab-pane > .card-body,
+.tab-pane .navset-card-tab > .tab-content,
+.tab-pane .navset-card-tab > .tab-content > .tab-pane {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+body.bslib-page-fill > .html-fill-item,
+main.bslib-page-main,
+main.bslib-page-main > .tab-content,
+main.bslib-page-main > .tab-content > .tab-pane.active,
+.tab-pane .card.bslib-card,
+.tab-pane .card.bslib-card > .tab-content,
+.tab-pane .card.bslib-card > .tab-content > .tab-pane.active,
+.tab-pane .card.bslib-card > .tab-content > .tab-pane.active > .card-body {
+  display: block !important;
+  flex: 0 0 auto !important;
+}
+
+body.bslib-page-fill > div > .bslib-sidebar-layout {
+  display: grid !important;
+  align-items: start !important;
+  flex: 0 0 auto !important;
+}
+
+body.bslib-page-fill > div > .bslib-sidebar-layout > aside.sidebar,
+aside#main_sidebar {
+  align-self: start !important;
+  position: sticky !important;
+  top: 8px !important;
+  max-height: calc(100vh - 16px) !important;
+  height: calc(100vh - 16px) !important;
+}
+
+body.bslib-page-fill > div > .bslib-sidebar-layout > .main {
+  display: block !important;
+  padding-bottom: 64px !important;
+}
+
+.multiomics-compact-ribbon .form-group {
+  margin-bottom: 4px !important;
+}
+
+

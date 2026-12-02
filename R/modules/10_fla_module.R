@@ -8,12 +8,14 @@ fla_palette_global <- c(
     "Epigenetic Remodeling"="#7B3294", "Vesicular Trafficking"="#8C510A", 
     "Secondary Signaling Messengers"="#D01C8B", "Lysosomal Hydrolysis & Eicosanoids"="#CA0020", 
     "Lipid Droplet Maturation"="#1A9850", "Lipolytic Clearance"="#008837",
+    "Resolution & SPM Indices"="#1B9E77", "Oxylipin Cascade Balance"="#D95F02",
+    "Precursor-to-Mediator Coupling"="#0F766E",
     "Other"="#404040"
 )
 
 formula_dict_global <- list(
     "Membrane_Fluidity_Index" = "PC / (PE + SM)", "PE/PC_Index" = "PE / PC",
-    "PC/SM_Raft_Rigidity_Index" = "PC / SM", "BMP/PG_Lysosomal_Index" = "BMP / PG",
+    "PC/SM_Raft_Rigidity_Index" = "PC / SM",
     "Structural/Energetic_Ratio" = "(PC + PE + SM) / (TAG + DAG)", "Cardiolipin_Fraction" = "CL / Total Lipids",
     "CE_Fraction" = "CE / Total Lipids", "PC_Fraction" = "PC / Total Lipids", "PE_Fraction" = "PE / Total Lipids",
     "SM_Fraction" = "SM / Total Lipids", "Plasmalogen_Fraction" = "PE(P) / (PE + PE(P))",
@@ -27,6 +29,7 @@ formula_dict_global <- list(
     "Ceramide_Fraction" = "Ceramide / Total Lipids", "Cer/SM_Index" = "Ceramide / SM",
     "DG/PL_Index" = "DAG / Phospholipids", "PI_Fraction" = "PI / Total Lipids",
     "PA_Fraction" = "PA / Total Lipids", "PG_Fraction" = "PG / Total Lipids",
+    "BMP/PG_Lysosomal_Index" = "BMP / PG",
     "PS_Fraction" = "PS / Total Lipids", "LPC/PC" = "LPC / PC",
     "LPE/PE" = "LPE / PE", "LPI/PI" = "LPI / PI",
     "LPS/PS" = "LPS / PS", "LPA/PA" = "LPA / PA",
@@ -35,12 +38,32 @@ formula_dict_global <- list(
     "Storage_Index" = "TAG / (Total - TAG)", "TG/CE_Index" = "TAG / CE",
     "TG/PL_Index" = "TAG / Phospholipids", "TG_Fraction" = "TAG / Total Lipids",
     "DG_Fraction" = "DAG / Total Lipids", "TG_DG_Fraction" = "(TAG + DAG) / Total Lipids",
-    "ACar_Fraction" = "Acylcarnitines / Total Lipids"
+    "ACar_Fraction" = "Acylcarnitines / Total Lipids",
+    "PGE2_to_LXA4" = "PGE2 / LXA4",
+    "LTB4_to_RvD4" = "LTB4 / RvD4",
+    "LTB4_to_RvE1" = "LTB4 / RvE1",
+    "LTB4_to_PD1" = "LTB4 / PD1",
+    "LTB4_to_MaR1" = "LTB4 / MaR1",
+    "PGD2_to_PGE2" = "PGD2 / PGE2",
+    "TXB2_to_PGD2" = "TXB2 / PGD2",
+    "HEPE18_to_HETE5" = "18-HEPE / 5-HETE",
+    "HDHA17_to_HETE5" = "17-HDHA / 5-HETE",
+    "Total_SPM_to_ProInflam" = "(LX + RvE + RvD + PD + MaR) / (LTB4 + PG + TXB2 + 5-HETE)",
+    "AA_Oxylipin_Fraction" = "AA Oxylipins / Total Oxylipins",
+    "EPA_Oxylipin_Fraction" = "EPA Oxylipins / Total Oxylipins",
+    "DHA_Oxylipin_Fraction" = "DHA Oxylipins / Total Oxylipins",
+    "AA_Membrane_Mobilization_Index" = "Free AA Oxylipins / Membrane AA-PL Pool (20:4)",
+    "EPA_Membrane_Conversion_Index" = "Free EPA Oxylipins / Membrane EPA-PL Pool (20:5)",
+    "DHA_Membrane_to_SPM_Index" = "Free DHA-SPMs (RvD + PD + MaR) / Membrane DHA-PL Pool (22:6)",
+    "PGE2_to_Membrane_AA_Index" = "Free PGE2 / Membrane AA-PL Pool (20:4)",
+    "LTB4_to_Membrane_AA_Index" = "Free LTB4 / Membrane AA-PL Pool (20:4)",
+    "Lands_Hydrolysis_Oxylipin_Index" = "((LPC + LPE + LPI) / PL(PUFA)) * Free Oxylipins",
+    "Substrate_Normalized_SPM_Switch" = "(Total SPM / Pro-Inflam Eicosanoids) / ((Membrane DHA + EPA) / Membrane AA)"
 )
 
 functional_name_dict_global <- list(
     "Membrane_Fluidity_Index" = "Membrane Fluidity", "PE/PC_Index" = "ER Planarity",
-    "PC/SM_Raft_Rigidity_Index" = "Liquid-Ordered Raft Balance", "BMP/PG_Lysosomal_Index" = "Endolysosomal BMP Maturation",
+    "PC/SM_Raft_Rigidity_Index" = "Outer Leaflet Fluidity vs Raft Rigidity",
     "Structural/Energetic_Ratio" = "Organelle Expansion", "Cardiolipin_Fraction" = "Mitochondrial Density",
     "CE_Fraction" = "Sterol Sequestration", "PC_Fraction" = "Bilayer Planarity", "PE_Fraction" = "Membrane Fusogenicity",
     "SM_Fraction" = "Raft Condensation", "Plasmalogen_Fraction" = "Antioxidant Shielding",
@@ -54,6 +77,7 @@ functional_name_dict_global <- list(
     "Ceramide_Fraction" = "Apoptotic Signaling", "Cer/SM_Index" = "Raft Collapse",
     "DG/PL_Index" = "PKC Anchoring", "PI_Fraction" = "Kinase Docking",
     "PA_Fraction" = "Secretory Fusion", "PG_Fraction" = "Mitochondrial Priming",
+    "BMP/PG_Lysosomal_Index" = "Endolysosomal Maturation (BMP/PG)",
     "PS_Fraction" = "Apoptotic Masking", "LPC/PC" = "PC Hydrolysis",
     "LPE/PE" = "PE Hydrolysis", "LPI/PI" = "PI Hydrolysis",
     "LPS/PS" = "PS Hydrolysis", "LPA/PA" = "PA Hydrolysis",
@@ -61,14 +85,33 @@ functional_name_dict_global <- list(
     "Energy_Load_Index" = "Metabolic Burden", "Storage_Index" = "Neutral Core Accumulation",
     "TG/CE_Index" = "Droplet Core Fluidity", "TG/PL_Index" = "Droplet Expansion",
     "TG_Fraction" = "Triglyceride Pool", "DG_Fraction" = "Diacylglycerol Toxicity",
-    "TG_DG_Fraction" = "Glycerolipid Accumulation", "ACar_Fraction" = "Beta-Oxidation Bottleneck"
+    "TG_DG_Fraction" = "Glycerolipid Accumulation", "ACar_Fraction" = "Beta-Oxidation Bottleneck",
+    "PGE2_to_LXA4" = "Class-Switch Initiation Axis (PGE2/LXA4)",
+    "LTB4_to_RvD4" = "Neutrophil Chemotaxis vs D-Resolvin (LTB4/RvD4)",
+    "LTB4_to_RvE1" = "BLT1 Chemotaxis vs ChemR23 Resolution (LTB4/RvE1)",
+    "LTB4_to_PD1" = "Leukotriene vs Protectin Balance (LTB4/PD1)",
+    "LTB4_to_MaR1" = "Leukotriene vs Maresin Balance (LTB4/MaR1)",
+    "PGD2_to_PGE2" = "Prostanoid Isomerase Balance (PGD2/PGE2)",
+    "TXB2_to_PGD2" = "Thromboxane vs PGD2 Tone (TXB2/PGD2)",
+    "HEPE18_to_HETE5" = "EPA 18-HEPE vs 5-LOX 5-HETE Flux",
+    "HDHA17_to_HETE5" = "DHA 17-HDHA vs 5-LOX 5-HETE Flux",
+    "Total_SPM_to_ProInflam" = "Global SPM Resolution Index",
+    "AA_Oxylipin_Fraction" = "AA Oxylipin Pool Share",
+    "EPA_Oxylipin_Fraction" = "EPA Oxylipin Pool Share",
+    "DHA_Oxylipin_Fraction" = "DHA Oxylipin Pool Share",
+    "AA_Membrane_Mobilization_Index" = "cPLA2 / COX-LOX AA Membrane Mobilization Yield",
+    "EPA_Membrane_Conversion_Index" = "EPA Membrane-to-Oxylipin Conversion Yield",
+    "DHA_Membrane_to_SPM_Index" = "DHA Membrane-to-SPM Biosynthetic Yield",
+    "PGE2_to_Membrane_AA_Index" = "Membrane AA-to-PGE2 Prostanoid Yield",
+    "LTB4_to_Membrane_AA_Index" = "Membrane AA-to-LTB4 Leukotriene Yield",
+    "Lands_Hydrolysis_Oxylipin_Index" = "Coupled Lands Cycle Cleavage-Oxylipin Index",
+    "Substrate_Normalized_SPM_Switch" = "Substrate-Normalized SPM Class-Switch Efficiency"
 )
 
 index_full_name_dict <- list(
     "Membrane_Fluidity_Index" = "Membrane Fluidity Index",
     "PE/PC_Index" = "Phosphatidylethanolamine / Phosphatidylcholine Index",
     "PC/SM_Raft_Rigidity_Index" = "Phosphatidylcholine / Sphingomyelin Raft Rigidity Index",
-    "BMP/PG_Lysosomal_Index" = "Bis(monoacylglycero)phosphate / Phosphatidylglycerol Lysosomal Index",
     "Structural/Energetic_Ratio" = "Structural / Energetic Ratio",
     "Cardiolipin_Fraction" = "Cardiolipin Fraction",
     "CE_Fraction" = "Cholesteryl Ester Fraction",
@@ -95,6 +138,7 @@ index_full_name_dict <- list(
     "PI_Fraction" = "Phosphatidylinositol Fraction",
     "PA_Fraction" = "Phosphatidic Acid Fraction",
     "PG_Fraction" = "Phosphatidylglycerol Fraction",
+    "BMP/PG_Lysosomal_Index" = "Bis(monoacylglycero)phosphate / Phosphatidylglycerol Lysosomal Index",
     "PS_Fraction" = "Phosphatidylserine Fraction",
     "LPC/PC" = "Lysophosphatidylcholine / Phosphatidylcholine",
     "LPE/PE" = "Lysophosphatidylethanolamine / Phosphatidylethanolamine",
@@ -110,7 +154,27 @@ index_full_name_dict <- list(
     "TG_Fraction" = "Triacylglycerol Fraction",
     "DG_Fraction" = "Diacylglycerol Fraction",
     "TG_DG_Fraction" = "(Triacylglycerol + Diacylglycerol) Fraction",
-    "ACar_Fraction" = "Acylcarnitine Fraction"
+    "ACar_Fraction" = "Acylcarnitine Fraction",
+    "PGE2_to_LXA4" = "Prostaglandin E2 / Lipoxin A4 Ratio",
+    "LTB4_to_RvD4" = "Leukotriene B4 / Resolvin D4 Ratio",
+    "LTB4_to_RvE1" = "Leukotriene B4 / Resolvin E1 Ratio",
+    "LTB4_to_PD1" = "Leukotriene B4 / Protectin D1 Ratio",
+    "LTB4_to_MaR1" = "Leukotriene B4 / Maresin 1 Ratio",
+    "PGD2_to_PGE2" = "Prostaglandin D2 / Prostaglandin E2 Ratio",
+    "TXB2_to_PGD2" = "Thromboxane B2 / Prostaglandin D2 Ratio",
+    "HEPE18_to_HETE5" = "18-HEPE / 5-HETE Pathway Precursor Ratio",
+    "HDHA17_to_HETE5" = "17-HDHA / 5-HETE Pathway Precursor Ratio",
+    "Total_SPM_to_ProInflam" = "Total Specialized Pro-Resolving Mediators / Pro-Inflammatory Eicosanoids",
+    "AA_Oxylipin_Fraction" = "Arachidonic Acid Oxylipin Pool Fraction",
+    "EPA_Oxylipin_Fraction" = "Eicosapentaenoic Acid Oxylipin Pool Fraction",
+    "DHA_Oxylipin_Fraction" = "Docosahexaenoic Acid Oxylipin Pool Fraction",
+    "AA_Membrane_Mobilization_Index" = "Free AA Oxylipins / Esterified Membrane AA-Phospholipid Pool",
+    "EPA_Membrane_Conversion_Index" = "Free EPA Oxylipins / Esterified Membrane EPA-Phospholipid Pool",
+    "DHA_Membrane_to_SPM_Index" = "Free DHA Specialized Pro-Resolving Mediators / Esterified Membrane DHA-Phospholipid Pool",
+    "PGE2_to_Membrane_AA_Index" = "Free Prostaglandin E2 / Esterified Membrane AA-Phospholipid Pool",
+    "LTB4_to_Membrane_AA_Index" = "Free Leukotriene B4 / Esterified Membrane AA-Phospholipid Pool",
+    "Lands_Hydrolysis_Oxylipin_Index" = "Lands Cycle Lysophospholipid Hydrolysis x Free Oxylipin Production Index",
+    "Substrate_Normalized_SPM_Switch" = "Membrane Omega-3/Omega-6 Substrate-Normalized SPM Class-Switch Index"
 )
 
 format_index_label <- function(index, mode, class_format = "full") {
@@ -227,12 +291,13 @@ fla_ui <- function(id) {
         # Main Area
         div(style = "display: flex; flex-direction: column;",
           render_tab_intro_card(
-            title = "Functional Ratios",
-            subtitle = "This module computes and analyzes 41 biochemically defined lipid indices representing membrane structure, signaling, and storage:",
+            title = "Functional Ratios & Precursor-Mediator Coupling",
+            subtitle = "This module computes and analyzes up to 61 biochemically defined lipid indices across Structural/Energy (41), Lipid Mediators (13), and Precursor-to-Mediator Coupling (7) domains:",
             bullets = list(
               tags$li(tags$strong("Violin Plots:"), " Inspect the distribution probability density of calculated functional ratios across sample groups."),
               tags$li(tags$strong("Index Divergence:"), " Identify significant shifts in indices using volcano plots and extract key functional biomarkers."),
-              tags$li(tags$strong("Functional Networks:"), " Map co-regulation networks among indices using absolute Pearson correlation thresholds.")
+              tags$li(tags$strong("Functional Networks:"), " Map co-regulation networks among indices using absolute Pearson correlation thresholds."),
+              tags$li(tags$strong("Precursor x Mediator Coupling:"), " Quantify 100% intra-lipidomic correlation and regression between esterified membrane phospholipid precursor pools (L1) and free bioactive lipid mediators (L2).")
             ),
             collapse_id = ns("intro_collapse")
           ),
@@ -417,6 +482,7 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
   ontology_dict <- list(
     "Membrane_Fluidity_Index" = c("Membrane Rigidification", "Membrane Hyper-Fluidity"),
     "PE/PC_Index" = c("Endoplasmic Reticulum Planarity", "Non-Bilayer ER Stress"),
+    "PC/SM_Raft_Rigidity_Index" = c("Ordered Raft Condensation", "Fluid Outer Leaflet"),
     "Structural/Energetic_Ratio" = c("Lipid Droplet Accumulation", "Organelle Network Expansion"),
     "PC_Fraction" = c("Secretory Apparatus Contraction", "Planar Bilayer Expansion"),
     "PE_Fraction" = c("Vesicular Fusion Arrest", "Vesicular Fusion Facilitation"),
@@ -443,14 +509,13 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
     "LPS/PS" = c("Apoptotic Recognition Signal", "Apoptotic Masking"),
     "LPA/PA" = c("Focal Adhesion Stability", "Actin Cytoskeleton Polymerization"),
     "LPG/PG" = c("Lysosomal Inactivity", "Lysosomal Vesicle Expansion"),
-    "BMP/PG_Lysosomal_Index" = c("Endolysosomal Maturation Block", "Active CLN5 BMP Synthesis"),
     "Ceramide_Fraction" = c("Basal Sphingolipid Pool", "Apoptotic Receptor Clustering"),
     "Cer/SM_Index" = c("Intact Lipid Rafts", "Rapid Raft Collapse"),
-    "PC/SM_Raft_Rigidity_Index" = c("Sphingomyelin Raft Condensation", "Glycerophospholipid Fluid Expansion"),
     "PS_Fraction" = c("Efferocytotic Evasion", "Electrostatic Kinase Anchoring"),
     "PI_Fraction" = c("Vesicular Trafficking Arrest", "Expanded Receptor Docking Sites"),
     "PA_Fraction" = c("Vesicular Fusion Arrest", "Secretory Granule Release"),
     "PG_Fraction" = c("Cardiolipin Precursor Depletion", "Mitochondrial Biogenesis Priming"),
+    "BMP/PG_Lysosomal_Index" = c("Immature Endosomal Pool", "Active Endolysosomal Maturation"),
     "DG/PL_Index" = c("Receptor Signaling Arrest", "Active PKC Membrane Anchoring"),
     "Storage_Index" = c("Organelle Membrane Expansion", "Neutral Lipid Core Accumulation"),
     "Energy_Load_Index" = c("Cytosolic Volume Homeostasis", "Inert Lipid Droplet Overload"),
@@ -460,7 +525,27 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
     "TG/CE_Index" = c("Rigid Inner Droplet", "Fluid Inner Droplet"),
     "DG/TG_Index" = c("Lipolytic Arrest", "Active Triglyceride Cleavage"),
     "DG_Fraction" = c("Diacylglycerol Clearance", "Diacylglycerol Membrane Toxicity"),
-    "ACar_Fraction" = c("Beta-Oxidation Equilibrium", "Beta-Oxidation Arrest")
+    "ACar_Fraction" = c("Beta-Oxidation Equilibrium", "Beta-Oxidation Arrest"),
+    "PGE2_to_LXA4" = c("Lipoxin Resolution Dominance", "PGE2 Eicosanoid Initiation"),
+    "LTB4_to_RvD4" = c("Resolvin D4 Resolution Dominance", "LTB4 Neutrophil Swarming"),
+    "LTB4_to_RvE1" = c("Resolvin E1 ChemR23 Resolution", "LTB4 BLT1 Chemotaxis"),
+    "LTB4_to_PD1" = c("Protectin D1 Resolution", "LTB4 Leukotriene Surge"),
+    "LTB4_to_MaR1" = c("Maresin 1 Macrophage Efferocytosis", "LTB4 Pro-Inflammatory Tone"),
+    "PGD2_to_PGE2" = c("PGE2 EP2/EP4 Dominance", "PGD2 DP1/DP2 Dominance"),
+    "TXB2_to_PGD2" = c("PGD2 Vasodilation Tone", "TXB2 Thromboxane Vasoconstriction"),
+    "HEPE18_to_HETE5" = c("5-LOX 5-HETE Dominance", "EPA 18-HEPE Precursor Enrichment"),
+    "HDHA17_to_HETE5" = c("5-LOX 5-HETE Dominance", "DHA 17-HDHA Precursor Enrichment"),
+    "Total_SPM_to_ProInflam" = c("Unresolved Eicosanoid Storm", "Active Pro-Resolving SPM Dominance"),
+    "AA_Oxylipin_Fraction" = c("Omega-3 Oxylipin Shift", "Omega-6 AA Oxylipin Dominance"),
+    "EPA_Oxylipin_Fraction" = c("EPA Oxylipin Depletion", "EPA E-Series Oxylipin Expansion"),
+    "DHA_Oxylipin_Fraction" = c("DHA Oxylipin Depletion", "DHA D-Series Oxylipin Expansion"),
+    "AA_Membrane_Mobilization_Index" = c("Esterified AA Membrane Retention", "Active cPLA2/COX-LOX AA Oxylipin Release"),
+    "EPA_Membrane_Conversion_Index" = c("Esterified EPA Membrane Retention", "Active EPA-to-HEPE/RvE Conversion"),
+    "DHA_Membrane_to_SPM_Index" = c("Esterified DHA Membrane Retention", "Active DHA-to-SPM Biosynthetic Mobilization"),
+    "PGE2_to_Membrane_AA_Index" = c("Basal Membrane AA Sequestration", "High Membrane AA-to-PGE2 Conversion"),
+    "LTB4_to_Membrane_AA_Index" = c("Basal Membrane AA Sequestration", "High Membrane AA-to-LTB4 Swarming Flux"),
+    "Lands_Hydrolysis_Oxylipin_Index" = c("Quiescent Lands Cycle Remodeling", "Coupled PLA2 Hydrolysis and Oxylipin Surge"),
+    "Substrate_Normalized_SPM_Switch" = c("Pro-Inflammatory Enzyme Bias Relative to Membrane Pool", "Enzymatic SPM Class-Switch Exceeding Membrane Pool")
   )
 
   moduleServer(id, function(input, output, session) {
@@ -654,19 +739,23 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
         tidyr::pivot_longer(cols = -Lipid_Name, names_to = "Sample", values_to = "Value") %>%
         dplyr::left_join(anno, by = "Lipid_Name")
       
+      # Separate structural/global lipids from free bioactive mediators for structural denominators
+      is_med_row <- if (exists("is_lipid_mediator_species")) is_lipid_mediator_species(df_long$Lipid_Name) else rep(FALSE, nrow(df_long))
+      df_long_struct <- if (any(!is_med_row)) df_long[!is_med_row, , drop = FALSE] else df_long
+
       # Aggregate by subclass per sample
-      class_sums <- df_long %>%
+      class_sums <- df_long_struct %>%
         dplyr::group_by(Sample, subclass) %>%
         dplyr::summarize(TotalValue = sum(Value, na.rm = TRUE), .groups = "drop") %>%
         tidyr::pivot_wider(names_from = subclass, values_from = TotalValue, values_fill = 0)
       
-      # Total lipid per sample
-      total_lipid <- df_long %>%
+      # Total structural lipid per sample (excluding free pg mediators in Combined Atlas mode)
+      total_lipid <- df_long_struct %>%
         dplyr::group_by(Sample) %>%
         dplyr::summarize(Total = sum(Value, na.rm = TRUE), .groups = "drop")
       
-      # Saturation and Length sums per sample
-      sat_sums <- df_long %>%
+      # Saturation and Length sums per sample (restricted to structural/membrane lipids)
+      sat_sums <- df_long_struct %>%
         dplyr::group_by(Sample) %>%
         dplyr::summarize(
           SFA_Total = sum(Value[Has_SFA == TRUE], na.rm=TRUE),
@@ -749,15 +838,35 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
       indices[["ACar_Fraction"]] <- get_cls(class_sums, "FA_ACar") / (class_sums$Total + 1e-9)
       
       # Combine into long dataframe
-      idx_df <- data.frame(Sample = class_sums$Sample)
-      for (k in names(indices)) idx_df[[k]] <- indices[[k]]
+      am <- tryCatch(shared_data$analysisMode(), error = function(e) "Global Lipidomics") %||% "Global Lipidomics"
+      med_df <- if (exists("compute_mediator_ratios")) compute_mediator_ratios(df) else NULL
+      coupled_df <- if (am == "Combined Atlas" && exists("compute_coupled_precursor_mediator_ratios")) {
+        compute_coupled_precursor_mediator_ratios(df, anno = anno)
+      } else {
+        NULL
+      }
+
+      if (am == "Lipid Mediators" && !is.null(med_df)) {
+        idx_df <- med_df
+      } else {
+        idx_df <- data.frame(Sample = class_sums$Sample, stringsAsFactors = FALSE)
+        for (k in names(indices)) idx_df[[k]] <- indices[[k]]
+        if (am == "Combined Atlas" && !is.null(med_df)) {
+          idx_df <- dplyr::left_join(idx_df, med_df, by = "Sample")
+        }
+        if (am == "Combined Atlas" && !is.null(coupled_df)) {
+          idx_df <- dplyr::left_join(idx_df, coupled_df, by = "Sample")
+        }
+      }
       
       idx_long <- idx_df %>% tidyr::pivot_longer(cols = -Sample, names_to = "Index", values_to = "Value")
       
       idx_long <- idx_long %>% dplyr::mutate(
         Category_General = dplyr::case_when(
-          Index %in% c("PE/PC_Index", "Membrane_Fluidity_Index", "PC/SM_Raft_Rigidity_Index", "Structural/Energetic_Ratio", "Cardiolipin_Fraction", "CE_Fraction", "PC_Fraction", "PE_Fraction", "SM_Fraction", "Plasmalogen_Fraction", "Ether_PE_Fraction", "SFA_Fraction", "MUFA_Fraction", "PUFA_Fraction", "PUFA/SFA_Ratio", "SCFA_Fraction", "MCFA_Fraction", "LCFA_Fraction", "VLCFA_Fraction") ~ "Structural",
-          Index %in% c("(LPC+LPE)/PL_Index", "Ceramide_Fraction", "Cer/SM_Index", "DG/PL_Index", "PI_Fraction", "PA_Fraction", "PG_Fraction", "PS_Fraction", "LPC/PC", "LPE/PE", "LPI/PI", "LPS/PS", "LPA/PA", "LPG/PG", "BMP/PG_Lysosomal_Index", "AA_Fraction", "EPA_Fraction", "DHA_Fraction") ~ "Signaling",
+          Index %in% c("PE/PC_Index", "PC/SM_Raft_Rigidity_Index", "Membrane_Fluidity_Index", "Structural/Energetic_Ratio", "Cardiolipin_Fraction", "CE_Fraction", "PC_Fraction", "PE_Fraction", "SM_Fraction", "Plasmalogen_Fraction", "Ether_PE_Fraction", "SFA_Fraction", "MUFA_Fraction", "PUFA_Fraction", "PUFA/SFA_Ratio", "SCFA_Fraction", "MCFA_Fraction", "LCFA_Fraction", "VLCFA_Fraction") ~ "Structural",
+          Index %in% c("(LPC+LPE)/PL_Index", "Ceramide_Fraction", "Cer/SM_Index", "DG/PL_Index", "PI_Fraction", "PA_Fraction", "PG_Fraction", "BMP/PG_Lysosomal_Index", "PS_Fraction", "LPC/PC", "LPE/PE", "LPI/PI", "LPS/PS", "LPA/PA", "LPG/PG", "AA_Fraction", "EPA_Fraction", "DHA_Fraction",
+                       "PGE2_to_LXA4", "LTB4_to_RvD4", "LTB4_to_RvE1", "LTB4_to_PD1", "LTB4_to_MaR1", "PGD2_to_PGE2", "TXB2_to_PGD2", "HEPE18_to_HETE5", "HDHA17_to_HETE5", "Total_SPM_to_ProInflam", "AA_Oxylipin_Fraction", "EPA_Oxylipin_Fraction", "DHA_Oxylipin_Fraction",
+                       "AA_Membrane_Mobilization_Index", "EPA_Membrane_Conversion_Index", "DHA_Membrane_to_SPM_Index", "PGE2_to_Membrane_AA_Index", "LTB4_to_Membrane_AA_Index", "Lands_Hydrolysis_Oxylipin_Index", "Substrate_Normalized_SPM_Switch") ~ "Signaling",
           Index %in% c("DG/TG_Index", "Energy_Load_Index", "Storage_Index", "TG/CE_Index", "TG/PL_Index", "TG_Fraction", "DG_Fraction", "TG_DG_Fraction", "ACar_Fraction") ~ "Energy",
           TRUE ~ "Other"
         ),
@@ -770,6 +879,9 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
           Index %in% c("PI_Fraction", "PA_Fraction") ~ "Vesicular Trafficking",
           Index %in% c("DG/PL_Index", "LPA/PA", "LPI/PI") ~ "Secondary Signaling Messengers",
           Index %in% c("LPG/PG", "BMP/PG_Lysosomal_Index", "(LPC+LPE)/PL_Index", "LPC/PC", "AA_Fraction", "EPA_Fraction", "DHA_Fraction") ~ "Lysosomal Hydrolysis & Eicosanoids",
+          Index %in% c("PGE2_to_LXA4", "LTB4_to_RvD4", "LTB4_to_RvE1", "LTB4_to_PD1", "LTB4_to_MaR1", "Total_SPM_to_ProInflam") ~ "Resolution & SPM Indices",
+          Index %in% c("PGD2_to_PGE2", "TXB2_to_PGD2", "HEPE18_to_HETE5", "HDHA17_to_HETE5", "AA_Oxylipin_Fraction", "EPA_Oxylipin_Fraction", "DHA_Oxylipin_Fraction") ~ "Oxylipin Cascade Balance",
+          Index %in% c("AA_Membrane_Mobilization_Index", "EPA_Membrane_Conversion_Index", "DHA_Membrane_to_SPM_Index", "PGE2_to_Membrane_AA_Index", "LTB4_to_Membrane_AA_Index", "Lands_Hydrolysis_Oxylipin_Index", "Substrate_Normalized_SPM_Switch") ~ "Precursor-to-Mediator Coupling",
           Index %in% c("Storage_Index", "Energy_Load_Index", "TG_Fraction", "TG_DG_Fraction", "TG/PL_Index", "TG/CE_Index") ~ "Lipid Droplet Maturation",
           Index %in% c("DG/TG_Index", "DG_Fraction") ~ "Lipolytic Clearance",
           TRUE ~ "Other"
@@ -895,7 +1007,7 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
       }
       
       if(isTRUE(input$categoryMode == "detailed")) {
-          cat_order <- c("Membrane Architecture", "Lipid Raft Dynamics", "Apoptosis & Ferroptosis", "Mitochondrial Homeostasis", "Epigenetic Remodeling", "Vesicular Trafficking", "Secondary Signaling Messengers", "Lysosomal Hydrolysis & Eicosanoids", "Lipid Droplet Maturation", "Lipolytic Clearance", "Other")
+          cat_order <- c("Membrane Architecture", "Lipid Raft Dynamics", "Apoptosis & Ferroptosis", "Mitochondrial Homeostasis", "Epigenetic Remodeling", "Vesicular Trafficking", "Secondary Signaling Messengers", "Lysosomal Hydrolysis & Eicosanoids", "Resolution & SPM Indices", "Oxylipin Cascade Balance", "Precursor-to-Mediator Coupling", "Lipid Droplet Maturation", "Lipolytic Clearance", "Other")
       } else {
           cat_order <- c("Structural", "Signaling", "Energy", "Other")
       }
@@ -929,6 +1041,8 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
                   "Membrane Architecture"="#4E79A7", "Lipid Raft Dynamics"="#76B7B2", "Apoptosis & Ferroptosis"="#E15759", 
                   "Mitochondrial Homeostasis"="#F28E2B", "Epigenetic Remodeling"="#B07AA1", "Vesicular Trafficking"="#9C755F", 
                   "Secondary Signaling Messengers"="#FF9D9A", "Lysosomal Hydrolysis & Eicosanoids"="#D37295", 
+                  "Resolution & SPM Indices"="#1B9E77", "Oxylipin Cascade Balance"="#D95F02",
+                  "Precursor-to-Mediator Coupling"="#0F766E",
                   "Lipid Droplet Maturation"="#59A14F", "Lipolytic Clearance"="#8CD17D",
                   "#6c757d"
               )
@@ -965,6 +1079,9 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
          input[["sel_Vesicular Trafficking"]],
          input[["sel_Secondary Signaling Messengers"]],
          input[["sel_Lysosomal Hydrolysis & Eicosanoids"]],
+         input[["sel_Resolution & SPM Indices"]],
+         input[["sel_Oxylipin Cascade Balance"]],
+         input[["sel_Precursor-to-Mediator Coupling"]],
          input[["sel_Lipid Droplet Maturation"]],
          input[["sel_Lipolytic Clearance"]],
          input$sel_Other
@@ -1060,6 +1177,8 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
           "Membrane Architecture"="#4E79A7", "Lipid Raft Dynamics"="#76B7B2", "Apoptosis & Ferroptosis"="#E15759", 
           "Mitochondrial Homeostasis"="#F28E2B", "Epigenetic Remodeling"="#B07AA1", "Vesicular Trafficking"="#9C755F", 
           "Secondary Signaling Messengers"="#FF9D9A", "Lysosomal Hydrolysis & Eicosanoids"="#D37295", 
+          "Resolution & SPM Indices"="#1B9E77", "Oxylipin Cascade Balance"="#D95F02",
+          "Precursor-to-Mediator Coupling"="#0F766E",
           "Lipid Droplet Maturation"="#59A14F", "Lipolytic Clearance"="#8CD17D",
           "Other"="#6c757d"
       )
@@ -1068,7 +1187,7 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
       idx_cats <- sapply(idx_levels, function(i) unique(sub_df$Category[sub_df$Index == i])[1])
       
       if(isTRUE(input$categoryMode == "detailed")) {
-          cat_order <- c("Membrane Architecture", "Lipid Raft Dynamics", "Apoptosis & Ferroptosis", "Mitochondrial Homeostasis", "Epigenetic Remodeling", "Vesicular Trafficking", "Secondary Signaling Messengers", "Lysosomal Hydrolysis & Eicosanoids", "Lipid Droplet Maturation", "Lipolytic Clearance", "Other")
+          cat_order <- c("Membrane Architecture", "Lipid Raft Dynamics", "Apoptosis & Ferroptosis", "Mitochondrial Homeostasis", "Epigenetic Remodeling", "Vesicular Trafficking", "Secondary Signaling Messengers", "Lysosomal Hydrolysis & Eicosanoids", "Resolution & SPM Indices", "Oxylipin Cascade Balance", "Precursor-to-Mediator Coupling", "Lipid Droplet Maturation", "Lipolytic Clearance", "Other")
       } else {
           cat_order <- c("Structural", "Signaling", "Energy", "Other")
       }
@@ -1331,7 +1450,7 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
        
        # Group by Category order
        cat_levels <- if(isTRUE(input$categoryMode == "detailed")) {
-           c("Membrane Architecture", "Lipid Raft Dynamics", "Apoptosis & Ferroptosis", "Mitochondrial Homeostasis", "Epigenetic Remodeling", "Vesicular Trafficking", "Secondary Signaling Messengers", "Lysosomal Hydrolysis & Eicosanoids", "Lipid Droplet Maturation", "Lipolytic Clearance", "Other")
+           c("Membrane Architecture", "Lipid Raft Dynamics", "Apoptosis & Ferroptosis", "Mitochondrial Homeostasis", "Epigenetic Remodeling", "Vesicular Trafficking", "Secondary Signaling Messengers", "Lysosomal Hydrolysis & Eicosanoids", "Resolution & SPM Indices", "Oxylipin Cascade Balance", "Precursor-to-Mediator Coupling", "Lipid Droplet Maturation", "Lipolytic Clearance", "Other")
        } else {
            c("Structural", "Signaling", "Energy", "Other")
        }
@@ -1696,6 +1815,8 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
           "Membrane Architecture"="#4E79A7", "Lipid Raft Dynamics"="#76B7B2", "Apoptosis & Ferroptosis"="#E15759", 
           "Mitochondrial Homeostasis"="#F28E2B", "Epigenetic Remodeling"="#B07AA1", "Vesicular Trafficking"="#9C755F", 
           "Secondary Signaling Messengers"="#FF9D9A", "Lysosomal Hydrolysis & Eicosanoids"="#D37295", 
+          "Resolution & SPM Indices"="#1B9E77", "Oxylipin Cascade Balance"="#D95F02",
+          "Precursor-to-Mediator Coupling"="#0F766E",
           "Lipid Droplet Maturation"="#59A14F", "Lipolytic Clearance"="#8CD17D",
           "Other"="#6c757d"
       )

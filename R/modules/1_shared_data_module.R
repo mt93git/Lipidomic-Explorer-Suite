@@ -48,6 +48,8 @@ shared_data_ui <- function(id) {
       tags$div(
         id = "dock_panel_pipeline",
         class = "dock-panel active",
+
+        uiOutput(ns("quickPresetUI")),
         
         # Section: Data Ingestion
         tags$div(
@@ -1013,29 +1015,31 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         }
         if(is.null(header)) return("unknown")
         
-        cols <- colnames(header)
+        cols <- trimws(colnames(header))
     # Signature: Lipid Mediator (Cols are Lipids like PGD2, PGE2) OR Col 1 is "Sample_Name"
     # Signature: Global Lipidomics (Cols are Samples like Vehicle-..., Col 1 is Lipid name like "CE(...)")
         
     # Heuristic 1: Check Col 1 Name
         col1 <- cols[1]
         
-    # Heuristic 2: Check standard Mediator names in columns
-        mediator_candidates <- c("PGD2", "PGE2", "LXA4", "RvD1", "Maresin", "TXB2")
-        matches_mediator_cols <- sum(mediator_candidates %in% cols) > 0
+    # Heuristic 2: Check standard Mediator names in columns (including 2-column Group+Sample spreadsheets)
+        mediator_candidates <- c("PGD2", "PGE2", "LXA4", "RvD1", "RvD2", "RvD3", "RvD4", "RvE1", "Maresin", "MaR1", "TXB2", "LTB4", "5-HETE", "12-HETE", "15-HETE", "14-HDHA", "17-HDHA", "18-HEPE", "AA", "EPA", "DHA")
+        matches_mediator_cols <- sum(mediator_candidates %in% cols) > 0 ||
+          (exists("is_lipid_mediator_species", mode = "function") && sum(is_lipid_mediator_species(cols[-1]), na.rm = TRUE) >= 3)
         
     # Heuristic 3: Check Row Content (Global has Lipid Strings in Col 1)
-        first_col_vals <- as.character(header[[1]])
-        has_lipid_strings <- any(grepl("^(CE|PC|PE|SM|LPC)\\(", first_col_vals))
+        first_col_vals <- trimws(as.character(header[[1]]))
+        has_lipid_strings <- any(grepl("^(CE|PC|PE|SM|LPC|LPE|Cer|DAG|TAG|DG|TG|PI|PS|PG|PA|CL|BMP|LBPA|ACar|FA)\\(", first_col_vals))
+        has_mediator_rows <- exists("is_lipid_mediator_species", mode = "function") && sum(is_lipid_mediator_species(first_col_vals), na.rm = TRUE) >= 2
         
-        if (matches_mediator_cols) {
+        if (matches_mediator_cols && !has_lipid_strings && !has_mediator_rows) {
             return("mediator")
-        } else if (has_lipid_strings) {
+        } else if (has_lipid_strings || has_mediator_rows) {
             return("global")
         } else {
       # Fallback based on "Sample Name" vs "Sample_Name" if strict
-            if (grepl("Sample_Name", col1)) return("mediator") # Usually usage in current Mediator files
-            if (grepl("Sample Name", col1)) return("global")
+            if (grepl("Sample_Name", col1, ignore.case = TRUE)) return("mediator")
+            if (grepl("Sample Name", col1, ignore.case = TRUE)) return("global")
             return("global") # Default
         }
     }
@@ -1070,7 +1074,91 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       session$sendCustomMessage("dataFilesUploaded", list(count = nrow(input$files)))
     })
     
-    # (Demo loading observers removed - buttons not active in UI)
+    output$quickPresetUI <- renderUI({
+      if (!identical(preparation_policy, "classic") || !exists("get_available_preset_datasets", mode = "function")) {
+        return(NULL)
+      }
+      presets <- get_available_preset_datasets()
+      if (length(presets) == 0) return(NULL)
+      preset_choices <- stats::setNames(
+        vapply(presets, function(p) p$id, character(1)),
+        vapply(presets, function(p) p$label, character(1))
+      )
+      tags$div(
+        class = "dock-section",
+        style = "background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); border: 1.5px solid #86efac; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px;",
+        tags$div(
+          class = "dock-section-title",
+          style = "color: #166534; font-weight: 700;",
+          tags$i(class = "fas fa-database text-success"),
+          " Select Preset Demo Dataset"
+        ),
+        selectInput(
+          session$ns("quick_preset_id"),
+          label = NULL,
+          choices = preset_choices,
+          selected = preset_choices[[1]],
+          width = "100%"
+        ),
+        actionButton(
+          session$ns("btn_load_quick_preset"),
+          "Stage Selected Dataset",
+          icon = icon("folder-open"),
+          class = "btn-success sidebar-btn-centered w-100 fw-semibold"
+        )
+      )
+    })
+
+    load_preset_dataset_by_id <- function(preset_id) {
+      req(preset_id)
+      presets <- if (exists("get_available_preset_datasets", mode = "function")) get_available_preset_datasets() else list()
+      if (length(presets) == 0) {
+        showNotification("No preset datasets are available in demo_data/.", type = "warning")
+        return()
+      }
+      chosen <- if (preset_id %in% names(presets)) presets[[preset_id]] else presets[[1]]
+      f_vec <- as.character(chosen$files)
+      f_vec <- f_vec[file.exists(f_vec)]
+      if (length(f_vec) == 0) {
+        showNotification("Requested preset dataset file(s) were not found in demo_data/.", type = "error")
+        return()
+      }
+      files_to_load <- stats::setNames(as.list(normalizePath(f_vec, mustWork = FALSE)), basename(f_vec))
+
+      if (!isTRUE(isolate(is_restoring()))) {
+        restored_preparation_seed(NULL); restored_team_snapshot(NULL)
+        external_metadata(NULL); preparation$reset(); session_restored(FALSE)
+        restore_generation(isolate(restore_generation()) + 1L)
+        if (identical(preparation_policy, "classic")) restored_inputs(list())
+      }
+      metadata_restored(FALSE)
+      uniqueCols(NULL)
+      schemaSelections(list())
+      parsedMetadataStructure(NULL)
+      editableMetadata(NULL)
+      updateRadioButtons(session, "nomenclature_standard_align", selected = "Yes")
+      rv$lipidomics_confirmed <- FALSE
+      analysis_is_fresh(FALSE)
+      rv$uploads <- files_to_load
+      updateSelectInput(session, "quick_preset_id", selected = chosen$id)
+      session$sendCustomMessage("dataFilesUploaded", list(count = length(files_to_load)))
+      showNotification(paste("Dataset staged:", chosen$label, "- Confirm Metadata Mapping, then click Run Analysis."), type = "message", duration = 5)
+    }
+
+    observeEvent(input$btn_load_quick_preset, {
+      load_preset_dataset_by_id(input$quick_preset_id)
+    }, ignoreInit = TRUE)
+
+    if (!is.null(welcome_load_demo_trigger) && is.function(welcome_load_demo_trigger)) {
+      observeEvent(welcome_load_demo_trigger(), {
+        trig <- welcome_load_demo_trigger()
+        if (is.null(trig) || identical(trig, 0) || identical(trig, "")) return()
+        presets <- if (exists("get_available_preset_datasets", mode = "function")) get_available_preset_datasets() else list()
+        default_id <- if (length(presets) > 0) names(presets)[1] else ""
+        preset_id <- if (is.character(trig) && nzchar(trig)) sub("::.*$", "", trig) else default_id
+        if (nzchar(preset_id)) load_preset_dataset_by_id(preset_id)
+      }, ignoreInit = FALSE)
+    }
     
     remove_single_upload <- function(filename) {
       req(filename)
@@ -1210,6 +1298,9 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
                    return(load_one_file(fp, fname))
               }
           } else if (ftype == "mediator") {
+               if (exists("load_mediator_spreadsheet_clean", mode = "function")) {
+                 return(load_mediator_spreadsheet_clean(fp))
+               }
                allSheets <- tryCatch(readxl::excel_sheets(fp), error = function(e) character(0))
                if(length(allSheets) == 0) return(NULL)
                
@@ -1253,7 +1344,11 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
           return(list(data = NULL, file_cols = list()))
         }
         
-        merged_df <- purrr::reduce(parsed_data, function(x, y) full_join(x, y, by = "Lipid_Name"))
+        if (exists("merge_multi_file_lipid_tables", mode = "function")) {
+          merged_df <- merge_multi_file_lipid_tables(parsed_data)
+        } else {
+          merged_df <- purrr::reduce(parsed_data, function(x, y) full_join(x, y, by = "Lipid_Name"))
+        }
         
         setProgress(value = 0.9, detail = "Converting numeric data types...")
         merged_df <- merged_df %>% dplyr::mutate(across(-all_of("Lipid_Name"), as.numeric))
@@ -1577,6 +1672,7 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       # --- LEGACY PIPELINE ALIGNMENT (v9.6) ---
       # 1. Log Transform Scaffolding
       mat_for_log <- mat_subset
+      mat_for_log[is.nan(mat_for_log)] <- NA
       mat_for_log[mat_for_log <= 0] <- NA 
       mat_log <- log2(mat_for_log)
       
@@ -1607,6 +1703,18 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
              if (preparation_policy == "team") stop(paste("QRILC failed; no result was substituted:", e$message))
              mat_log # Classic legacy fallback; retained in the trace.
           })
+          active_policy <- if (!is.null(request) && !is.null(request$spec$policy)) request$spec$policy else preparation_policy
+          if (!identical(active_policy, "team") &&
+              (anyNA(mat_log_imputed) || any(!is.finite(mat_log_imputed))) &&
+              exists("is_lipid_mediator_species", mode = "function") &&
+              exists("impute_lod_fallback_remaining_na", mode = "function") &&
+              any(is_lipid_mediator_species(rownames(mat_log_imputed)), na.rm = TRUE)) {
+            mat_log_imputed <- impute_lod_fallback_remaining_na(
+              mat_log_imputed,
+              mat_log,
+              seed = get_setting("imputationSeed", 42L)
+            )
+          }
         } else { 
             mat_log_imputed <- mat_log 
         }
@@ -1895,11 +2003,20 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
             }
           }
         } else if (ftype == "mediator") {
-          sheets <- readxl::excel_sheets(first_file)
-          if (length(sheets) > 0) {
-            df_col <- readxl::read_excel(first_file, sheet = sheets[1], range = readxl::cell_cols(1), n_max = 5)
-            vals <- as.character(na.omit(df_col[[1]]))
-            if (length(vals) > 0) sample_name <- vals[1]
+          if (exists("load_mediator_spreadsheet_clean", mode = "function")) {
+            med_df <- tryCatch(load_mediator_spreadsheet_clean(first_file), error = function(e) NULL)
+            if (!is.null(med_df)) {
+              cols <- setdiff(names(med_df), "Lipid_Name")
+              if (length(cols) > 0) sample_name <- cols[1]
+            }
+          }
+          if (!nzchar(sample_name)) {
+            sheets <- readxl::excel_sheets(first_file)
+            if (length(sheets) > 0) {
+              df_col <- readxl::read_excel(first_file, sheet = sheets[1], range = readxl::cell_cols(1), n_max = 5)
+              vals <- as.character(na.omit(df_col[[1]]))
+              if (length(vals) > 0) sample_name <- vals[1]
+            }
           }
         }
       }, error = function(e) NULL)
@@ -6721,7 +6838,19 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         global_filtered_lipids_all = global_filtered_lipids_all,
         de_results = allLipidDEResults,
         significant_lipids = significantLipids,
-        analysisMode = reactive({ "Global Lipidomics" }),
+        analysisMode = reactive({
+          rd <- tryCatch(rawData(), error = function(e) NULL)
+          if (!is.null(rd) && !is.null(rd$data) && "Lipid_Name" %in% names(rd$data) && exists("detect_dataset_analysis_mode", mode = "function")) {
+            return(detect_dataset_analysis_mode(rd$data$Lipid_Name))
+          }
+          "Global Lipidomics"
+        }),
+        mediator_ratios = reactive({
+          dp <- tryCatch(data_processed(), error = function(e) NULL)
+          if (is.null(dp) || !exists("compute_mediator_ratios", mode = "function")) return(NULL)
+          compute_mediator_ratios(dp)
+        }),
+        mediator_color_map = if (exists("get_mediator_color_map", mode = "function")) get_mediator_color_map else NULL,
         de_contrast_info = reactive({ 
             if (identical(preparation_policy, "classic")) {
               choices <- getDEGroupChoices()

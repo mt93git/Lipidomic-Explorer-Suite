@@ -452,21 +452,24 @@ logratio_server <- function(id, shared_data, global_color_map) {
       
    # 2. Determine macroscopic groups function (similar to script 69)
       str_to_macro <- function(class_token, analysisMode, immune_role) {
-        if (analysisMode == "Global Lipidomics") {
-           hyper <- REVERSE_HYPERCLASS_MAP[[class_token]]
-           if (!is.null(hyper)) {
-               return(switch(hyper,
-                 "GP" = "Glycerophospholipids",
-                 "SP" = "Sphingolipids",
-                 "GL" = "Glycerolipids",
-                 "ST" = "Sterol Lipids",
-                 "FA" = "Fatty Acyls",
-                 "Other"
-               ))
-           }
-        } else {
-      # Lipid Mediator macroscopic grouping based on origin or immune role
-           if (!is.na(immune_role) && immune_role != "None" && immune_role != "Unknown") return(immune_role)
+        if (!is.na(immune_role) && nzchar(immune_role) && immune_role != "None" && immune_role != "Unknown") {
+          return(immune_role)
+        }
+        hyper <- REVERSE_HYPERCLASS_MAP[[class_token]]
+        if (!is.null(hyper)) {
+          return(switch(hyper,
+            "GP" = "Glycerophospholipids",
+            "SP" = "Sphingolipids",
+            "GL" = "Glycerolipids",
+            "ST" = "Sterol Lipids",
+            "FA" = "Fatty Acyls",
+            "AA" = "AA Oxylipin Cascade",
+            "EPA" = "EPA Oxylipin Cascade",
+            "DHA" = "DHA Oxylipin Cascade",
+            "Sterol" = "Oxysterol Pathway",
+            "Sphingoid" = "Sphingoid Signaling",
+            "Other"
+          ))
         }
         return("Other")
       }
@@ -942,14 +945,15 @@ logratio_server <- function(id, shared_data, global_color_map) {
       )
       
       # Grouping logic
-      if (input$featureLevel == "subclass" && shared_data$analysisMode() == "Global Lipidomics") {
+      if (input$featureLevel == "subclass" && shared_data$analysisMode() %in% c("Global Lipidomics", "Combined Atlas", "Lipid Mediators")) {
           # Group by hyperclass
           hyperclasses <- list(
-              "Glycerophospholipids" = c("GP_PC", "GP_PE", "GP_PG", "GP_PI", "GP_PS", "GP_PA", "GP_LPC", "GP_LPE", "GP_LPG", "GP_LPI", "GP_LPS", "GP_LPA", "GP_CL", "GP_PE_P", "GP_PE_E"),
+              "Glycerophospholipids" = c("GP_PC", "GP_PE", "GP_PG", "GP_BMP", "GP_PI", "GP_PS", "GP_PA", "GP_LPC", "GP_LPE", "GP_LPG", "GP_LPI", "GP_LPS", "GP_LPA", "GP_CL", "GP_PE_P", "GP_PE_E"),
               "Sphingolipids" = c("SP_Cer", "SP_SM", "SP_GlcCer", "SP_LacCer", "SP_Cer_dh", "SP_SM_dh"),
               "Glycerolipids" = c("GL_TAG", "GL_DAG"),
               "Sterol Lipids" = c("ST_CE"),
-              "Fatty Acyls" = c("FA_ACar")
+              "Fatty Acyls" = c("FA_ACar"),
+              "Oxylipins & Mediators" = c("Prostanoid", "Leukotriene", "Lipoxin", "Resolvin_E", "Resolvin_D", "Protectin", "Maresin", "HETE_Oxylipin", "HEPE_Oxylipin", "HDHA_Oxylipin", "PUFA_Precursor", "Oxysterol", "Sphingoid_Phosphate", "Endocannabinoid_PAF")
           )
           
           ui_groups <- lapply(names(hyperclasses), function(hc) {
