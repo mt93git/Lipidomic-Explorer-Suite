@@ -463,6 +463,30 @@ ui <- page_navbar(
     nav_panel("Precursor x Mediator Coupling", icon = icon("link"),
       fillable = FALSE,
       global_mediator_coupling_ui("gm_coupling_tab")
+    ),
+    nav_panel("Multi-Omics Hub", icon = icon("cubes"),
+      fillable = FALSE,
+      multiomics_ui("multiomics_tab")
+    ),
+    nav_panel("Pathway Correlation", icon = icon("table-cells"),
+      fillable = FALSE,
+      pathway_correlation_ui("pathway_corr_tab")
+    ),
+    nav_panel("Correlation Explorer", icon = icon("braille"),
+      fillable = FALSE,
+      correlation_explorer_ui("corr_explorer_tab")
+    ),
+    nav_panel("Pathway Shifts", icon = icon("arrows-left-right"),
+      fillable = FALSE,
+      pathway_shifts_ui("pathway_shifts_tab")
+    ),
+    nav_panel("Target Cross-Explorer", icon = icon("crosshairs"),
+      fillable = FALSE,
+      target_cross_explorer_ui("target_cross_tab")
+    ),
+    nav_panel("Correlation Networks", icon = icon("circle-nodes"),
+      fillable = FALSE,
+      correlation_networks_ui("corr_networks_tab")
     )
   ),
 

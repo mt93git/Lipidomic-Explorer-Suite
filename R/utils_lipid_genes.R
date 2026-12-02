@@ -2,8 +2,13 @@
 # Utilities to load and parse lipid-to-gene mapping databases.
 # Covers: subclasses, structural features, ratios, flippases, ABC transporters, intracellular transfer, transcriptional regulators, CYP/LOX enzymes, cell adhesion, and cytoskeletal GTPases.
 
+# Guard against overwriting extended multi-omics mappings during shiny::loadSupport(".")
+if (!exists("PATHWAY_GENES_MAP_REF", inherits = FALSE)) {
+
 # Global environment cache for mappings
-.LIPID_GENE_CACHE <- new.env(parent = emptyenv())
+if (!exists(".LIPID_GENE_CACHE", inherits = FALSE)) {
+  .LIPID_GENE_CACHE <- new.env(parent = emptyenv())
+}
 
 #' Load all CSV mapping tables into memory
 #' @return Logical indicating success
@@ -390,3 +395,5 @@ get_lipid_gene_link_description <- function(gene_symbol, metric_name, category =
 
 # Auto-initialize mappings on load
 load_lipid_gene_mappings()
+
+}

@@ -462,7 +462,7 @@ targeted_lipids_server <- function(id, shared_data) {
       if (is.null(df_unfiltered) || nrow(df_unfiltered) == 0) {
         demo_candidates <- c(
           file.path("data", "user_uploads", "demo_global_lipidomics.xlsx"),
-          file.path("data", "multiomics_demo_data", "02_LIPID_bone_niche_neutrophils.xlsx")
+          file.path("demo_data", "demo_global_lipidomics.xlsx")
         )
         for (f in demo_candidates) {
           if (file.exists(f)) {

@@ -44,6 +44,9 @@ server <- function(input, output, session) {
     welcome_load_demo_trigger = welcome_load_demo_trigger, root_session = session,
     design_check = design_check, preparation_policy = if (is_team) "team" else "classic",
     inference_check = inference_check)
+  if (!is_team && exists("attach_multiomics_acl", mode = "function")) {
+    shared_data <- attach_multiomics_acl("multiomics_acl", shared_data)
+  }
   shared_data <- lipidomic_hook("shared_data")(shared_data)
 
   guide_workflow <- frontend_server_hooks()(input, output, session, shared_data)
@@ -270,11 +273,45 @@ server <- function(input, output, session) {
     removeModal()
   })
 
+  sync_modality_rna_state <- function(val) {
+    val_chr <- as.character(val %||% "")
+    if (!nzchar(val_chr)) return()
+    wants_rna <- grepl("::INCLUDE_RNA::", val_chr, fixed = TRUE) ||
+      grepl("Multi-Omics Hub|Pathway Correlation|Correlation Explorer|Pathway Shifts|Target Cross-Explorer|Correlation Networks", val_chr)
+    wants_no_rna <- grepl("::NO_RNA::", val_chr, fixed = TRUE)
+
+    if (wants_rna && is.function(shared_data$add_transcriptomic_data)) {
+      has_rna <- tryCatch(shared_data$add_transcriptomic_data(), error = function(e) FALSE)
+      if (!isTRUE(has_rna) && exists("resolve_multiomics_preset_config", mode = "function") && exists("load_transcriptomics_file_clean", mode = "function")) {
+        cfg <- tryCatch(resolve_multiomics_preset_config(), error = function(e) NULL)
+        if (!is.null(cfg) && !is.null(cfg$matrix_path) && file.exists(cfg$matrix_path)) {
+          tryCatch({
+            fname <- basename(cfg$matrix_path)
+            p_c <- load_transcriptomics_file_clean(cfg$matrix_path, filename = fname)
+            shared_data$add_transcriptomic_data(fname, p_c$data, p_c$type, label = cfg$matrix_label %||% fname)
+          }, error = function(e) NULL)
+        }
+      }
+    } else if (wants_no_rna && is.function(shared_data$clear_transcriptomic_data)) {
+      tryCatch(shared_data$clear_transcriptomic_data(), error = function(e) NULL)
+    }
+  }
+
   observeEvent(input$welcome_quick_preset_click, {
     req(input$welcome_quick_preset_click)
+    val <- as.character(input$welcome_quick_preset_click)
     removeModal()
-    welcome_load_demo_trigger(as.character(input$welcome_quick_preset_click))
+    if (!is_team) sync_modality_rna_state(val)
+    welcome_load_demo_trigger(val)
   }, ignoreInit = TRUE)
+
+  if (!is_team) {
+    observeEvent(input[["data_hub-quick_feature_launcher_click"]], {
+      val <- as.character(input[["data_hub-quick_feature_launcher_click"]] %||% "")
+      if (!nzchar(val)) return()
+      sync_modality_rna_state(val)
+    }, ignoreInit = TRUE)
+  }
   
  # The volcano_server is called to activate the volcano module.
   volcano_server("volcano_tab", shared_data)
@@ -312,6 +349,16 @@ server <- function(input, output, session) {
    
   # The math_proof_server is called to activate the Mathematical Proof & Audit module.
    math_proof_server("math_proof_tab", shared_data)
+
+  # Classic Multi-Omics & Bulk RNA-seq servers (isolated from Team mode)
+   if (!is_team) {
+     multiomics_server("multiomics_tab", shared_data)
+     pathway_correlation_server("pathway_corr_tab", shared_data)
+     correlation_explorer_server("corr_explorer_tab", shared_data)
+     pathway_shifts_server("pathway_shifts_tab", shared_data)
+     target_cross_explorer_server("target_cross_tab", shared_data)
+     correlation_networks_server("corr_networks_tab", shared_data)
+   }
    
   # The system_debug_server is called to activate the Debug module.
    system_debug_server("sys_debug_tab", shared_data)
