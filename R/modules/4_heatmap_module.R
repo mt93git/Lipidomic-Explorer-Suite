@@ -105,7 +105,7 @@ heatmap_ui <- function(id) {
                 ),
                 selectizeInput(ns("heatmap_violin_class_select"), label = NULL, 
                                choices = NULL, multiple = TRUE, 
-                               options = list(placeholder = "Select lipid classes...", plugins = list('remove_button'))),
+                               options = list(placeholder = "Select lipid classes", plugins = list('remove_button'))),
                 
                 tags$div(
                   class = "mb-2",
@@ -135,7 +135,7 @@ heatmap_ui <- function(id) {
                 condition = "input.toggle_individual_species == true", ns = ns,
                 selectizeInput(ns("heatmap_violin_lipids_select"), label = NULL, 
                                choices = NULL, multiple = TRUE, 
-                               options = list(placeholder = "Choose target lipids...", plugins = list('remove_button')))
+                               options = list(placeholder = "Choose target lipids", plugins = list('remove_button')))
               ),
               
               actionButton(ns("btn_goto_violin"), "Plot Selected Lipids in Violin View", 
@@ -233,6 +233,12 @@ heatmap_server <- function(id, shared_data) {
     rv_cols <- reactiveValues(hidden = character(0))
     rv_anno <- reactiveValues(names = list(), colors = list())
     rv_ordering <- reactiveValues(hierarchy = NULL, groups = list(), custom_row = NULL, customize_row_enabled = FALSE)
+    observeEvent(shared_data$rawData(), {
+      rv_cols$hidden <- character(0)
+      rv_ordering$hierarchy <- NULL
+      rv_ordering$groups <- list()
+      rv_ordering$custom_row <- NULL
+    })
     plot_dims <- reactiveValues(
       unfiltered = list(width = 800, height = 600),
       unfiltered_sd = list(width = 800, height = 600),
@@ -1202,7 +1208,7 @@ heatmap_server <- function(id, shared_data) {
        
        if (condense_col == "Lipid_Name") {
          anno_sub$Group_Label <- as.character(anno_sub$Lipid_Name)
-       } else if (input$classLabelFormat == "full") {
+       } else if (identical(input$classLabelFormat %||% "full", "full")) {
          anno_sub$Group_Label <- get_full_class_name(anno_sub[[condense_col]])
        } else {
          anno_sub$Group_Label <- get_short_class_name(anno_sub[[condense_col]])
@@ -1331,6 +1337,9 @@ heatmap_server <- function(id, shared_data) {
         req(mat)
         all_cols_in_context <- colnames(mat)
         current_selection <- input$heatmapDisplayColumns
+        if (length(current_selection) > 0 && !all(current_selection %in% all_cols_in_context)) {
+          return()
+        }
         
      # 2. Determine what is explicitly hidden/shown in this context
         hidden_in_context <- setdiff(all_cols_in_context, current_selection)
@@ -1793,16 +1802,17 @@ heatmap_server <- function(id, shared_data) {
     
   # --- 5. Plotting ---
     unfilteredHeatmapObj <- reactive({
-      req(input$repMode, input$heatmapScaleMode)
+      rep_mode <- input$repMode %||% "aggregate_class"
+      scale_mode <- input$heatmapScaleMode %||% "global_zscore"
       if(isTRUE(input$fineTuneColors)) {
-        if(input$heatmapScaleMode == 'global_zscore') {
+        if(scale_mode == 'global_zscore') {
            req(input$gz_low, input$gz_mid, input$gz_high)
         } else {
            req(input$seq_low, input$seq_high)
         }
       }
       
-      mat <- if(grepl("aggregate", input$repMode)) aggregatedMatrixData() else replicateMatrixData()
+      mat <- if(grepl("aggregate", rep_mode)) aggregatedMatrixData() else replicateMatrixData()
       req(mat)
       
    # CONSUMER: Use Global Filtered Lipids
@@ -1830,7 +1840,7 @@ heatmap_server <- function(id, shared_data) {
       
       current_class_colors <- shared_data$class_color_map()
       current_origin_colors <- shared_data$origin_color_map()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         names(current_class_colors) <- get_full_class_name(names(current_class_colors))
         names(current_origin_colors) <- get_full_class_name(names(current_origin_colors))
       } else {
@@ -1841,7 +1851,7 @@ heatmap_server <- function(id, shared_data) {
       mat_sort <- NULL
       actual_sort_mode <- "class"
       annotation_data_param <- shared_data$annotationData()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         annotation_data_param$subclass <- get_full_class_name(annotation_data_param$subclass)
         annotation_data_param$hyperclass <- get_full_class_name(annotation_data_param$hyperclass)
       } else {
@@ -1876,7 +1886,7 @@ heatmap_server <- function(id, shared_data) {
             if (isTRUE(input$customizeRowOrder %||% rv_ordering$customize_row_enabled) && !is.null(input$custom_row_order %||% rv_ordering$custom_row)) {
                row_order_source <- input$custom_row_order %||% rv_ordering$custom_row
                if (condense_col != "Lipid_Name") {
-                  if (input$classLabelFormat == "full") {
+                  if (identical(input$classLabelFormat %||% "full", "full")) {
                      row_order_source <- get_full_class_name(row_order_source)
                   } else {
                      row_order_source <- get_short_class_name(row_order_source)
@@ -1928,7 +1938,7 @@ heatmap_server <- function(id, shared_data) {
             }
          }
          
-         if (input$repMode == "replicate_fixed_class") {
+         if (identical(rep_mode, "replicate_fixed_class")) {
             # Mode B: Strictly project Aggregate on visible Replicates ONLY (1:1 Mapping)
             agg <- aggregatedMatrixData()
             meta <- dynamic_metadata() %>% dplyr::filter(FullName %in% valid_cols)
@@ -1966,7 +1976,7 @@ heatmap_server <- function(id, shared_data) {
       sort_cols_param <- input$staircaseGroup %||% "subclass"
       
       # Rename matrix columns for final plot if in replicate mode
-      if (!grepl("aggregate", input$repMode)) {
+      if (!grepl("aggregate", rep_mode)) {
          meta <- dynamic_metadata()
          new_names <- meta$Display_Name[match(colnames(mat_display), meta$FullName)]
          colnames(mat_display) <- new_names
@@ -2031,7 +2041,7 @@ heatmap_server <- function(id, shared_data) {
                             show_grid = isTRUE(input$showHeatmapGrid), grid_color = input$heatmapGridColor,
                             hide_row_names = isTRUE(input$hideHeatmapRowNames),
                             display_mat = if(isTRUE(input$showHeatmapNumbers) || isTRUE(input$showHeatmapNumbers_sd_clone)) mat_display else NULL,
-                            scale_mode = input$heatmapScaleMode, fine_tune = isTRUE(input$fineTuneColors),
+                            scale_mode = scale_mode, fine_tune = isTRUE(input$fineTuneColors),
                             colors_diverging = c(input$gz_low, input$gz_mid, input$gz_high),
                             colors_sequential = c(input$seq_low, input$seq_high),
                             class_colors = current_class_colors,
@@ -2045,15 +2055,16 @@ heatmap_server <- function(id, shared_data) {
     })
     
     filteredHeatmapObj <- reactive({
-      req(input$repMode, input$heatmapScaleMode)
+      rep_mode <- input$repMode %||% "aggregate_class"
+      scale_mode <- input$heatmapScaleMode %||% "global_zscore"
       if(isTRUE(input$fineTuneColors)) {
-        if(input$heatmapScaleMode == 'global_zscore') {
+        if(scale_mode == 'global_zscore') {
            req(input$gz_low, input$gz_mid, input$gz_high)
         } else {
            req(input$seq_low, input$seq_high)
         }
       }
-      mat <- if(grepl("aggregate", input$repMode)) aggregatedMatrixData() else replicateMatrixData()
+      mat <- if(grepl("aggregate", rep_mode)) aggregatedMatrixData() else replicateMatrixData()
       req(mat)
       
    # CONSUMER: Global Signals
@@ -2089,7 +2100,7 @@ heatmap_server <- function(id, shared_data) {
       
       current_class_colors <- shared_data$class_color_map()
       current_origin_colors <- shared_data$origin_color_map()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         names(current_class_colors) <- get_full_class_name(names(current_class_colors))
         names(current_origin_colors) <- get_full_class_name(names(current_origin_colors))
       } else {
@@ -2100,7 +2111,7 @@ heatmap_server <- function(id, shared_data) {
       mat_sort <- NULL
       actual_sort_mode <- "class"
       annotation_data_param <- shared_data$annotationData()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         annotation_data_param$subclass <- get_full_class_name(annotation_data_param$subclass)
         annotation_data_param$hyperclass <- get_full_class_name(annotation_data_param$hyperclass)
       } else {
@@ -2135,7 +2146,7 @@ heatmap_server <- function(id, shared_data) {
             if (isTRUE(input$customizeRowOrder %||% rv_ordering$customize_row_enabled) && !is.null(input$custom_row_order %||% rv_ordering$custom_row)) {
                row_order_source <- input$custom_row_order %||% rv_ordering$custom_row
                if (condense_col != "Lipid_Name") {
-                  if (input$classLabelFormat == "full") {
+                  if (identical(input$classLabelFormat %||% "full", "full")) {
                      row_order_source <- get_full_class_name(row_order_source)
                   } else {
                      row_order_source <- get_short_class_name(row_order_source)
@@ -2187,7 +2198,7 @@ heatmap_server <- function(id, shared_data) {
             }
          }
          
-         if (input$repMode == "replicate_fixed_class") {
+         if (identical(rep_mode, "replicate_fixed_class")) {
             # Mode B Redefinition
             agg <- aggregatedMatrixData()
             meta <- dynamic_metadata() %>% dplyr::filter(FullName %in% valid_cols)
@@ -2222,7 +2233,7 @@ heatmap_server <- function(id, shared_data) {
       sort_cols_param <- input$staircaseGroup %||% "subclass"
       
       # Rename matrix columns for final plot if in replicate mode
-      if (!grepl("aggregate", input$repMode)) {
+      if (!grepl("aggregate", rep_mode)) {
          meta <- dynamic_metadata()
          new_names <- meta$Display_Name[match(colnames(mat_display), meta$FullName)]
          colnames(mat_display) <- new_names
@@ -2291,7 +2302,7 @@ heatmap_server <- function(id, shared_data) {
                             show_grid = isTRUE(input$showHeatmapGrid), grid_color = input$heatmapGridColor,
                             hide_row_names = isTRUE(input$hideHeatmapRowNames),
                             display_mat = if(isTRUE(input$showHeatmapNumbers) || isTRUE(input$showHeatmapNumbers_sd_clone)) mat_display else NULL,
-                            scale_mode = input$heatmapScaleMode, fine_tune = isTRUE(input$fineTuneColors),
+                            scale_mode = scale_mode, fine_tune = isTRUE(input$fineTuneColors),
                             colors_diverging = c(input$gz_low, input$gz_mid, input$gz_high),
                             colors_sequential = c(input$seq_low, input$seq_high),
                             class_colors = current_class_colors,
@@ -2305,17 +2316,18 @@ heatmap_server <- function(id, shared_data) {
     })
     
     unfilteredHeatmapSDObj <- reactive({
-      req(input$repMode, input$heatmapScaleMode)
+      rep_mode <- input$repMode %||% "aggregate_class"
+      scale_mode <- input$heatmapScaleMode %||% "global_zscore"
       if (!isTRUE(input$condenseRowsSD)) return(NULL)
       if(isTRUE(input$fineTuneColors)) {
-        if(input$heatmapScaleMode == 'global_zscore') {
+        if(scale_mode == 'global_zscore') {
            req(input$gz_low, input$gz_mid, input$gz_high)
         } else {
            req(input$seq_low, input$seq_high)
         }
       }
       
-      mat <- if(grepl("aggregate", input$repMode)) aggregatedMatrixData() else replicateMatrixData()
+      mat <- if(grepl("aggregate", rep_mode)) aggregatedMatrixData() else replicateMatrixData()
       req(mat)
       
       lipids <- shared_data$global_filtered_lipids()
@@ -2328,7 +2340,7 @@ heatmap_server <- function(id, shared_data) {
       
       current_class_colors <- shared_data$class_color_map()
       current_origin_colors <- shared_data$origin_color_map()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         names(current_class_colors) <- get_full_class_name(names(current_class_colors))
         names(current_origin_colors) <- get_full_class_name(names(current_origin_colors))
       } else {
@@ -2337,7 +2349,7 @@ heatmap_server <- function(id, shared_data) {
       }
       
       annotation_data_param <- shared_data$annotationData()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         annotation_data_param$subclass <- get_full_class_name(annotation_data_param$subclass)
         annotation_data_param$hyperclass <- get_full_class_name(annotation_data_param$hyperclass)
       } else {
@@ -2376,7 +2388,7 @@ heatmap_server <- function(id, shared_data) {
       if (isTRUE(input$customizeRowOrder %||% rv_ordering$customize_row_enabled) && !is.null(input$custom_row_order %||% rv_ordering$custom_row)) {
          row_order_source <- input$custom_row_order %||% rv_ordering$custom_row
          if (condense_col != "Lipid_Name") {
-            if (input$classLabelFormat == "full") {
+            if (identical(input$classLabelFormat %||% "full", "full")) {
                row_order_source <- get_full_class_name(row_order_source)
             } else {
                row_order_source <- get_short_class_name(row_order_source)
@@ -2412,7 +2424,7 @@ heatmap_server <- function(id, shared_data) {
       cell_anno <- if(isTRUE(input$activateCellAnnotation)) cellAnnotationMapping_debounced() else NULL
       sort_cols_param <- input$staircaseGroup %||% "subclass"
       
-      if (!grepl("aggregate", input$repMode)) {
+      if (!grepl("aggregate", rep_mode)) {
          meta <- dynamic_metadata()
          new_names <- meta$Display_Name[match(colnames(mat_display), meta$FullName)]
          colnames(mat_display) <- new_names
@@ -2467,7 +2479,7 @@ heatmap_server <- function(id, shared_data) {
                             show_grid = isTRUE(input$showHeatmapGrid), grid_color = input$heatmapGridColor,
                             hide_row_names = isTRUE(input$hideHeatmapRowNames),
                             display_mat = if(isTRUE(input$showHeatmapNumbers) || isTRUE(input$showHeatmapNumbers_sd_clone)) mat_display else NULL,
-                            scale_mode = input$heatmapScaleMode, fine_tune = isTRUE(input$fineTuneColors),
+                            scale_mode = scale_mode, fine_tune = isTRUE(input$fineTuneColors),
                             colors_diverging = c(input$gz_low, input$gz_mid, input$gz_high),
                             colors_sequential = c(input$seq_low, input$seq_high),
                             class_colors = current_class_colors,
@@ -2480,16 +2492,17 @@ heatmap_server <- function(id, shared_data) {
     })
 
     filteredHeatmapSDObj <- reactive({
-      req(input$repMode, input$heatmapScaleMode)
+      rep_mode <- input$repMode %||% "aggregate_class"
+      scale_mode <- input$heatmapScaleMode %||% "global_zscore"
       if (!isTRUE(input$condenseRowsSD)) return(NULL)
       if(isTRUE(input$fineTuneColors)) {
-        if(input$heatmapScaleMode == 'global_zscore') {
+        if(scale_mode == 'global_zscore') {
            req(input$gz_low, input$gz_mid, input$gz_high)
         } else {
            req(input$seq_low, input$seq_high)
         }
       }
-      mat <- if(grepl("aggregate", input$repMode)) aggregatedMatrixData() else replicateMatrixData()
+      mat <- if(grepl("aggregate", rep_mode)) aggregatedMatrixData() else replicateMatrixData()
       req(mat)
       
       sig_lipids <- shared_data$significant_lipids()
@@ -2507,7 +2520,7 @@ heatmap_server <- function(id, shared_data) {
       
       current_class_colors <- shared_data$class_color_map()
       current_origin_colors <- shared_data$origin_color_map()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         names(current_class_colors) <- get_full_class_name(names(current_class_colors))
         names(current_origin_colors) <- get_full_class_name(names(current_origin_colors))
       } else {
@@ -2516,7 +2529,7 @@ heatmap_server <- function(id, shared_data) {
       }
       
       annotation_data_param <- shared_data$annotationData()
-      if (input$classLabelFormat == "full") {
+      if (identical(input$classLabelFormat %||% "full", "full")) {
         annotation_data_param$subclass <- get_full_class_name(annotation_data_param$subclass)
         annotation_data_param$hyperclass <- get_full_class_name(annotation_data_param$hyperclass)
       } else {
@@ -2555,7 +2568,7 @@ heatmap_server <- function(id, shared_data) {
       if (isTRUE(input$customizeRowOrder %||% rv_ordering$customize_row_enabled) && !is.null(input$custom_row_order %||% rv_ordering$custom_row)) {
          row_order_source <- input$custom_row_order %||% rv_ordering$custom_row
          if (condense_col != "Lipid_Name") {
-            if (input$classLabelFormat == "full") {
+            if (identical(input$classLabelFormat %||% "full", "full")) {
                row_order_source <- get_full_class_name(row_order_source)
             } else {
                row_order_source <- get_short_class_name(row_order_source)
@@ -2591,7 +2604,7 @@ heatmap_server <- function(id, shared_data) {
       cell_anno <- if(isTRUE(input$activateCellAnnotation)) cellAnnotationMapping_debounced() else NULL
       sort_cols_param <- input$staircaseGroup %||% "subclass"
       
-      if (!grepl("aggregate", input$repMode)) {
+      if (!grepl("aggregate", rep_mode)) {
          meta <- dynamic_metadata()
          new_names <- meta$Display_Name[match(colnames(mat_display), meta$FullName)]
          colnames(mat_display) <- new_names
@@ -2649,7 +2662,7 @@ heatmap_server <- function(id, shared_data) {
                             show_grid = isTRUE(input$showHeatmapGrid), grid_color = input$heatmapGridColor,
                             hide_row_names = isTRUE(input$hideHeatmapRowNames),
                             display_mat = if(isTRUE(input$showHeatmapNumbers) || isTRUE(input$showHeatmapNumbers_sd_clone)) mat_display else NULL,
-                            scale_mode = input$heatmapScaleMode, fine_tune = isTRUE(input$fineTuneColors),
+                            scale_mode = scale_mode, fine_tune = isTRUE(input$fineTuneColors),
                             colors_diverging = c(input$gz_low, input$gz_mid, input$gz_high),
                             colors_sequential = c(input$seq_low, input$seq_high),
                             class_colors = current_class_colors,
@@ -3705,14 +3718,16 @@ heatmap_server <- function(id, shared_data) {
     })
     
     return(reactive({
-      u_obj <- unfilteredHeatmapObj()
-      f_obj <- filteredHeatmapObj() # May be NULL if no DE
+      u_obj <- tryCatch(unfilteredHeatmapObj(), error = function(e) NULL)
+      f_obj <- tryCatch(filteredHeatmapObj(), error = function(e) NULL)
+      rep_m <- tryCatch(replicateMatrixData(), error = function(e) NULL)
+      agg_m <- tryCatch(aggregatedMatrixData(), error = function(e) NULL)
       
       list(
-        replicate_matrix = replicateMatrixData(),
-        aggregated_matrix = aggregatedMatrixData(),
-        sort_mode = input$repMode,
-        scale_mode = input$heatmapScaleMode,
+        replicate_matrix = rep_m,
+        aggregated_matrix = agg_m,
+        sort_mode = input$repMode %||% "aggregate_class",
+        scale_mode = input$heatmapScaleMode %||% "global_zscore",
         
     # Unfiltered State
         unfiltered_rows = if(!is.null(u_obj)) rownames(u_obj$data) else NULL,

@@ -13,6 +13,7 @@ fla_palette_global <- c(
 
 formula_dict_global <- list(
     "Membrane_Fluidity_Index" = "PC / (PE + SM)", "PE/PC_Index" = "PE / PC",
+    "PC/SM_Raft_Rigidity_Index" = "PC / SM", "BMP/PG_Lysosomal_Index" = "BMP / PG",
     "Structural/Energetic_Ratio" = "(PC + PE + SM) / (TAG + DAG)", "Cardiolipin_Fraction" = "CL / Total Lipids",
     "CE_Fraction" = "CE / Total Lipids", "PC_Fraction" = "PC / Total Lipids", "PE_Fraction" = "PE / Total Lipids",
     "SM_Fraction" = "SM / Total Lipids", "Plasmalogen_Fraction" = "PE(P) / (PE + PE(P))",
@@ -39,6 +40,7 @@ formula_dict_global <- list(
 
 functional_name_dict_global <- list(
     "Membrane_Fluidity_Index" = "Membrane Fluidity", "PE/PC_Index" = "ER Planarity",
+    "PC/SM_Raft_Rigidity_Index" = "Liquid-Ordered Raft Balance", "BMP/PG_Lysosomal_Index" = "Endolysosomal BMP Maturation",
     "Structural/Energetic_Ratio" = "Organelle Expansion", "Cardiolipin_Fraction" = "Mitochondrial Density",
     "CE_Fraction" = "Sterol Sequestration", "PC_Fraction" = "Bilayer Planarity", "PE_Fraction" = "Membrane Fusogenicity",
     "SM_Fraction" = "Raft Condensation", "Plasmalogen_Fraction" = "Antioxidant Shielding",
@@ -65,6 +67,8 @@ functional_name_dict_global <- list(
 index_full_name_dict <- list(
     "Membrane_Fluidity_Index" = "Membrane Fluidity Index",
     "PE/PC_Index" = "Phosphatidylethanolamine / Phosphatidylcholine Index",
+    "PC/SM_Raft_Rigidity_Index" = "Phosphatidylcholine / Sphingomyelin Raft Rigidity Index",
+    "BMP/PG_Lysosomal_Index" = "Bis(monoacylglycero)phosphate / Phosphatidylglycerol Lysosomal Index",
     "Structural/Energetic_Ratio" = "Structural / Energetic Ratio",
     "Cardiolipin_Fraction" = "Cardiolipin Fraction",
     "CE_Fraction" = "Cholesteryl Ester Fraction",
@@ -439,8 +443,10 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
     "LPS/PS" = c("Apoptotic Recognition Signal", "Apoptotic Masking"),
     "LPA/PA" = c("Focal Adhesion Stability", "Actin Cytoskeleton Polymerization"),
     "LPG/PG" = c("Lysosomal Inactivity", "Lysosomal Vesicle Expansion"),
+    "BMP/PG_Lysosomal_Index" = c("Endolysosomal Maturation Block", "Active CLN5 BMP Synthesis"),
     "Ceramide_Fraction" = c("Basal Sphingolipid Pool", "Apoptotic Receptor Clustering"),
     "Cer/SM_Index" = c("Intact Lipid Rafts", "Rapid Raft Collapse"),
+    "PC/SM_Raft_Rigidity_Index" = c("Sphingomyelin Raft Condensation", "Glycerophospholipid Fluid Expansion"),
     "PS_Fraction" = c("Efferocytotic Evasion", "Electrostatic Kinase Anchoring"),
     "PI_Fraction" = c("Vesicular Trafficking Arrest", "Expanded Receptor Docking Sites"),
     "PA_Fraction" = c("Vesicular Fusion Arrest", "Secretory Granule Release"),
@@ -682,9 +688,10 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
       
       indices <- list()
       
-      # --- STRUCTURAL (18 Indices) ---
+      # --- STRUCTURAL (19 Indices) ---
       indices[["PE/PC_Index"]] <- get_cls(class_sums, "GP_PE") / (get_cls(class_sums, "GP_PC") + 1e-9)
       indices[["Membrane_Fluidity_Index"]] <- get_cls(class_sums, "GP_PC") / (get_cls(class_sums, "GP_PE") + get_cls(class_sums, "SP_SM") + 1e-9)
+      indices[["PC/SM_Raft_Rigidity_Index"]] <- get_cls(class_sums, "GP_PC") / (get_cls(class_sums, "SP_SM") + get_cls(class_sums, "SP_SM_dh") + 1e-9)
       indices[["Structural/Energetic_Ratio"]] <- (get_cls(class_sums, "GP_PC") + get_cls(class_sums, "GP_PE") + get_cls(class_sums, "SP_SM")) / 
                                                  (get_cls(class_sums, "GL_TAG") + get_cls(class_sums, "GL_DAG") + 1e-9)
       indices[["Cardiolipin_Fraction"]] <- get_cls(class_sums, "GP_CL") / (class_sums$Total + 1e-9)
@@ -724,6 +731,10 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
       indices[["LPS/PS"]] <- get_cls(class_sums, "GP_LPS") / (get_cls(class_sums, "GP_PS") + 1e-9)
       indices[["LPA/PA"]] <- get_cls(class_sums, "GP_LPA") / (get_cls(class_sums, "GP_PA") + 1e-9)
       indices[["LPG/PG"]] <- get_cls(class_sums, "GP_LPG") / (get_cls(class_sums, "GP_PG") + 1e-9)
+      bmp_pool <- get_cls(class_sums, "GP_BMP")
+      if (sum(bmp_pool, na.rm = TRUE) > 0) {
+        indices[["BMP/PG_Lysosomal_Index"]] <- bmp_pool / (get_cls(class_sums, "GP_PG") + 1e-9)
+      }
       
       # --- ENERGY (9 Indices) ---
       indices[["DG/TG_Index"]] <- get_cls(class_sums, "GL_DAG") / (get_cls(class_sums, "GL_TAG") + 1e-9)
@@ -745,20 +756,20 @@ fla_server <- function(id, shared_data, global_color_map = NULL) {
       
       idx_long <- idx_long %>% dplyr::mutate(
         Category_General = dplyr::case_when(
-          Index %in% c("PE/PC_Index", "Membrane_Fluidity_Index", "Structural/Energetic_Ratio", "Cardiolipin_Fraction", "CE_Fraction", "PC_Fraction", "PE_Fraction", "SM_Fraction", "Plasmalogen_Fraction", "Ether_PE_Fraction", "SFA_Fraction", "MUFA_Fraction", "PUFA_Fraction", "PUFA/SFA_Ratio", "SCFA_Fraction", "MCFA_Fraction", "LCFA_Fraction", "VLCFA_Fraction") ~ "Structural",
-          Index %in% c("(LPC+LPE)/PL_Index", "Ceramide_Fraction", "Cer/SM_Index", "DG/PL_Index", "PI_Fraction", "PA_Fraction", "PG_Fraction", "PS_Fraction", "LPC/PC", "LPE/PE", "LPI/PI", "LPS/PS", "LPA/PA", "LPG/PG", "AA_Fraction", "EPA_Fraction", "DHA_Fraction") ~ "Signaling",
+          Index %in% c("PE/PC_Index", "Membrane_Fluidity_Index", "PC/SM_Raft_Rigidity_Index", "Structural/Energetic_Ratio", "Cardiolipin_Fraction", "CE_Fraction", "PC_Fraction", "PE_Fraction", "SM_Fraction", "Plasmalogen_Fraction", "Ether_PE_Fraction", "SFA_Fraction", "MUFA_Fraction", "PUFA_Fraction", "PUFA/SFA_Ratio", "SCFA_Fraction", "MCFA_Fraction", "LCFA_Fraction", "VLCFA_Fraction") ~ "Structural",
+          Index %in% c("(LPC+LPE)/PL_Index", "Ceramide_Fraction", "Cer/SM_Index", "DG/PL_Index", "PI_Fraction", "PA_Fraction", "PG_Fraction", "PS_Fraction", "LPC/PC", "LPE/PE", "LPI/PI", "LPS/PS", "LPA/PA", "LPG/PG", "BMP/PG_Lysosomal_Index", "AA_Fraction", "EPA_Fraction", "DHA_Fraction") ~ "Signaling",
           Index %in% c("DG/TG_Index", "Energy_Load_Index", "Storage_Index", "TG/CE_Index", "TG/PL_Index", "TG_Fraction", "DG_Fraction", "TG_DG_Fraction", "ACar_Fraction") ~ "Energy",
           TRUE ~ "Other"
         ),
         Category_Detailed = dplyr::case_when(
           Index %in% c("Membrane_Fluidity_Index", "PE/PC_Index", "Structural/Energetic_Ratio", "PC_Fraction", "PE_Fraction", "SFA_Fraction", "MUFA_Fraction", "PUFA_Fraction", "PUFA/SFA_Ratio", "LCFA_Fraction", "VLCFA_Fraction") ~ "Membrane Architecture",
-          Index %in% c("SM_Fraction", "CE_Fraction") ~ "Lipid Raft Dynamics",
+          Index %in% c("SM_Fraction", "CE_Fraction", "PC/SM_Raft_Rigidity_Index") ~ "Lipid Raft Dynamics",
           Index %in% c("Plasmalogen_Fraction", "Ether_PE_Fraction", "LPS/PS", "PS_Fraction", "Ceramide_Fraction", "Cer/SM_Index") ~ "Apoptosis & Ferroptosis",
           Index %in% c("Cardiolipin_Fraction", "MCFA_Fraction", "LPE/PE", "PG_Fraction", "ACar_Fraction") ~ "Mitochondrial Homeostasis",
           Index %in% c("SCFA_Fraction") ~ "Epigenetic Remodeling",
           Index %in% c("PI_Fraction", "PA_Fraction") ~ "Vesicular Trafficking",
           Index %in% c("DG/PL_Index", "LPA/PA", "LPI/PI") ~ "Secondary Signaling Messengers",
-          Index %in% c("LPG/PG", "(LPC+LPE)/PL_Index", "LPC/PC", "AA_Fraction", "EPA_Fraction", "DHA_Fraction") ~ "Lysosomal Hydrolysis & Eicosanoids",
+          Index %in% c("LPG/PG", "BMP/PG_Lysosomal_Index", "(LPC+LPE)/PL_Index", "LPC/PC", "AA_Fraction", "EPA_Fraction", "DHA_Fraction") ~ "Lysosomal Hydrolysis & Eicosanoids",
           Index %in% c("Storage_Index", "Energy_Load_Index", "TG_Fraction", "TG_DG_Fraction", "TG/PL_Index", "TG/CE_Index") ~ "Lipid Droplet Maturation",
           Index %in% c("DG/TG_Index", "DG_Fraction") ~ "Lipolytic Clearance",
           TRUE ~ "Other"

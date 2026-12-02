@@ -414,5 +414,12 @@ ui <- page_navbar(
         )
       )
     )
+  ),
+
+  # 7. Live RStudio Console Output Tab
+  nav_panel(
+    title = "RStudio Console Output",
+    icon = icon("terminal"),
+    system_debug_ui("sys_debug_tab")
   )
 )

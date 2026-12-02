@@ -37,12 +37,73 @@
 }
 
       .shiny-plot-output {
+        position: relative;
         resize: both;
         overflow: hidden;
         min-width: 200px;
         min-height: 200px;
         border-bottom: 1px solid #eee;
         border-right: 1px solid #eee;
+      }
+
+      .shiny-plot-output.has-plot-resize-anchor {
+        resize: none;
+      }
+
+      .shiny-plot-output.is-dragging-plot-canvas {
+        outline: 1.5px dashed #1d4ed8;
+        outline-offset: -2px;
+        user-select: none;
+      }
+
+      /* Independent Plot-Only Drag-and-Resize Anchor (positioned at bottom-right of plot canvas above footnotes) */
+      .plot-canvas-resize-handle {
+        position: absolute;
+        right: 4px;
+        bottom: 4px;
+        width: 22px;
+        height: 22px;
+        cursor: nwse-resize;
+        z-index: 1025;
+        background: rgba(248, 250, 252, 0.92);
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+        display: flex;
+        align-items: flex-end;
+        justify-content: flex-end;
+        padding: 3px;
+        transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+      }
+
+      .plot-canvas-resize-handle::before {
+        content: '';
+        display: block;
+        width: 11px;
+        height: 11px;
+        border-right: 3px solid #0f766e;
+        border-bottom: 3px solid #0f766e;
+        border-bottom-right-radius: 2px;
+        opacity: 0.92;
+        transition: border-color 0.15s ease, transform 0.15s ease;
+      }
+
+      .plot-canvas-resize-handle:hover,
+      .shiny-plot-output.is-dragging-plot-canvas .plot-canvas-resize-handle {
+        background: #eff6ff;
+        border-color: #93c5fd;
+        box-shadow: 0 2px 6px rgba(29, 78, 216, 0.22);
+      }
+
+      .plot-canvas-resize-handle:hover::before,
+      .shiny-plot-output.is-dragging-plot-canvas .plot-canvas-resize-handle::before {
+        border-color: #1d4ed8;
+        transform: scale(1.15);
+      }
+
+      .shiny-plot-output:empty .plot-canvas-resize-handle,
+      .shiny-plot-output:not(:has(img)):not(:has(canvas)):not(:has(svg)) .plot-canvas-resize-handle {
+        display: none !important;
       }
       
       /* Composition Module Responsive Canvas Expansion */

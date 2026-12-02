@@ -98,6 +98,34 @@ if (exists("as_lmerModLmerTest2", envir = asNamespace("variancePartition"))) {
 
 # --- 1c. HIGH-VISIBILITY INGESTION & RUNTIME LOGGER ---
 INGESTION_LOG_FILE <- file.path("data", "ingestion_trace.log")
+RSTUDIO_CONSOLE_LOG_FILE <- file.path("data", "rstudio_console_live.log")
+
+append_rstudio_console_log <- function(...) {
+  if (!exists("lipidomic_full_diagnostics", mode = "function") || !isTRUE(lipidomic_full_diagnostics())) {
+    return(invisible(NULL))
+  }
+  tryCatch({
+    dir.create(dirname(RSTUDIO_CONSOLE_LOG_FILE), showWarnings = FALSE, recursive = TRUE)
+    msg <- paste0(..., collapse = "")
+    if (!grepl("\n$", msg)) msg <- paste0(msg, "\n")
+    cat(msg, file = RSTUDIO_CONSOLE_LOG_FILE, append = TRUE)
+  }, error = function(e) NULL)
+}
+
+if (lipidomic_full_diagnostics()) {
+  options(shiny.error = function() {
+    err_msg <- geterrmessage()
+    tb <- tryCatch(capture.output(shiny::printStackTrace(sys.calls())), error = function(e) character(0))
+    ts <- format(Sys.time(), "%Y-%m-%d %H:%M:%OS3")
+    block <- paste0(
+      "\n---\n",
+      sprintf("[RSTUDIO SHINY ERROR %s]\n%s\n", ts, err_msg),
+      if (length(tb) > 0) paste(tail(tb, 20), collapse = "\n") else "",
+      "\n---\n"
+    )
+    append_rstudio_console_log(block)
+  })
+}
 
 log_ingestion_event <- function(stage, status = c("INFO", "START", "SUCCESS", "WARNING", "ERROR"), message_text, details = list()) {
   status <- match.arg(status)
@@ -139,10 +167,13 @@ log_ingestion_event <- function(stage, status = c("INFO", "START", "SUCCESS", "W
   cat(full_output, file = stdout())
   flush.console()
   
-  # 2. Append to persistent trace log file
+  # 2. Append to persistent trace log file & diagnostic-gated live RStudio console log
   tryCatch({
     dir.create(dirname(INGESTION_LOG_FILE), showWarnings = FALSE, recursive = TRUE)
     cat(full_output, file = INGESTION_LOG_FILE, append = TRUE)
+    if (lipidomic_full_diagnostics() && exists("append_rstudio_console_log", mode = "function") && !nzchar(Sys.getenv("RSTUDIO_TEE_ACTIVE"))) {
+      append_rstudio_console_log(full_output)
+    }
   }, error = function(e) NULL)
   
   # 3. If ERROR, also show prominent Shiny UI notification
@@ -178,7 +209,7 @@ CLASS_MAP_COLORS <- c(
   "GP_LPG"="#76B7B2", "GP_LPI"="#59A14F", "GP_LPS"="#A07AA1", "GP_PA"="#C09E00",
   "GP_PC"="#B07AA1", 
   "GP_PE"="#FF9DA7", "GP_PE_E"="#744D35", "GP_PE_P"="#BAB0AC", # <- Contiguous PEs!
-  "GP_PG"="#86BCB6", "GP_PI"="#D37295", "GP_PS"="#8CD17D",
+  "GP_PG"="#86BCB6", "GP_BMP"="#009E73", "GP_PI"="#D37295", "GP_PS"="#8CD17D",
   "FA_ACar"="#4E79A7", "ST_CE"="#C7C7C7", 
   "SP_Cer"="#EDC948", "SP_Cer_dh"="#B6992D", # <- Contiguous Cer!
   "SP_GlcCer"="#5C4F3D", "SP_LacCer"="#499894", 
@@ -196,7 +227,7 @@ HYPERCLASS_MAP <- list(
 class_map <- c(
   "LPC"="GP_LPC", "LPE"="GP_LPE", "LPG"="GP_LPG", "LPI"="GP_LPI", "LPS"="GP_LPS",
   "PC"="GP_PC", "PE"="GP_PE", "PG"="GP_PG", "PI"="GP_PI", "PS"="GP_PS", "PA"="GP_PA",
-  "LPA"="GP_LPA", "CL"="GP_CL", "BMP"="GP_BMP",
+  "LPA"="GP_LPA", "CL"="GP_CL", "BMP"="GP_BMP", "LBPA"="GP_BMP",
   "ACar"="FA_ACar", "CAR"="FA_ACar", "FA"="FA_FA", "FFA"="FA_FA",
   "CE"="ST_CE", "ChE"="ST_CE",
   "Cer"="SP_Cer", "GlcCer"="SP_GlcCer", "LacCer"="SP_LacCer", "HexCer"="SP_GlcCer",
@@ -235,6 +266,7 @@ get_full_class_name <- function(x) {
     "GP_PE_E"   = "Ether Phosphatidylethanolamine",
     "GP_PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "GP_PG"     = "Phosphatidylglycerol",
+    "GP_BMP"    = "Bis(monoacylglycero)phosphate",
     "GP_PI"     = "Phosphatidylinositol",
     "GP_PS"     = "Phosphatidylserine",
     "FA_ACar"   = "Acylcarnitine",
@@ -264,6 +296,8 @@ get_full_class_name <- function(x) {
     "PE_E"   = "Ether Phosphatidylethanolamine",
     "PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "PG"     = "Phosphatidylglycerol",
+    "BMP"    = "Bis(monoacylglycero)phosphate",
+    "LBPA"   = "Bis(monoacylglycero)phosphate",
     "PI"     = "Phosphatidylinositol",
     "PS"     = "Phosphatidylserine",
     "ACar"   = "Acylcarnitine",
@@ -347,6 +381,7 @@ get_short_class_name <- function(x) {
     "GP_PE_E"   = "Ether Phosphatidylethanolamine",
     "GP_PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "GP_PG"     = "Phosphatidylglycerol",
+    "GP_BMP"    = "Bis(monoacylglycero)phosphate",
     "GP_PI"     = "Phosphatidylinositol",
     "GP_PS"     = "Phosphatidylserine",
     "FA_ACar"   = "Acylcarnitine",
@@ -376,6 +411,8 @@ get_short_class_name <- function(x) {
     "PE_E"   = "Ether Phosphatidylethanolamine",
     "PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "PG"     = "Phosphatidylglycerol",
+    "BMP"    = "Bis(monoacylglycero)phosphate",
+    "LBPA"   = "Bis(monoacylglycero)phosphate",
     "PI"     = "Phosphatidylinositol",
     "PS"     = "Phosphatidylserine",
     "ACar"   = "Acylcarnitine",

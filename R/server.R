@@ -15,7 +15,9 @@ server <- function(input, output, session) {
     if (!evt$type %in% allowed) return()
     # Full payloads are available locally; hosted/CI logs always stay redacted.
     suffix <- lipidomic_ui_trace_suffix(evt)
-    cat(sprintf("[UI TRACE %s] %s%s\n", format(Sys.time(), "%H:%M:%S"), evt$type, suffix))
+    msg <- sprintf("[UI TRACE %s] %s%s", format(Sys.time(), "%H:%M:%S"), evt$type, suffix)
+    cat(msg, "\n", sep = "")
+    if (exists("append_rstudio_console_log", mode = "function")) append_rstudio_console_log(msg)
   }, ignoreInit = TRUE)
 
  # --- REACTIVE BRIDGE ---

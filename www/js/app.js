@@ -1171,45 +1171,189 @@
       };
 
       document.addEventListener('DOMContentLoaded', function() {
+        var shouldAttachPlotCanvasHandle = function(el) {
+          if (!el || !el.classList || !el.classList.contains('shiny-plot-output')) return false;
+          if (el.classList.contains('ui-resizable')) return false;
+          if (el.closest('.composition-card-tabs') ||
+              el.closest('.longitudinal-plot-container') ||
+              el.closest('.longitudinal-plot-frame') ||
+              el.closest('.prop-plot-scroll-viewport') ||
+              el.closest('.composition-donut-viewport') ||
+              el.closest('.structural-main-scroll-viewport') ||
+              el.closest('.publication-canvas-frame')) {
+            return false;
+          }
+          return true;
+        };
+
+        var bindPlotCanvasHandleDrag = function(handleEl, plotEl) {
+          handleEl.addEventListener('mousedown', function(e) {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+
+            var rect = plotEl.getBoundingClientRect();
+            var startX = e.clientX;
+            var startY = e.clientY;
+            var startW = rect.width;
+            var startH = rect.height;
+
+            var availW = startW;
+            if (plotEl.parentElement) {
+              var cs = window.getComputedStyle(plotEl.parentElement);
+              var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+              availW = Math.max(260, plotEl.parentElement.clientWidth - padX);
+            }
+            var maxW = Math.max(startW, availW, 320);
+
+            // Release fixed inline height on any outer ui-resizable wrapper so footnotes below never clip
+            var outerRes = plotEl.parentElement ? plotEl.parentElement.closest('.ui-resizable') : null;
+            if (outerRes && outerRes !== plotEl) {
+              outerRes.style.height = 'auto';
+            }
+
+            plotEl.classList.add('is-dragging-plot-canvas');
+            $(plotEl).data('user-resized', true);
+
+            var rafId = null;
+            var onMove = function(ev) {
+              var dx = ev.clientX - startX;
+              var dy = ev.clientY - startY;
+              if (rafId) window.cancelAnimationFrame(rafId);
+              rafId = window.requestAnimationFrame(function() {
+                var newW = Math.max(260, Math.min(maxW, Math.round(startW + dx)));
+                var newH = Math.max(220, Math.min(2800, Math.round(startH + dy)));
+                plotEl.setAttribute('data-custom-plot-size', 'true');
+                plotEl.style.width = (Math.abs(newW - maxW) <= 8) ? '100%' : (newW + 'px');
+                plotEl.style.height = newH + 'px';
+
+                var img = plotEl.querySelector('img');
+                if (img) {
+                  img.style.width = '100%';
+                  img.style.height = '100%';
+                  img.style.maxWidth = '100%';
+                  img.style.maxHeight = '100%';
+                  img.style.objectFit = 'fill';
+                  img.style.display = 'block';
+                }
+              });
+            };
+
+            var onUp = function() {
+              if (rafId) window.cancelAnimationFrame(rafId);
+              document.removeEventListener('mousemove', onMove);
+              document.removeEventListener('mouseup', onUp);
+              plotEl.classList.remove('is-dragging-plot-canvas');
+              $(plotEl).data('user-resized', false);
+
+              var finalW = Math.round(plotEl.clientWidth);
+              var finalH = Math.round(plotEl.clientHeight);
+              $(plotEl).data('orig-plot-h', finalH);
+
+              if (plotEl.id && window.Shiny && window.Shiny.setInputValue && finalW > 0 && finalH > 0) {
+                window.Shiny.setInputValue(plotEl.id + '_size', {
+                  width: finalW,
+                  height: finalH,
+                  ts: Date.now()
+                });
+              }
+              setTimeout(function() {
+                window.dispatchEvent(new Event('resize'));
+                $(window).trigger('resize');
+              }, 60);
+            };
+
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+          });
+        };
+
+        var ensurePlotResizeHandle = function(el) {
+          if (!shouldAttachPlotCanvasHandle(el)) return;
+          el.classList.add('has-plot-resize-anchor');
+
+          if (el.getAttribute('data-custom-plot-size') === 'true') {
+            var renderedImg = el.querySelector('img');
+            if (renderedImg) {
+              renderedImg.style.width = '100%';
+              renderedImg.style.height = '100%';
+              renderedImg.style.maxWidth = '100%';
+              renderedImg.style.maxHeight = '100%';
+              renderedImg.style.objectFit = 'fill';
+              renderedImg.style.display = 'block';
+            }
+          }
+
+          if (!el.querySelector('img, canvas, svg')) return;
+          if (el.querySelector(':scope > .plot-canvas-resize-handle')) return;
+
+          var handle = document.createElement('div');
+          handle.className = 'plot-canvas-resize-handle';
+          handle.title = 'Drag to resize plot canvas independently (width & height)';
+          bindPlotCanvasHandleDrag(handle, el);
+          el.appendChild(handle);
+        };
+
         if (window.ResizeObserver) {
           var ro = new ResizeObserver(function(entries) {
-            // If the user manually resized the plot via its own anchor, update our tracking max-height
-            entries.forEach(function(entry) {
+            window.requestAnimationFrame(function() {
+              entries.forEach(function(entry) {
                 var el = $(entry.target);
-                if(el.hasClass('shiny-plot-output') && el.data('user-resized')) {
-                    el.data('orig-plot-h', el.height());
+                if (el.hasClass('shiny-plot-output') && el.data('user-resized')) {
+                  el.data('orig-plot-h', el.height());
                 }
+              });
             });
           });
+
           var attachPlotListeners = function(el) {
-              if (el.hasAttribute('data-resize-observed')) return;
-              el.setAttribute('data-resize-observed', 'true');
-              ro.observe(el);
-              el.addEventListener('mousedown', function(e) {
-                  if (e.offsetX > el.offsetWidth - 20 && e.offsetY > el.offsetHeight - 20) {
-                      $(el).data('user-resized', true);
-                  }
-              });
-              document.addEventListener('mouseup', function() {
-                  $(el).data('user-resized', false);
-              });
+            if (!el || el.nodeType !== 1) return;
+            ensurePlotResizeHandle(el);
+            if (el.hasAttribute('data-resize-observed')) return;
+            el.setAttribute('data-resize-observed', 'true');
+            ro.observe(el);
           };
 
-          // Setup MutationObserver to attach listeners to newly created dynamically rendered plots
+          // Attach listeners to newly created or re-rendered Shiny plot outputs
           var mo = new MutationObserver(function(mutations) {
-              mutations.forEach(function(mutation) {
-                  mutation.addedNodes.forEach(function(node) {
-                      if (node.nodeType === 1) { // ELEMENT_NODE
-                          if (node.classList.contains('shiny-plot-output')) attachPlotListeners(node);
-                          node.querySelectorAll('.shiny-plot-output').forEach(attachPlotListeners);
-                      }
-                  });
+            mutations.forEach(function(mutation) {
+              var allHandlesOnly = mutation.addedNodes.length > 0;
+              mutation.addedNodes.forEach(function(node) {
+                if (node.nodeType !== 1 || !node.classList.contains('plot-canvas-resize-handle')) {
+                  allHandlesOnly = false;
+                }
               });
+              if (allHandlesOnly) return;
+
+              if (mutation.target && mutation.target.nodeType === 1) {
+                var parentPlot = mutation.target.classList.contains('shiny-plot-output')
+                  ? mutation.target
+                  : (mutation.target.closest ? mutation.target.closest('.shiny-plot-output') : null);
+                if (parentPlot) {
+                  ensurePlotResizeHandle(parentPlot);
+                }
+              }
+
+              mutation.addedNodes.forEach(function(node) {
+                if (node.nodeType === 1) {
+                  if (node.classList.contains('shiny-plot-output')) attachPlotListeners(node);
+                  if (node.querySelectorAll) {
+                    node.querySelectorAll('.shiny-plot-output').forEach(attachPlotListeners);
+                  }
+                }
+              });
+            });
           });
-          
+
           mo.observe(document.body, { childList: true, subtree: true });
 
-          // Also attach to any initially existing plots
+          $(document).on('shiny:value', function(ev) {
+            if (ev && ev.target && ev.target.classList && ev.target.classList.contains('shiny-plot-output')) {
+              var targetEl = ev.target;
+              setTimeout(function() { ensurePlotResizeHandle(targetEl); }, 30);
+            }
+          });
+
           setTimeout(function() {
             document.querySelectorAll('.shiny-plot-output').forEach(attachPlotListeners);
           }, 500);
@@ -1310,6 +1454,7 @@
                  newPlotH = 3200;
              }
              
+             plot.removeAttr('data-custom-plot-size');
              plot.css('height', newPlotH + 'px');
              plot.css('width', '100%');
          });

@@ -10,6 +10,13 @@ install_log.txt
 data/*.log
 *.tmp
 *.bak
+*.bak_*
+
+# Local Study Datasets & Preset Manifests (Allowlist Public Demo Files Only)
+demo_data/*
+!demo_data/demo_*
+data/multiomics_demo_data/*
+!data/multiomics_demo_data/demo_*
 
 # User Uploaded Data & Sessions
 data/user_uploads/*
