@@ -48,6 +48,8 @@ shared_data_ui <- function(id) {
       tags$div(
         id = "dock_panel_pipeline",
         class = "dock-panel active",
+
+        uiOutput(ns("quickPresetUI")),
         
         # Section: Data Ingestion
         tags$div(
@@ -65,6 +67,7 @@ shared_data_ui <- function(id) {
           class = "dock-section",
           tags$div(class = "dock-section-title", tags$i(class = "fas fa-play text-primary"), " Pipeline Execution"),
           uiOutput(ns("pipelineStatusUI")),
+          uiOutput(ns("activeMetadataSummaryUI")),
           actionButton(ns("runAnalysis"), "Run Analysis", icon = icon("play"), class = "btn-primary btn-run-analysis sidebar-btn-centered w-100 mb-2"),
           actionButton(ns("openMetadataMappingBtn"), "Metadata Mapping", icon = icon("gears"), class = "btn-outline-primary btn-metadata-mapping sidebar-btn-centered w-100 mb-2"),
           actionButton(
@@ -756,6 +759,199 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
     })
     outputOptions(output, "pipelineStatusUI", suspendWhenHidden = FALSE)
 
+    # Stratified greedy maximum-coverage sample selector to maximize prefix diversity in previews
+    select_diverse_metadata_preview <- function(df, max_rows = 5L) {
+      if (is.null(df) || !is.data.frame(df) || nrow(df) == 0L) return(df)
+      max_rows <- as.integer(max(1L, max_rows))
+
+      norm_term <- function(x) {
+        if (is.null(x)) return(rep(NA_character_, nrow(df)))
+        v <- trimws(as.character(x))
+        v[!nzchar(v) | v == "-"] <- NA_character_
+        v
+      }
+
+      full_vec <- norm_term(df$FullName)
+      raw_tokens <- lapply(ifelse(is.na(full_vec), "", full_vec), function(s) {
+        toks <- unlist(strsplit(s, "[_.-]+"))
+        toks <- trimws(toks)
+        toks[nzchar(toks)]
+      })
+      raw_p1 <- vapply(raw_tokens, function(t) if (length(t) >= 1L) t[1L] else NA_character_, character(1))
+      raw_p2 <- vapply(raw_tokens, function(t) if (length(t) >= 2L) t[2L] else NA_character_, character(1))
+      raw_p3 <- vapply(raw_tokens, function(t) if (length(t) >= 3L) t[3L] else NA_character_, character(1))
+
+      g1_vec  <- norm_term(df$Group1Term)
+      g2_vec  <- norm_term(df$Group2Term)
+      tp_vec  <- norm_term(df$TimePointTerm)
+      pat_vec <- norm_term(df$PatientTerm)
+      rep_vec <- norm_term(df$ReplicateTerm)
+
+      # Effective group keys combine schema-parsed terms with raw lexical prefixes for any uploaded dataset
+      eff_g1 <- ifelse(!is.na(g1_vec) & !is.na(tp_vec), paste0(g1_vec, "::", tp_vec),
+                ifelse(!is.na(g1_vec), g1_vec, raw_p1))
+      eff_g2 <- ifelse(!is.na(g2_vec), g2_vec, raw_p2)
+      pair_vec <- ifelse(
+        !is.na(eff_g1) | !is.na(eff_g2),
+        paste0(ifelse(is.na(eff_g1), "", eff_g1), "||", ifelse(is.na(eff_g2), "", eff_g2)),
+        NA_character_
+      )
+
+      n_total <- nrow(df)
+      k_target <- min(n_total, max_rows)
+      chosen_idx <- integer(0)
+      remaining_idx <- seq_len(n_total)
+
+      seen_g1     <- character(0)
+      seen_eff_g1 <- character(0)
+      seen_raw_p1 <- character(0)
+      seen_g2     <- character(0)
+      seen_raw_p2 <- character(0)
+      seen_tp     <- character(0)
+      seen_pair   <- character(0)
+      seen_pat    <- character(0)
+      seen_rep    <- character(0)
+      seen_raw_p3 <- character(0)
+
+      count_val <- function(val, vec_chosen) {
+        if (is.na(val)) return(0L)
+        sum(vec_chosen == val, na.rm = TRUE)
+      }
+
+      for (step_i in seq_len(k_target)) {
+        scores <- vapply(remaining_idx, function(idx) {
+          sc <- 0
+          if (!is.na(g1_vec[idx])  && !(g1_vec[idx]  %in% seen_g1))     sc <- sc + 1200
+          if (!is.na(eff_g1[idx])  && !(eff_g1[idx]  %in% seen_eff_g1)) sc <- sc + 900
+          if (!is.na(raw_p1[idx])  && !(raw_p1[idx]  %in% seen_raw_p1)) sc <- sc + 600
+          if (!is.na(tp_vec[idx])  && !(tp_vec[idx]  %in% seen_tp))     sc <- sc + 300
+          if (!is.na(g2_vec[idx])  && !(g2_vec[idx]  %in% seen_g2))     sc <- sc + 200
+          if (!is.na(raw_p2[idx])  && !(raw_p2[idx]  %in% seen_raw_p2)) sc <- sc + 120
+          if (!is.na(pair_vec[idx]) && !(pair_vec[idx] %in% seen_pair)) sc <- sc + 60
+          if (!is.na(pat_vec[idx]) && !(pat_vec[idx] %in% seen_pat))    sc <- sc + 20
+          if (!is.na(rep_vec[idx]) && !(rep_vec[idx] %in% seen_rep))    sc <- sc + 10
+          if (!is.na(raw_p3[idx])  && !(raw_p3[idx]  %in% seen_raw_p3)) sc <- sc + 5
+
+          # Inverse-frequency tie-breaking to avoid repeating the same prefix when filling remaining slots
+          if (length(chosen_idx) > 0L) {
+            sc <- sc - 15 * count_val(eff_g1[idx], eff_g1[chosen_idx])
+            sc <- sc - 12 * count_val(g1_vec[idx], g1_vec[chosen_idx])
+            sc <- sc - 10 * count_val(raw_p1[idx], raw_p1[chosen_idx])
+            sc <- sc -  8 * count_val(eff_g2[idx], eff_g2[chosen_idx])
+            sc <- sc -  4 * count_val(rep_vec[idx], rep_vec[chosen_idx])
+          }
+          sc
+        }, numeric(1))
+
+        best_pos <- which.max(scores)
+        pick <- remaining_idx[best_pos]
+        chosen_idx <- c(chosen_idx, pick)
+        remaining_idx <- remaining_idx[-best_pos]
+
+        if (!is.na(g1_vec[pick]))   seen_g1     <- unique(c(seen_g1,     g1_vec[pick]))
+        if (!is.na(eff_g1[pick]))   seen_eff_g1 <- unique(c(seen_eff_g1, eff_g1[pick]))
+        if (!is.na(raw_p1[pick]))   seen_raw_p1 <- unique(c(seen_raw_p1, raw_p1[pick]))
+        if (!is.na(tp_vec[pick]))   seen_tp     <- unique(c(seen_tp,     tp_vec[pick]))
+        if (!is.na(g2_vec[pick]))   seen_g2     <- unique(c(seen_g2,     g2_vec[pick]))
+        if (!is.na(raw_p2[pick]))   seen_raw_p2 <- unique(c(seen_raw_p2, raw_p2[pick]))
+        if (!is.na(pair_vec[pick])) seen_pair   <- unique(c(seen_pair,   pair_vec[pick]))
+        if (!is.na(pat_vec[pick]))  seen_pat    <- unique(c(seen_pat,    pat_vec[pick]))
+        if (!is.na(rep_vec[pick]))  seen_rep    <- unique(c(seen_rep,    rep_vec[pick]))
+        if (!is.na(raw_p3[pick]))   seen_raw_p3 <- unique(c(seen_raw_p3, raw_p3[pick]))
+      }
+
+      df[chosen_idx, , drop = FALSE]
+    }
+
+    output$activeMetadataSummaryUI <- renderUI({
+      if (length(rv$uploads) == 0) return(NULL)
+
+      meta_df <- tryCatch(allParsedMetadata(), error = function(e) NULL)
+      if (is.null(meta_df) || !is.data.frame(meta_df) || nrow(meta_df) == 0) {
+        p_struct <- tryCatch(parsedMetadataStructure(), error = function(e) NULL)
+        if (!is.null(p_struct) && is.data.frame(p_struct$parsed_df) && nrow(p_struct$parsed_df) > 0) {
+          meta_df <- data.frame(
+            Sample = p_struct$parsed_df$FullName,
+            Group1 = p_struct$parsed_df$Group1Term,
+            Group2 = p_struct$parsed_df$Group2Term,
+            TimePoint = p_struct$parsed_df$TimePointTerm,
+            stringsAsFactors = FALSE
+          )
+        }
+      }
+      if (is.null(meta_df) || nrow(meta_df) == 0) return(NULL)
+
+      mode_label <- tryCatch({
+        rd <- rawData()
+        if (!is.null(rd) && !is.null(rd$data) && "Lipid_Name" %in% names(rd$data) && exists("detect_dataset_analysis_mode")) {
+          detect_dataset_analysis_mode(rd$data$Lipid_Name)
+        } else {
+          "Global Lipidomics"
+        }
+      }, error = function(e) "Global Lipidomics")
+      mode_bg <- switch(
+        as.character(mode_label %||% "Global Lipidomics"),
+        "Lipid Mediators" = "#0f766e",
+        "Combined Atlas" = "#4338ca",
+        "Combined (Global + Mediators)" = "#4338ca",
+        "#1d4ed8"
+      )
+
+      clean_vals <- function(v) {
+        if (is.null(v)) return(character(0))
+        v <- unique(trimws(as.character(na.omit(v))))
+        v[nzchar(v) & v != "-" & v != "All"]
+      }
+
+      g1_vals <- clean_vals(meta_df$Group1)
+      g2_vals <- clean_vals(meta_df$Group2)
+      tp_vals <- clean_vals(meta_df$TimePoint)
+
+      make_badges <- function(vals, bg_col, text_col, border_col) {
+        lapply(vals, function(val) {
+          tags$span(
+            style = sprintf(
+              "display:inline-block; padding:1px 6px; margin:1px 3px 1px 0; border-radius:4px; font-size:10px; font-weight:600; background:%s; color:%s; border:1px solid %s;",
+              bg_col, text_col, border_col
+            ),
+            val
+          )
+        })
+      }
+
+      tags$div(
+        class = "active-metadata-summary-card px-2 py-2 mb-2 rounded border",
+        style = "background:#f8fafc; border-color:#cbd5e1 !important; font-size:11px; color:#1e293b;",
+        tags$div(
+          class = "d-flex align-items-center justify-content-between mb-1",
+          tags$span(
+            style = "font-weight:700; color:#0f172a;",
+            icon("tags", class = "me-1 text-primary"),
+            sprintf("Active Metadata (%d samples)", nrow(meta_df))
+          ),
+          tags$span(
+            style = sprintf("background:%s; color:#ffffff; padding:1px 6px; border-radius:4px; font-size:9.5px; font-weight:700;", mode_bg),
+            mode_label
+          )
+        ),
+        if (length(g1_vals) > 0) tags$div(
+          class = "mb-1",
+          tags$span(style = "font-weight:600; color:#475569; margin-right:4px;", sprintf("Group1 (%d):", length(g1_vals))),
+          tagList(make_badges(g1_vals, "#eff6ff", "#1e40af", "#bfdbfe"))
+        ),
+        if (length(g2_vals) > 0) tags$div(
+          class = "mb-1",
+          tags$span(style = "font-weight:600; color:#475569; margin-right:4px;", sprintf("Group2 (%d):", length(g2_vals))),
+          tagList(make_badges(g2_vals, "#f0fdf4", "#166534", "#bbf7d0"))
+        ),
+        if (length(tp_vals) > 0) tags$div(
+          tags$span(style = "font-weight:600; color:#475569; margin-right:4px;", sprintf("TimePoint (%d):", length(tp_vals))),
+          tagList(make_badges(tp_vals, "#fefce8", "#854d0e", "#fde047"))
+        )
+      )
+    })
+    outputOptions(output, "activeMetadataSummaryUI", suspendWhenHidden = FALSE)
+
     observe({
       dp <- tryCatch(data_processed_allow_missing(), error = function(e) NULL)
       if (!is.null(dp) && isTRUE(analysis_is_fresh())) {
@@ -819,29 +1015,31 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         }
         if(is.null(header)) return("unknown")
         
-        cols <- colnames(header)
+        cols <- trimws(colnames(header))
     # Signature: Lipid Mediator (Cols are Lipids like PGD2, PGE2) OR Col 1 is "Sample_Name"
     # Signature: Global Lipidomics (Cols are Samples like Vehicle-..., Col 1 is Lipid name like "CE(...)")
         
     # Heuristic 1: Check Col 1 Name
         col1 <- cols[1]
         
-    # Heuristic 2: Check standard Mediator names in columns
-        mediator_candidates <- c("PGD2", "PGE2", "LXA4", "RvD1", "Maresin", "TXB2")
-        matches_mediator_cols <- sum(mediator_candidates %in% cols) > 0
+    # Heuristic 2: Check standard Mediator names in columns (including 2-column Group+Sample spreadsheets)
+        mediator_candidates <- c("PGD2", "PGE2", "LXA4", "RvD1", "RvD2", "RvD3", "RvD4", "RvE1", "Maresin", "MaR1", "TXB2", "LTB4", "5-HETE", "12-HETE", "15-HETE", "14-HDHA", "17-HDHA", "18-HEPE", "AA", "EPA", "DHA")
+        matches_mediator_cols <- sum(mediator_candidates %in% cols) > 0 ||
+          (exists("is_lipid_mediator_species", mode = "function") && sum(is_lipid_mediator_species(cols[-1]), na.rm = TRUE) >= 3)
         
     # Heuristic 3: Check Row Content (Global has Lipid Strings in Col 1)
-        first_col_vals <- as.character(header[[1]])
-        has_lipid_strings <- any(grepl("^(CE|PC|PE|SM|LPC)\\(", first_col_vals))
+        first_col_vals <- trimws(as.character(header[[1]]))
+        has_lipid_strings <- any(grepl("^(CE|PC|PE|SM|LPC|LPE|Cer|DAG|TAG|DG|TG|PI|PS|PG|PA|CL|BMP|LBPA|ACar|FA)\\(", first_col_vals))
+        has_mediator_rows <- exists("is_lipid_mediator_species", mode = "function") && sum(is_lipid_mediator_species(first_col_vals), na.rm = TRUE) >= 2
         
-        if (matches_mediator_cols) {
+        if (matches_mediator_cols && !has_lipid_strings && !has_mediator_rows) {
             return("mediator")
-        } else if (has_lipid_strings) {
+        } else if (has_lipid_strings || has_mediator_rows) {
             return("global")
         } else {
       # Fallback based on "Sample Name" vs "Sample_Name" if strict
-            if (grepl("Sample_Name", col1)) return("mediator") # Usually usage in current Mediator files
-            if (grepl("Sample Name", col1)) return("global")
+            if (grepl("Sample_Name", col1, ignore.case = TRUE)) return("mediator")
+            if (grepl("Sample Name", col1, ignore.case = TRUE)) return("global")
             return("global") # Default
         }
     }
@@ -876,7 +1074,91 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       session$sendCustomMessage("dataFilesUploaded", list(count = nrow(input$files)))
     })
     
-    # (Demo loading observers removed - buttons not active in UI)
+    output$quickPresetUI <- renderUI({
+      if (!identical(preparation_policy, "classic") || !exists("get_available_preset_datasets", mode = "function")) {
+        return(NULL)
+      }
+      presets <- get_available_preset_datasets()
+      if (length(presets) == 0) return(NULL)
+      preset_choices <- stats::setNames(
+        vapply(presets, function(p) p$id, character(1)),
+        vapply(presets, function(p) p$label, character(1))
+      )
+      tags$div(
+        class = "dock-section",
+        style = "background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); border: 1.5px solid #86efac; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px;",
+        tags$div(
+          class = "dock-section-title",
+          style = "color: #166534; font-weight: 700;",
+          tags$i(class = "fas fa-database text-success"),
+          " Select Preset Demo Dataset"
+        ),
+        selectInput(
+          session$ns("quick_preset_id"),
+          label = NULL,
+          choices = preset_choices,
+          selected = preset_choices[[1]],
+          width = "100%"
+        ),
+        actionButton(
+          session$ns("btn_load_quick_preset"),
+          "Stage Selected Dataset",
+          icon = icon("folder-open"),
+          class = "btn-success sidebar-btn-centered w-100 fw-semibold"
+        )
+      )
+    })
+
+    load_preset_dataset_by_id <- function(preset_id) {
+      req(preset_id)
+      presets <- if (exists("get_available_preset_datasets", mode = "function")) get_available_preset_datasets() else list()
+      if (length(presets) == 0) {
+        showNotification("No preset datasets are available in demo_data/.", type = "warning")
+        return()
+      }
+      chosen <- if (preset_id %in% names(presets)) presets[[preset_id]] else presets[[1]]
+      f_vec <- as.character(chosen$files)
+      f_vec <- f_vec[file.exists(f_vec)]
+      if (length(f_vec) == 0) {
+        showNotification("Requested preset dataset file(s) were not found in demo_data/.", type = "error")
+        return()
+      }
+      files_to_load <- stats::setNames(as.list(normalizePath(f_vec, mustWork = FALSE)), basename(f_vec))
+
+      if (!isTRUE(isolate(is_restoring()))) {
+        restored_preparation_seed(NULL); restored_team_snapshot(NULL)
+        external_metadata(NULL); preparation$reset(); session_restored(FALSE)
+        restore_generation(isolate(restore_generation()) + 1L)
+        if (identical(preparation_policy, "classic")) restored_inputs(list())
+      }
+      metadata_restored(FALSE)
+      uniqueCols(NULL)
+      schemaSelections(list())
+      parsedMetadataStructure(NULL)
+      editableMetadata(NULL)
+      updateRadioButtons(session, "nomenclature_standard_align", selected = "Yes")
+      rv$lipidomics_confirmed <- FALSE
+      analysis_is_fresh(FALSE)
+      rv$uploads <- files_to_load
+      updateSelectInput(session, "quick_preset_id", selected = chosen$id)
+      session$sendCustomMessage("dataFilesUploaded", list(count = length(files_to_load)))
+      showNotification(paste("Dataset staged:", chosen$label, "- Confirm Metadata Mapping, then click Run Analysis."), type = "message", duration = 5)
+    }
+
+    observeEvent(input$btn_load_quick_preset, {
+      load_preset_dataset_by_id(input$quick_preset_id)
+    }, ignoreInit = TRUE)
+
+    if (!is.null(welcome_load_demo_trigger) && is.function(welcome_load_demo_trigger)) {
+      observeEvent(welcome_load_demo_trigger(), {
+        trig <- welcome_load_demo_trigger()
+        if (is.null(trig) || identical(trig, 0) || identical(trig, "")) return()
+        presets <- if (exists("get_available_preset_datasets", mode = "function")) get_available_preset_datasets() else list()
+        default_id <- if (length(presets) > 0) names(presets)[1] else ""
+        preset_id <- if (is.character(trig) && nzchar(trig)) sub("::.*$", "", trig) else default_id
+        if (nzchar(preset_id)) load_preset_dataset_by_id(preset_id)
+      }, ignoreInit = FALSE)
+    }
     
     remove_single_upload <- function(filename) {
       req(filename)
@@ -1016,6 +1298,9 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
                    return(load_one_file(fp, fname))
               }
           } else if (ftype == "mediator") {
+               if (exists("load_mediator_spreadsheet_clean", mode = "function")) {
+                 return(load_mediator_spreadsheet_clean(fp))
+               }
                allSheets <- tryCatch(readxl::excel_sheets(fp), error = function(e) character(0))
                if(length(allSheets) == 0) return(NULL)
                
@@ -1059,7 +1344,11 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
           return(list(data = NULL, file_cols = list()))
         }
         
-        merged_df <- purrr::reduce(parsed_data, function(x, y) full_join(x, y, by = "Lipid_Name"))
+        if (exists("merge_multi_file_lipid_tables", mode = "function")) {
+          merged_df <- merge_multi_file_lipid_tables(parsed_data)
+        } else {
+          merged_df <- purrr::reduce(parsed_data, function(x, y) full_join(x, y, by = "Lipid_Name"))
+        }
         
         setProgress(value = 0.9, detail = "Converting numeric data types...")
         merged_df <- merged_df %>% dplyr::mutate(across(-all_of("Lipid_Name"), as.numeric))
@@ -1083,6 +1372,10 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       if (!isTRUE(isolate(rv$lipidomics_confirmed))) {
         analysis_is_fresh(FALSE)
       }
+      if (!isTRUE(isolate(is_restoring()))) {
+        prev_hyperclass_choices(character(0))
+        prev_subclass_choices(character(0))
+      }
     })
     all_numeric_columns <- reactive({
       df_info <- rawData(); req(df_info$data)
@@ -1091,6 +1384,7 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
     output$columnSelectorUI <- renderUI({
       cols <- all_numeric_columns(); req(cols)
       saved_cols <- get_restored_input(session$ns("selectedColumns"), cols)
+      if (identical(preparation_policy, "classic") && !isTRUE(isolate(is_restoring())) && !all(saved_cols %in% cols)) saved_cols <- cols
       tagList(
         checkboxGroupInput(session$ns("selectedColumns"), "Select samples:", choices = cols, selected = saved_cols),
         tags$p(class="small text-muted", if (identical(preparation_policy, "classic"))
@@ -1378,6 +1672,7 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       # --- LEGACY PIPELINE ALIGNMENT (v9.6) ---
       # 1. Log Transform Scaffolding
       mat_for_log <- mat_subset
+      mat_for_log[is.nan(mat_for_log)] <- NA
       mat_for_log[mat_for_log <= 0] <- NA 
       mat_log <- log2(mat_for_log)
       
@@ -1408,6 +1703,18 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
              if (preparation_policy == "team") stop(paste("QRILC failed; no result was substituted:", e$message))
              mat_log # Classic legacy fallback; retained in the trace.
           })
+          active_policy <- if (!is.null(request) && !is.null(request$spec$policy)) request$spec$policy else preparation_policy
+          if (!identical(active_policy, "team") &&
+              (anyNA(mat_log_imputed) || any(!is.finite(mat_log_imputed))) &&
+              exists("is_lipid_mediator_species", mode = "function") &&
+              exists("impute_lod_fallback_remaining_na", mode = "function") &&
+              any(is_lipid_mediator_species(rownames(mat_log_imputed)), na.rm = TRUE)) {
+            mat_log_imputed <- impute_lod_fallback_remaining_na(
+              mat_log_imputed,
+              mat_log,
+              seed = get_setting("imputationSeed", 42L)
+            )
+          }
         } else { 
             mat_log_imputed <- mat_log 
         }
@@ -1586,6 +1893,7 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       if (!is.null(initial_spec) && isTRUE(initial_spec$legacy) && !length(selected)) selected <- all_numeric_columns()
       if (!is.null(initial_spec) && !length(selected)) stop("The saved preparation has no selected samples. Review the restored settings before running.")
       if (!length(selected) && !isTRUE(explicit_selection())) selected <- NULL
+      if (is.null(initial_spec) && identical(preparation_policy, "classic") && length(selected) > 0L && !all(selected %in% all_numeric_columns())) selected <- NULL
       settings <- if (!is.null(initial_spec)) initial_spec$settings else external_settings() %||% list()
       if (is.null(settings$imputationSeed) && !is.null(restored_preparation_seed())) settings$imputationSeed <- restored_preparation_seed()
       preparation_request(rawData(), selected,
@@ -1695,11 +2003,20 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
             }
           }
         } else if (ftype == "mediator") {
-          sheets <- readxl::excel_sheets(first_file)
-          if (length(sheets) > 0) {
-            df_col <- readxl::read_excel(first_file, sheet = sheets[1], range = readxl::cell_cols(1), n_max = 5)
-            vals <- as.character(na.omit(df_col[[1]]))
-            if (length(vals) > 0) sample_name <- vals[1]
+          if (exists("load_mediator_spreadsheet_clean", mode = "function")) {
+            med_df <- tryCatch(load_mediator_spreadsheet_clean(first_file), error = function(e) NULL)
+            if (!is.null(med_df)) {
+              cols <- setdiff(names(med_df), "Lipid_Name")
+              if (length(cols) > 0) sample_name <- cols[1]
+            }
+          }
+          if (!nzchar(sample_name)) {
+            sheets <- readxl::excel_sheets(first_file)
+            if (length(sheets) > 0) {
+              df_col <- readxl::read_excel(first_file, sheet = sheets[1], range = readxl::cell_cols(1), n_max = 5)
+              vals <- as.character(na.omit(df_col[[1]]))
+              if (length(vals) > 0) sample_name <- vals[1]
+            }
           }
         }
       }, error = function(e) NULL)
@@ -2148,33 +2465,74 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
     })
     
     output$standard_format_example_ui <- renderUI({
-      ex <- randomSampleExample()
-      if (is.null(ex) || !nzchar(ex)) {
-        raw_df <- tryCatch(isolate(rawData()$data), error = function(e) NULL)
-        if (!is.null(raw_df)) {
-          c_names <- setdiff(names(raw_df), "Lipid_Name")
-          if (length(c_names) > 0) {
-            ex <- c_names[1]
-            randomSampleExample(ex)
+      p_struct <- tryCatch(parsedMetadataStructure(), error = function(e) NULL)
+      parsed_df <- if (!is.null(p_struct)) p_struct$parsed_df else NULL
+
+      diverse_examples <- character(0)
+      g1_levels <- character(0)
+      g2_levels <- character(0)
+
+      if (!is.null(parsed_df) && is.data.frame(parsed_df) && nrow(parsed_df) > 0) {
+        div_sub <- select_diverse_metadata_preview(parsed_df, max_rows = 4L)
+        diverse_examples <- unique(na.omit(as.character(div_sub$FullName)))
+        g1_raw <- unique(trimws(as.character(na.omit(parsed_df$Group1Term))))
+        g2_raw <- unique(trimws(as.character(na.omit(parsed_df$Group2Term))))
+        g1_levels <- g1_raw[nzchar(g1_raw) & g1_raw != "-"]
+        g2_levels <- g2_raw[nzchar(g2_raw) & g2_raw != "-"]
+      }
+
+      if (length(diverse_examples) == 0) {
+        ex <- randomSampleExample()
+        if (is.null(ex) || !nzchar(ex)) {
+          raw_df <- tryCatch(isolate(rawData()$data), error = function(e) NULL)
+          if (!is.null(raw_df)) {
+            c_names <- setdiff(names(raw_df), "Lipid_Name")
+            if (length(c_names) > 0) {
+              ex <- c_names[1]
+              randomSampleExample(ex)
+            }
           }
         }
+        if (!is.null(ex) && nzchar(ex)) diverse_examples <- ex
       }
-      
-      content <- if (is.null(ex) || !nzchar(ex)) {
+
+      content <- if (length(diverse_examples) == 0) {
         div(
           class = "py-2 text-center",
           tags$i(class = "fas fa-spinner fa-spin text-primary", style = "font-size: 1.25rem;")
         )
       } else {
-        tags$code(
-          style = "font-size: 1.35rem; font-weight: bold; color: #007bff;",
-          ex
+        tagList(
+          div(
+            class = "d-flex flex-wrap justify-content-center gap-2 my-1",
+            lapply(diverse_examples, function(s_name) {
+              tags$code(
+                style = "font-size: 1.05rem; font-weight: 700; color: #0056b3; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 5px; padding: 3px 9px;",
+                s_name
+              )
+            })
+          ),
+          if (length(g1_levels) > 0 || length(g2_levels) > 0) {
+            div(
+              class = "mt-2 pt-2 border-top text-start",
+              style = "font-size: 0.85rem;",
+              if (length(g1_levels) > 0) div(
+                class = "mb-1",
+                tags$strong(style = "color:#1e40af;", sprintf("Detected Group1 Prefixes (%d): ", length(g1_levels))),
+                tags$span(style = "font-family: monospace; color:#0f172a;", paste(g1_levels, collapse = ", "))
+              ),
+              if (length(g2_levels) > 0) div(
+                tags$strong(style = "color:#166534;", sprintf("Detected Group2 Prefixes (%d): ", length(g2_levels))),
+                tags$span(style = "font-family: monospace; color:#0f172a;", paste(g2_levels, collapse = ", "))
+              )
+            )
+          }
         )
       }
-      
+
       div(
         class = "alert alert-secondary py-2 px-3 my-2 text-center",
-        p(class = "mb-1 text-muted", style = "font-size: 1rem;", "Sample example from the loaded dataset:"),
+        p(class = "mb-1 text-muted", style = "font-size: 0.95rem;", "Stratified sample examples across detected prefixes in loaded dataset:"),
         content
       )
     })
@@ -2194,6 +2552,7 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         )
       )
     })
+    outputOptions(output, "metadata_val_table", suspendWhenHidden = FALSE)
     
     output$sample_preview_header <- renderUI({
       files <- names(activeFiles())
@@ -2205,7 +2564,7 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       tagList(
         h5(class = "card-title text-primary", "1. Sample Structure Preview"),
         p(class = "card-text", 
-          paste0("Preview of sample names convention in the loaded dataset", dataset_info, ":")
+          paste0("Stratified preview maximizing Group1, Group2, TimePoint, and Replicate prefix diversity", dataset_info, ":")
         )
       )
     })
@@ -2224,14 +2583,8 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         }
       }
       
-      # Select heterogeneous samples: group by parsed terms and pick the first of each group,
-      # ordering to get distinct Group 1 and Group 2 levels first
-      preview <- df %>%
-        group_by(Group1Term, Group2Term, ReplicateTerm, PatientTerm, TimePointTerm) %>%
-        slice(1) %>%
-        ungroup() %>%
-        arrange(Group1Term, Group2Term) %>%
-        head(5)
+      # Select stratified samples maximizing marginal coverage across all parsed prefix dimensions
+      preview <- select_diverse_metadata_preview(df, max_rows = 5L)
       
       # Dynamically build display dataframe and selected columns
       preview_display <- preview %>%
@@ -3168,6 +3521,8 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
               # Moved outside conditional panels so they are always visible
               uiOutput(session$ns("timepoint_condition_association_ui")),
               tags$details(
+                open = "open",
+                ontoggle = "if (this.open) { setTimeout(function(){ $(window).trigger('resize'); }, 40); }",
                 style = "border: 1px solid #dee2e6; border-radius: 4px; padding: 15px; background-color: #f8f9fa; margin-top: 15px;",
                 tags$summary(style = "cursor: pointer; font-weight: bold; color: #007bff;", "Metadata Terms Mapping & Alignment"),
                 DT::DTOutput(session$ns("metadata_val_table"))
@@ -3469,27 +3824,53 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       anno <- annotationData()
       req(anno)
       
-      # Defensive defaults: if input controls are hidden or uninitialized in the dock tab, include all available
-      sel_hc <- if (!is.null(input$hyperclassSelector) && length(input$hyperclassSelector) > 0) {
-        input$hyperclassSelector
-      } else {
-        unique(anno$hyperclass)
-      }
-      
-      sel_sc <- if (!is.null(input$subclassSelector) && length(input$subclassSelector) > 0) {
-        input$subclassSelector
-      } else {
-        unique(anno$subclass)
-      }
-      
-      res <- anno %>% dplyr::filter(hyperclass %in% sel_hc, subclass %in% sel_sc)
-      if ("modification" %in% names(anno)) {
-        sel_mod <- if (!is.null(input$modificationSelector) && length(input$modificationSelector) > 0) {
-          input$modificationSelector
+      if (identical(preparation_policy, "classic")) {
+        # Defensive defaults in Classic mode: if input controls are hidden, uninitialized, or stale from a previous dataset, include all available
+        avail_hc <- unique(anno$hyperclass)
+        sel_hc <- if (!is.null(input$hyperclassSelector) && length(intersect(input$hyperclassSelector, avail_hc)) > 0) {
+          intersect(input$hyperclassSelector, avail_hc)
         } else {
-          unique(anno$modification)
+          avail_hc
         }
-        res <- res %>% dplyr::filter(modification %in% sel_mod)
+
+        anno_hc <- anno %>% dplyr::filter(hyperclass %in% sel_hc)
+        avail_sc <- unique(anno_hc$subclass)
+        sel_sc <- if (!is.null(input$subclassSelector) && length(intersect(input$subclassSelector, avail_sc)) > 0) {
+          intersect(input$subclassSelector, avail_sc)
+        } else {
+          avail_sc
+        }
+
+        res <- anno_hc %>% dplyr::filter(subclass %in% sel_sc)
+        if ("modification" %in% names(anno)) {
+          avail_mod <- unique(res$modification)
+          sel_mod <- if (!is.null(input$modificationSelector) && length(intersect(input$modificationSelector, avail_mod)) > 0) {
+            intersect(input$modificationSelector, avail_mod)
+          } else {
+            avail_mod
+          }
+          res <- res %>% dplyr::filter(modification %in% sel_mod)
+        }
+      } else {
+        sel_hc <- if (!is.null(input$hyperclassSelector) && length(input$hyperclassSelector) > 0) {
+          input$hyperclassSelector
+        } else {
+          unique(anno$hyperclass)
+        }
+        sel_sc <- if (!is.null(input$subclassSelector) && length(input$subclassSelector) > 0) {
+          input$subclassSelector
+        } else {
+          unique(anno$subclass)
+        }
+        res <- anno %>% dplyr::filter(hyperclass %in% sel_hc, subclass %in% sel_sc)
+        if ("modification" %in% names(anno)) {
+          sel_mod <- if (!is.null(input$modificationSelector) && length(input$modificationSelector) > 0) {
+            input$modificationSelector
+          } else {
+            unique(anno$modification)
+          }
+          res <- res %>% dplyr::filter(modification %in% sel_mod)
+        }
       }
       
       # Safety check prevents crashes during transient states where inputs are stale
@@ -3523,8 +3904,8 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
     get_chain_ranges <- reactive({
       anno <- annotationData(); req(anno)
       all_nC <- c(anno$nCchain1, anno$nCchain2); all_DB <- c(anno$DBchain1, anno$DBchain2)
-      min_C <- min(all_nC, na.rm = TRUE); max_C <- max(all_nC, na.rm = TRUE)
-      min_DB <- min(all_DB, na.rm = TRUE); max_DB <- max(all_DB, na.rm = TRUE)
+      min_C <- suppressWarnings(min(all_nC, na.rm = TRUE)); max_C <- suppressWarnings(max(all_nC, na.rm = TRUE))
+      min_DB <- suppressWarnings(min(all_DB, na.rm = TRUE)); max_DB <- suppressWarnings(max(all_DB, na.rm = TRUE))
       if(!is.finite(min_C) || !is.finite(max_C)) return(NULL)
       list(min_C=min_C, max_C=max_C, min_DB=min_DB, max_DB=max_DB)
     })
@@ -4438,14 +4819,23 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
       # Resolve reference and comparison groups with automatic fallback
       ref_groups <- input$deReferenceGroups
       comp_groups <- input$deComparisonGroups
-      
+      if (identical(preparation_policy, "classic")) {
+        choices_de <- intersect(getDEGroupChoices(), unique(meta$Dynamic_DE_Group))
+        ref_groups <- intersect(remap_de_groups(ref_groups, meta, "Dynamic_DE_Group")$groups, choices_de)
+        comp_groups <- intersect(remap_de_groups(comp_groups, meta, "Dynamic_DE_Group")$groups, choices_de)
+      }
+
       if (de_mode == "direct") {
         if (is.null(ref_groups) || length(ref_groups) == 0 ||
             is.null(comp_groups) || length(comp_groups) == 0) {
-          choices <- getDEGroupChoices()
+          choices <- if (identical(preparation_policy, "classic")) choices_de else getDEGroupChoices()
           if (length(choices) >= 2) {
             ref_groups <- if (is.null(ref_groups) || length(ref_groups) == 0) choices[1] else ref_groups
-            comp_groups <- if (is.null(comp_groups) || length(comp_groups) == 0) choices[2] else comp_groups
+            comp_groups <- if (is.null(comp_groups) || length(comp_groups) == 0) {
+              if (identical(preparation_policy, "classic")) (setdiff(choices, ref_groups)[1] %||% choices[2]) else choices[2]
+            } else {
+              comp_groups
+            }
           } else {
             return(NULL)
           }
@@ -4560,6 +4950,7 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
     })
 
     pca_fallback_active <- reactiveVal(FALSE)
+    last_classic_pca_cache <- new.env(parent = emptyenv())
 
     pca_results <- reactive({
       pca_opts <- pca_settings_val()
@@ -4574,10 +4965,25 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         if (nrow(df_input) <= 1 || length(useCols) < 2) {
           stop("Not enough data for PCA (requires >1 lipid and >=2 samples).")
         }
-        pca_cache <- lipidomic_hook("pca_cache", NULL)  # Team: signed per-project PCA store; Classic registers nothing
-        pca_input <- if (!is.null(pca_cache)) list(df_input, pca_opts, allParsedMetadata(), annotationData())
-        if (!is.null(pca_input) && !is.null(pca_hit <- pca_cache(pca_input))) return(pca_hit)
-        if (!is.null(pca_input)) on.exit(pca_cache(pca_input, returnValue(NULL)), add = TRUE)
+        pca_cache <- lipidomic_hook("pca_cache", NULL)  # Team: signed per-project PCA store; Classic uses session-local cache
+        has_classic_cache <- exists("last_classic_pca_cache", inherits = TRUE)
+        pca_input <- if (!is.null(pca_cache) || has_classic_cache) list(df_input, pca_opts, allParsedMetadata(), annotationData())
+        if (!is.null(pca_cache)) {
+          if (!is.null(pca_hit <- pca_cache(pca_input))) return(pca_hit)
+          on.exit(pca_cache(pca_input, returnValue(NULL)), add = TRUE)
+        } else if (has_classic_cache) {
+          classic_key <- digest::digest(pca_input, algo = "xxhash64")
+          if (identical(classic_key, last_classic_pca_cache$key) && !is.null(last_classic_pca_cache$val)) {
+            return(last_classic_pca_cache$val)
+          }
+          on.exit({
+            res_val <- returnValue(NULL)
+            if (!is.null(res_val)) {
+              last_classic_pca_cache$key <- classic_key
+              last_classic_pca_cache$val <- res_val
+            }
+          }, add = TRUE)
+        }
         
         pca_mode <- pca_opts$pcaMode %||% "omics"
         t_pca_start <- Sys.time()
@@ -6384,7 +6790,16 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         set_targeted_mode = function(val) { targeted_mode_active(as.logical(val)) },
         set_targeted_lipids = function(vec) { targeted_lipids_list(as.character(vec)) },
         audit_trace = reactive({ if (!preparation$state()$data_available) return(NULL); audit_trace_data() }),
-        selected_cols = reactive({ input$selectedColumns }), all_metadata = allParsedMetadata,
+        selected_cols = reactive({
+          sel <- input$selectedColumns
+          if (identical(preparation_policy, "classic")) {
+            cols_all <- tryCatch(all_numeric_columns(), error = function(e) NULL)
+            if (!is.null(cols_all) && (length(sel) == 0L || !all(sel %in% cols_all))) {
+              return(cols_all)
+            }
+          }
+          sel
+        }), all_metadata = allParsedMetadata,
         annotationData = annotationData,
         multiomics_cohort_map = reactive({ rv$multiomics_cohort_map }),
         run_analysis_trigger = reactive({ run_analysis_trigger_val() }),
@@ -6423,18 +6838,44 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
         global_filtered_lipids_all = global_filtered_lipids_all,
         de_results = allLipidDEResults,
         significant_lipids = significantLipids,
-        analysisMode = reactive({ "Global Lipidomics" }),
+        analysisMode = reactive({
+          rd <- tryCatch(rawData(), error = function(e) NULL)
+          if (!is.null(rd) && !is.null(rd$data) && "Lipid_Name" %in% names(rd$data) && exists("detect_dataset_analysis_mode", mode = "function")) {
+            return(detect_dataset_analysis_mode(rd$data$Lipid_Name))
+          }
+          "Global Lipidomics"
+        }),
+        mediator_ratios = reactive({
+          dp <- tryCatch(data_processed(), error = function(e) NULL)
+          if (is.null(dp) || !exists("compute_mediator_ratios", mode = "function")) return(NULL)
+          compute_mediator_ratios(dp)
+        }),
+        mediator_color_map = if (exists("get_mediator_color_map", mode = "function")) get_mediator_color_map else NULL,
         de_contrast_info = reactive({ 
-            ref_g <- input$deReferenceGroups
-            comp_g <- input$deComparisonGroups
-            if (is.null(ref_g) || length(ref_g) == 0 ||
-                is.null(comp_g) || length(comp_g) == 0) {
+            if (identical(preparation_policy, "classic")) {
               choices <- getDEGroupChoices()
-              if (length(choices) >= 2) {
-                ref_g <- if (is.null(ref_g) || length(ref_g) == 0) choices[1] else ref_g
-                comp_g <- if (is.null(comp_g) || length(comp_g) == 0) choices[2] else comp_g
-              } else {
-                return(NULL)
+              ref_g <- intersect(input$deReferenceGroups, choices)
+              comp_g <- intersect(input$deComparisonGroups, choices)
+              if (length(ref_g) == 0 || length(comp_g) == 0) {
+                if (length(choices) >= 2) {
+                  if (length(ref_g) == 0) ref_g <- choices[1]
+                  if (length(comp_g) == 0) comp_g <- setdiff(choices, ref_g)[1] %||% choices[2]
+                } else {
+                  return(NULL)
+                }
+              }
+            } else {
+              ref_g <- input$deReferenceGroups
+              comp_g <- input$deComparisonGroups
+              if (is.null(ref_g) || length(ref_g) == 0 ||
+                  is.null(comp_g) || length(comp_g) == 0) {
+                choices <- getDEGroupChoices()
+                if (length(choices) >= 2) {
+                  ref_g <- if (is.null(ref_g) || length(ref_g) == 0) choices[1] else ref_g
+                  comp_g <- if (is.null(comp_g) || length(comp_g) == 0) choices[2] else comp_g
+                } else {
+                  return(NULL)
+                }
               }
             }
             list(ref=ref_g, comp=comp_g, str=construct_contrast_string(ref_g, comp_g)) 

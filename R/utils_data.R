@@ -42,7 +42,10 @@ load_one_file <- function(file_path, file_name) {
       showNotification(paste(file_name, "contains repeated lipid names. Numeric measurements for each repeated lipid are averaged; the original workbook is unchanged."), type="warning")
       combined <- combined %>% 
         dplyr::group_by(Lipid_Name) %>% 
-        dplyr::summarise(dplyr::across(where(is.numeric), ~mean(., na.rm=TRUE)), .groups='drop')
+        dplyr::summarise(dplyr::across(where(is.numeric), function(x) {
+          m <- mean(x, na.rm = TRUE)
+          if (is.nan(m)) NA_real_ else m
+        }), .groups='drop')
     }
     
     elapsed <- as.numeric(difftime(Sys.time(), t0, units = "secs"))

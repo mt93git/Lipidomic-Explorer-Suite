@@ -30,7 +30,18 @@ ALL_PATHWAY_NODES <- list(
   'ePC'     = list(x=-10.0, y=18.0, label='ePC', lx=-11.4, ly=18.0, xanchor='right', yanchor='middle'),
   'ePE'     = list(x=-2.0, y=19.0, label='ePE', lx=-3.4, ly=19.0, xanchor='right', yanchor='middle'),
   'CL'      = list(x=17.0, y=13.0, label='CL', lx=18.4, ly=13.2, xanchor='left', yanchor='middle'),
-  'CE'      = list(x=-5.0, y=16.0, label='CE', lx=-6.4, ly=16.0, xanchor='right', yanchor='middle')
+  'CE'      = list(x=-5.0, y=16.0, label='CE', lx=-6.4, ly=16.0, xanchor='right', yanchor='middle'),
+  'PUFA'    = list(x=-6.0, y=-10.0, label='AA/EPA/DHA', lx=-7.5, ly=-10.0, xanchor='right', yanchor='middle'),
+  'PG_TX'   = list(x=-12.0, y=-14.0, label='PG / TXB2', lx=-13.4, ly=-14.0, xanchor='right', yanchor='middle'),
+  'LT'      = list(x=-8.0, y=-14.0, label='LTB4 / LT', lx=-8.0, ly=-15.4, xanchor='center', yanchor='top'),
+  'HETE'    = list(x=-4.0, y=-14.0, label='HETE', lx=-4.0, ly=-15.4, xanchor='center', yanchor='top'),
+  'LX'      = list(x=-4.0, y=-18.5, label='LXA4 / LXB4', lx=-4.0, ly=-19.9, xanchor='center', yanchor='top'),
+  'HEPE'    = list(x=1.0, y=-14.0, label='18-HEPE', lx=1.0, ly=-15.4, xanchor='center', yanchor='top'),
+  'RvE'     = list(x=1.0, y=-18.5, label='RvE1-E4', lx=1.0, ly=-19.9, xanchor='center', yanchor='top'),
+  'HDHA'    = list(x=6.5, y=-14.0, label='14/17-HDHA', lx=8.0, ly=-14.0, xanchor='left', yanchor='middle'),
+  'RvD'     = list(x=4.5, y=-18.5, label='RvD1-D6', lx=4.5, ly=-19.9, xanchor='center', yanchor='top'),
+  'PD'      = list(x=7.5, y=-18.5, label='PD1 / PDX', lx=7.5, ly=-19.9, xanchor='center', yanchor='top'),
+  'MaR'     = list(x=10.5, y=-18.5, label='MaR1 / MaR2', lx=11.9, ly=-18.5, xanchor='left', yanchor='middle')
 )
 
 ALL_PATHWAY_EDGES <- list(
@@ -41,13 +52,18 @@ ALL_PATHWAY_EDGES <- list(
   c('PC', 'LPC'), c('PE', 'LPE'), c('PI', 'LPI'), c('PG', 'LPG'), c('PS', 'LPS'),
   c('DG', 'MAG'), c('LCB', 'dhCer'), c('dhCer', 'Cer'),
   c('Cer', 'CerP'), c('Cer', 'HexCer'), c('HexCer', 'Hex2Cer'),
-  c('Hex2Cer', 'Hex3Cer'), c('PG', 'CL')
+  c('Hex2Cer', 'Hex3Cer'), c('PG', 'CL'),
+  c('PC', 'PUFA'), c('PE', 'PUFA'), c('PI', 'PUFA'),
+  c('PUFA', 'PG_TX'), c('PUFA', 'LT'), c('PUFA', 'HETE'), c('HETE', 'LX'),
+  c('PUFA', 'HEPE'), c('HEPE', 'RvE'),
+  c('PUFA', 'HDHA'), c('HDHA', 'RvD'), c('HDHA', 'PD'), c('HDHA', 'MaR')
 )
 
 DEFAULT_PATHWAY_CLASSES <- c(
   'TG', 'DG', 'PA', 'LPA', 'LCB', 'Cer', 'SM',
   'PE', 'LPE', 'PC', 'LPC', 'PI', 'LPI',
-  'CDP-DAG', 'PG', 'LPG', 'PS', 'LPS'
+  'CDP-DAG', 'PG', 'LPG', 'PS', 'LPS',
+  'PUFA', 'PG_TX', 'LT', 'HETE', 'LX', 'HEPE', 'RvE', 'HDHA', 'RvD', 'PD', 'MaR'
 )
 
 ALL_PATHWAY_CLASSES <- names(ALL_PATHWAY_NODES)
@@ -55,9 +71,13 @@ ALL_PATHWAY_CLASSES <- names(ALL_PATHWAY_NODES)
 # Reverse mapping from app subclasses to pathway class names
 REVERSE_CLASS_MAP <- c(
   "GP_LPC"="LPC", "GP_LPE"="LPE", "GP_LPG"="LPG", "GP_LPI"="LPI", "GP_LPS"="LPS",
-  "GP_PC"="PC", "GP_PE"="PE", "GP_PG"="PG", "GP_PI"="PI", "GP_PS"="PS", "GP_PA"="PA",
+  "GP_PC"="PC", "GP_PE"="PE", "GP_PG"="PG", "GP_BMP"="PG", "GP_PI"="PI", "GP_PS"="PS", "GP_PA"="PA",
   "GP_LPA"="LPA", "GP_CL"="CL", "ST_CE"="CE", "SP_Cer"="Cer",
-  "SP_GlcCer"="HexCer", "SP_SM"="SM", "GL_DAG"="DG", "GL_TAG"="TG"
+  "SP_GlcCer"="HexCer", "SP_SM"="SM", "GL_DAG"="DG", "GL_TAG"="TG",
+  "PUFA_Precursor"="PUFA", "Prostanoid"="PG_TX", "Leukotriene"="LT",
+  "HETE_Oxylipin"="HETE", "Lipoxin"="LX", "HEPE_Oxylipin"="HEPE",
+  "Resolvin_E"="RvE", "HDHA_Oxylipin"="HDHA", "Resolvin_D"="RvD",
+  "Protectin"="PD", "Maresin"="MaR"
 )
 
 # UI Definition
@@ -466,7 +486,7 @@ pathway_server <- function(id, shared_data) {
       if (length(edges) == 0) {
         return(p("No edges currently present."))
       }
-      edge_labels <- sapply(edges, function(e) paste(e[1], "—", e[2]))
+      edge_labels <- sapply(edges, function(e) paste0(e[1], " - ", e[2]))
       selectInput(ns("edge_to_remove"), "Select Edge to Remove:", choices = edge_labels)
     })
     
@@ -577,7 +597,7 @@ pathway_server <- function(id, shared_data) {
       edge_str <- input$edge_to_remove
       req(edge_str)
       
-      parts <- strsplit(edge_str, " — ")[[1]]
+      parts <- strsplit(edge_str, " - ", fixed = TRUE)[[1]]
       req(length(parts) == 2)
       src <- parts[1]
       tgt <- parts[2]
@@ -740,7 +760,7 @@ pathway_server <- function(id, shared_data) {
       # Convert linear values back to log2 scale for pathway logic compatibility
       processed_log2 <- processed_linear
       intensity_cols <- setdiff(names(processed_log2), "Lipid_Name")
-      processed_log2[, intensity_cols] <- log2(processed_log2[, intensity_cols])
+      processed_log2[, intensity_cols] <- log2(pmax(as.matrix(processed_log2[, intensity_cols]), 1e-9))
       
       # Avoid setting rownames on tibble error by setting rownames of input to NULL first
       intensity_mat <- processed_log2

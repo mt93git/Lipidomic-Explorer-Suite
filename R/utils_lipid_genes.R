@@ -2,8 +2,13 @@
 # Utilities to load and parse lipid-to-gene mapping databases.
 # Covers: subclasses, structural features, ratios, flippases, ABC transporters, intracellular transfer, transcriptional regulators, CYP/LOX enzymes, cell adhesion, and cytoskeletal GTPases.
 
+# Guard against overwriting extended multi-omics mappings during shiny::loadSupport(".")
+if (!exists("PATHWAY_GENES_MAP_REF", inherits = FALSE)) {
+
 # Global environment cache for mappings
-.LIPID_GENE_CACHE <- new.env(parent = emptyenv())
+if (!exists(".LIPID_GENE_CACHE", inherits = FALSE)) {
+  .LIPID_GENE_CACHE <- new.env(parent = emptyenv())
+}
 
 #' Load all CSV mapping tables into memory
 #' @return Logical indicating success
@@ -305,14 +310,15 @@ get_lipid_gene_link_description <- function(gene_symbol, metric_name, category =
     }
   }
   
-  # 2. Look up the specific gene's ontological role
+  # 2. Look up the specific gene's enzymatic and functional role
   gene_role <- NULL
   if (exists("genes_ontological_roles", envir = .LIPID_GENE_CACHE)) {
     df_roles <- get("genes_ontological_roles", envir = .LIPID_GENE_CACHE)
     if (!is.null(df_roles)) {
       match_row <- df_roles[tolower(df_roles$Gene_Symbol) == tolower(gene_symbol), ]
       if (nrow(match_row) > 0) {
-        gene_role <- match_row$Ontological_Role[1]
+        role_col <- if ("Enzymatic_And_Functional_Role" %in% colnames(match_row)) "Enzymatic_And_Functional_Role" else "Ontological_Role"
+        gene_role <- match_row[[role_col]][1]
       }
     }
   }
@@ -346,7 +352,9 @@ get_lipid_gene_link_description <- function(gene_symbol, metric_name, category =
       if (!is.null(df_ratio)) {
         row_ratio <- df_ratio[tolower(df_ratio$Ratio_Name) == tolower(metric_name), ]
         if (nrow(row_ratio) > 0) {
-          metric_desc <- row_ratio$Biochemical_Interpretation[1]
+          base_interp <- row_ratio$Biochemical_Interpretation[1]
+          mtype_val <- if ("Measurement_Type_And_Validation" %in% colnames(row_ratio)) row_ratio$Measurement_Type_And_Validation[1] else ""
+          metric_desc <- if (nzchar(mtype_val)) paste0(base_interp, " [", mtype_val, "]") else base_interp
           sources_desc <- row_ratio$Sources[1]
         }
       }
@@ -387,3 +395,5 @@ get_lipid_gene_link_description <- function(gene_symbol, metric_name, category =
 
 # Auto-initialize mappings on load
 load_lipid_gene_mappings()
+
+}

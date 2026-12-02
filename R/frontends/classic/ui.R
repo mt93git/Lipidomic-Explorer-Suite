@@ -373,6 +373,74 @@ ui <- page_navbar(
     title = "5. Targeted Analysis",
     icon = icon("diagram-project"),
     nav_panel("Functional Ratios", icon = icon("calculator"),
+      tags$div(
+        id = "fla-domain-lens-bar",
+        class = "d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 px-3 py-2 rounded",
+        style = "background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #1e40af;",
+        tags$div(
+          class = "d-flex align-items-center gap-2",
+          tags$span(
+            style = "font-size: 11px; font-weight: 700; color: #0f172a; text-transform: uppercase; letter-spacing: 0.3px;",
+            icon("filter", class = "me-1 text-primary"), "Ratio Subset Filter:"
+          ),
+          tags$span(
+            id = "fla-domain-lens-mode-badge",
+            style = "font-size: 11px; font-weight: 600; color: #1e40af; background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 8px; border-radius: 4px;",
+            "Global Lipidomics (41 Ratios)"
+          )
+        ),
+        tags$div(
+          class = "d-flex flex-wrap gap-1",
+          tags$button(
+            type = "button",
+            id = "btn-fla-lens-struct_41",
+            class = "btn btn-sm fw-semibold fla-lens-pill",
+            style = "font-size: 11.5px; border-radius: 5px; padding: 3px 10px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155;",
+            onclick = "window.applyFlaDomainLens && window.applyFlaDomainLens('struct_41');",
+            "Global Structural & Energy (41)"
+          ),
+          tags$button(
+            type = "button",
+            id = "btn-fla-lens-med_13",
+            class = "btn btn-sm fw-semibold fla-lens-pill",
+            style = "font-size: 11.5px; border-radius: 5px; padding: 3px 10px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155;",
+            onclick = "window.applyFlaDomainLens && window.applyFlaDomainLens('med_13');",
+            "Lipid Mediators Only (13)"
+          ),
+          tags$button(
+            type = "button",
+            id = "btn-fla-lens-coupled_7",
+            class = "btn btn-sm fw-semibold fla-lens-pill",
+            style = "font-size: 11.5px; border-radius: 5px; padding: 3px 10px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155;",
+            onclick = "window.applyFlaDomainLens && window.applyFlaDomainLens('coupled_7');",
+            "Coupled Precursor-Mediator (7)"
+          ),
+          tags$button(
+            type = "button",
+            id = "btn-fla-lens-med_all_20",
+            class = "btn btn-sm fw-semibold fla-lens-pill",
+            style = "font-size: 11.5px; border-radius: 5px; padding: 3px 10px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155;",
+            onclick = "window.applyFlaDomainLens && window.applyFlaDomainLens('med_all_20');",
+            "All Mediators + Coupled (20)"
+          ),
+          tags$button(
+            type = "button",
+            id = "btn-fla-lens-all_61",
+            class = "btn btn-sm fw-semibold fla-lens-pill",
+            style = "font-size: 11.5px; border-radius: 5px; padding: 3px 10px; border: 1px solid #cbd5e1; background: #ffffff; color: #334155;",
+            onclick = "window.applyFlaDomainLens && window.applyFlaDomainLens('all_61');",
+            "All (61)"
+          ),
+          tags$button(
+            type = "button",
+            id = "btn-fla-lens-matrix_4b",
+            class = "btn btn-sm fw-semibold",
+            style = "font-size: 11.5px; border-radius: 5px; padding: 3px 10px; border: 1px solid #1e40af; background: #1e40af; color: #ffffff;",
+            onclick = "window.navigateToCouplingExplorer && window.navigateToCouplingExplorer();",
+            icon("link", class = "me-1"), "Open Precursor x Mediator Coupling ->"
+          )
+        )
+      ),
       fla_ui("fla_tab")
     ),
     nav_panel("Lipid Pathways", icon = icon("diagram-project"),
@@ -387,10 +455,46 @@ ui <- page_navbar(
   ),
 
   # ==============================================================================
-  # --- 6. Reference & Methods ---
+  # --- 6. Integrated Analysis ---
   # ==============================================================================
   nav_menu(
-    title = "6. Reference & Methods",
+    title = "6. Integrated Analysis",
+    icon = icon("layer-group"),
+    nav_panel("Precursor x Mediator Coupling", icon = icon("link"),
+      fillable = FALSE,
+      global_mediator_coupling_ui("gm_coupling_tab")
+    ),
+    nav_panel("Multi-Omics Hub", icon = icon("cubes"),
+      fillable = FALSE,
+      multiomics_ui("multiomics_tab")
+    ),
+    nav_panel("Pathway Correlation", icon = icon("table-cells"),
+      fillable = FALSE,
+      pathway_correlation_ui("pathway_corr_tab")
+    ),
+    nav_panel("Correlation Explorer", icon = icon("braille"),
+      fillable = FALSE,
+      correlation_explorer_ui("corr_explorer_tab")
+    ),
+    nav_panel("Pathway Shifts", icon = icon("arrows-left-right"),
+      fillable = FALSE,
+      pathway_shifts_ui("pathway_shifts_tab")
+    ),
+    nav_panel("Target Cross-Explorer", icon = icon("crosshairs"),
+      fillable = FALSE,
+      target_cross_explorer_ui("target_cross_tab")
+    ),
+    nav_panel("Correlation Networks", icon = icon("circle-nodes"),
+      fillable = FALSE,
+      correlation_networks_ui("corr_networks_tab")
+    )
+  ),
+
+  # ==============================================================================
+  # --- 7. Reference & Methods ---
+  # ==============================================================================
+  nav_menu(
+    title = "7. Reference & Methods",
     icon = icon("book-bookmark"),
     # Dedicated Statistics tab is hidden - statistical details are displayed directly
     # via the high-contrast 'Show Statistic Detail' console modal overlay on each plot tab.
@@ -414,5 +518,12 @@ ui <- page_navbar(
         )
       )
     )
+  ),
+
+  # 7. Live RStudio Console Output Tab
+  nav_panel(
+    title = "RStudio Console Output",
+    icon = icon("terminal"),
+    system_debug_ui("sys_debug_tab")
   )
 )

@@ -15,7 +15,9 @@ server <- function(input, output, session) {
     if (!evt$type %in% allowed) return()
     # Full payloads are available locally; hosted/CI logs always stay redacted.
     suffix <- lipidomic_ui_trace_suffix(evt)
-    cat(sprintf("[UI TRACE %s] %s%s\n", format(Sys.time(), "%H:%M:%S"), evt$type, suffix))
+    msg <- sprintf("[UI TRACE %s] %s%s", format(Sys.time(), "%H:%M:%S"), evt$type, suffix)
+    cat(msg, "\n", sep = "")
+    if (exists("append_rstudio_console_log", mode = "function")) append_rstudio_console_log(msg)
   }, ignoreInit = TRUE)
 
  # --- REACTIVE BRIDGE ---
@@ -42,6 +44,9 @@ server <- function(input, output, session) {
     welcome_load_demo_trigger = welcome_load_demo_trigger, root_session = session,
     design_check = design_check, preparation_policy = if (is_team) "team" else "classic",
     inference_check = inference_check)
+  if (!is_team && exists("attach_multiomics_acl", mode = "function")) {
+    shared_data <- attach_multiomics_acl("multiomics_acl", shared_data)
+  }
   shared_data <- lipidomic_hook("shared_data")(shared_data)
 
   guide_workflow <- frontend_server_hooks()(input, output, session, shared_data)
@@ -154,6 +159,37 @@ server <- function(input, output, session) {
             )
           )
         ),
+        {
+          presets <- if (exists("get_available_preset_datasets", mode = "function")) get_available_preset_datasets() else list()
+          if (length(presets) > 0) {
+            tags$div(
+              style = "background: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 12px 14px; margin-top: 12px;",
+              tags$div(
+                style = "font-weight: 700; color: #166534; font-size: 0.92rem; margin-bottom: 8px;",
+                icon("database", class = "text-success me-1"),
+                "Select a Preset Demo Dataset (Stages Dataset -> Confirm Mapping -> Run Analysis):"
+              ),
+              tags$div(
+                class = "d-flex flex-wrap gap-2",
+                lapply(presets, function(p) {
+                  btn_cls <- switch(
+                    as.character(p$style %||% "primary"),
+                    "teal" = "btn-outline-success btn-sm fw-semibold",
+                    "indigo" = "btn-outline-secondary btn-sm fw-semibold",
+                    "btn-outline-primary btn-sm fw-semibold"
+                  )
+                  tags$button(
+                    type = "button",
+                    class = paste("btn", btn_cls),
+                    onclick = sprintf("Shiny.setInputValue('welcome_quick_preset_click', '%s::' + Date.now(), {priority: 'event'});", p$id),
+                    icon("database", class = "me-1"),
+                    p$short_label %||% p$label
+                  )
+                })
+              )
+            )
+          }
+        },
         easyClose = TRUE,
         footer = tags$div(
           class = "d-flex align-items-center justify-content-between w-100 flex-wrap gap-2 pt-1",
@@ -236,6 +272,46 @@ server <- function(input, output, session) {
   observeEvent(input$welcome_modal_dismissed, {
     removeModal()
   })
+
+  sync_modality_rna_state <- function(val) {
+    val_chr <- as.character(val %||% "")
+    if (!nzchar(val_chr)) return()
+    wants_rna <- grepl("::INCLUDE_RNA::", val_chr, fixed = TRUE) ||
+      grepl("Multi-Omics Hub|Pathway Correlation|Correlation Explorer|Pathway Shifts|Target Cross-Explorer|Correlation Networks", val_chr)
+    wants_no_rna <- grepl("::NO_RNA::", val_chr, fixed = TRUE)
+
+    if (wants_rna && is.function(shared_data$add_transcriptomic_data)) {
+      has_rna <- tryCatch(shared_data$add_transcriptomic_data(), error = function(e) FALSE)
+      if (!isTRUE(has_rna) && exists("resolve_multiomics_preset_config", mode = "function") && exists("load_transcriptomics_file_clean", mode = "function")) {
+        cfg <- tryCatch(resolve_multiomics_preset_config(), error = function(e) NULL)
+        if (!is.null(cfg) && !is.null(cfg$matrix_path) && file.exists(cfg$matrix_path)) {
+          tryCatch({
+            fname <- basename(cfg$matrix_path)
+            p_c <- load_transcriptomics_file_clean(cfg$matrix_path, filename = fname)
+            shared_data$add_transcriptomic_data(fname, p_c$data, p_c$type, label = cfg$matrix_label %||% fname)
+          }, error = function(e) NULL)
+        }
+      }
+    } else if (wants_no_rna && is.function(shared_data$clear_transcriptomic_data)) {
+      tryCatch(shared_data$clear_transcriptomic_data(), error = function(e) NULL)
+    }
+  }
+
+  observeEvent(input$welcome_quick_preset_click, {
+    req(input$welcome_quick_preset_click)
+    val <- as.character(input$welcome_quick_preset_click)
+    removeModal()
+    if (!is_team) sync_modality_rna_state(val)
+    welcome_load_demo_trigger(val)
+  }, ignoreInit = TRUE)
+
+  if (!is_team) {
+    observeEvent(input[["data_hub-quick_feature_launcher_click"]], {
+      val <- as.character(input[["data_hub-quick_feature_launcher_click"]] %||% "")
+      if (!nzchar(val)) return()
+      sync_modality_rna_state(val)
+    }, ignoreInit = TRUE)
+  }
   
  # The volcano_server is called to activate the volcano module.
   volcano_server("volcano_tab", shared_data)
@@ -255,6 +331,9 @@ server <- function(input, output, session) {
   
  # The fla_server is called to activate the Functional Ratios module.
   fla_server("fla_tab", shared_data, global_color_map)
+  if (!is_team) {
+    global_mediator_coupling_server("gm_coupling_tab", shared_data, global_color_map)
+  }
   
   # The pathway_server is called to activate the Lipid Pathways module.
   pathway_server("pathway_tab", shared_data)
@@ -270,6 +349,16 @@ server <- function(input, output, session) {
    
   # The math_proof_server is called to activate the Mathematical Proof & Audit module.
    math_proof_server("math_proof_tab", shared_data)
+
+  # Classic Multi-Omics & Bulk RNA-seq servers (isolated from Team mode)
+   if (!is_team) {
+     multiomics_server("multiomics_tab", shared_data)
+     pathway_correlation_server("pathway_corr_tab", shared_data)
+     correlation_explorer_server("corr_explorer_tab", shared_data)
+     pathway_shifts_server("pathway_shifts_tab", shared_data)
+     target_cross_explorer_server("target_cross_tab", shared_data)
+     correlation_networks_server("corr_networks_tab", shared_data)
+   }
    
   # The system_debug_server is called to activate the Debug module.
    system_debug_server("sys_debug_tab", shared_data)
@@ -302,6 +391,59 @@ server <- function(input, output, session) {
   lipidomic_hook("export_studio_server", function(id, shared_data, ...)
     export_studio_server(id, shared_data = shared_data))("export_studio", shared_data,
     input = input, output = output, session = session)
+
+  if (!is_team) {
+    observe({
+      df_proc <- tryCatch(shared_data$data_processed(), error = function(e) NULL)
+      rd <- tryCatch(shared_data$rawData(), error = function(e) NULL)
+      src_df <- if (!is.null(df_proc) && nrow(df_proc) > 0) df_proc else if (!is.null(rd) && !is.null(rd$data)) rd$data else NULL
+
+      n_glob <- 0L
+      n_med  <- 0L
+      n_samp <- 0L
+      if (!is.null(src_df) && "Lipid_Name" %in% names(src_df)) {
+        lip_names <- as.character(src_df$Lipid_Name)
+        is_med <- if (exists("is_lipid_mediator_species", mode = "function")) {
+          is_lipid_mediator_species(lip_names)
+        } else {
+          rep(FALSE, length(lip_names))
+        }
+        n_glob <- as.integer(sum(!is_med, na.rm = TRUE))
+        n_med  <- as.integer(sum(is_med, na.rm = TRUE))
+        samp_cols <- setdiff(names(src_df), c("Lipid_Name", "Class", "SubClass", "HyperClass"))
+        n_samp <- as.integer(sum(vapply(src_df[, samp_cols, drop = FALSE], is.numeric, logical(1))))
+      }
+
+      n_genes <- if (is.function(shared_data$transcriptomic_gene_count)) {
+        tryCatch(as.integer(shared_data$transcriptomic_gene_count()), error = function(e) 0L)
+      } else if (is.function(shared_data$gene_expression_matrix)) {
+        g_mat <- tryCatch(shared_data$gene_expression_matrix(), error = function(e) NULL)
+        if (!is.null(g_mat) && nrow(g_mat) > 0) as.integer(nrow(g_mat)) else 0L
+      } else {
+        0L
+      }
+
+      mode_str <- if (n_glob > 0L && n_med > 0L) {
+        "Combined Atlas"
+      } else if (n_med > 0L) {
+        "Lipid Mediators"
+      } else {
+        "Global Lipidomics"
+      }
+
+      session$sendCustomMessage("updateModalityState", list(
+        has_l1 = (n_glob > 0L),
+        n_global = n_glob,
+        has_l2 = (n_med > 0L),
+        n_mediators = n_med,
+        has_l3 = (n_genes > 0L),
+        n_genes = n_genes,
+        n_samples = n_samp,
+        is_processed = (!is.null(df_proc) && nrow(df_proc) > 0),
+        mode = mode_str
+      ))
+    })
+  }
 
   cat("\n[MAIN SERVER] ALL MODULE SERVERS INITIALIZED!\n", file = stderr())
 }

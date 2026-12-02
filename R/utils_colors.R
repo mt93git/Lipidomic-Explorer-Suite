@@ -10,19 +10,25 @@ CLASS_MAP_COLORS <- c(
   "GP_LPG"="#76B7B2", "GP_LPI"="#59A14F", "GP_LPS"="#A07AA1", "GP_PA"="#C09E00",
   "GP_PC"="#B07AA1", 
   "GP_PE"="#FF9DA7", "GP_PE_E"="#744D35", "GP_PE_P"="#BAB0AC", # <- Contiguous PEs!
-  "GP_PG"="#86BCB6", "GP_PI"="#D37295", "GP_PS"="#8CD17D",
+  "GP_PG"="#86BCB6", "GP_BMP"="#009E73", "GP_PI"="#D37295", "GP_PS"="#8CD17D",
   "FA_ACar"="#4E79A7", "ST_CE"="#C7C7C7", 
   "SP_Cer"="#EDC948", "SP_Cer_dh"="#B6992D", # <- Contiguous Cer!
   "SP_GlcCer"="#5C4F3D", "SP_LacCer"="#499894", 
   "SP_SM"="#9C755F", "SP_SM_dh"="#79706E", # <- Contiguous SM!
   "GL_DAG"="#FFC300", "GL_TAG"="#2ECC71", 
+  "Prostanoid"="#D95F02", "Leukotriene"="#E7298A", "Lipoxin"="#66A61E",
+  "Resolvin_E"="#1B9E77", "Resolvin_D"="#2B83BA", "Protectin"="#7570B3",
+  "Maresin"="#008080", "HETE_Oxylipin"="#E6AB02", "HEPE_Oxylipin"="#66C2A5",
+  "HDHA_Oxylipin"="#3288BD", "PUFA_Precursor"="#A6761D", "Oxysterol"="#8C510A",
+  "Sphingoid_Phosphate"="#984EA3", "Endocannabinoid_PAF"="#B2DF8A",
   "Misc"="#B0B0B0"
 )
 
 HYPERCLASS_MAP_COLORS <- c(
   "GP" = "#4E79A7", "FA" = "#59A14F", "ST" = "#9C755F",
   "SP" = "#B07AA1", "GL" = "#F1C40F", "Misc" = "#B0B0B0",
-  "AA" = "#E15759", "EPA" = "#76B7B2", "DHA" = "#EDC948", "DPA" = "#F28E2B"
+  "AA" = "#E15759", "EPA" = "#76B7B2", "DHA" = "#EDC948", "DPA" = "#F28E2B",
+  "Sterol" = "#8C510A", "Sphingoid" = "#984EA3"
 )
 
 #' Initialize Color Map

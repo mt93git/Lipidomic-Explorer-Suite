@@ -1,0 +1,1767 @@
+{
+  "subclasses": {
+    "Acylcarnitine": {
+      "human": [
+        "CPT1A",
+        "CPT1B",
+        "CPT1C",
+        "CPT2",
+        "CRAT",
+        "CROT",
+        "SLC25A20"
+      ],
+      "mouse": [
+        "Cpt1a",
+        "Cpt1b",
+        "Cpt1c",
+        "Cpt2",
+        "Crat",
+        "Crot",
+        "Slc25a20"
+      ],
+      "code": "GP_ACar"
+    },
+    "Diacylglycerol": {
+      "human": [
+        "DGAT1",
+        "DGAT2",
+        "DGKE",
+        "DGKA",
+        "DGKB",
+        "DGKD",
+        "DGKH",
+        "DGKI",
+        "DGKK",
+        "DGKQ",
+        "PLCG1",
+        "PLCG2",
+        "PLCD1",
+        "PLCD3",
+        "PLCD4",
+        "PLCE1",
+        "PLCB1",
+        "PLCB2",
+        "PLCB3",
+        "PLCB4"
+      ],
+      "mouse": [
+        "Dgat1",
+        "Dgat2",
+        "Dgke",
+        "Dgka",
+        "Dgkb",
+        "Dgkd",
+        "Dgkh",
+        "Dgki",
+        "Dgkk",
+        "Dgkq",
+        "Plcg1",
+        "Plcg2",
+        "Plcd1",
+        "Plcd3",
+        "Plcd4",
+        "Plce1",
+        "Plcb1",
+        "Plcb2",
+        "Plcb3",
+        "Plcb4"
+      ],
+      "code": "GL_DAG"
+    },
+    "Triacylglycerol": {
+      "human": [
+        "GPAM",
+        "GPAT2",
+        "GPAT3",
+        "GPAT4",
+        "AGPAT1",
+        "AGPAT2",
+        "AGPAT3",
+        "AGPAT4",
+        "AGPAT5",
+        "LPIN1",
+        "LPIN2",
+        "LPIN3",
+        "DGAT1",
+        "DGAT2",
+        "PNPLA2",
+        "LIPE",
+        "MGLL"
+      ],
+      "mouse": [
+        "Gpam",
+        "Gpat2",
+        "Gpat3",
+        "Gpat4",
+        "Agpat1",
+        "Agpat2",
+        "Agpat3",
+        "Agpat4",
+        "Agpat5",
+        "Lpin1",
+        "Lpin2",
+        "Lpin3",
+        "Dgat1",
+        "Dgat2",
+        "Pnpla2",
+        "Lipe",
+        "Mgll"
+      ],
+      "code": "GL_TAG"
+    },
+    "Cardiolipin": {
+      "human": [
+        "CRLS1",
+        "TAZ",
+        "PGS1",
+        "PTPMT1",
+        "TAMM41",
+        "PLD6",
+        "LCLAT1",
+        "ALCAT1",
+        "PLA2G6"
+      ],
+      "mouse": [
+        "Crls1",
+        "Taz",
+        "Pgs1",
+        "Ptpmt1",
+        "Tamm41",
+        "Pld6",
+        "Lclat1",
+        "Alcat1",
+        "Pla2g6"
+      ],
+      "code": "GP_CL"
+    },
+    "Lysophosphatidylcholine": {
+      "human": [
+        "PLA2G4A",
+        "PLA2G6",
+        "PLA2G4C",
+        "LCAT",
+        "LPCAT1",
+        "LPCAT2",
+        "LPCAT3",
+        "LPCAT4",
+        "LYPLA1",
+        "LYPLA2",
+        "PNPLA2"
+      ],
+      "mouse": [
+        "Pla2g4a",
+        "Pla2g6",
+        "Pla2g4c",
+        "Lcat",
+        "Lpcat1",
+        "Lpcat2",
+        "Lpcat3",
+        "Lpcat4",
+        "Lypla1",
+        "Lypla2",
+        "Pnpla2"
+      ],
+      "code": "GP_LPC"
+    },
+    "Lysophosphatidylglycerol": {
+      "human": [
+        "LPGAT1",
+        "LCLAT1",
+        "PLA2G4A",
+        "PLA2G6"
+      ],
+      "mouse": [
+        "Lpgat1",
+        "Lclat1",
+        "Pla2g4a",
+        "Pla2g6"
+      ],
+      "code": "GP_LPG"
+    },
+    "Lysophosphatidylinositol": {
+      "human": [
+        "MBOAT7",
+        "PLA2G4A",
+        "PLA2G6",
+        "ABHD6"
+      ],
+      "mouse": [
+        "Mboat7",
+        "Pla2g4a",
+        "Pla2g6",
+        "Abhd6"
+      ],
+      "code": "GP_LPI"
+    },
+    "Lysophosphatidylserine": {
+      "human": [
+        "ABHD12",
+        "PLA2G4A",
+        "PLA2G6"
+      ],
+      "mouse": [
+        "Abhd12",
+        "Pla2g4a",
+        "Pla2g6"
+      ],
+      "code": "GP_LPS"
+    },
+    "Phosphatidylcholine": {
+      "human": [
+        "CHPT1",
+        "CEPT1",
+        "PCYT1A",
+        "PCYT1B",
+        "PEMT",
+        "PLD1",
+        "PLD2",
+        "LPCAT1",
+        "LPCAT2",
+        "LPCAT3",
+        "LPCAT4"
+      ],
+      "mouse": [
+        "Chpt1",
+        "Cept1",
+        "Pcyt1a",
+        "Pcyt1b",
+        "Pemt",
+        "Pld1",
+        "Pld2",
+        "Lpcat1",
+        "Lpcat2",
+        "Lpcat3",
+        "Lpcat4"
+      ],
+      "code": "GP_PC"
+    },
+    "Phosphatidylethanolamine": {
+      "human": [
+        "SELENOI",
+        "CEPT1",
+        "PCYT2",
+        "PISD",
+        "PEMT"
+      ],
+      "mouse": [
+        "Selenoi",
+        "Cept1",
+        "Pcyt2",
+        "Pisd",
+        "Pemt"
+      ],
+      "code": "GP_PE"
+    },
+    "Ether Phosphatidylethanolamine": {
+      "human": [
+        "GNPAT",
+        "AGPS",
+        "FAR1",
+        "FAR2",
+        "TMEM189",
+        "CDS1",
+        "CDS2"
+      ],
+      "mouse": [
+        "Gnpat",
+        "Agps",
+        "Far1",
+        "Far2",
+        "Tmem189",
+        "Cds1",
+        "Cds2"
+      ],
+      "code": "GP_PE_E"
+    },
+    "Plasmalogen Phosphatidylethanolamine": {
+      "human": [
+        "TMEM189",
+        "GNPAT",
+        "AGPS",
+        "FAR1",
+        "FAR2"
+      ],
+      "mouse": [
+        "Tmem189",
+        "Gnpat",
+        "Agps",
+        "Far1",
+        "Far2"
+      ],
+      "code": "GP_PE_P"
+    },
+    "Phosphatidylglycerol": {
+      "human": [
+        "PGS1",
+        "PTPMT1",
+        "CDS1",
+        "CDS2",
+        "TAMM41"
+      ],
+      "mouse": [
+        "Pgs1",
+        "Ptpmt1",
+        "Cds1",
+        "Cds2",
+        "Tamm41"
+      ],
+      "code": "GP_PG"
+    },
+    "Phosphatidylinositol": {
+      "human": [
+        "CDIPT",
+        "PIP5K1A",
+        "PIK3CA",
+        "CDS1",
+        "CDS2",
+        "MBOAT7"
+      ],
+      "mouse": [
+        "Cdipt",
+        "Pip5k1a",
+        "Pik3ca",
+        "Cds1",
+        "Cds2",
+        "Mboat7"
+      ],
+      "code": "GP_PI"
+    },
+    "Phosphatidylserine": {
+      "human": [
+        "PTDSS1",
+        "PTDSS2"
+      ],
+      "mouse": [
+        "Ptdss1",
+        "Ptdss2"
+      ],
+      "code": "GP_PS"
+    },
+    "Ceramide": {
+      "human": [
+        "SPTLC1",
+        "SPTLC2",
+        "SPTLC3",
+        "KDSR",
+        "CERS1",
+        "CERS2",
+        "CERS3",
+        "CERS4",
+        "CERS5",
+        "CERS6",
+        "DEGS1",
+        "DEGS2",
+        "CERK",
+        "SGMS1",
+        "SGMS2",
+        "SMPD1",
+        "SMPD2",
+        "SMPD3",
+        "SMPD4",
+        "ASAH1",
+        "ASAH2",
+        "ACER1",
+        "ACER2",
+        "ACER3"
+      ],
+      "mouse": [
+        "Sptlc1",
+        "Sptlc2",
+        "Sptlc3",
+        "Kdsr",
+        "Cers1",
+        "Cers2",
+        "Cers3",
+        "Cers4",
+        "Cers5",
+        "Cers6",
+        "Degs1",
+        "Degs2",
+        "Cerk",
+        "Sgms1",
+        "Sgms2",
+        "Smpd1",
+        "Smpd2",
+        "Smpd3",
+        "Smpd4",
+        "Asah1",
+        "Asah2",
+        "Acer1",
+        "Acer2",
+        "Acer3"
+      ],
+      "code": "SP_Cer"
+    },
+    "Glucosylceramide": {
+      "human": [
+        "UGCG",
+        "GBA",
+        "GBA2"
+      ],
+      "mouse": [
+        "Ugcg",
+        "Gba",
+        "Gba2"
+      ],
+      "code": "SP_HexCer"
+    },
+    "Lactosylceramide": {
+      "human": [
+        "B4GALT5",
+        "B4GALT6"
+      ],
+      "mouse": [
+        "B4galt5",
+        "B4galt6"
+      ],
+      "code": "SP_Hex2Cer"
+    },
+    "Sphingomyelin": {
+      "human": [
+        "SGMS1",
+        "SGMS2",
+        "SMPD1",
+        "SMPD2",
+        "SMPD3",
+        "SMPD4"
+      ],
+      "mouse": [
+        "Sgms1",
+        "Sgms2",
+        "Smpd1",
+        "Smpd2",
+        "Smpd3",
+        "Smpd4"
+      ],
+      "code": "SP_SM"
+    },
+    "Cholesteryl Ester": {
+      "human": [
+        "LCAT",
+        "SOAT1",
+        "SOAT2",
+        "NCEH1",
+        "LIPA",
+        "CEL"
+      ],
+      "mouse": [
+        "Lcat",
+        "Soat1",
+        "Soat2",
+        "Nceh1",
+        "Lipa",
+        "Cel"
+      ],
+      "code": "ST_CE"
+    }
+  },
+  "structural_features": {
+    "Elongation_LCFA": {
+      "human": [
+        "ELOVL6",
+        "ELOVL7"
+      ],
+      "mouse": [
+        "Elovl6",
+        "Elovl7"
+      ],
+      "rule": "Has_LCFA == TRUE"
+    },
+    "Elongation_VLCFA": {
+      "human": [
+        "ELOVL1",
+        "ELOVL3",
+        "ELOVL4"
+      ],
+      "mouse": [
+        "Elovl1",
+        "Elovl3",
+        "Elovl4"
+      ],
+      "rule": "Has_VLCFA == TRUE"
+    },
+    "Elongation_PUFA": {
+      "human": [
+        "ELOVL2",
+        "ELOVL5"
+      ],
+      "mouse": [
+        "Elovl2",
+        "Elovl5"
+      ],
+      "rule": "Has_PUFA == TRUE & (Has_LCFA | Has_VLCFA)"
+    },
+    "Desaturation_MUFA": {
+      "human": [
+        "SCD",
+        "SCD5"
+      ],
+      "mouse": [
+        "Scd1",
+        "Scd5"
+      ],
+      "rule": "Has_MUFA == TRUE"
+    },
+    "Desaturation_PUFA": {
+      "human": [
+        "FADS1",
+        "FADS2"
+      ],
+      "mouse": [
+        "Fads1",
+        "Fads2"
+      ],
+      "rule": "Has_PUFA == TRUE"
+    },
+    "Lands_Cycle_SFA_MUFA": {
+      "human": [
+        "LPCAT1",
+        "LPCAT2",
+        "LPCAT4",
+        "MBOAT1",
+        "MBOAT2"
+      ],
+      "mouse": [
+        "Lpcat1",
+        "Lpcat2",
+        "Lpcat4",
+        "Mboat1",
+        "Mboat2"
+      ],
+      "rule": "(Has_SFA == TRUE | Has_MUFA == TRUE) & subclass %in% c('GP_PC', 'GP_PE')"
+    },
+    "Lands_Cycle_PUFA": {
+      "human": [
+        "LPCAT3",
+        "MBOAT7",
+        "LCLAT1",
+        "AGPAT3",
+        "AGPAT4"
+      ],
+      "mouse": [
+        "Lpcat3",
+        "Mboat7",
+        "Lclat1",
+        "Agpat3",
+        "Agpat4"
+      ],
+      "rule": "Has_PUFA == TRUE & subclass %in% c('GP_PC', 'GP_PE', 'GP_PI')"
+    }
+  },
+  "ratios": {
+    "PE/PC_Index": {
+      "formula_str": "PE / PC",
+      "description": "Bilayer vs non-bilayer balance; Curvature stress",
+      "human": [
+        "SELENOI",
+        "PCYT2",
+        "PISD",
+        "PEMT",
+        "CHPT1",
+        "PCYT1A"
+      ],
+      "mouse": [
+        "Selenoi",
+        "Pcyt2",
+        "Pisd",
+        "Pemt",
+        "Chpt1",
+        "Pcyt1a"
+      ],
+      "formula_r": "sum(PE) / sum(PC)"
+    },
+    "Membrane_Fluidity_Index": {
+      "formula_str": "PC / (PE + SM)",
+      "description": "Rigidification vs fluidization",
+      "human": [
+        "SGMS1",
+        "SGMS2",
+        "PISD",
+        "PEMT",
+        "PCYT1A"
+      ],
+      "mouse": [
+        "Sgms1",
+        "Sgms2",
+        "Pisd",
+        "Pemt",
+        "Pcyt1a"
+      ],
+      "formula_r": "sum(PC) / (sum(PE) + sum(SM))"
+    },
+    "Structural/Energetic_Ratio": {
+      "formula_str": "(PC + PE + SM) / (TAG + DAG)",
+      "description": "Organelle network expansion vs Droplet storage",
+      "human": [
+        "GPAM",
+        "GPAT2",
+        "GPAT3",
+        "GPAT4",
+        "LPIN1",
+        "LPIN2",
+        "LPIN3",
+        "DGAT1",
+        "DGAT2",
+        "PCYT1A",
+        "PCYT1B",
+        "PCYT2",
+        "SELENOI",
+        "SGMS1",
+        "SGMS2"
+      ],
+      "mouse": [
+        "Gpam",
+        "Gpat2",
+        "Gpat3",
+        "Gpat4",
+        "Lpin1",
+        "Lpin2",
+        "Lpin3",
+        "Dgat1",
+        "Dgat2",
+        "Pcyt1a",
+        "Pcyt1b",
+        "Pcyt2",
+        "Selenoi",
+        "Sgms1",
+        "Sgms2"
+      ],
+      "formula_r": "(sum(PC) + sum(PE) + sum(SM)) / (sum(TG) + sum(DG))"
+    },
+    "PC_Fraction": {
+      "formula_str": "PC / Total Lipids",
+      "description": "Secretory pathway expansion capacity",
+      "human": [
+        "PCYT1A",
+        "CHPT1",
+        "PEMT"
+      ],
+      "mouse": [
+        "Pcyt1a",
+        "Chpt1",
+        "Pemt"
+      ],
+      "formula_r": "sum(PC) / sum(Total)"
+    },
+    "PE_Fraction": {
+      "formula_str": "PE / Total Lipids",
+      "description": "Vesicular fusion and curvature capacity",
+      "human": [
+        "PCYT2",
+        "SELENOI",
+        "PISD"
+      ],
+      "mouse": [
+        "Pcyt2",
+        "Selenoi",
+        "Pisd"
+      ],
+      "formula_r": "sum(PE) / sum(Total)"
+    },
+    "SFA_Fraction": {
+      "formula_str": "SFA / Total Lipids",
+      "description": "Acyl-chain condensation and rigidity",
+      "human": [
+        "FASN",
+        "SCD"
+      ],
+      "mouse": [
+        "Fasn",
+        "Scd1"
+      ],
+      "formula_r": "sum(SFA) / sum(Total)"
+    },
+    "MUFA_Fraction": {
+      "formula_str": "MUFA / Total Lipids",
+      "description": "Monounsaturated fluidity rescue",
+      "human": [
+        "SCD",
+        "SCD5"
+      ],
+      "mouse": [
+        "Scd1",
+        "Scd5"
+      ],
+      "formula_r": "sum(MUFA) / sum(Total)"
+    },
+    "PUFA_Fraction": {
+      "formula_str": "PUFA / Total Lipids",
+      "description": "Eicosanoid precursor availability",
+      "human": [
+        "FADS1",
+        "FADS2"
+      ],
+      "mouse": [
+        "Fads1",
+        "Fads2"
+      ],
+      "formula_r": "sum(PUFA) / sum(Total)"
+    },
+    "PUFA/SFA_Ratio": {
+      "formula_str": "PUFA / SFA",
+      "description": "Lateral diffusion rates vs membrane packaging",
+      "human": [
+        "FADS1",
+        "FADS2",
+        "FASN"
+      ],
+      "mouse": [
+        "Fads1",
+        "Fads2",
+        "Fasn"
+      ],
+      "formula_r": "sum(PUFA) / sum(SFA)"
+    },
+    "LCFA_Fraction": {
+      "formula_str": "LCFA / Total Lipids",
+      "description": "Standard physiological bilayer thickness",
+      "human": [
+        "ELOVL6"
+      ],
+      "mouse": [
+        "Elovl6"
+      ],
+      "formula_r": "sum(LCFA) / sum(Total)"
+    },
+    "VLCFA_Fraction": {
+      "formula_str": "VLCFA / Total Lipids",
+      "description": "Transmembrane leaflet interdigitation",
+      "human": [
+        "ELOVL1",
+        "ELOVL3",
+        "ELOVL4"
+      ],
+      "mouse": [
+        "Elovl1",
+        "Elovl3",
+        "Elovl4"
+      ],
+      "formula_r": "sum(VLCFA) / sum(Total)"
+    },
+    "CE_Fraction": {
+      "formula_str": "CE / Total Lipids",
+      "description": "Sequestration of free toxic cholesterol",
+      "human": [
+        "SOAT1",
+        "SOAT2",
+        "LCAT",
+        "LIPA"
+      ],
+      "mouse": [
+        "Soat1",
+        "Soat2",
+        "Lcat",
+        "Lipa"
+      ],
+      "formula_r": "sum(CE) / sum(Total)"
+    },
+    "SM_Fraction": {
+      "formula_str": "SM / Total Lipids",
+      "description": "Raft dissociation and lipid raft condensation",
+      "human": [
+        "SGMS1",
+        "SGMS2",
+        "SMPD1",
+        "SMPD2",
+        "SMPD3",
+        "SMPD4"
+      ],
+      "mouse": [
+        "Sgms1",
+        "Sgms2",
+        "Smpd1",
+        "Smpd2",
+        "Smpd3",
+        "Smpd4"
+      ],
+      "formula_r": "sum(SM) / sum(Total)"
+    },
+    "Plasmalogen_Fraction": {
+      "formula_str": "PE(P) / (PE + PE(P))",
+      "description": "Peroxidation vulnerability vs antioxidant shield",
+      "human": [
+        "TMEM189",
+        "AGPS",
+        "GNPAT",
+        "FAR1"
+      ],
+      "mouse": [
+        "Tmem189",
+        "Agps",
+        "Gnpat",
+        "Far1"
+      ],
+      "formula_r": "sum(PE_P) / (sum(PE) + sum(PE_P))"
+    },
+    "Ether_PE_Fraction": {
+      "formula_str": "PE(O) / (PE + PE(O))",
+      "description": "Ferroptosis-sensitive ether lipid pool",
+      "human": [
+        "AGPS",
+        "GNPAT",
+        "FAR1",
+        "FAR2"
+      ],
+      "mouse": [
+        "Agps",
+        "Gnpat",
+        "Far1",
+        "Far2"
+      ],
+      "formula_r": "sum(PE_E) / (sum(PE) + sum(PE_E))"
+    },
+    "Ceramide_Fraction": {
+      "formula_str": "Ceramide / Total Lipids",
+      "description": "Apoptotic receptor clustering platform",
+      "human": [
+        "SPTLC1",
+        "SPTLC2",
+        "SPTLC3",
+        "CERS1",
+        "CERS2",
+        "CERS3",
+        "CERS4",
+        "CERS5",
+        "CERS6",
+        "ASAH1",
+        "ASAH2"
+      ],
+      "mouse": [
+        "Sptlc1",
+        "Sptlc2",
+        "Sptlc3",
+        "Cers1",
+        "Cers2",
+        "Cers3",
+        "Cers4",
+        "Cers5",
+        "Cers6",
+        "Asah1",
+        "Asah2"
+      ],
+      "formula_r": "sum(Cer) / sum(Total)"
+    },
+    "Cer/SM_Index": {
+      "formula_str": "Ceramide / SM",
+      "description": "Raft collapse and apoptosis signaling",
+      "human": [
+        "SGMS1",
+        "SGMS2",
+        "SMPD1",
+        "SMPD2",
+        "SMPD3"
+      ],
+      "mouse": [
+        "Sgms1",
+        "Sgms2",
+        "Smpd1",
+        "Smpd2",
+        "Smpd3"
+      ],
+      "formula_r": "sum(Cer) / sum(SM)"
+    },
+    "PS_Fraction": {
+      "formula_str": "PS / Total Lipids",
+      "description": "Electrostatic kinase anchoring / efferocytosis",
+      "human": [
+        "PTDSS1",
+        "PTDSS2"
+      ],
+      "mouse": [
+        "Ptdss1",
+        "Ptdss2"
+      ],
+      "formula_r": "sum(PS) / sum(Total)"
+    },
+    "LPS/PS": {
+      "formula_str": "LPS / PS",
+      "description": "Apoptotic recognition signaling ('eat-me' mask)",
+      "human": [
+        "PLA1A",
+        "PLA2G4A",
+        "ABHD12"
+      ],
+      "mouse": [
+        "Pla1a",
+        "Pla2g4a",
+        "Abhd12"
+      ],
+      "formula_r": "sum(LPS) / sum(PS)"
+    },
+    "Cardiolipin_Fraction": {
+      "formula_str": "CL / Total Lipids",
+      "description": "Cristae assembly and electron transport support",
+      "human": [
+        "PGS1",
+        "CRLS1",
+        "TAZ"
+      ],
+      "mouse": [
+        "Pgs1",
+        "Crls1",
+        "Taz"
+      ],
+      "formula_r": "sum(CL) / sum(Total)"
+    },
+    "MCFA_Fraction": {
+      "formula_str": "MCFA / Total Lipids",
+      "description": "Rapid mitochondrial beta-oxidation substrates",
+      "human": [
+        "MCAT",
+        "ACADSB",
+        "ACADM"
+      ],
+      "mouse": [
+        "Mcat",
+        "Acadsb",
+        "Acadm"
+      ],
+      "formula_r": "sum(MCFA) / sum(Total)"
+    },
+    "PG_Fraction": {
+      "formula_str": "PG / Total Lipids",
+      "description": "Cardiolipin precursor pool",
+      "human": [
+        "PGS1",
+        "PTPMT1"
+      ],
+      "mouse": [
+        "Pgs1",
+        "Ptpmt1"
+      ],
+      "formula_r": "sum(PG) / sum(Total)"
+    },
+    "LPE/PE": {
+      "formula_str": "LPE / PE",
+      "description": "Mitochondrial membrane deformation / stress marker",
+      "human": [
+        "PLA2G4A",
+        "PLA2G6",
+        "SELENOI",
+        "PISD"
+      ],
+      "mouse": [
+        "Pla2g4a",
+        "Pla2g6",
+        "Selenoi",
+        "Pisd"
+      ],
+      "formula_r": "sum(LPE) / sum(PE)"
+    },
+    "ACar_Fraction": {
+      "formula_str": "Acylcarnitines / Total Lipids",
+      "description": "Beta-oxidation transport equilibrium",
+      "human": [
+        "CPT1A",
+        "CPT1B",
+        "CPT2",
+        "SLC25A20"
+      ],
+      "mouse": [
+        "Cpt1a",
+        "Cpt1b",
+        "Cpt2",
+        "Slc25a20"
+      ],
+      "formula_r": "sum(ACar) / sum(Total)"
+    },
+    "SCFA_Fraction": {
+      "formula_str": "SCFA / Total Lipids",
+      "description": "Histone deacetylase (HDAC) inhibition substrates",
+      "human": [
+        "ACSS1",
+        "ACSS2",
+        "FASN"
+      ],
+      "mouse": [
+        "Acss1",
+        "Acss2",
+        "Fasn"
+      ],
+      "formula_r": "sum(SCFA) / sum(Total)"
+    },
+    "PI_Fraction": {
+      "formula_str": "PI / Total Lipids",
+      "description": "Receptor docking sites and vesicular trafficking",
+      "human": [
+        "CDIPT",
+        "CDS1",
+        "CDS2"
+      ],
+      "mouse": [
+        "Cdipt",
+        "Cds1",
+        "Cds2"
+      ],
+      "formula_r": "sum(PI) / sum(Total)"
+    },
+    "PA_Fraction": {
+      "formula_str": "PA / Total Lipids",
+      "description": "Vesicular fusion promoter",
+      "human": [
+        "PLD1",
+        "PLD2",
+        "DGKA",
+        "DGKB",
+        "DGKD",
+        "DGKE",
+        "DGKH",
+        "DGKI",
+        "DGKK",
+        "DGKQ"
+      ],
+      "mouse": [
+        "Pld1",
+        "Pld2",
+        "Dgka",
+        "Dgkb",
+        "Dgkd",
+        "Dgke",
+        "Dgkh",
+        "Dgki",
+        "Dgkk",
+        "Dgkq"
+      ],
+      "formula_r": "sum(PA) / sum(Total)"
+    },
+    "DG/PL_Index": {
+      "formula_str": "DAG / Phospholipids",
+      "description": "PKC recruitment and signaling activity",
+      "human": [
+        "LPIN1",
+        "LPIN2",
+        "LPIN3",
+        "DGKA",
+        "DGKB",
+        "DGKD",
+        "DGKE",
+        "DGKH",
+        "DGKI",
+        "DGKK",
+        "DGKQ"
+      ],
+      "mouse": [
+        "Lpin1",
+        "Lpin2",
+        "Lpin3",
+        "Dgka",
+        "Dgkb",
+        "Dgkd",
+        "Dgke",
+        "Dgkh",
+        "Dgki",
+        "Dgkk",
+        "Dgkq"
+      ],
+      "formula_r": "sum(DG) / (sum(PC) + sum(PE) + sum(PG) + sum(PI) + sum(PS) + sum(PA) + sum(CL))"
+    },
+    "LPI/PI": {
+      "formula_str": "LPI / PI",
+      "description": "Kinase docking vs inflammatory GPR55 signaling",
+      "human": [
+        "MBOAT7",
+        "PLA2G4A"
+      ],
+      "mouse": [
+        "Mboat7",
+        "Pla2g4a"
+      ],
+      "formula_r": "sum(LPI) / sum(PI)"
+    },
+    "LPA/PA": {
+      "formula_str": "LPA / PA",
+      "description": "Focal adhesion and actin polymerisation",
+      "human": [
+        "ENPP2",
+        "PLA2G4A"
+      ],
+      "mouse": [
+        "Enpp2",
+        "Pla2g4a"
+      ],
+      "formula_r": "sum(LPA) / sum(PA)"
+    },
+    "AA_Fraction": {
+      "formula_str": "AA (20:4) / Total PUFA",
+      "description": "Pro-inflammatory eicosanoid substrate pool",
+      "human": [
+        "FADS1",
+        "FADS2",
+        "PLA2G4A"
+      ],
+      "mouse": [
+        "Fads1",
+        "Fads2",
+        "Pla2g4a"
+      ],
+      "formula_r": "sum(AA) / sum(PUFA)"
+    },
+    "EPA_Fraction": {
+      "formula_str": "EPA (20:5) / Total PUFA",
+      "description": "3-series eicosanoid & Resolvin E substrate pool",
+      "human": [
+        "FADS1",
+        "FADS2"
+      ],
+      "mouse": [
+        "Fads1",
+        "Fads2"
+      ],
+      "formula_r": "sum(EPA) / sum(PUFA)"
+    },
+    "DHA_Fraction": {
+      "formula_str": "DHA (22:6) / Total PUFA",
+      "description": "Resolvin D, Protectin, & Maresin substrate pool",
+      "human": [
+        "ELOVL2",
+        "ELOVL5",
+        "FADS2"
+      ],
+      "mouse": [
+        "Elovl2",
+        "Elovl5",
+        "Fads2"
+      ],
+      "formula_r": "sum(DHA) / sum(PUFA)"
+    },
+    "(LPC+LPE)/PL_Index": {
+      "formula_str": "(LPC + LPE) / Phospholipids",
+      "description": "Global phospholipase A2 mediated hydrolysis",
+      "human": [
+        "PLA2G4A",
+        "PLA2G6"
+      ],
+      "mouse": [
+        "Pla2g4a",
+        "Pla2g6"
+      ],
+      "formula_r": "(sum(LPC) + sum(LPE)) / (sum(PC) + sum(PE) + sum(PG) + sum(PI) + sum(PS) + sum(PA) + sum(CL))"
+    },
+    "LPC/PC": {
+      "formula_str": "LPC / PC",
+      "description": "PC-specific phospholipase activation",
+      "human": [
+        "PLA2G4A",
+        "PLA2G6",
+        "LCAT",
+        "LPCAT1",
+        "LPCAT2",
+        "LPCAT3",
+        "LPCAT4"
+      ],
+      "mouse": [
+        "Pla2g4a",
+        "Pla2g6",
+        "Lcat",
+        "Lpcat1",
+        "Lpcat2",
+        "Lpcat3",
+        "Lpcat4"
+      ],
+      "formula_r": "sum(LPC) / sum(PC)"
+    },
+    "LPG/PG": {
+      "formula_str": "LPG / PG",
+      "description": "Lysosomal vesicle activation",
+      "human": [
+        "PLA2G4A",
+        "PLA2G6",
+        "LPGAT1"
+      ],
+      "mouse": [
+        "Pla2g4a",
+        "Pla2g6",
+        "Lpgat1"
+      ],
+      "formula_r": "sum(LPG) / sum(PG)"
+    },
+    "Energy_Load_Index": {
+      "formula_str": "(TAG+DAG+CE) / (Total - (TAG+DAG+CE))",
+      "description": "Cytosolic volume homeostasis vs inert storage",
+      "human": [
+        "GPAM",
+        "LPIN1",
+        "LPIN2",
+        "LPIN3",
+        "DGAT1",
+        "DGAT2",
+        "SOAT1",
+        "SOAT2"
+      ],
+      "mouse": [
+        "Gpam",
+        "Lpin1",
+        "Lpin2",
+        "Lpin3",
+        "Dgat1",
+        "Dgat2",
+        "Soat1",
+        "Soat2"
+      ],
+      "formula_r": "(sum(TG) + sum(DG) + sum(CE)) / (sum(Total) - (sum(TG) + sum(DG) + sum(CE)))"
+    },
+    "Storage_Index": {
+      "formula_str": "TAG / (Total - TAG)",
+      "description": "Neutral lipid core expansion",
+      "human": [
+        "DGAT1",
+        "DGAT2"
+      ],
+      "mouse": [
+        "Dgat1",
+        "Dgat2"
+      ],
+      "formula_r": "sum(TG) / (sum(Total) - sum(TG))"
+    },
+    "TG/CE_Index": {
+      "formula_str": "TAG / CE",
+      "description": "Lipid droplet core fluidity",
+      "human": [
+        "DGAT1",
+        "DGAT2",
+        "SOAT1",
+        "SOAT2"
+      ],
+      "mouse": [
+        "Dgat1",
+        "Dgat2",
+        "Soat1",
+        "Soat2"
+      ],
+      "formula_r": "sum(TG) / sum(CE)"
+    },
+    "TG/PL_Index": {
+      "formula_str": "TAG / Phospholipids",
+      "description": "Droplet surface monolayer tension",
+      "human": [
+        "DGAT1",
+        "DGAT2",
+        "PCYT1A",
+        "LPCAT3"
+      ],
+      "mouse": [
+        "Dgat1",
+        "Dgat2",
+        "Pcyt1a",
+        "Lpcat3"
+      ],
+      "formula_r": "sum(TG) / (sum(PC) + sum(PE) + sum(PG) + sum(PI) + sum(PS) + sum(PA) + sum(CL))"
+    },
+    "TG_Fraction": {
+      "formula_str": "TAG / Total Lipids",
+      "description": "Energy substrate depletion vs neutral lipid storage",
+      "human": [
+        "DGAT1",
+        "DGAT2"
+      ],
+      "mouse": [
+        "Dgat1",
+        "Dgat2"
+      ],
+      "formula_r": "sum(TG) / sum(Total)"
+    },
+    "TG_DG_Fraction": {
+      "formula_str": "(TAG + DAG) / Total Lipids",
+      "description": "Total glycerolipid synthesis load",
+      "human": [
+        "GPAM",
+        "AGPAT1",
+        "AGPAT2",
+        "AGPAT3",
+        "AGPAT4",
+        "AGPAT5",
+        "LPIN1",
+        "LPIN2",
+        "LPIN3"
+      ],
+      "mouse": [
+        "Gpam",
+        "Agpat1",
+        "Agpat2",
+        "Agpat3",
+        "Agpat4",
+        "Agpat5",
+        "Lpin1",
+        "Lpin2",
+        "Lpin3"
+      ],
+      "formula_r": "(sum(TG) + sum(DG)) / sum(Total)"
+    },
+    "DG/TG_Index": {
+      "formula_str": "DAG / TAG",
+      "description": "Lipolytic Arrest vs. Active Triglyceride Cleavage",
+      "human": [
+        "PNPLA2",
+        "LIPE"
+      ],
+      "mouse": [
+        "Pnpla2",
+        "Lipe"
+      ],
+      "formula_r": "sum(DG) / sum(TG)"
+    },
+    "DG_Fraction": {
+      "formula_str": "DAG / Total Lipids",
+      "description": "Diacylglycerol lipolytic intermediate pool",
+      "human": [
+        "LIPE",
+        "MGLL"
+      ],
+      "mouse": [
+        "Lipe",
+        "Mgll"
+      ],
+      "formula_r": "sum(DG) / sum(Total)"
+    }
+  },
+  "abc_transporters": {
+    "ABCA1": {
+      "human": [
+        "ABCA1"
+      ],
+      "mouse": [
+        "Abca1"
+      ]
+    },
+    "ABCG1": {
+      "human": [
+        "ABCG1"
+      ],
+      "mouse": [
+        "Abcg1"
+      ]
+    },
+    "ABCA7": {
+      "human": [
+        "ABCA7"
+      ],
+      "mouse": [
+        "Abca7"
+      ]
+    },
+    "ABCB4": {
+      "human": [
+        "ABCB4"
+      ],
+      "mouse": [
+        "Abcb4"
+      ]
+    },
+    "ABCG5": {
+      "human": [
+        "ABCG5"
+      ],
+      "mouse": [
+        "Abcg5"
+      ]
+    },
+    "ABCG8": {
+      "human": [
+        "ABCG8"
+      ],
+      "mouse": [
+        "Abcg8"
+      ]
+    }
+  },
+  "intracellular_transfer": {
+    "STARD1_Mitochondrial": {
+      "human": [
+        "STARD1"
+      ],
+      "mouse": [
+        "Stard1"
+      ]
+    },
+    "STARD3_Endosomal": {
+      "human": [
+        "STARD3"
+      ],
+      "mouse": [
+        "Stard3"
+      ]
+    },
+    "STARD4_Soluble_Shuttle": {
+      "human": [
+        "STARD4"
+      ],
+      "mouse": [
+        "Stard4"
+      ]
+    },
+    "STARD5_ER_Stress": {
+      "human": [
+        "STARD5"
+      ],
+      "mouse": [
+        "Stard5"
+      ]
+    },
+    "STARD6_Testis_Specific": {
+      "human": [
+        "STARD6"
+      ],
+      "mouse": [
+        "Stard6"
+      ]
+    },
+    "STARD11_CERT_Ceramide": {
+      "human": [
+        "STARD11"
+      ],
+      "mouse": [
+        "Stard11"
+      ]
+    },
+    "STARD2_PCTP_PC": {
+      "human": [
+        "STARD2"
+      ],
+      "mouse": [
+        "Stard2"
+      ]
+    },
+    "STARD7_Mitochondrial_PC": {
+      "human": [
+        "STARD7"
+      ],
+      "mouse": [
+        "Stard7"
+      ]
+    },
+    "STARD10_PC_PE": {
+      "human": [
+        "STARD10"
+      ],
+      "mouse": [
+        "Stard10"
+      ]
+    },
+    "STARD8_12_13_RhoGAP": {
+      "human": [
+        "STARD8",
+        "STARD12",
+        "STARD13"
+      ],
+      "mouse": [
+        "Stard8",
+        "Stard12",
+        "Stard13"
+      ]
+    },
+    "STARD9_Kinesin": {
+      "human": [
+        "STARD9"
+      ],
+      "mouse": [
+        "Stard9"
+      ]
+    },
+    "STARD14_15_Thioesterase": {
+      "human": [
+        "STARD14",
+        "STARD15"
+      ],
+      "mouse": [
+        "Stard14",
+        "Stard15"
+      ]
+    },
+    "FABP1_Liver": {
+      "human": [
+        "FABP1"
+      ],
+      "mouse": [
+        "Fabp1"
+      ]
+    },
+    "FABP2_Intestinal": {
+      "human": [
+        "FABP2"
+      ],
+      "mouse": [
+        "Fabp2"
+      ]
+    },
+    "FABP3_Heart_Muscle": {
+      "human": [
+        "FABP3"
+      ],
+      "mouse": [
+        "Fabp3"
+      ]
+    },
+    "FABP4_Adipocyte_Macrophage": {
+      "human": [
+        "FABP4"
+      ],
+      "mouse": [
+        "Fabp4"
+      ]
+    },
+    "FABP5_Epidermal": {
+      "human": [
+        "FABP5"
+      ],
+      "mouse": [
+        "Fabp5"
+      ]
+    },
+    "FABP6_Ileal": {
+      "human": [
+        "FABP6"
+      ],
+      "mouse": [
+        "Fabp6"
+      ]
+    },
+    "FABP7_Brain": {
+      "human": [
+        "FABP7"
+      ],
+      "mouse": [
+        "Fabp7"
+      ]
+    },
+    "FABP8_Myelin": {
+      "human": [
+        "PMP2"
+      ],
+      "mouse": [
+        "Pmp2"
+      ]
+    },
+    "FABP9_Testis": {
+      "human": [
+        "FABP9"
+      ],
+      "mouse": [
+        "Fabp9"
+      ]
+    },
+    "FABP12_Retinal": {
+      "human": [
+        "FABP12"
+      ],
+      "mouse": [
+        "Fabp12"
+      ]
+    }
+  },
+  "transcriptional_regulators": {
+    "SREBP_Axis": {
+      "human": [
+        "SREBF1",
+        "SREBF2",
+        "SCAP",
+        "INSIG1",
+        "INSIG2",
+        "MBTPS1",
+        "MBTPS2"
+      ],
+      "mouse": [
+        "Srebf1",
+        "Srebf2",
+        "Scap",
+        "Insig1",
+        "Insig2",
+        "Mbtps1",
+        "Mbtps2"
+      ]
+    },
+    "LXR_Axis": {
+      "human": [
+        "NR1H2",
+        "NR1H3",
+        "RXRA",
+        "RXRB",
+        "RXRG"
+      ],
+      "mouse": [
+        "Nr1h2",
+        "Nr1h3",
+        "Rxra",
+        "Rxrb",
+        "Rxrg"
+      ]
+    },
+    "PPAR_Axis": {
+      "human": [
+        "PPARA",
+        "PPARD",
+        "PPARG"
+      ],
+      "mouse": [
+        "Ppara",
+        "Ppard",
+        "Pparg"
+      ]
+    }
+  },
+  "cyp_lox_enzymes": {
+    "CYP_Epoxygenases_Cardiovascular": {
+      "human": [
+        "CYP2C8",
+        "CYP2C9",
+        "CYP2C18",
+        "CYP2C19",
+        "CYP2J2"
+      ],
+      "mouse": [
+        "Cyp2c37",
+        "Cyp2c29",
+        "Cyp2c38",
+        "Cyp2c39",
+        "Cyp2j6"
+      ]
+    },
+    "CYP_omega_Hydroxylases_Inflammatory": {
+      "human": [
+        "CYP4A11",
+        "CYP4F2",
+        "CYP4F3",
+        "CYP4F8"
+      ],
+      "mouse": [
+        "Cyp4a12a",
+        "Cyp4f13",
+        "Cyp4f15",
+        "Cyp4f14"
+      ]
+    },
+    "CYP_LTB4_Resolution": {
+      "human": [
+        "CYP4F2",
+        "CYP4F3"
+      ],
+      "mouse": [
+        "Cyp4f13",
+        "Cyp4f15"
+      ]
+    },
+    "LOX_Leukotriene_Synthesis": {
+      "human": [
+        "ALOX5",
+        "ALOX5AP"
+      ],
+      "mouse": [
+        "Alox5",
+        "Alox5ap"
+      ]
+    },
+    "LOX_Lipoxin_Symmetry_Remodeling": {
+      "human": [
+        "ALOX12",
+        "ALOX15",
+        "ALOX15B"
+      ],
+      "mouse": [
+        "Alox12",
+        "Alox15",
+        "Alox8"
+      ]
+    }
+  },
+  "cell_adhesion_receptors": {
+    "Integrins_Leukocyte_Adhesion": {
+      "human": [
+        "ITGAM",
+        "ITGAL",
+        "ITGB2",
+        "ITGA4",
+        "ITGB1"
+      ],
+      "mouse": [
+        "Itgam",
+        "Itgal",
+        "Itgb2",
+        "Itga4",
+        "Itgb1"
+      ]
+    },
+    "Selectins_Vascular_Tethering": {
+      "human": [
+        "SELL",
+        "SELP",
+        "SELE"
+      ],
+      "mouse": [
+        "Sell",
+        "Selp",
+        "Sele"
+      ]
+    },
+    "Selectin_Glycoprotein_Ligands": {
+      "human": [
+        "SELPLG",
+        "SPN",
+        "CD44"
+      ],
+      "mouse": [
+        "Selplg",
+        "Spn",
+        "Cd44"
+      ]
+    },
+    "Raft_Activation_Scaffolding": {
+      "human": [
+        "CAV1",
+        "PDIA4",
+        "TLN1"
+      ],
+      "mouse": [
+        "Cav1",
+        "Pdia4",
+        "Tln1"
+      ]
+    }
+  },
+  "cytoskeletal_gtpases": {
+    "Rho_GTPases_Morphology": {
+      "human": [
+        "RHOA",
+        "RAC1",
+        "CDC42"
+      ],
+      "mouse": [
+        "Rhoa",
+        "Rac1",
+        "Cdc42"
+      ]
+    },
+    "PLD_PA_Generators": {
+      "human": [
+        "PLD1",
+        "PLD2"
+      ],
+      "mouse": [
+        "Pld1",
+        "Pld2"
+      ]
+    },
+    "Actin_Branching_WASP_WAVE": {
+      "human": [
+        "WAS",
+        "WASF1",
+        "ACTR2",
+        "ACTR3"
+      ],
+      "mouse": [
+        "Was",
+        "Wasf1",
+        "Actr2",
+        "Actr3"
+      ]
+    },
+    "Actomyosin_Contractility_ROCK": {
+      "human": [
+        "ROCK1",
+        "ROCK2"
+      ],
+      "mouse": [
+        "Rock1",
+        "Rock2"
+      ]
+    }
+  }
+}

@@ -92,58 +92,146 @@
 })();
 
       // Programmatic Download Trigger via Custom Message Handler
+      window._registeredAppCustomHandlers = window._registeredAppCustomHandlers || {};
+      function registerAppCustomHandlerOnce(name, fn) {
+        if (!window.Shiny || typeof window.Shiny.addCustomMessageHandler !== 'function') return;
+        if (window._registeredAppCustomHandlers[name]) return;
+        try {
+          window.Shiny.addCustomMessageHandler(name, fn);
+          window._registeredAppCustomHandlers[name] = true;
+        } catch(e) {
+          window._registeredAppCustomHandlers[name] = true;
+        }
+      }
+
       function initAppCustomHandlers() {
         if (window.Shiny && typeof window.Shiny.addCustomMessageHandler === 'function') {
-          try {
-            window.Shiny.addCustomMessageHandler('triggerClick', function(message) {
-              if (message && message.id) {
-                var el = document.getElementById(message.id);
-                if (el && typeof el.click === 'function') {
-                  el.click();
-                }
+          registerAppCustomHandlerOnce('triggerClick', function(message) {
+            if (message && message.id) {
+              var el = document.getElementById(message.id);
+              if (el && typeof el.click === 'function') {
+                el.click();
               }
-            });
+            }
+          });
 
-            window.Shiny.addCustomMessageHandler('setTimePointControlState', function(msg) {
-              if (!msg || !msg.id) return;
-              var el = document.getElementById(msg.id);
-              var container = msg.containerId ? document.getElementById(msg.containerId) : (el ? el.closest('.timepoint-checkbox-container') : null);
+          registerAppCustomHandlerOnce('setTimePointControlState', function(msg) {
+            if (!msg || !msg.id) return;
+            var el = document.getElementById(msg.id);
+            var container = msg.containerId ? document.getElementById(msg.containerId) : (el ? el.closest('.timepoint-checkbox-container') : null);
 
-              if (msg.enabled) {
-                if (el) {
-                  el.disabled = false;
-                  el.removeAttribute('disabled');
-                  $(el).prop('disabled', false);
-                }
-                if (container) {
-                  container.classList.remove('control-disabled-greyed');
-                  $(container).css({'opacity': '1', 'cursor': 'default'});
-                }
-              } else {
-                if (el) {
-                  el.disabled = true;
-                  el.setAttribute('disabled', 'disabled');
-                  $(el).prop('disabled', true).prop('checked', false);
-                }
-                if (container) {
-                  container.classList.add('control-disabled-greyed');
-                  $(container).css({'opacity': '0.52', 'cursor': 'not-allowed'});
-                }
+            if (msg.enabled) {
+              if (el) {
+                el.disabled = false;
+                el.removeAttribute('disabled');
+                $(el).prop('disabled', false);
               }
-            });
-
-            window.Shiny.addCustomMessageHandler('updateFilteredHeatmapTabTitle', function(msg) {
-              if (typeof window.updateFilteredHeatmapTabTitle === 'function') {
-                window.updateFilteredHeatmapTabTitle(msg ? msg.contrast : '');
+              if (container) {
+                container.classList.remove('control-disabled-greyed');
+                $(container).css({'opacity': '1', 'cursor': 'default'});
               }
-            });
-
-            window.Shiny.addCustomMessageHandler('purgeOrphanedModals', function(msg) {
-              if (typeof window.purgeOrphanedModals === 'function') {
-                window.purgeOrphanedModals();
+            } else {
+              if (el) {
+                el.disabled = true;
+                el.setAttribute('disabled', 'disabled');
+                $(el).prop('disabled', true).prop('checked', false);
               }
-            });
-          } catch(e) {}
+              if (container) {
+                container.classList.add('control-disabled-greyed');
+                $(container).css({'opacity': '0.52', 'cursor': 'not-allowed'});
+              }
+            }
+          });
+
+          registerAppCustomHandlerOnce('updateFilteredHeatmapTabTitle', function(msg) {
+            if (typeof window.updateFilteredHeatmapTabTitle === 'function') {
+              window.updateFilteredHeatmapTabTitle(msg ? msg.contrast : '');
+            }
+          });
+
+          registerAppCustomHandlerOnce('purgeOrphanedModals', function(msg) {
+            if (typeof window.purgeOrphanedModals === 'function') {
+              window.purgeOrphanedModals();
+            }
+          });
+
+          registerAppCustomHandlerOnce('setPlotFocusSize', function(msg) {
+            if (!msg || !msg.id) return;
+            var el = document.getElementById(msg.id);
+            if (!el) return;
+            if (msg.width) {
+              el.style.width = msg.width;
+              el.setAttribute('data-focus-zoomed', 'true');
+            }
+            if (msg.height) {
+              el.style.height = msg.height;
+            }
+            setTimeout(function() {
+              window.dispatchEvent(new Event('resize'));
+              $(window).trigger('resize');
+            }, 35);
+          });
+
+          var _notifyShinyTimer1 = null;
+          var _notifyShinyTimer2 = null;
+          window.notifyShinyOutputsShown = function(scopeEl) {
+            if (window._isNotifyingShinyOutputs) return;
+            window._isNotifyingShinyOutputs = true;
+            try {
+              var $scope = scopeEl ? $(scopeEl) : $('.tab-pane.active');
+              if (!$scope || !$scope.length) $scope = $(document.body);
+              $scope.first().trigger('shown.bs.sendOutputHiddenState');
+              $scope.first().trigger('shown.sendImageSize');
+              $scope.find('.shiny-plot-output:visible').each(function() {
+                var img = this.querySelector('img');
+                if (img) {
+                  img.style.display = 'block';
+                  if (!this.getAttribute('data-custom-plot-size') && !this.getAttribute('data-focus-zoomed')) {
+                    img.style.maxWidth = '100%';
+                  }
+                }
+              });
+              window.dispatchEvent(new Event('resize'));
+              $(window).trigger('resize');
+            } catch (err) {
+            } finally {
+              window._isNotifyingShinyOutputs = false;
+            }
+          };
+
+          window.scheduleNotifyShinyOutputsShown = function(scopeEl) {
+            window.notifyShinyOutputsShown(scopeEl);
+            if (_notifyShinyTimer1) clearTimeout(_notifyShinyTimer1);
+            if (_notifyShinyTimer2) clearTimeout(_notifyShinyTimer2);
+            _notifyShinyTimer1 = setTimeout(function() {
+              window.notifyShinyOutputsShown(scopeEl);
+            }, 60);
+            _notifyShinyTimer2 = setTimeout(function() {
+              window.notifyShinyOutputsShown(scopeEl);
+            }, 200);
+          };
+
+          registerAppCustomHandlerOnce('triggerResizeForActiveTab', function(msg) {
+            if (typeof window.scheduleNotifyShinyOutputsShown === 'function') {
+              window.scheduleNotifyShinyOutputsShown();
+            }
+          });
+
+          registerAppCustomHandlerOnce('dataFilesUploaded', function(msg) {
+            $('.btn-launch-default-analysis').prop('disabled', false).html('<i class="fa-solid fa-play me-1"></i> Launch Analysis (Default Parameters)');
+            var $runBtn = $('.btn-run-analysis, #data_hub-runAnalysis');
+            if ($runBtn.length) {
+              $runBtn.addClass('btn-run-analysis-primed');
+            }
+          });
+
+          registerAppCustomHandlerOnce('navigateToFeatureLauncher', function(msg) {
+            if (msg && msg.tab && typeof window.navigateToFeatureTab === 'function') {
+              setTimeout(function() {
+                window.navigateToFeatureTab(msg.tab);
+              }, 120);
+            }
+          });
         }
       }
       initAppCustomHandlers();
@@ -1171,45 +1259,189 @@
       };
 
       document.addEventListener('DOMContentLoaded', function() {
+        var shouldAttachPlotCanvasHandle = function(el) {
+          if (!el || !el.classList || !el.classList.contains('shiny-plot-output')) return false;
+          if (el.classList.contains('ui-resizable')) return false;
+          if (el.closest('.composition-card-tabs') ||
+              el.closest('.longitudinal-plot-container') ||
+              el.closest('.longitudinal-plot-frame') ||
+              el.closest('.prop-plot-scroll-viewport') ||
+              el.closest('.composition-donut-viewport') ||
+              el.closest('.structural-main-scroll-viewport') ||
+              el.closest('.publication-canvas-frame')) {
+            return false;
+          }
+          return true;
+        };
+
+        var bindPlotCanvasHandleDrag = function(handleEl, plotEl) {
+          handleEl.addEventListener('mousedown', function(e) {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+
+            var rect = plotEl.getBoundingClientRect();
+            var startX = e.clientX;
+            var startY = e.clientY;
+            var startW = rect.width;
+            var startH = rect.height;
+
+            var availW = startW;
+            if (plotEl.parentElement) {
+              var cs = window.getComputedStyle(plotEl.parentElement);
+              var padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+              availW = Math.max(260, plotEl.parentElement.clientWidth - padX);
+            }
+            var maxW = Math.max(startW, availW, 320);
+
+            // Release fixed inline height on any outer ui-resizable wrapper so footnotes below never clip
+            var outerRes = plotEl.parentElement ? plotEl.parentElement.closest('.ui-resizable') : null;
+            if (outerRes && outerRes !== plotEl) {
+              outerRes.style.height = 'auto';
+            }
+
+            plotEl.classList.add('is-dragging-plot-canvas');
+            $(plotEl).data('user-resized', true);
+
+            var rafId = null;
+            var onMove = function(ev) {
+              var dx = ev.clientX - startX;
+              var dy = ev.clientY - startY;
+              if (rafId) window.cancelAnimationFrame(rafId);
+              rafId = window.requestAnimationFrame(function() {
+                var newW = Math.max(260, Math.min(maxW, Math.round(startW + dx)));
+                var newH = Math.max(220, Math.min(2800, Math.round(startH + dy)));
+                plotEl.setAttribute('data-custom-plot-size', 'true');
+                plotEl.style.width = (Math.abs(newW - maxW) <= 8) ? '100%' : (newW + 'px');
+                plotEl.style.height = newH + 'px';
+
+                var img = plotEl.querySelector('img');
+                if (img) {
+                  img.style.width = '100%';
+                  img.style.height = '100%';
+                  img.style.maxWidth = '100%';
+                  img.style.maxHeight = '100%';
+                  img.style.objectFit = 'fill';
+                  img.style.display = 'block';
+                }
+              });
+            };
+
+            var onUp = function() {
+              if (rafId) window.cancelAnimationFrame(rafId);
+              document.removeEventListener('mousemove', onMove);
+              document.removeEventListener('mouseup', onUp);
+              plotEl.classList.remove('is-dragging-plot-canvas');
+              $(plotEl).data('user-resized', false);
+
+              var finalW = Math.round(plotEl.clientWidth);
+              var finalH = Math.round(plotEl.clientHeight);
+              $(plotEl).data('orig-plot-h', finalH);
+
+              if (plotEl.id && window.Shiny && window.Shiny.setInputValue && finalW > 0 && finalH > 0) {
+                window.Shiny.setInputValue(plotEl.id + '_size', {
+                  width: finalW,
+                  height: finalH,
+                  ts: Date.now()
+                });
+              }
+              setTimeout(function() {
+                window.dispatchEvent(new Event('resize'));
+                $(window).trigger('resize');
+              }, 60);
+            };
+
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', onUp);
+          });
+        };
+
+        var ensurePlotResizeHandle = function(el) {
+          if (!shouldAttachPlotCanvasHandle(el)) return;
+          el.classList.add('has-plot-resize-anchor');
+
+          if (el.getAttribute('data-custom-plot-size') === 'true') {
+            var renderedImg = el.querySelector('img');
+            if (renderedImg) {
+              renderedImg.style.width = '100%';
+              renderedImg.style.height = '100%';
+              renderedImg.style.maxWidth = '100%';
+              renderedImg.style.maxHeight = '100%';
+              renderedImg.style.objectFit = 'fill';
+              renderedImg.style.display = 'block';
+            }
+          }
+
+          if (!el.querySelector('img, canvas, svg')) return;
+          if (el.querySelector(':scope > .plot-canvas-resize-handle')) return;
+
+          var handle = document.createElement('div');
+          handle.className = 'plot-canvas-resize-handle';
+          handle.title = 'Drag to resize plot canvas independently (width & height)';
+          bindPlotCanvasHandleDrag(handle, el);
+          el.appendChild(handle);
+        };
+
         if (window.ResizeObserver) {
           var ro = new ResizeObserver(function(entries) {
-            // If the user manually resized the plot via its own anchor, update our tracking max-height
-            entries.forEach(function(entry) {
+            window.requestAnimationFrame(function() {
+              entries.forEach(function(entry) {
                 var el = $(entry.target);
-                if(el.hasClass('shiny-plot-output') && el.data('user-resized')) {
-                    el.data('orig-plot-h', el.height());
+                if (el.hasClass('shiny-plot-output') && el.data('user-resized')) {
+                  el.data('orig-plot-h', el.height());
                 }
+              });
             });
           });
+
           var attachPlotListeners = function(el) {
-              if (el.hasAttribute('data-resize-observed')) return;
-              el.setAttribute('data-resize-observed', 'true');
-              ro.observe(el);
-              el.addEventListener('mousedown', function(e) {
-                  if (e.offsetX > el.offsetWidth - 20 && e.offsetY > el.offsetHeight - 20) {
-                      $(el).data('user-resized', true);
-                  }
-              });
-              document.addEventListener('mouseup', function() {
-                  $(el).data('user-resized', false);
-              });
+            if (!el || el.nodeType !== 1) return;
+            ensurePlotResizeHandle(el);
+            if (el.hasAttribute('data-resize-observed')) return;
+            el.setAttribute('data-resize-observed', 'true');
+            ro.observe(el);
           };
 
-          // Setup MutationObserver to attach listeners to newly created dynamically rendered plots
+          // Attach listeners to newly created or re-rendered Shiny plot outputs
           var mo = new MutationObserver(function(mutations) {
-              mutations.forEach(function(mutation) {
-                  mutation.addedNodes.forEach(function(node) {
-                      if (node.nodeType === 1) { // ELEMENT_NODE
-                          if (node.classList.contains('shiny-plot-output')) attachPlotListeners(node);
-                          node.querySelectorAll('.shiny-plot-output').forEach(attachPlotListeners);
-                      }
-                  });
+            mutations.forEach(function(mutation) {
+              var allHandlesOnly = mutation.addedNodes.length > 0;
+              mutation.addedNodes.forEach(function(node) {
+                if (node.nodeType !== 1 || !node.classList.contains('plot-canvas-resize-handle')) {
+                  allHandlesOnly = false;
+                }
               });
+              if (allHandlesOnly) return;
+
+              if (mutation.target && mutation.target.nodeType === 1) {
+                var parentPlot = mutation.target.classList.contains('shiny-plot-output')
+                  ? mutation.target
+                  : (mutation.target.closest ? mutation.target.closest('.shiny-plot-output') : null);
+                if (parentPlot) {
+                  ensurePlotResizeHandle(parentPlot);
+                }
+              }
+
+              mutation.addedNodes.forEach(function(node) {
+                if (node.nodeType === 1) {
+                  if (node.classList.contains('shiny-plot-output')) attachPlotListeners(node);
+                  if (node.querySelectorAll) {
+                    node.querySelectorAll('.shiny-plot-output').forEach(attachPlotListeners);
+                  }
+                }
+              });
+            });
           });
-          
+
           mo.observe(document.body, { childList: true, subtree: true });
 
-          // Also attach to any initially existing plots
+          $(document).on('shiny:value', function(ev) {
+            if (ev && ev.target && ev.target.classList && ev.target.classList.contains('shiny-plot-output')) {
+              var targetEl = ev.target;
+              setTimeout(function() { ensurePlotResizeHandle(targetEl); }, 30);
+            }
+          });
+
           setTimeout(function() {
             document.querySelectorAll('.shiny-plot-output').forEach(attachPlotListeners);
           }, 500);
@@ -1310,6 +1542,7 @@
                  newPlotH = 3200;
              }
              
+             plot.removeAttr('data-custom-plot-size');
              plot.css('height', newPlotH + 'px');
              plot.css('width', '100%');
          });
@@ -1338,6 +1571,9 @@
                  }
              }
           });
+          if (!target.hasClass('shiny-plot-output')) {
+             target.css('height', 'auto');
+          }
           clearTimeout(resizeStopTimer);
           resizeStopTimer = setTimeout(function() {
              window.dispatchEvent(new Event('resize'));
@@ -1399,7 +1635,9 @@
           if (targetTab) {
             var $pane = $(targetTab);
             $pane.find('.shiny-plot-output').each(function() {
-              $(this).css('width', '100%');
+              if (!this.getAttribute('data-focus-zoomed')) {
+                $(this).css('width', '100%');
+              }
               $(this).removeData('orig-plot-h');
               $(this).removeData('chrome-h');
             });
@@ -1412,8 +1650,9 @@
           $('.ui-resizable').each(function() {
             adjustResizableContainer($(this));
           });
-          window.dispatchEvent(new Event('resize'));
-          $(window).trigger('resize');
+          if (typeof window.scheduleNotifyShinyOutputsShown === 'function') {
+            window.scheduleNotifyShinyOutputsShown(targetTab || null);
+          }
         });
         $(document).on('shiny:connected shiny:value shiny:idle', tagDownloadButtons);
       }
@@ -1424,7 +1663,7 @@
         var plots = document.querySelectorAll('.shiny-plot-output');
         for (var i = 0; i < plots.length; i++) {
           var plot = plots[i];
-          var hasMedia = plot.querySelector('img, canvas, svg');
+          var hasMedia = plot.querySelector('img, canvas, svg') || plot.classList.contains('shiny-output-error');
           var existingOverlays = plot.querySelectorAll('.empty-plot-overlay');
           if (hasMedia) {
             existingOverlays.forEach(function(el) { el.remove(); });
@@ -1760,12 +1999,19 @@
           e.preventDefault();
           e.stopPropagation();
           var $btn = $(this);
-          $btn.prop('disabled', true).html('<i class=\"fa-solid fa-spinner fa-spin me-1\"></i> Launching Analysis...');
+          $btn.prop('disabled', true).html('<i class="fa-solid fa-spinner fa-spin me-1"></i> Launching Analysis [25/100]');
           $('.btn-launch-default-analysis').prop('disabled', true);
           if (window.Shiny && typeof window.Shiny.setInputValue === 'function') {
             window.Shiny.setInputValue('data_hub-launch_default_analysis', Math.random(), {priority: 'event'});
             window.Shiny.setInputValue('launch_default_analysis', Math.random(), {priority: 'event'});
           }
+          setTimeout(function() {
+            $('.btn-launch-default-analysis').prop('disabled', false).html('<i class="fa-solid fa-play me-1"></i> Launch Analysis (Default Parameters)');
+          }, 2500);
+        });
+
+        $(document).on('shiny:idle', function() {
+          $('.btn-launch-default-analysis:disabled').prop('disabled', false).html('<i class="fa-solid fa-play me-1"></i> Launch Analysis (Default Parameters)');
         });
 
         // Automated Verification Support: Auto-trigger default analysis when URL has ?autostart=1
@@ -2086,7 +2332,45 @@
           ]
         },
         {
-          hypertab: "6. Reference & Methods",
+          hypertab: "6. Integrated Analysis",
+          shortTitle: "Integrated Analysis",
+          icon: "fa-layer-group",
+          subtabs: [
+            {
+              label: "Precursor x Mediator Coupling",
+              icon: "fa-link",
+              target: "Precursor x Mediator Coupling",
+              reqModality: "l1_l2",
+              subsubtabs: [
+                { label: "Unfiltered Coupling Heatmap", icon: "fa-table-cells", target: "Unfiltered Coupling Heatmap" },
+                { label: "Filtered Coupling Heatmap", icon: "fa-filter", target: "Filtered Coupling Heatmap" },
+                { label: "Multi-Group & Timecourse Profiles", icon: "fa-layer-group", target: "Multi-Group & Timecourse Profiles" },
+                { label: "Differential Coupling Rewiring", icon: "fa-code-compare", target: "Differential Coupling Rewiring" },
+                { label: "Violin View", icon: "fa-scale-unbalanced", target: "Violin View" },
+                { label: "Sample Regression", icon: "fa-braille", target: "Sample Regression" }
+              ]
+            },
+            {
+              label: "Multi-Omics Hub",
+              icon: "fa-cubes",
+              target: "Multi-Omics Hub",
+              reqModality: "rna",
+              subsubtabs: [
+                { label: "Pathway Overlay", icon: "fa-diagram-project", target: "Pathway Overlay" },
+                { label: "Pathway Shifts", icon: "fa-arrows-left-right", target: "Pathway Shifts" },
+                { label: "Quadrant Scatter Plot", icon: "fa-braille", target: "Quadrant Scatter Plot" },
+                { label: "Coregulation Dashboard", icon: "fa-calculator", target: "Coregulation Dashboard" }
+              ]
+            },
+            { label: "Pathway Correlation", icon: "fa-table-cells", target: "Pathway Correlation", reqModality: "rna" },
+            { label: "Correlation Explorer", icon: "fa-braille", target: "Correlation Explorer", reqModality: "rna" },
+            { label: "Pathway Shifts", icon: "fa-arrows-left-right", target: "Pathway Shifts", reqModality: "rna" },
+            { label: "Target Cross-Explorer", icon: "fa-crosshairs", target: "Target Cross-Explorer", reqModality: "rna" },
+            { label: "Correlation Networks", icon: "fa-circle-nodes", target: "Correlation Networks", reqModality: "rna" }
+          ]
+        },
+        {
+          hypertab: "7. Reference & Methods",
           shortTitle: "Reference & Methods",
           icon: "fa-book-bookmark",
           subtabs: [
@@ -2115,7 +2399,9 @@
         "3. Quantitative": "Heatmap",
         "4. Structural": "Dot Plots",
         "5. Targeted Analysis": "Functional Ratios",
-        "6. Reference & Methods": "Math Proof"
+        "6. Integrated Analysis": "Precursor x Mediator Coupling",
+        "6. Reference & Methods": "Math Proof",
+        "7. Reference & Methods": "Math Proof"
       };
 
       var activeSubsubMap = {
@@ -2126,6 +2412,8 @@
         "Main Class & Acyl Chain Proportions": "Stacked Proportions",
         "Structural Grid": "Single Class View",
         "Quality Check": "PCA Score Plots",
+        "Precursor x Mediator Coupling": "Unfiltered Coupling Heatmap",
+        "Multi-Omics Hub": "Pathway Overlay",
         "Math Proof": "step1"
       };
 
@@ -2204,6 +2492,9 @@
         } else if (wfKey === 'targeted') {
           strokeColor = "#7c3aed";
           nodeColor = "#7c3aed";
+        } else if (wfKey === 'multiomics') {
+          strokeColor = "#0284c7";
+          nodeColor = "#0284c7";
         } else if (wfKey === 'data' || wfKey === 'reference') {
           strokeColor = "#475569";
           nodeColor = "#64748b";
@@ -2243,6 +2534,7 @@
           else if (parentWorkflow.indexOf("Quantitative") !== -1) wfKey = "quantitative";
           else if (parentWorkflow.indexOf("Structural") !== -1) wfKey = "structural";
           else if (parentWorkflow.indexOf("Targeted") !== -1) wfKey = "targeted";
+          else if (parentWorkflow.indexOf("Multi-Omics") !== -1 || parentWorkflow.indexOf("Integrated") !== -1) wfKey = "multiomics";
           else if (parentWorkflow.indexOf("Reference") !== -1) wfKey = "reference";
           $subsubnav.attr('data-workflow', wfKey);
           $('#secondary_subtab_bar').attr('data-workflow', wfKey);
@@ -2333,18 +2625,46 @@
         else if (entry.hypertab.indexOf("Quantitative") !== -1) wfKey = "quantitative";
         else if (entry.hypertab.indexOf("Structural") !== -1) wfKey = "structural";
         else if (entry.hypertab.indexOf("Targeted") !== -1) wfKey = "targeted";
+        else if (entry.hypertab.indexOf("Multi-Omics") !== -1 || entry.hypertab.indexOf("Integrated") !== -1) wfKey = "multiomics";
         else if (entry.hypertab.indexOf("Reference") !== -1) wfKey = "reference";
         $subnav.attr('data-workflow', wfKey);
         $('#tertiary_subsubtab_bar').attr('data-workflow', wfKey);
 
         var currentTarget = activeSubtabTarget || activeSubtabMap[entry.hypertab] || entry.subtabs[0].target;
+        var modSt = window.currentModalityState || { has_l1: true, has_l2: false, has_l3: false };
+        var isIntegratedMenu = (entry.hypertab.indexOf("Integrated") !== -1);
 
         var pillsHtml = '';
         entry.subtabs.forEach(function(st) {
           var isActive = (st.target === currentTarget);
-          pillsHtml += '<button type="button" class="subtab-pill ' + (isActive ? 'active' : '') + '" data-target="' + st.target + '">' +
+          var extraStyle = '';
+          var badgeHtml = '';
+
+          if (isIntegratedMenu && st.reqModality) {
+            var isUnlocked = false;
+            if (st.reqModality === 'l1_l2') {
+              isUnlocked = !!(modSt.has_l1 && modSt.has_l2);
+            } else if (st.reqModality === 'rna') {
+              isUnlocked = !!((modSt.has_l1 || modSt.has_l2) && modSt.has_l3);
+            }
+            if (isUnlocked) {
+              if (!isActive) {
+                extraStyle = ' style="border: 1.5px solid #1e40af; background: #eff6ff; color: #0f172a; font-weight: 700;"';
+              }
+              badgeHtml = '<span style="display:inline-block; margin-left:5px; padding:1px 5px; border-radius:3px; font-size:9px; font-weight:700; background:' + (isActive ? 'rgba(255,255,255,0.22)' : '#1e40af') + '; color:#ffffff;">AVAILABLE</span>';
+            } else {
+              if (!isActive) {
+                extraStyle = ' style="opacity: 0.48; border: 1px dashed #cbd5e1; background: #f8fafc; color: #64748b;"';
+              }
+              var reqText = (st.reqModality === 'l1_l2') ? 'Req. Global+Med' : 'Req. Bulk RNA';
+              badgeHtml = '<span style="display:inline-block; margin-left:5px; padding:1px 5px; border-radius:3px; font-size:9px; font-weight:600; background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1;">' + reqText + '</span>';
+            }
+          }
+
+          pillsHtml += '<button type="button" class="subtab-pill ' + (isActive ? 'active' : '') + '" data-target="' + st.target + '"' + extraStyle + '>' +
             '<i class="fas ' + st.icon + '"></i>' +
             '<span>' + st.label + '</span>' +
+            badgeHtml +
           '</button>';
         });
 
@@ -2354,6 +2674,7 @@
 
         renderTertiarySubsubnavbar(currentTarget);
       }
+      window.renderSecondarySubnavbar = renderSecondarySubnavbar;
 
       // Quick Access pointToLog2FCFilter action
       window.pointToLog2FCFilter = function(e) {
@@ -2974,6 +3295,74 @@
           $('#secondary_subtab_bar').after(subsubnavHtml);
         }
 
+        function activateTopLevelNavbarTab(target) {
+          if (!target) return;
+          var $targetLink = $('.navbar-nav a.dropdown-item[data-value="' + target + '"], .navbar-nav a.nav-link[data-value="' + target + '"]').first();
+          if (!$targetLink.length) {
+            $targetLink = $('a.dropdown-item[data-value="' + target + '"], a[data-value="' + target + '"]').first();
+          }
+
+          // Clear stale .active classes across navbar dropdown-items and top-level nav-links
+          // so Bootstrap 5 Tab.show() never early-returns when switching back from RStudio Console Output.
+          $('.navbar-nav a.dropdown-item.active, .navbar-nav > li > a.nav-link.active').removeClass('active').attr('aria-selected', 'false');
+
+          if ($targetLink.length) {
+            if (window.bootstrap && window.bootstrap.Tab) {
+              try {
+                var bsTab = window.bootstrap.Tab.getOrCreateInstance($targetLink[0]);
+                if (bsTab) bsTab.show();
+              } catch(err) {}
+            }
+            $targetLink.addClass('active').attr('aria-selected', 'true');
+          }
+
+          // Enforce single active top-level .tab-pane so RStudio Console Output never stays grafted onto Tab 1..7
+          var $topPane = $('.tab-pane[data-value="' + target + '"]').filter(function() {
+            return $(this).parent().hasClass('tab-content') && $(this).parents('.tab-pane').length === 0;
+          }).first();
+          if (!$topPane.length) {
+            $topPane = $('.tab-pane[data-value="' + target + '"]').last();
+          }
+          if ($topPane.length) {
+            $topPane.siblings('.tab-pane').removeClass('active show');
+            $topPane.addClass('active show');
+          }
+
+          if (window.Shiny && typeof window.Shiny.setInputValue === 'function') {
+            window.Shiny.setInputValue('main_navbar', target);
+          }
+          if (typeof window.scheduleNotifyShinyOutputsShown === 'function') {
+            window.scheduleNotifyShinyOutputsShown($topPane);
+          }
+        }
+        window.activateTopLevelNavbarTab = activateTopLevelNavbarTab;
+
+        window.navigateToFeatureTab = function(targetSubtab) {
+          if (!targetSubtab) return;
+          for (var i = 0; i < NAV_STRUCTURE.length; i++) {
+            var entry = NAV_STRUCTURE[i];
+            var match = entry.subtabs.find(function(s) { return s.target === targetSubtab; });
+            if (match) {
+              $('#secondary_subtab_bar').show();
+              activeSubtabMap[entry.hypertab] = targetSubtab;
+              renderSecondarySubnavbar(entry.hypertab, targetSubtab);
+              activateTopLevelNavbarTab(targetSubtab);
+              $('.navbar-nav .nav-link').removeClass('active');
+              $('.navbar-nav li.dropdown').removeClass('active');
+              $('.navbar-nav a.dropdown-toggle').each(function() {
+                var txt = $(this).text().trim();
+                if (txt.indexOf(entry.hypertab) !== -1 || txt.indexOf(entry.shortTitle) !== -1) {
+                  $(this).addClass('active');
+                  $(this).closest('li.dropdown').addClass('active');
+                }
+              });
+              updateDockForTargetTab(targetSubtab);
+              return;
+            }
+          }
+          activateTopLevelNavbarTab(targetSubtab);
+        };
+
         // Intercept clicks on primary hyper tab links in .navbar-nav
         $(document).on('click', '.navbar-nav > li.dropdown > a.dropdown-toggle, .navbar-nav > li > a.nav-link', function(e) {
           var $link = $(this);
@@ -2986,30 +3375,49 @@
             e.preventDefault();
             e.stopPropagation();
 
+            $('#secondary_subtab_bar').show();
+
+            // Find desired target subtab (and if in 6. Integrated Analysis, prefer the first unlocked subtab)
+            var target = activeSubtabMap[entry.hypertab] || entry.subtabs[0].target;
+            if (entry.hypertab.indexOf("Integrated") !== -1 && window.currentModalityState) {
+              var ms = window.currentModalityState;
+              var curObj = entry.subtabs.find(function(s) { return s.target === target; });
+              var curUnlocked = curObj && (
+                (curObj.reqModality === 'l1_l2' && ms.has_l1 && ms.has_l2) ||
+                (curObj.reqModality === 'rna' && (ms.has_l1 || ms.has_l2) && ms.has_l3)
+              );
+              if (!curUnlocked) {
+                if (ms.has_l1 && ms.has_l2) {
+                  target = "Precursor x Mediator Coupling";
+                } else if ((ms.has_l1 || ms.has_l2) && ms.has_l3) {
+                  target = "Multi-Omics Hub";
+                }
+                activeSubtabMap[entry.hypertab] = target;
+              }
+            }
+            renderSecondarySubnavbar(entry.hypertab, target);
+            activateTopLevelNavbarTab(target);
+
             // Set primary hyper tab as active in navbar
             $('.navbar-nav .nav-link').removeClass('active');
             $('.navbar-nav li.dropdown').removeClass('active');
             $link.addClass('active');
             $link.closest('li.dropdown').addClass('active');
 
-            // Find desired target subtab
-            var target = activeSubtabMap[entry.hypertab] || entry.subtabs[0].target;
-            renderSecondarySubnavbar(entry.hypertab, target);
-
-            // Trigger Shiny tab activation for target subtab
-            var $targetLink = $('a[data-value="' + target + '"], a.dropdown-item[data-value="' + target + '"]');
-            if ($targetLink.length) {
-              if (window.bootstrap && window.bootstrap.Tab) {
-                try {
-                  var bsTab = window.bootstrap.Tab.getOrCreateInstance($targetLink[0]);
-                  if (bsTab) bsTab.show();
-                } catch(err) {}
-              }
-              $targetLink[0].click();
-            }
-
             // Unified Dock: Dock active plot controls and route to appropriate dock tab
             updateDockForTargetTab(target);
+          } else {
+            // Standalone top-level tab (e.g. RStudio Console Output)
+            var standaloneTarget = $link.attr('data-value') || linkText;
+            if (standaloneTarget) {
+              e.preventDefault();
+              e.stopPropagation();
+              $('#secondary_subtab_bar, #tertiary_subsubtab_bar').hide();
+              $('.navbar-nav .nav-link').removeClass('active');
+              $('.navbar-nav li.dropdown').removeClass('active');
+              activateTopLevelNavbarTab(standaloneTarget);
+              $link.addClass('active');
+            }
           }
         });
 
@@ -3021,6 +3429,7 @@
           var target = $pill.attr('data-target');
           if (!target) return;
 
+          $('#secondary_subtab_bar').show();
           $('#secondary_subtab_bar .subtab-pill').removeClass('active');
           $pill.addClass('active');
 
@@ -3034,18 +3443,7 @@
           }
 
           renderTertiarySubsubnavbar(target);
-
-          // Trigger click / tab show on underlying Shiny tab link
-          var $targetLink = $('a[data-value="' + target + '"], a.dropdown-item[data-value="' + target + '"]');
-          if ($targetLink.length) {
-            if (window.bootstrap && window.bootstrap.Tab) {
-              try {
-                var bsTab = window.bootstrap.Tab.getOrCreateInstance($targetLink[0]);
-                if (bsTab) bsTab.show();
-              } catch(err) {}
-            }
-            $targetLink[0].click();
-          }
+          activateTopLevelNavbarTab(target);
 
           // Unified Dock: Dock active plot controls and route to appropriate dock tab
           updateDockForTargetTab(target);
@@ -3086,6 +3484,22 @@
             var $hmContainer = $('#heatmap_barchart_tab-heatmap_tabs');
             if ($hmContainer.length) {
               $tabLink = $hmContainer.find('[data-bs-toggle="tab"], [data-toggle="tab"], button.nav-link, a.nav-link').filter(function() {
+                var v = $(this).attr('data-value') || $(this).text().trim();
+                return v === target || v === lookupTarget;
+              });
+            }
+          } else if (parentSubtab === 'Multi-Omics Hub') {
+            var $moContainer = $('#multiomics_tab-multiomicsTabs');
+            if ($moContainer.length) {
+              $tabLink = $moContainer.find('[data-bs-toggle="tab"], [data-toggle="tab"], button.nav-link, a.nav-link').filter(function() {
+                var v = $(this).attr('data-value') || $(this).text().trim();
+                return v === target || v === lookupTarget;
+              });
+            }
+          } else if (parentSubtab === 'Precursor x Mediator Coupling') {
+            var $gmContainer = $('#gm_coupling_tab-coupling_tabs');
+            if ($gmContainer.length) {
+              $tabLink = $gmContainer.find('[data-bs-toggle="tab"], [data-toggle="tab"], button.nav-link, a.nav-link').filter(function() {
                 var v = $(this).attr('data-value') || $(this).text().trim();
                 return v === target || v === lookupTarget;
               });
@@ -3146,6 +3560,10 @@
             setTimeout(applyDockCategoryTints, 300);
           } else if (parentSubtab === 'Structural Grid' && window.Shiny && typeof window.Shiny.setInputValue === 'function') {
             window.Shiny.setInputValue('structural_grid_tab-grid_tabs', target);
+          } else if (parentSubtab === 'Multi-Omics Hub' && window.Shiny && typeof window.Shiny.setInputValue === 'function') {
+            window.Shiny.setInputValue('multiomics_tab-multiomicsTabs', target);
+          } else if (parentSubtab === 'Precursor x Mediator Coupling' && window.Shiny && typeof window.Shiny.setInputValue === 'function') {
+            window.Shiny.setInputValue('gm_coupling_tab-coupling_tabs', target);
           } else if (parentSubtab === 'Math Proof') {
             if (window.Shiny && typeof window.Shiny.setInputValue === 'function') {
               window.Shiny.setInputValue('math_proof_tab-stepper_tabs', target);
@@ -3154,6 +3572,9 @@
 
           updateDockForTargetTab(target);
           updateDendrogramCanvas();
+          if (typeof window.scheduleNotifyShinyOutputsShown === 'function') {
+            window.scheduleNotifyShinyOutputsShown();
+          }
         });
 
         $(window).on('resize', function() {
@@ -3300,10 +3721,18 @@
 
       function dockActivePlotControls(targetTab) {
         var tabName = targetTab;
+        var $activePill = $('#secondary_subtab_bar .subtab-pill.active');
+        var activeParentSubtab = $activePill.length ? $activePill.attr('data-target') : null;
         if (!tabName) {
-          var $activePill = $('#secondary_subtab_bar .subtab-pill.active');
-          if ($activePill.length) {
-            tabName = $activePill.attr('data-target');
+          tabName = activeParentSubtab;
+        }
+        if (tabName && activeParentSubtab && tabName !== activeParentSubtab) {
+          for (var k = 0; k < NAV_STRUCTURE.length; k++) {
+            var parentObj = NAV_STRUCTURE[k].subtabs.find(function(s) { return s.target === activeParentSubtab; });
+            if (parentObj && parentObj.subsubtabs && parentObj.subsubtabs.some(function(sst) { return sst.target === tabName; })) {
+              tabName = activeParentSubtab;
+              break;
+            }
           }
         }
         if (!tabName) {
@@ -3352,8 +3781,8 @@
           $existingBlock.addClass('active').show();
           $dockContainer.find('.dock-empty-state').hide();
         } else {
-          // Look for sidebar-content in the tab-pane
-          var $pane = $('.tab-pane[data-value="' + tabName + '"]');
+          // Look for sidebar-content in the tab-pane (prefer top-level pane when duplicate data-value exists)
+          var $pane = $('.tab-pane[data-value="' + tabName + '"]').last();
           var $secSidebar = $pane.find('.bslib-sidebar-layout > aside.sidebar, aside.sidebar');
           var $secContent = $secSidebar.find('.sidebar-content');
 
@@ -3559,9 +3988,21 @@
         });
 
         $(document).on('shiny:value shiny:idle', function() {
-          applyDockCategoryTints();
-          updateDockSwitcherLayout();
-          setupDockResizeObserver();
+          setTimeout(function() {
+            var $ap = $('#secondary_subtab_bar .subtab-pill.active');
+            if ($ap.length) {
+              var curT = $ap.attr('data-target');
+              if (curT && $('#docked_active_plot_controls .docked-module-block[data-docked-for="' + curT + '"]').length === 0) {
+                var $pane = $('.tab-pane[data-value="' + curT + '"]').last();
+                if ($pane.find('aside.sidebar .sidebar-content').children().length > 0) {
+                  dockActivePlotControls(curT);
+                }
+              }
+            }
+            applyDockCategoryTints();
+            updateDockSwitcherLayout();
+            setupDockResizeObserver();
+          }, 25);
         });
 
         $(window).on('resize orientationchange', function() {
@@ -3590,9 +4031,685 @@
         }, 800);
       }
 
+      window.triggerLaunchPipelineFromMultiOmics = function(e) {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+        var runBtn = document.getElementById('data_hub-runAnalysis');
+        if (runBtn) {
+          runBtn.click();
+        } else if (window.Shiny && typeof window.Shiny.setInputValue === 'function') {
+          window.Shiny.setInputValue('data_hub-runAnalysis', Math.floor(Date.now() / 1000), {priority: 'event'});
+        }
+      };
+
+      function initProgressPercentageObserver() {
+        var isDecorating = false;
+        var decorateProgress = function() {
+          if (isDecorating) return;
+          var $progs = $('.shiny-progress, .shiny-progress-notification').not('#global-shiny-busy-banner');
+          var busyBanner = document.getElementById('global-shiny-busy-banner');
+          if ($progs.length > 0 && busyBanner && busyBanner.style.display !== 'none') {
+            busyBanner.style.opacity = '0';
+            busyBanner.style.display = 'none';
+          }
+          if (!$progs.length) return;
+          isDecorating = true;
+          try {
+            if ($progs.length > 1) {
+              $progs.slice(0, -1).css('display', 'none');
+            }
+            var $activeProg = $progs.last();
+            var $bar = $activeProg.find('.progress-bar');
+            if ($bar.length) {
+              var barEl = $bar[0];
+              var styleW = barEl.getAttribute('style') || '';
+              var m = styleW.match(/width:\s*([0-9.]+)%/i);
+              var pct = m ? Math.min(100, Math.max(0, Math.round(parseFloat(m[1])))) : null;
+              if (pct !== null) {
+                if (barEl.textContent !== '') {
+                  barEl.textContent = '';
+                }
+                var $txt = $activeProg.find('.progress-text');
+                if ($txt.length) {
+                  var $badge = $txt.find('.shiny-pct-badge');
+                  if (!$badge.length) {
+                    $badge = $('<span class="shiny-pct-badge" style="float:right; margin-left:10px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:700;"></span>');
+                    $txt.prepend($badge);
+                  }
+                  var badgeText = pct + '%';
+                  if ($badge[0].textContent !== badgeText) {
+                    $badge[0].textContent = badgeText;
+                  }
+                }
+              }
+            }
+          } finally {
+            isDecorating = false;
+          }
+        };
+        if (window.MutationObserver && document.body) {
+          var obs = new MutationObserver(function(mutations) {
+            if (isDecorating) return;
+            var relevant = false;
+            for (var i = 0; i < mutations.length; i++) {
+              var t = mutations[i].target;
+              if (t && t.nodeType === 1 && t.id !== 'global-shiny-busy-bar' && !t.closest('#global-shiny-busy-banner')) {
+                if (t.classList && (t.classList.contains('progress-bar') || t.classList.contains('shiny-progress') || t.classList.contains('shiny-progress-notification') || t.id === 'shiny-notification-panel')) {
+                  relevant = true;
+                  break;
+                }
+              }
+            }
+            if (relevant) {
+              decorateProgress();
+            }
+          });
+          obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+        }
+      }
+
+      function initGlobalBusyProgressBanner() {
+        var staleBanner = document.getElementById('global-shiny-busy-banner');
+        if (staleBanner && staleBanner.parentNode) {
+          staleBanner.parentNode.removeChild(staleBanner);
+        }
+
+        function getActiveNativeProgress() {
+          return $('.shiny-progress, .shiny-progress-notification').not('#global-shiny-busy-banner').filter(function() {
+            return $(this).css('display') !== 'none' && $(this).css('visibility') !== 'hidden' && $(this).outerHeight() > 0;
+          });
+        }
+
+        registerAppCustomHandlerOnce('globalBusyStage', function(msg) {
+          if (!msg) return;
+          var $nativeProg = getActiveNativeProgress();
+          if ($nativeProg.length > 0) {
+            var $lastNative = $nativeProg.last();
+            if (typeof msg.pct === 'number') {
+              var boundedPct = Math.min(100, Math.max(5, Math.round(msg.pct)));
+              $lastNative.find('.progress-bar').css('width', boundedPct + '%');
+              $lastNative.find('.shiny-pct-badge').text(boundedPct + '%');
+            }
+            if (msg.stage) {
+              $lastNative.find('.progress-detail').text(msg.stage);
+            }
+          }
+        });
+      }
+
+      function initModalityDrivenUIRouter() {
+        var currentModalityState = {
+          has_l1: true, n_global: 0,
+          has_l2: false, n_mediators: 0,
+          has_l3: false, n_genes: 0,
+          n_samples: 0, is_processed: false,
+          mode: 'Global Lipidomics'
+        };
+        window.currentModalityState = currentModalityState;
+
+        var selectorState = {
+          cohort: 'synthetic_demo',
+          global: true,
+          mediators: true,
+          rna: false
+        };
+        window.modalitySelectorState = selectorState;
+
+        var defaultCohortCap = { global: true, mediators: true, rna: true, descGlobal: 'Membrane & Storage Lipidome', descMed: 'Bioactive SPM & Oxylipin Panel', descRna: 'Paired Transcriptome Matrix' };
+        var cohortCapabilities = {
+          synthetic_demo:    { global: true, mediators: true,  rna: true,  descGlobal: 'Demo Global Lipidome', descMed: 'Demo SPM & Oxylipin Panel', descRna: 'Demo Bulk RNA-seq Matrix' },
+          demo_longitudinal: { global: true, mediators: false, rna: false, descGlobal: 'Multi-Timepoint Lipidome', descMed: 'Not in longitudinal demo', descRna: 'Not in longitudinal demo' }
+        };
+
+        function styleModalityCardElement(prefix, modKey, isSelected, isSupported, isSidebar) {
+          var card  = document.getElementById(prefix + '-mod-card-' + modKey);
+          var icon  = document.getElementById(prefix + '-mod-icon-' + modKey);
+          var badge = document.getElementById(prefix + '-mod-badge-' + modKey);
+          var desc  = document.getElementById(prefix + '-mod-desc-' + modKey);
+          if (!card) return;
+
+          if (!isSupported) {
+            card.style.border = '1px dashed #cbd5e1';
+            card.style.background = '#f8fafc';
+            card.style.opacity = '0.5';
+            card.style.cursor = 'not-allowed';
+            card.style.boxShadow = 'none';
+            if (icon) {
+              icon.className = 'fas fa-ban me-1';
+              icon.style.color = '#94a3b8';
+            }
+            if (badge) {
+              badge.textContent = 'N/A';
+              badge.style.cssText = 'background:#f1f5f9; color:#94a3b8; border:1px solid #cbd5e1; font-size:' + (isSidebar ? '9.5px' : '0.66rem') + '; font-weight:600; padding:' + (isSidebar ? '1px 5px' : '2px 6px') + '; border-radius:4px;';
+            }
+            if (desc) desc.style.color = '#94a3b8';
+            return;
+          }
+
+          card.style.opacity = '1';
+          card.style.cursor = 'pointer';
+          if (isSelected) {
+            card.style.border = '2px solid #1e40af';
+            card.style.background = '#eff6ff';
+            card.style.boxShadow = isSidebar ? 'none' : '0 1px 3px rgba(30, 64, 175, 0.12)';
+            if (icon) {
+              icon.className = 'fas fa-square-check me-1';
+              icon.style.color = '#1e40af';
+            }
+            if (badge) {
+              badge.textContent = 'SELECTED';
+              badge.style.cssText = 'background:#1e40af; color:#ffffff; border:1px solid #1e40af; font-size:' + (isSidebar ? '9.5px' : '0.66rem') + '; font-weight:700; padding:' + (isSidebar ? '1px 5px' : '2px 6px') + '; border-radius:4px; letter-spacing:0.03em;';
+            }
+            if (desc) desc.style.color = '#1e3a8a';
+          } else {
+            card.style.border = '1px solid #cbd5e1';
+            card.style.background = '#ffffff';
+            card.style.boxShadow = 'none';
+            if (icon) {
+              icon.className = 'far fa-square me-1';
+              icon.style.color = '#94a3b8';
+            }
+            if (badge) {
+              badge.textContent = 'OFF';
+              badge.style.cssText = 'background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; font-size:' + (isSidebar ? '9.5px' : '0.66rem') + '; font-weight:600; padding:' + (isSidebar ? '1px 5px' : '2px 6px') + '; border-radius:4px; letter-spacing:0.03em;';
+            }
+            if (desc) desc.style.color = '#64748b';
+          }
+        }
+
+        function syncModalitySelectorUI() {
+          var cap = cohortCapabilities[selectorState.cohort] || defaultCohortCap;
+
+          ['welcome', 'sidebar'].forEach(function(prefix) {
+            var isSidebar = (prefix === 'sidebar');
+            var selEl = document.getElementById(prefix + '-cohort-select');
+            if (selEl && selEl.value !== selectorState.cohort) {
+              selEl.value = selectorState.cohort;
+            }
+
+            var dg = document.getElementById(prefix + '-mod-desc-global');
+            var dm = document.getElementById(prefix + '-mod-desc-mediators');
+            var dr = document.getElementById(prefix + '-mod-desc-rna');
+            if (dg) dg.textContent = cap.descGlobal;
+            if (dm) dm.textContent = cap.descMed;
+            if (dr) dr.textContent = cap.descRna;
+
+            styleModalityCardElement(prefix, 'global',    selectorState.global,    cap.global,    isSidebar);
+            styleModalityCardElement(prefix, 'mediators', selectorState.mediators, cap.mediators, isSidebar);
+            styleModalityCardElement(prefix, 'rna',       selectorState.rna,       cap.rna,       isSidebar);
+          });
+
+          var hasL1L2 = selectorState.global && selectorState.mediators;
+          var hasRNA  = (selectorState.global || selectorState.mediators) && selectorState.rna;
+          var hasAnyIntegration = hasL1L2 || hasRNA;
+
+          // Update Standard Tabs text
+          var stdText = '';
+          var sideText = '';
+          if (selectorState.global && selectorState.mediators) {
+            stdText  = 'Combined Lipidome Active (61 Functional Ratios & 39-Node PL->SPM Cascade)';
+            sideText = 'Active: Global + Mediators' + (selectorState.rna ? ' + Bulk RNA-seq (All 7 Integrated Panels)' : ' -> Unlocks Precursor x Mediator Coupling');
+          } else if (selectorState.mediators && !selectorState.global) {
+            stdText  = 'Lipid Mediators Only Active (13 SPM/Oxylipin Ratios & 11-Node Cascade)';
+            sideText = 'Active: Lipid Mediators' + (selectorState.rna ? ' + Bulk RNA-seq (6 Multi-Omics Panels)' : ' Only (Independent Analysis, Tabs 2-5)');
+          } else {
+            stdText  = 'Global Lipidomics Only Active (41 Structural/Energy Ratios & 28-Node Pathway)';
+            sideText = 'Active: Global Lipidomics' + (selectorState.rna ? ' + Bulk RNA-seq (6 Multi-Omics Panels)' : ' Only (Independent Analysis, Tabs 2-5)');
+          }
+
+          var wStd = document.getElementById('welcome-preview-standard-status');
+          if (wStd) wStd.textContent = stdText;
+          var sStd = document.getElementById('sidebar-preview-standard-status');
+          if (sStd) sStd.textContent = sideText;
+
+          // Update Welcome Preview Panel Group 1 (Precursor x Mediator Coupling)
+          var pL1L2 = document.getElementById('welcome-preview-panel-l1l2');
+          var bL1L2 = document.getElementById('welcome-preview-badge-l1l2');
+          if (pL1L2 && bL1L2) {
+            if (hasL1L2) {
+              pL1L2.style.border = '2px solid #1e40af';
+              pL1L2.style.background = '#eff6ff';
+              pL1L2.style.opacity = '1';
+              bL1L2.textContent = 'AVAILABLE';
+              bL1L2.style.cssText = 'background:#1e40af; color:#ffffff; font-size:0.65rem; font-weight:700; padding:2px 6px; border-radius:4px; white-space:nowrap;';
+            } else {
+              pL1L2.style.border = '1px dashed #cbd5e1';
+              pL1L2.style.background = '#f8fafc';
+              pL1L2.style.opacity = '0.6';
+              bL1L2.textContent = 'REQ. GLOBAL+MED';
+              bL1L2.style.cssText = 'background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; font-size:0.65rem; font-weight:600; padding:2px 6px; border-radius:4px; white-space:nowrap;';
+            }
+          }
+
+          // Update Welcome Preview Panel Group 2 (Lipidome x Bulk RNA-seq)
+          var pRNA = document.getElementById('welcome-preview-panel-rna');
+          var bRNA = document.getElementById('welcome-preview-badge-rna');
+          if (pRNA && bRNA) {
+            if (hasRNA) {
+              pRNA.style.border = '2px solid #1e40af';
+              pRNA.style.background = '#eff6ff';
+              pRNA.style.opacity = '1';
+              bRNA.textContent = 'AVAILABLE (6 PANELS)';
+              bRNA.style.cssText = 'background:#1e40af; color:#ffffff; font-size:0.65rem; font-weight:700; padding:2px 6px; border-radius:4px; white-space:nowrap;';
+            } else {
+              pRNA.style.border = '1px dashed #cbd5e1';
+              pRNA.style.background = '#f8fafc';
+              pRNA.style.opacity = '0.6';
+              bRNA.textContent = 'REQ. BULK RNA';
+              bRNA.style.cssText = 'background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; font-size:0.65rem; font-weight:600; padding:2px 6px; border-radius:4px; white-space:nowrap;';
+            }
+          }
+
+          // Enable/dim the "Load & Open 6. Integrated Analysis" buttons
+          ['welcome-btn-run-integrated', 'sidebar-btn-run-integrated'].forEach(function(btnId) {
+            var btn = document.getElementById(btnId);
+            if (!btn) return;
+            btn.disabled = !hasAnyIntegration;
+            btn.style.opacity = hasAnyIntegration ? '1' : '0.45';
+            btn.style.cursor = hasAnyIntegration ? 'pointer' : 'not-allowed';
+          });
+        }
+        window.syncModalitySelectorUI = syncModalitySelectorUI;
+
+        window.onModalityCohortChange = function(scope, newCohort) {
+          var cap = cohortCapabilities[newCohort] || defaultCohortCap;
+          selectorState.cohort = newCohort;
+          
+          if (!cap.mediators) selectorState.mediators = false;
+          if (!cap.rna) selectorState.rna = false;
+          if (!selectorState.global && !selectorState.mediators) {
+            selectorState.global = true;
+          }
+          syncModalitySelectorUI();
+        };
+
+        window.toggleModalityCard = function(scope, modKey) {
+          var cap = cohortCapabilities[selectorState.cohort] || defaultCohortCap;
+          if (!cap[modKey]) return;
+
+          if (modKey === 'global') {
+            if (selectorState.global) {
+              // Trying to turn off Global Lipidomics: ensure Mediators is on if supported
+              if (selectorState.mediators) {
+                selectorState.global = false;
+              } else if (cap.mediators) {
+                selectorState.global = false;
+                selectorState.mediators = true;
+              }
+            } else {
+              selectorState.global = true;
+            }
+          } else if (modKey === 'mediators') {
+            if (selectorState.mediators) {
+              // Trying to turn off Lipid Mediators: ensure Global is on
+              if (selectorState.global) {
+                selectorState.mediators = false;
+              } else if (cap.global) {
+                selectorState.mediators = false;
+                selectorState.global = true;
+              }
+            } else {
+              selectorState.mediators = true;
+            }
+          } else if (modKey === 'rna') {
+            selectorState.rna = !selectorState.rna;
+            if (selectorState.rna && !selectorState.global && !selectorState.mediators) {
+              selectorState.global = true;
+            }
+          }
+          syncModalitySelectorUI();
+        };
+
+        window.launchModalitySelection = function(scope, actionMode, targetTab) {
+          var cap = cohortCapabilities[selectorState.cohort] || defaultCohortCap;
+
+          // If user clicked directly on one of the two Integrated Analysis preview cards, auto-enable its required modality
+          if (targetTab === 'Precursor x Mediator Coupling') {
+            if (cap.global && cap.mediators) {
+              selectorState.global = true;
+              selectorState.mediators = true;
+            }
+          } else if (targetTab === 'Multi-Omics Hub') {
+            if (cap.rna) {
+              selectorState.rna = true;
+              if (!selectorState.global && !selectorState.mediators) selectorState.global = true;
+            }
+          } else if (targetTab === 'AUTO_INTEGRATED') {
+            if (selectorState.global && selectorState.mediators) {
+              targetTab = 'Precursor x Mediator Coupling';
+            } else if (selectorState.rna) {
+              targetTab = 'Multi-Omics Hub';
+            } else {
+              targetTab = 'Quality Check';
+            }
+          }
+          syncModalitySelectorUI();
+
+          var presetId = 'demo_combined';
+          if (selectorState.cohort === 'synthetic_demo') {
+            if (selectorState.global && selectorState.mediators) presetId = 'demo_combined';
+            else if (selectorState.mediators) presetId = 'demo_mediators';
+            else presetId = 'demo_global';
+          } else if (selectorState.cohort === 'demo_longitudinal') {
+            presetId = 'demo_longitudinal';
+          } else {
+            presetId = selectorState.cohort;
+          }
+
+          var rnaFlag = selectorState.rna ? 'INCLUDE_RNA' : 'NO_RNA';
+          var payload = presetId + '::' + (actionMode || 'AUTORUN') + '::' + (targetTab || 'Quality Check') + '::' + rnaFlag + '::' + Date.now();
+
+          if (scope === 'welcome') {
+            Shiny.setInputValue('welcome_quick_preset_click', payload, { priority: 'event' });
+          } else {
+            Shiny.setInputValue('data_hub-quick_feature_launcher_click', payload, { priority: 'event' });
+          }
+        };
+
+        var activeFlaLens = null;
+
+        function styleLensPills(selectedLens) {
+          activeFlaLens = selectedLens;
+          var keys = ['coupled_7', 'med_13', 'med_all_20', 'struct_41', 'all_61'];
+          keys.forEach(function(k) {
+            var btn = document.getElementById('btn-fla-lens-' + k);
+            if (!btn) return;
+            var isOn = (selectedLens === k);
+            btn.style.background = isOn ? '#1e40af' : '#ffffff';
+            btn.style.color = isOn ? '#ffffff' : '#334155';
+            btn.style.borderColor = isOn ? '#1e40af' : '#cbd5e1';
+            btn.style.fontWeight = isOn ? '700' : '600';
+          });
+        }
+
+        function checkCategoriesInFlaContainer(targetCategories) {
+          var $container = $('#fla_tab-master_idx_container');
+          if ($container.length === 0) return false;
+          var $groups = $container.find('.category-group');
+          if ($groups.length === 0) return false;
+
+          $container.find('input[type=checkbox]').prop('checked', false);
+
+          if (targetCategories === 'ALL') {
+            $container.find('input[type=checkbox]').prop('checked', true).trigger('change');
+            return true;
+          }
+
+          var matchedAny = false;
+          $groups.each(function() {
+            var $g = $(this);
+            var titleText = $.trim($g.find('span').first().text());
+            if (targetCategories.indexOf(titleText) !== -1) {
+              $g.find('input[type=checkbox]').prop('checked', true);
+              matchedAny = true;
+            }
+          });
+          $container.find('input[type=checkbox]').trigger('change');
+          return matchedAny;
+        }
+
+        window.applyFlaDomainLens = function(lensId) {
+          styleLensPills(lensId);
+          var targetCats = [];
+          if (lensId === 'coupled_7') {
+            targetCats = ['Precursor-to-Mediator Coupling'];
+          } else if (lensId === 'med_13') {
+            targetCats = ['Resolution & SPM Indices', 'Oxylipin Cascade Balance'];
+          } else if (lensId === 'med_all_20') {
+            targetCats = ['Resolution & SPM Indices', 'Oxylipin Cascade Balance', 'Precursor-to-Mediator Coupling'];
+          } else if (lensId === 'struct_41') {
+            targetCats = [
+              'Membrane Architecture', 'Lipid Raft Dynamics', 'Apoptosis & Ferroptosis',
+              'Mitochondrial Homeostasis', 'Epigenetic Remodeling', 'Vesicular Trafficking',
+              'Secondary Signaling Messengers', 'Lysosomal Hydrolysis & Eicosanoids',
+              'Lipid Droplet Maturation', 'Lipolytic Clearance'
+            ];
+          } else {
+            targetCats = 'ALL';
+          }
+
+          var $detRadio = $("input[name='fla_tab-categoryMode'][value='detailed']");
+          if ($detRadio.length > 0 && !$detRadio.is(':checked')) {
+            $detRadio.prop('checked', true).trigger('change');
+          }
+
+          var attempts = 0;
+          var timer = setInterval(function() {
+            attempts++;
+            var hasDetailedGroup = $('#fla_tab-master_idx_container .category-group span').filter(function() {
+              var t = $.trim($(this).text());
+              return t === 'Resolution & SPM Indices' || t === 'Membrane Architecture' || t === 'Precursor-to-Mediator Coupling';
+            }).length > 0;
+            if (hasDetailedGroup || attempts >= 15) {
+              clearInterval(timer);
+              checkCategoriesInFlaContainer(targetCats);
+            }
+          }, 120);
+        };
+
+        window.switchFlaSubtab = function(subtabTitle, childSubtabTitle) {
+          if (subtabTitle === 'Precursor x Mediator Coupling') {
+            if (window.navigateToFeatureTab) {
+              window.navigateToFeatureTab('Precursor x Mediator Coupling');
+              return;
+            }
+          }
+          if (window.navigateToFeatureTab) {
+            window.navigateToFeatureTab('Functional Ratios');
+          } else {
+            var $targetLink = $("#main_navbar a[data-value='Functional Ratios'], .dropdown-item[data-value='Functional Ratios']").first();
+            if ($targetLink.length > 0 && !$targetLink.hasClass('active')) {
+              $targetLink[0].click();
+            }
+          }
+          setTimeout(function() {
+            var $subLink = $("#fla_tab-fla_subtabs a[data-value='" + subtabTitle + "'], #fla_tab-fla_subtabs .nav-link").filter(function() {
+              return ($(this).attr('data-value') === subtabTitle) || ($.trim($(this).text()).indexOf(subtabTitle) !== -1);
+            }).first();
+            if ($subLink.length > 0) {
+              $subLink[0].click();
+            }
+            if (childSubtabTitle) {
+              setTimeout(function() {
+                var $childLink = $("#fla_tab-volcano_subtabs a[data-value='" + childSubtabTitle + "'], #fla_tab-correlation_subtabs a[data-value='" + childSubtabTitle + "']").first();
+                if ($childLink.length > 0) {
+                  $childLink[0].click();
+                }
+              }, 150);
+            }
+          }, 180);
+        };
+
+        window.navigateAndApplyFlaLens = function(lensId) {
+          if (window.navigateToFeatureTab) {
+            window.navigateToFeatureTab('Functional Ratios');
+          }
+          setTimeout(function() {
+            if (window.switchFlaSubtab) window.switchFlaSubtab('Violin Plots (All Selected)');
+            if (window.applyFlaDomainLens) window.applyFlaDomainLens(lensId);
+          }, 260);
+        };
+
+        window.navigateToCouplingExplorer = function() {
+          if (window.navigateToFeatureTab) {
+            window.navigateToFeatureTab('Precursor x Mediator Coupling');
+          }
+        };
+
+        function upsertNavBadge($el, badgeId, text, bg, fg, border) {
+          if ($el.length === 0) return;
+          var existing = document.getElementById(badgeId);
+          if (!text) {
+            if (existing) existing.remove();
+            return;
+          }
+          if (!existing) {
+            existing = document.createElement('span');
+            existing.id = badgeId;
+            existing.className = 'modality-cap-badge ms-1';
+            $el.append(existing);
+          }
+          existing.style.cssText = 'display:inline-block; padding:1px 6px; border-radius:4px; font-size:9.5px; font-weight:700; line-height:1.25; vertical-align:middle; background:' + bg + '; color:' + fg + '; border:1px solid ' + border + ';';
+          existing.textContent = text;
+        }
+
+        function updateNavbarSubmenuBadgesV2C(st) {
+          var hasCoupled = !!(st.has_l1 && st.has_l2);
+          var hasRNA     = !!((st.has_l1 || st.has_l2) && st.has_l3);
+          var hasAnyIntegrated = hasCoupled || hasRNA;
+
+          // Clean up any legacy wide top-level badges
+          ['cap-badge-nav3', 'cap-badge-nav5', 'cap-badge-nav6', 'cap-dot-nav5'].forEach(function(id) {
+            var el = document.getElementById(id);
+            if (el) el.remove();
+          });
+
+          // Highlight top-level "6. Integrated Analysis" when cross-modality panels are unlocked
+          var $navIntegrated = $("#main_navbar .nav-item.dropdown > a.nav-link").filter(function() {
+            var t = $(this).text();
+            return t.indexOf('6. Integrated Analysis') !== -1 || t.indexOf('Integrated Analysis') !== -1;
+          });
+          var dotNav6 = document.getElementById('cap-dot-nav6');
+          if (hasAnyIntegrated && $navIntegrated.length > 0) {
+            if (!dotNav6) {
+              dotNav6 = document.createElement('span');
+              dotNav6.id = 'cap-dot-nav6';
+              $navIntegrated.append(dotNav6);
+            }
+            var nUnlocked = (hasCoupled ? 1 : 0) + (hasRNA ? 6 : 0);
+            dotNav6.style.cssText = 'display:inline-block; padding:1px 5px; border-radius:4px; margin-left:5px; font-size:9.5px; font-weight:700; vertical-align:middle; background:#1e40af; color:#ffffff;';
+            dotNav6.textContent = nUnlocked + ' Active';
+            dotNav6.title = (hasCoupled ? 'Precursor x Mediator Coupling unlocked. ' : '') + (hasRNA ? '6 Lipidome x Bulk RNA-seq panels unlocked.' : '');
+          } else if (dotNav6) {
+            dotNav6.remove();
+          }
+
+          // Update dropdown items inside "5. Targeted Analysis"
+          var $subFla = $("a[data-value='Functional Ratios']");
+          var $subPathways = $("a[data-value='Lipid Pathways']");
+          if (hasCoupled) {
+            upsertNavBadge($subFla, 'cap-badge-sub-fla', '61 Ratios', '#eff6ff', '#1e40af', '#93c5fd');
+            upsertNavBadge($subPathways, 'cap-badge-sub-pth', '39 Nodes', '#eff6ff', '#1e40af', '#93c5fd');
+          } else if (st.has_l2) {
+            upsertNavBadge($subFla, 'cap-badge-sub-fla', '13 Med Ratios', '#eff6ff', '#1e40af', '#93c5fd');
+            upsertNavBadge($subPathways, 'cap-badge-sub-pth', '11 Nodes', '#eff6ff', '#1e40af', '#93c5fd');
+          } else if (st.has_l1) {
+            upsertNavBadge($subFla, 'cap-badge-sub-fla', '41 Ratios', '#f8fafc', '#334155', '#cbd5e1');
+            upsertNavBadge($subPathways, 'cap-badge-sub-pth', '28 Nodes', '#f8fafc', '#334155', '#cbd5e1');
+          }
+
+          // Highlight available vs locked panels inside "6. Integrated Analysis" dropdown menu
+          var $subCoupling = $("a[data-value='Precursor x Mediator Coupling']");
+          if ($subCoupling.length > 0) {
+            if (hasCoupled) {
+              $subCoupling.css({ opacity: '1', fontWeight: '700', color: '#0f172a', background: '#eff6ff', borderLeft: '3px solid #1e40af' });
+              upsertNavBadge($subCoupling, 'cap-badge-sub-gm', 'AVAILABLE', '#1e40af', '#ffffff', '#1e40af');
+            } else {
+              $subCoupling.css({ opacity: '0.55', fontWeight: '500', color: '#64748b', background: 'transparent', borderLeft: '3px solid transparent' });
+              upsertNavBadge($subCoupling, 'cap-badge-sub-gm', 'Req. Global+Med', '#f1f5f9', '#64748b', '#cbd5e1');
+            }
+          }
+
+          var rnaPanels = ['Multi-Omics Hub', 'Pathway Correlation', 'Correlation Explorer', 'Pathway Shifts', 'Target Cross-Explorer', 'Correlation Networks'];
+          rnaPanels.forEach(function(pName, idx) {
+            var $item = $("a[data-value='" + pName + "']");
+            if ($item.length === 0) return;
+            var bId = 'cap-badge-sub-rna-' + idx;
+            if (hasRNA) {
+              $item.css({ opacity: '1', fontWeight: '700', color: '#0f172a', background: '#eff6ff', borderLeft: '3px solid #1e40af' });
+              upsertNavBadge($item, bId, 'AVAILABLE', '#1e40af', '#ffffff', '#1e40af');
+            } else {
+              $item.css({ opacity: '0.55', fontWeight: '500', color: '#64748b', background: 'transparent', borderLeft: '3px solid transparent' });
+              upsertNavBadge($item, bId, 'Req. Bulk RNA', '#f1f5f9', '#64748b', '#cbd5e1');
+            }
+          });
+
+          // If "6. Integrated Analysis" secondary horizontal subnavbar is currently visible, refresh its pills
+          var $subnav = $('#secondary_subtab_bar');
+          if ($subnav.length > 0 && $subnav.find('.subnavbar-category-indicator').text().indexOf('Integrated Analysis') !== -1) {
+            var activeSub = $subnav.find('.subtab-pill.active').attr('data-target') || activeSubtabMap['6. Integrated Analysis'];
+            if (typeof window.renderSecondarySubnavbar === 'function') {
+              window.renderSecondarySubnavbar('6. Integrated Analysis', activeSub);
+            }
+          }
+        }
+
+        function updateFlaLensBarLockStateV3A(st) {
+          var btnCoupled = document.getElementById('btn-fla-lens-coupled_7');
+          var btnMed13   = document.getElementById('btn-fla-lens-med_13');
+          var btnMed20   = document.getElementById('btn-fla-lens-med_all_20');
+          var btnStruct  = document.getElementById('btn-fla-lens-struct_41');
+          var btnMat4b   = document.getElementById('btn-fla-lens-matrix_4b');
+          var modeBadge  = document.getElementById('fla-domain-lens-mode-badge');
+
+          var hasCoupled = st.has_l1 && st.has_l2;
+          if (modeBadge) {
+            if (hasCoupled) {
+              modeBadge.textContent = 'Combined Lipidome (' + st.n_global + ' Global + ' + st.n_mediators + ' Mediators | 61 Ratios)';
+            } else if (st.has_l2) {
+              modeBadge.textContent = 'Lipid Mediators Only (' + st.n_mediators + ' Species | 13 Ratios)';
+            } else {
+              modeBadge.textContent = 'Global Lipidomics Only (' + st.n_global + ' Species | 41 Ratios)';
+            }
+          }
+
+          if (btnCoupled) {
+            btnCoupled.disabled = !hasCoupled;
+            btnCoupled.style.opacity = hasCoupled ? '1' : '0.45';
+          }
+          if (btnMat4b) {
+            btnMat4b.disabled = !hasCoupled;
+            btnMat4b.style.opacity = hasCoupled ? '1' : '0.45';
+          }
+          if (btnMed13) {
+            btnMed13.disabled = !st.has_l2;
+            btnMed13.style.opacity = st.has_l2 ? '1' : '0.45';
+          }
+          if (btnMed20) {
+            btnMed20.disabled = !st.has_l2;
+            btnMed20.style.opacity = st.has_l2 ? '1' : '0.45';
+          }
+          if (btnStruct) {
+            btnStruct.disabled = !st.has_l1;
+            btnStruct.style.opacity = st.has_l1 ? '1' : '0.45';
+          }
+        }
+
+        registerAppCustomHandlerOnce('updateModalityState', function(msg) {
+          if (!msg) return;
+          currentModalityState = msg;
+          window.currentModalityState = msg;
+
+          // Keep selector cards synchronized with actual loaded dataset state when data is loaded
+          if (msg.has_l1 || msg.has_l2) {
+            selectorState.global    = !!msg.has_l1;
+            selectorState.mediators = !!msg.has_l2;
+            selectorState.rna       = !!msg.has_l3;
+            syncModalitySelectorUI();
+          }
+
+          updateNavbarSubmenuBadgesV2C(msg);
+          updateFlaLensBarLockStateV3A(msg);
+
+          if (msg.is_processed) {
+            if (msg.has_l2 && !msg.has_l1 && activeFlaLens !== 'med_13') {
+              window.applyFlaDomainLens('med_13');
+            } else if (msg.has_l1 && !msg.has_l2 && activeFlaLens !== 'struct_41') {
+              window.applyFlaDomainLens('struct_41');
+            } else if (msg.has_l1 && msg.has_l2 && !activeFlaLens) {
+              window.applyFlaDomainLens('all_61');
+            }
+          }
+        });
+
+        setTimeout(syncModalitySelectorUI, 80);
+      }
+
       $(function() {
         initSecondaryHorizontalSubnavbar();
         initUnifiedDockController();
+        initProgressPercentageObserver();
+        initGlobalBusyProgressBanner();
+        initModalityDrivenUIRouter();
       });
 
 

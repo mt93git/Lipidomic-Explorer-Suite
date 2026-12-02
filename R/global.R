@@ -98,6 +98,34 @@ if (exists("as_lmerModLmerTest2", envir = asNamespace("variancePartition"))) {
 
 # --- 1c. HIGH-VISIBILITY INGESTION & RUNTIME LOGGER ---
 INGESTION_LOG_FILE <- file.path("data", "ingestion_trace.log")
+RSTUDIO_CONSOLE_LOG_FILE <- file.path("data", "rstudio_console_live.log")
+
+append_rstudio_console_log <- function(...) {
+  if (!exists("lipidomic_full_diagnostics", mode = "function") || !isTRUE(lipidomic_full_diagnostics())) {
+    return(invisible(NULL))
+  }
+  tryCatch({
+    dir.create(dirname(RSTUDIO_CONSOLE_LOG_FILE), showWarnings = FALSE, recursive = TRUE)
+    msg <- paste0(..., collapse = "")
+    if (!grepl("\n$", msg)) msg <- paste0(msg, "\n")
+    cat(msg, file = RSTUDIO_CONSOLE_LOG_FILE, append = TRUE)
+  }, error = function(e) NULL)
+}
+
+if (lipidomic_full_diagnostics()) {
+  options(shiny.error = function() {
+    err_msg <- geterrmessage()
+    tb <- tryCatch(capture.output(shiny::printStackTrace(sys.calls())), error = function(e) character(0))
+    ts <- format(Sys.time(), "%Y-%m-%d %H:%M:%OS3")
+    block <- paste0(
+      "\n---\n",
+      sprintf("[RSTUDIO SHINY ERROR %s]\n%s\n", ts, err_msg),
+      if (length(tb) > 0) paste(tail(tb, 20), collapse = "\n") else "",
+      "\n---\n"
+    )
+    append_rstudio_console_log(block)
+  })
+}
 
 log_ingestion_event <- function(stage, status = c("INFO", "START", "SUCCESS", "WARNING", "ERROR"), message_text, details = list()) {
   status <- match.arg(status)
@@ -139,10 +167,13 @@ log_ingestion_event <- function(stage, status = c("INFO", "START", "SUCCESS", "W
   cat(full_output, file = stdout())
   flush.console()
   
-  # 2. Append to persistent trace log file
+  # 2. Append to persistent trace log file & diagnostic-gated live RStudio console log
   tryCatch({
     dir.create(dirname(INGESTION_LOG_FILE), showWarnings = FALSE, recursive = TRUE)
     cat(full_output, file = INGESTION_LOG_FILE, append = TRUE)
+    if (lipidomic_full_diagnostics() && exists("append_rstudio_console_log", mode = "function") && !nzchar(Sys.getenv("RSTUDIO_TEE_ACTIVE"))) {
+      append_rstudio_console_log(full_output)
+    }
   }, error = function(e) NULL)
   
   # 3. If ERROR, also show prominent Shiny UI notification
@@ -178,12 +209,17 @@ CLASS_MAP_COLORS <- c(
   "GP_LPG"="#76B7B2", "GP_LPI"="#59A14F", "GP_LPS"="#A07AA1", "GP_PA"="#C09E00",
   "GP_PC"="#B07AA1", 
   "GP_PE"="#FF9DA7", "GP_PE_E"="#744D35", "GP_PE_P"="#BAB0AC", # <- Contiguous PEs!
-  "GP_PG"="#86BCB6", "GP_PI"="#D37295", "GP_PS"="#8CD17D",
+  "GP_PG"="#86BCB6", "GP_BMP"="#009E73", "GP_PI"="#D37295", "GP_PS"="#8CD17D",
   "FA_ACar"="#4E79A7", "ST_CE"="#C7C7C7", 
   "SP_Cer"="#EDC948", "SP_Cer_dh"="#B6992D", # <- Contiguous Cer!
   "SP_GlcCer"="#5C4F3D", "SP_LacCer"="#499894", 
   "SP_SM"="#9C755F", "SP_SM_dh"="#79706E", # <- Contiguous SM!
   "GL_DAG"="#FFC300", "GL_TAG"="#2ECC71", 
+  "Prostanoid"="#D95F02", "Leukotriene"="#E7298A", "Lipoxin"="#66A61E",
+  "Resolvin_E"="#1B9E77", "Resolvin_D"="#2B83BA", "Protectin"="#7570B3",
+  "Maresin"="#008080", "HETE_Oxylipin"="#E6AB02", "HEPE_Oxylipin"="#66C2A5",
+  "HDHA_Oxylipin"="#3288BD", "PUFA_Precursor"="#A6761D", "Oxysterol"="#8C510A",
+  "Sphingoid_Phosphate"="#984EA3", "Endocannabinoid_PAF"="#B2DF8A",
   "Misc"="#B0B0B0"
 )
 HYPERCLASS_MAP <- list(
@@ -191,12 +227,17 @@ HYPERCLASS_MAP <- list(
   "FA"=c("FA_ACar", "FA_FA"), 
   "ST"=c("ST_CE"), 
   "SP"=c("SP_Cer","SP_GlcCer","SP_LacCer","SP_SM","SP_Cer_dh","SP_SM_dh", "SP_HexCer", "SP_CerP"), 
-  "GL"=c("GL_DAG","GL_TAG", "GL_DG", "GL_TG", "GL_MG", "GL_MAG")
+  "GL"=c("GL_DAG","GL_TAG", "GL_DG", "GL_TG", "GL_MG", "GL_MAG"),
+  "AA"=c("Prostanoid", "Leukotriene", "Lipoxin", "HETE_Oxylipin", "PUFA_Precursor", "Endocannabinoid_PAF"),
+  "EPA"=c("Resolvin_E", "HEPE_Oxylipin"),
+  "DHA"=c("Resolvin_D", "Protectin", "Maresin", "HDHA_Oxylipin"),
+  "Sterol"=c("Oxysterol"),
+  "Sphingoid"=c("Sphingoid_Phosphate")
 )
 class_map <- c(
   "LPC"="GP_LPC", "LPE"="GP_LPE", "LPG"="GP_LPG", "LPI"="GP_LPI", "LPS"="GP_LPS",
   "PC"="GP_PC", "PE"="GP_PE", "PG"="GP_PG", "PI"="GP_PI", "PS"="GP_PS", "PA"="GP_PA",
-  "LPA"="GP_LPA", "CL"="GP_CL", "BMP"="GP_BMP",
+  "LPA"="GP_LPA", "CL"="GP_CL", "BMP"="GP_BMP", "LBPA"="GP_BMP",
   "ACar"="FA_ACar", "CAR"="FA_ACar", "FA"="FA_FA", "FFA"="FA_FA",
   "CE"="ST_CE", "ChE"="ST_CE",
   "Cer"="SP_Cer", "GlcCer"="SP_GlcCer", "LacCer"="SP_LacCer", "HexCer"="SP_GlcCer",
@@ -235,6 +276,7 @@ get_full_class_name <- function(x) {
     "GP_PE_E"   = "Ether Phosphatidylethanolamine",
     "GP_PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "GP_PG"     = "Phosphatidylglycerol",
+    "GP_BMP"    = "Bis(monoacylglycero)phosphate",
     "GP_PI"     = "Phosphatidylinositol",
     "GP_PS"     = "Phosphatidylserine",
     "FA_ACar"   = "Acylcarnitine",
@@ -264,6 +306,8 @@ get_full_class_name <- function(x) {
     "PE_E"   = "Ether Phosphatidylethanolamine",
     "PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "PG"     = "Phosphatidylglycerol",
+    "BMP"    = "Bis(monoacylglycero)phosphate",
+    "LBPA"   = "Bis(monoacylglycero)phosphate",
     "PI"     = "Phosphatidylinositol",
     "PS"     = "Phosphatidylserine",
     "ACar"   = "Acylcarnitine",
@@ -291,6 +335,22 @@ get_full_class_name <- function(x) {
     "EPA"  = "Eicosapentaenoic Acid",
     "DHA"  = "Docosahexaenoic Acid",
     "DPA"  = "Docosapentaenoic Acid",
+    "Sterol" = "Oxysterol Pathway",
+    "Sphingoid" = "Sphingoid Signaling",
+    "Prostanoid" = "Prostanoid (COX)",
+    "Leukotriene" = "Leukotriene (5-LOX)",
+    "Lipoxin" = "Lipoxin (ALOX5/15)",
+    "Resolvin_E" = "E-Series Resolvin",
+    "Resolvin_D" = "D-Series Resolvin",
+    "Protectin" = "Protectin / Neuroprotectin",
+    "Maresin" = "Maresin (ALOX12)",
+    "HETE_Oxylipin" = "HETE / EET Oxylipin (AA)",
+    "HEPE_Oxylipin" = "HEPE Oxylipin (EPA)",
+    "HDHA_Oxylipin" = "HDHA Oxylipin (DHA)",
+    "PUFA_Precursor" = "PUFA Precursor",
+    "Oxysterol" = "Oxysterol",
+    "Sphingoid_Phosphate" = "Sphingoid-1-Phosphate",
+    "Endocannabinoid_PAF" = "Endocannabinoid / PAF",
     
     # Other fallback terms
     "Misc" = "Miscellaneous",
@@ -347,6 +407,7 @@ get_short_class_name <- function(x) {
     "GP_PE_E"   = "Ether Phosphatidylethanolamine",
     "GP_PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "GP_PG"     = "Phosphatidylglycerol",
+    "GP_BMP"    = "Bis(monoacylglycero)phosphate",
     "GP_PI"     = "Phosphatidylinositol",
     "GP_PS"     = "Phosphatidylserine",
     "FA_ACar"   = "Acylcarnitine",
@@ -376,6 +437,8 @@ get_short_class_name <- function(x) {
     "PE_E"   = "Ether Phosphatidylethanolamine",
     "PE_P"   = "Plasmalogen Phosphatidylethanolamine",
     "PG"     = "Phosphatidylglycerol",
+    "BMP"    = "Bis(monoacylglycero)phosphate",
+    "LBPA"   = "Bis(monoacylglycero)phosphate",
     "PI"     = "Phosphatidylinositol",
     "PS"     = "Phosphatidylserine",
     "ACar"   = "Acylcarnitine",
@@ -403,6 +466,22 @@ get_short_class_name <- function(x) {
     "EPA"  = "Eicosapentaenoic Acid",
     "DHA"  = "Docosahexaenoic Acid",
     "DPA"  = "Docosapentaenoic Acid",
+    "Sterol" = "Oxysterol Pathway",
+    "Sphingoid" = "Sphingoid Signaling",
+    "Prostanoid" = "Prostanoid (COX)",
+    "Leukotriene" = "Leukotriene (5-LOX)",
+    "Lipoxin" = "Lipoxin (ALOX5/15)",
+    "Resolvin_E" = "E-Series Resolvin",
+    "Resolvin_D" = "D-Series Resolvin",
+    "Protectin" = "Protectin / Neuroprotectin",
+    "Maresin" = "Maresin (ALOX12)",
+    "HETE_Oxylipin" = "HETE / EET Oxylipin (AA)",
+    "HEPE_Oxylipin" = "HEPE Oxylipin (EPA)",
+    "HDHA_Oxylipin" = "HDHA Oxylipin (DHA)",
+    "PUFA_Precursor" = "PUFA Precursor",
+    "Oxysterol" = "Oxysterol",
+    "Sphingoid_Phosphate" = "Sphingoid-1-Phosphate",
+    "Endocannabinoid_PAF" = "Endocannabinoid / PAF",
     
     # Other fallback terms
     "Misc" = "Miscellaneous",
@@ -972,6 +1051,12 @@ parse_lipid_names_bulk <- function(lipid_names, mode = "Global Lipidomics", cust
         Immune_Role = NA_character_, Biosynthetic_Origin = NA_character_
       ))
     }
+
+    if (exists("is_lipid_mediator_species") && isTRUE(is_lipid_mediator_species(lipid_name))) {
+      med_parsed <- parse_lipid_name_mediator(lipid_name)
+      med_parsed$Lipid_Name <- lipid_name
+      return(med_parsed)
+    }
     
     # Tier 1: Pre-Cleaner & Adduct / Isotope Detection
     clean_res <- clean_lipid_name(lipid_name)
@@ -1321,6 +1406,10 @@ assign("render_tab_intro_card", render_tab_intro_card, envir = .GlobalEnv)
 # --- 3. SOURCE MODULES & OTHER R FILES ---
 # Load Modules
 source("R/core/hooks.R")
+source("R/core/utils_mediators.R")
+source("R/core/mediators_loader.R")
+source("R/core/utils_lipid_genes_map.R")
+source("R/core/multiomics_loader.R")
 source("R/utils_lipid_genes.R")
 source("R/utils_data.R")
 source("R/utils_preparation.R")
@@ -1345,12 +1434,19 @@ source("R/modules/7_lsea_module.R")
 source("R/modules/8_structural_module.R")
 source("R/modules/9_logratio_module.R")
 source("R/modules/10_fla_module.R")
+source("R/modules/22_global_mediator_coupling_module.R")
 source("R/modules/11_longitudinal_module.R")
 source("R/modules/12_structural_grid_module.R")
 source("R/modules/98_system_debug_module.R")
 source("R/modules/13_pathway_module.R")
 source("R/modules/14_cellular_org_module.R")
 source("R/modules/15_math_proof_module.R")
+source("R/modules/16_multiomics_module.R")
+source("R/modules/17_pathway_correlation_module.R")
+source("R/modules/18_correlation_explorer_module.R")
+source("R/modules/19_pathway_shifts_module.R")
+source("R/modules/20_target_cross_explorer_module.R")
+source("R/modules/21_correlation_networks_module.R")
 source("R/modules/99_export_studio_module.R")
 
 

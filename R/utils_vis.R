@@ -650,6 +650,13 @@ generateHeatmapObject <- function(mat, title,
   print(str(ann_colors))
   print("=====================================================")
   
+  caller_dev <- grDevices::dev.cur()
+  on.exit({
+    if (caller_dev > 1L && caller_dev %in% grDevices::dev.list() && grDevices::dev.cur() != caller_dev) {
+      try(grDevices::dev.set(caller_dev), silent = TRUE)
+    }
+  }, add = TRUE)
+
   ht <- tryCatch({
     do.call(pheatmap::pheatmap, c(pheatmap_args, common_args, list(scale = "none")))
   }, error = function(e) {
@@ -662,6 +669,10 @@ generateHeatmapObject <- function(mat, title,
     print(str(common_args_no_mat))
     return(NULL)
   })
+
+  if (caller_dev > 1L && caller_dev %in% grDevices::dev.list() && grDevices::dev.cur() != caller_dev) {
+    try(grDevices::dev.set(caller_dev), silent = TRUE)
+  }
   
   if(is.null(ht)) return(NULL)
   
@@ -1302,7 +1313,9 @@ plot_logratio_violin <- function(df, target_features, baseline_groups, color_map
   
   plots <- list()
   
-  for(feat in target_features) {
+  for(feat_idx in seq_along(target_features)) {
+    feat <- target_features[feat_idx]
+    y_lab_feat <- if (length(y_label) >= feat_idx) y_label[feat_idx] else y_label[1]
     sub_df <- df %>% dplyr::filter(Feature == feat)
     v_val <- var(sub_df$Plot_Value, na.rm = TRUE)
     if (nrow(sub_df) == 0 || is.na(v_val) || v_val == 0) next
@@ -1480,7 +1493,7 @@ plot_logratio_violin <- function(df, target_features, baseline_groups, color_map
          aspect.ratio = 0.95,
          plot.margin = ggplot2::margin(t=15, r=10, b=15, l=10)
        ) +
-       ggplot2::labs(title = clean_title, y = y_label) +
+       ggplot2::labs(title = clean_title, y = y_lab_feat) +
        ggplot2::expand_limits(y = y_ceiling) +
        ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0.1, 0.05))) +
        ggplot2::coord_cartesian(clip = "off")
@@ -1528,4 +1541,33 @@ plot_logratio_violin <- function(df, target_features, baseline_groups, color_map
   }
   
   patchwork::wrap_plots(plots, ncol = min(3, length(plots)))
+}
+
+resolve_global_violin_colors <- function(levels_vec, shared_data = NULL, palette_name = "Set1") {
+  levels_vec <- unique(as.character(levels_vec))
+  if (length(levels_vec) == 0) return(character(0))
+  cmap <- character(0)
+  if (!is.null(shared_data) && is.function(shared_data$color_maps)) {
+    all_maps <- tryCatch(shared_data$color_maps(), error = function(e) NULL)
+    if (is.list(all_maps) && length(all_maps) > 0) {
+      for (m in all_maps) {
+        if (is.character(m) && length(m) > 0 && !is.null(names(m))) {
+          cmap <- c(cmap, m)
+          cleaned_nm <- trimws(gsub("_+", " ", as.character(names(m))))
+          names_clean_map <- stats::setNames(as.character(m), cleaned_nm)
+          cmap <- c(cmap, names_clean_map)
+        }
+      }
+      cmap <- cmap[!duplicated(names(cmap))]
+    }
+  }
+  if (length(cmap) > 0 && all(levels_vec %in% names(cmap))) {
+    return(cmap[levels_vec])
+  }
+  fb <- initialize_color_map(levels_vec, palette_name = palette_name)
+  if (length(cmap) > 0) {
+    hit <- intersect(levels_vec, names(cmap))
+    fb[hit] <- cmap[hit]
+  }
+  fb
 }

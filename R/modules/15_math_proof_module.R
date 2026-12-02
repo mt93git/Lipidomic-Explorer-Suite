@@ -1,7 +1,5 @@
 # R/modules/15_math_proof_module.R
-# ==============================================================================
 # GLOBAL LIPIDOMICS EXPLORER: MATHEMATICAL PROOF & TRANSFORMATION AUDIT MODULE
-# ==============================================================================
 #
 # PURPOSE:
 # Interactive step-by-step arithmetic transparency engine that deconstructs
@@ -17,7 +15,6 @@
 # 3. FLUID, ACCESSIBLE NATURAL-LANGUAGE HOVER CARDS:
 #    - No robotic labels ("Concept:", "Meaning:").
 #    - Clear, human descriptions of physical role, dataset origin, and live value.
-# ==============================================================================
 
 # shiny::withMathJax() uses a mutable /latest/ script URL and cannot attach SRI.
 # Keep its MathJax 2 queue behavior while pinning the fetched executable bytes.
@@ -277,7 +274,7 @@ math_proof_ui <- function(id) {
           transform: scale(1.15);
         }
         .", ns("math-slider-container"), " .carousel-dot.active {
-          background-color: #2563eb;
+          background-color: #4B6584;
           border-color: #1d4ed8;
           width: 24px;
           border-radius: 6px;
@@ -317,9 +314,9 @@ math_proof_ui <- function(id) {
           border-radius: 6px;
           border-left: 3px solid #64748b;
         }
-        .", ns("tier-narrative"), ".tier1-desc { border-left-color: #3b82f6; }
+        .", ns("tier-narrative"), ".tier1-desc { border-left-color: #4B6584; }
         .", ns("tier-narrative"), ".tier2-desc { border-left-color: #0284c7; }
-        .", ns("tier-narrative"), ".tier3-desc { border-left-color: #16a34a; }
+        .", ns("tier-narrative"), ".tier3-desc { border-left-color: #4E7D6B; }
         
         /* Unified Math Display */
         .", ns("math-display"), " {
@@ -495,7 +492,7 @@ math_proof_ui <- function(id) {
         .", ns("concordance-box"), " {
           background-color: #f0fdf4;
           border: 1px solid #bbf7d0;
-          border-left: 4px solid #16a34a;
+          border-left: 4px solid #4E7D6B;
           border-radius: 6px;
           padding: 12px 16px;
           margin-top: 10px;
@@ -528,7 +525,7 @@ math_proof_ui <- function(id) {
           padding: 6px 14px;
         }
         .", ns("subtab-container"), " .nav-pills .nav-link.active {
-          background-color: #2563eb;
+          background-color: #4B6584;
           color: #ffffff;
         }
         .", ns("stepper-nav"), " .nav-pills .nav-link {
@@ -563,7 +560,7 @@ math_proof_ui <- function(id) {
                 ns("selected_lipid"),
                 label = tags$strong("Select Lipid Species to Audit:"),
                 choices = NULL,
-                options = list(placeholder = "Type or select a lipid (e.g. CE(15:0)+NH4)...")
+                options = list(placeholder = "Type or select a lipid (e.g. CE(15:0)+NH4)")
               ),
               radioButtons(
                 ns("inspect_mode"),
@@ -702,7 +699,7 @@ math_proof_ui <- function(id) {
                       class = "mt-2 pt-2 border-top",
                       style = "color: #475569; font-size: 0.81rem; border-color: #e2e8f0 !important;",
                       tags$span(style = "font-weight: 600; color: #334155;", "Source: "),
-                      "Idkowiak et al., Nature Communications (2025) 16:8714; Wei et al., Sci. Rep. (2018) 8:1632."
+                      "Wei et al. (2018) Sci. Rep. 8:663 [Model: Simulated & empirical LC-MS left-censored metabolomics/lipidomics] | PMID:29330429 | DOI:10.1038/s41598-017-19120-0; Idkowiak et al. (2025) Nat. Commun. 16:8714 [Model: R/Python lipidomics & metabolomics statistical processing benchmark] | PMID:41027880 | DOI:10.1038/s41467-025-63751-1."
                     )
                   ),
                   
@@ -722,7 +719,7 @@ math_proof_ui <- function(id) {
                       class = "mt-2 pt-2 border-top",
                       style = "color: #475569; font-size: 0.81rem; border-color: #e2e8f0 !important;",
                       tags$span(style = "font-weight: 600; color: #334155;", "Source: "),
-                      "Idkowiak et al., Nature Communications (2025) 16:8714; Metabolomics (2024) 20:45."
+                      "van den Berg et al. (2006) BMC Genomics 7:142 [Model: GC-MS metabolomics centering, scaling & log-transformation benchmark] | PMID:16762068 | DOI:10.1186/1471-2164-7-142; Idkowiak et al. (2025) Nat. Commun. 16:8714 [Model: R/Python lipidomics & metabolomics statistical processing benchmark] | PMID:41027880 | DOI:10.1038/s41467-025-63751-1."
                     )
                   ),
                   
@@ -742,7 +739,7 @@ math_proof_ui <- function(id) {
                       class = "mt-2 pt-2 border-top",
                       style = "color: #475569; font-size: 0.81rem; border-color: #e2e8f0 !important;",
                       tags$span(style = "font-weight: 600; color: #334155;", "Source: "),
-                      "Lazar et al., J. Proteome Res. (2016) 15(4):1116-1125; Wei et al., Sci. Rep. (2018) 8:1632; Idkowiak et al., Nature Communications (2025) 16:8714."
+                      "Lazar et al. (2016) J. Proteome Res. 15(4):1116-1125 [Model: Label-free quantitative MS MNAR/MAR imputation benchmark] | PMID:26906401 | DOI:10.1021/acs.jproteome.5b00981; Wei et al. (2018) Sci. Rep. 8:663 [Model: Simulated & empirical LC-MS left-censored metabolomics/lipidomics] | PMID:29330429 | DOI:10.1038/s41598-017-19120-0."
                     )
                   ),
                   
@@ -762,7 +759,7 @@ math_proof_ui <- function(id) {
                       class = "mt-2 pt-2 border-top",
                       style = "color: #475569; font-size: 0.81rem; border-color: #e2e8f0 !important;",
                       tags$span(style = "font-weight: 600; color: #334155;", "Source: "),
-                      "Idkowiak et al., Nature Communications (2025) 16:8714."
+                      "Idkowiak et al. (2025) Nat. Commun. 16:8714 [Model: R/Python lipidomics & metabolomics statistical processing benchmark] | PMID:41027880 | DOI:10.1038/s41467-025-63751-1."
                     )
                   ),
                   
@@ -782,7 +779,7 @@ math_proof_ui <- function(id) {
                       class = "mt-2 pt-2 border-top",
                       style = "color: #475569; font-size: 0.81rem; border-color: #e2e8f0 !important;",
                       tags$span(style = "font-weight: 600; color: #334155;", "Source: "),
-                      "Idkowiak et al., Nature Communications (2025) 16:8714; citing van den Berg et al., BMC Genomics (2006) 7:142."
+                      "van den Berg et al. (2006) BMC Genomics 7:142 [Model: GC-MS metabolomics centering, scaling & log-transformation benchmark] | PMID:16762068 | DOI:10.1186/1471-2164-7-142; Aitchison (1982) J. R. Stat. Soc. B 44(2):139-177 [Model: Simplex compositional data geometry] | DOI:10.1111/j.2517-6161.1982.tb01195.x."
                     )
                   )
                 )
@@ -799,9 +796,7 @@ math_proof_server <- function(id, shared_data) {
   moduleServer(id, function(input, output, session) {
     ns <- session$ns
     
-    # --------------------------------------------------------------------------
     # 1. Populate Dropdown Choices Dynamically
-    # --------------------------------------------------------------------------
     observe({
       df_proc <- tryCatch(shared_data$data_processed(), error = function(e) NULL)
       df_raw_obj <- tryCatch(shared_data$rawData(), error = function(e) NULL)
@@ -865,9 +860,7 @@ math_proof_server <- function(id, shared_data) {
       updateSelectInput(session, "selected_sample", choices = sample_cols, selected = default_sample)
     })
     
-    # --------------------------------------------------------------------------
     # 2. Extract Audit Trace & Pipeline Data
-    # --------------------------------------------------------------------------
     audit_data <- reactive({
       trace <- tryCatch({
         if (!is.null(shared_data$audit_trace)) shared_data$audit_trace() else NULL
@@ -969,9 +962,7 @@ math_proof_server <- function(id, shared_data) {
       )
     })
     
-    # --------------------------------------------------------------------------
     # 2b. Transition Matrix Studio & Multi-Step CSV Exporter
-    # --------------------------------------------------------------------------
     generate_transition_audit_csv <- function(target_lipids, file) {
       a_data <- audit_data()
       req(a_data)
@@ -1043,9 +1034,7 @@ math_proof_server <- function(id, shared_data) {
       write_spreadsheet_csv(audit_table, file, row.names = FALSE)
     }
     
-    # --------------------------------------------------------------------------
     # 2c. Mathematical Demonstration Generators (Real LaTeX Formulas with Lipid Terms)
-    # --------------------------------------------------------------------------
     latex_escape_term <- function(x) {
       if (is.null(x) || length(x) == 0 || is.na(x)) return("\\text{Unknown}")
       s <- as.character(x)
@@ -1144,9 +1133,7 @@ math_proof_server <- function(id, shared_data) {
       final_fmt <- format(round(final_linear_val, 2), big.mark = ",")
       imp_lin_fmt <- format(round(2^imp_val, 2), big.mark = ",")
       
-      # ------------------------------------------------------------------------
       # Step 1: LOD Screening
-      # ------------------------------------------------------------------------
       s1_gen <- sprintf("$$\\operatorname{LOD}_{%s} = \\min_{i} \\left\\{ x_{i, \\, %s} \\mid x_{i, \\, %s} \\gt 0 \\right\\} = %s$$",
                         s_term, s_term, s_term, fmt_latex_num(lod_val, 2))
       s1_spec <- if (is_obs) {
@@ -1167,9 +1154,7 @@ math_proof_server <- function(id, shared_data) {
                 l_mml, s_mml, l_mml, s_mml, s_mml, lod_fmt)
       }
       
-      # ------------------------------------------------------------------------
       # Step 2: Variance-Stabilizing Log2
-      # ------------------------------------------------------------------------
       s2_gen <- sprintf("$$y_{%s, \\, %s} = \\log_2\\left(x_{%s, \\, %s}^*\\right) = \\frac{\\ln\\left(x_{%s, \\, %s}^*\\right)}{\\ln(2)}$$",
                         l_term, s_term, l_term, s_term, l_term, s_term)
       s2_spec <- if (is_obs) {
@@ -1190,9 +1175,7 @@ math_proof_server <- function(id, shared_data) {
                 l_mml, s_mml)
       }
       
-      # ------------------------------------------------------------------------
       # Step 3: QRILC Tail Imputation
-      # ------------------------------------------------------------------------
       s3_gen <- sprintf("$$y_{%s, \\, %s}^{\\operatorname{imp}} = \\begin{cases} y_{%s, \\, %s} & \\text{if } x_{%s, \\, %s}^* \\ge \\operatorname{LOD}_{%s} \\\\ \\hat{y}_{%s, \\, %s} \\sim \\mathcal{N}\\left(\\mu_{\\text{CDD}, \\, %s}, \\sigma_{\\text{CDD}, \\, %s}^2\\right) & \\text{if } x_{%s, \\, %s}^* = \\text{NA} \\end{cases}$$",
                         l_term, s_term, l_term, s_term, l_term, s_term, s_term, l_term, s_term, s_term, s_term, l_term, s_term)
       s3_spec <- if (is_obs) {
@@ -1213,9 +1196,7 @@ math_proof_server <- function(id, shared_data) {
                 l_mml, s_mml, cdd_mean, cdd_sd^2, l_mml, s_mml, imp_val)
       }
       
-      # ------------------------------------------------------------------------
       # Step 4: Sample Median Centering Normalization
-      # ------------------------------------------------------------------------
       s4_gen <- sprintf("$$\\Delta_{%s} = \\operatorname{Median}\\left(\\mathbf{Y}_{%s}^{\\operatorname{imp}}\\right) - \\operatorname{GrandMedian}, \\quad y_{%s, \\, %s}^{\\operatorname{norm}} = y_{%s, \\, %s}^{\\operatorname{imp}} - \\Delta_{%s}$$",
                         s_term, s_term, l_term, s_term, l_term, s_term, s_term)
       s4_spec <- sprintf("$$y_{%s, \\, %s}^{\\operatorname{norm}} = %.4f - (%+.4f) = %.4f \\text{ }\\log_2 \\quad \\left(\\Delta_{%s} = %+.4f\\right)$$",
@@ -1226,9 +1207,7 @@ math_proof_server <- function(id, shared_data) {
       s4_mml_spec <- sprintf("<math display=\"block\"><msubsup><mi>y</mi><mrow>%s,<mspace width=\"0.2em\"/>%s</mrow><mtext>norm</mtext></msubsup><mo>=</mo><mn>%.4f</mn><mo>&#x2212;</mo><mo>(</mo><mn>%+.4f</mn><mo>)</mo><mo>=</mo><mn>%.4f</mn><mspace width=\"0.3em\"/><msub><mo>log</mo><mn>2</mn></msub><mspace width=\"1.5em\"/><mo>(</mo><msub><mo>&#x0394;</mo>%s</msub><mo>=</mo><mn>%+.4f</mn><mo>)</mo></math>",
                              l_mml, s_mml, imp_val, offset_val, norm_val, s_mml, offset_val)
       
-      # ------------------------------------------------------------------------
       # Step 5: Linear Restitution & Exact Equivalence
-      # ------------------------------------------------------------------------
       s5_gen <- sprintf("$$A_{%s, \\, %s} = 2^{y_{%s, \\, %s}^{\\operatorname{norm}}} = 2^{y_{%s, \\, %s}^{\\operatorname{imp}} - \\Delta_{%s}} = x_{%s, \\, %s}^{\\operatorname{imp}} \\times S_{%s} \\quad \\text{where } S_{%s} = 2^{-\\Delta_{%s}}$$",
                         l_term, s_term, l_term, s_term, l_term, s_term, s_term, l_term, s_term, s_term, s_term, s_term)
       s5_spec <- sprintf("$$A_{%s, \\, %s} = 2^{%.4f} = %s \\quad \\left(S_{%s} = 2^{-(%+.4f)} = %.5f\\right)$$",
@@ -1351,12 +1330,12 @@ math_proof_server <- function(id, shared_data) {
         "  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1e293b; background-color: #f8fafc; padding: 24px; max-width: 1100px; margin: 0 auto; }",
         "  .header-card { background: white; border: 1px solid #e2e8f0; border-radius: 10px; padding: 24px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }",
         "  .lipid-card { background: white; border: 1px solid #e2e8f0; border-radius: 10px; padding: 24px; margin-bottom: 28px; box-shadow: 0 2px 4px rgba(0,0,0,0.04); page-break-after: always; }",
-        "  .step-box { background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #3b82f6; border-radius: 6px; padding: 16px; margin: 16px 0; }",
-        "  .step-box.step1 { border-left-color: #10b981; }",
+        "  .step-box { background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #4B6584; border-radius: 6px; padding: 16px; margin: 16px 0; }",
+        "  .step-box.step1 { border-left-color: #4E7D6B; }",
         "  .step-box.step2 { border-left-color: #64748b; }",
-        "  .step-box.step3 { border-left-color: #f59e0b; }",
-        "  .step-box.step4 { border-left-color: #3b82f6; }",
-        "  .step-box.step5 { border-left-color: #10b981; }",
+        "  .step-box.step3 { border-left-color: #D9822B; }",
+        "  .step-box.step4 { border-left-color: #4B6584; }",
+        "  .step-box.step5 { border-left-color: #4E7D6B; }",
         "  .step-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }",
         "  .badge { display: inline-block; padding: 3px 8px; font-size: 0.75rem; font-weight: 600; border-radius: 4px; }",
         "  .badge-success { background-color: #d1fae5; color: #065f46; }",
@@ -1366,7 +1345,7 @@ math_proof_server <- function(id, shared_data) {
         "  .math-block { background: white; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px; margin: 10px 0; font-size: 1.02rem; overflow-x: auto; }",
         "  math { font-family: 'STIX Two Math', 'Cambria Math', 'Latin Modern Math', KaTeX_Math, -apple-system, sans-serif; font-size: 1.15rem; color: #0f172a; display: block; margin: 4px 0; overflow-x: auto; }",
         "  .latex-code-toggle { margin-top: 10px; font-size: 0.78rem; color: #64748b; }",
-        "  .latex-code-toggle summary { cursor: pointer; color: #2563eb; font-weight: 500; }",
+        "  .latex-code-toggle summary { cursor: pointer; color: #4B6584; font-weight: 500; }",
         "  .latex-code-toggle summary:hover { text-decoration: underline; }",
         "  .latex-code-toggle code { display: block; background: #f8fafc; padding: 6px 10px; border-radius: 4px; font-size: 0.75rem; margin-top: 4px; white-space: pre-wrap; word-break: break-all; border: 1px solid #e2e8f0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }",
         "  .lexicon-card { background: white; border: 1px solid #e2e8f0; border-radius: 10px; padding: 22px; margin-bottom: 26px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }",
@@ -1379,7 +1358,7 @@ math_proof_server <- function(id, shared_data) {
         "  .semantic-translation { background: rgba(240, 249, 255, 0.35); border: 1px solid rgba(186, 230, 253, 0.35); border-left: 3px solid rgba(2, 132, 199, 0.45); border-radius: 6px; padding: 8px 12px; margin: 8px 0 10px 0; font-size: 0.86rem; color: #334155; line-height: 1.5; }",
         "  .semantic-translation strong { color: #0284c7; }",
         "  .semantic-translation.proof-translation { background: rgba(240, 253, 244, 0.35); border-color: rgba(187, 247, 208, 0.35); border-left-color: rgba(22, 163, 74, 0.45); color: #334155; }",
-        "  .semantic-translation.proof-translation strong { color: #16a34a; }",
+        "  .semantic-translation.proof-translation strong { color: #4E7D6B; }",
         "  .literal-reading { background: rgba(240, 249, 255, 0.35); border: 1px solid rgba(186, 230, 253, 0.35); border-left: 3px solid rgba(2, 132, 199, 0.45); border-radius: 6px; padding: 8px 12px; margin: 8px 0 10px 0; font-size: 0.86rem; color: #334155; line-height: 1.5; }",
         "  .justification { font-size: 0.90rem; color: #334155; margin-top: 6px; line-height: 1.5; }",
         "  .audit-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 0.85rem; }",
@@ -1388,17 +1367,17 @@ math_proof_server <- function(id, shared_data) {
         "  .audit-table tr:nth-child(even) { background-color: #f8fafc; }",
         "  .na-tag { color: #b45309; font-weight: 700; background: #fef3c7; padding: 1px 5px; border-radius: 3px; font-size: 0.78rem; }",
         "  .cohort-matrix-toggle { margin: 10px 0 16px 0; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; background: #f8fafc; }",
-        "  .cohort-matrix-toggle summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; color: #2563eb; outline: none; }",
+        "  .cohort-matrix-toggle summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; color: #4B6584; outline: none; }",
         "  .cohort-matrix-toggle summary:hover { color: #1d4ed8; text-decoration: underline; }",
         "  .cohort-matrix-toggle[open] { background: white; border-color: #94a3b8; }",
         "  .selected-case-row { background-color: #eff6ff !important; font-weight: 600; }",
-        "  .selected-case-badge { background: #2563eb; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; margin-left: 6px; }",
+        "  .selected-case-badge { background: #4B6584; color: white; padding: 2px 6px; border-radius: 4px; font-size: 0.72rem; margin-left: 6px; }",
         "  @media print { body { background: white; padding: 0; } .lipid-card { box-shadow: none; border: 1px solid #ccc; page-break-after: always; } .no-print { display: none; } .cohort-matrix-toggle { border: 1px solid #ddd; background: white; } }",
         "</style>",
         "</head>",
         "<body>",
         "<div class='no-print' style='margin-bottom: 16px; display: flex; justify-content: flex-end; gap: 8px;'>",
-        "  <button onclick='window.print()' style='background: #3b82f6; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600;'>Print / Save to PDF</button>",
+        "  <button onclick='window.print()' style='background: #4B6584; color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600;'>Print / Save to PDF</button>",
         "</div>",
         "<div class='header-card'>",
         "  <h2 style='margin: 0 0 6px 0; color: #1e3a8a;'>Mathematical Demonstration & Transformation Audit Report</h2>",
@@ -1409,7 +1388,7 @@ math_proof_server <- function(id, shared_data) {
         "<div class='lexicon-card'>",
         "  <div style='display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;'>",
         "    <div style='display: flex; align-items: center; gap: 8px;'>",
-        "      <span class='badge' style='background: #2563eb; color: white;'>LEXICON</span>",
+        "      <span class='badge' style='background: #4B6584; color: white;'>LEXICON</span>",
         "      <h3 style='margin: 0; color: #0f172a; font-size: 1.05rem;'>Mathematical, Transformation & Statistical Symbols Reference</h3>",
         "    </div>",
         "    <span style='font-size: 0.78rem; color: #64748b;'>Operational Pipeline Definitions</span>",
@@ -1774,7 +1753,7 @@ math_proof_server <- function(id, shared_data) {
         
         md_lines <- c(
           md_lines,
-          sprintf("### Empirical Transformation Values — Selected Case%s: `%s`", if (length(active_cases) > 1) "s" else "", case_label),
+          sprintf("### Empirical Transformation Values - Selected Case%s: `%s`", if (length(active_cases) > 1) "s" else "", case_label),
           "",
           "| Sample | Raw Abundance | LOD Status | Log2 Raw | QRILC Log2 | Median Offset ($\\Delta_j$) | Norm Log2 | Restituted Linear | Ratio Check |",
           "|:---|:---|:---|:---|:---|:---|:---|:---|:---|",
@@ -1810,7 +1789,7 @@ math_proof_server <- function(id, shared_data) {
           md_lines,
           "",
           "<details>",
-          sprintf("<summary><b>Cross-Sample Empirical Transformation Matrix (Full Cohort: %d Samples — Click to Expand)</b></summary>", length(samples)),
+          sprintf("<summary><b>Cross-Sample Empirical Transformation Matrix (Full Cohort: %d Samples - Click to Expand)</b></summary>", length(samples)),
           "",
           "| Sample | Raw Abundance | LOD Status | Log2 Raw | QRILC Log2 | Median Offset ($\\Delta_j$) | Norm Log2 | Restituted Linear | Ratio Check |",
           "|:---|:---|:---|:---|:---|:---|:---|:---|:---|",
@@ -2001,7 +1980,7 @@ math_proof_server <- function(id, shared_data) {
             [id*='matrix_grid_dt'] table.dataTable tbody td.active {
               background-color: rgba(59, 130, 246, 0.22) !important;
               background-image: none !important;
-              box-shadow: inset 0 0 0 2px #2563eb !important;
+              box-shadow: inset 0 0 0 2px #4B6584 !important;
               color: #0f172a !important;
               font-weight: 700 !important;
             }
@@ -2049,7 +2028,7 @@ math_proof_server <- function(id, shared_data) {
             /* Standout red export demonstration button with transparent alpha background */
             [id*='download_demonstration_html'] {
               background-color: rgba(239, 68, 68, 0.08) !important;
-              color: #b91c1c !important;
+              color: #A35D5D !important;
               border: 1px solid rgba(239, 68, 68, 0.32) !important;
               transition: all 0.15s ease-in-out !important;
             }
@@ -2060,7 +2039,7 @@ math_proof_server <- function(id, shared_data) {
             }
             [id*='download_demonstration_html'] i,
             [id*='download_demonstration_html'] svg {
-              color: #dc2626 !important;
+              color: #A35D5D !important;
             }
           ")),
           tags$script(HTML("
@@ -2221,9 +2200,9 @@ math_proof_server <- function(id, shared_data) {
             downloadButton(
               ns("download_demonstration_html"),
               "Export Demonstration (HTML / PDF)",
-              icon = icon("file-code", style = "color: #dc2626;"),
+              icon = icon("file-code", style = "color: #A35D5D;"),
               class = "btn btn-sm px-2 fw-bold",
-              style = "background-color: rgba(239, 68, 68, 0.08); color: #b91c1c; border: 1px solid rgba(239, 68, 68, 0.35);"
+              style = "background-color: rgba(239, 68, 68, 0.08); color: #A35D5D; border: 1px solid rgba(239, 68, 68, 0.35);"
             ),
             downloadButton(
               ns("download_demonstration_md"),
@@ -2353,7 +2332,7 @@ math_proof_server <- function(id, shared_data) {
       dt
     })
     
-    # Extract selected measurement pairs: list of list(lipid = ..., sample = ...)
+    # Extract selected measurement pairs: list of list(lipid = , sample = )
     selected_measurements <- reactive({
       sel_target <- if (!is.null(input$matrix_selection_target)) input$matrix_selection_target else "cell"
       df_grid <- matrix_grid_data()
@@ -2781,7 +2760,7 @@ math_proof_server <- function(id, shared_data) {
               ),
               tags$div(class = "math-block-card", style = "background: #f0fdf4; border-color: #86efac;", HTML(forms$step5$mml_proof)),
               tags$div(class = "p-2 rounded mb-2", style = "background: rgba(240, 253, 244, 0.35); border: 1px solid rgba(187, 247, 208, 0.35); border-left: 3px solid rgba(22, 163, 74, 0.45); font-size: 0.85rem; color: #334155;",
-                tags$strong("Explanation (Equivalence Proof): ", style = "color: #16a34a;"), forms$step5$proof_lit
+                tags$strong("Explanation (Equivalence Proof): ", style = "color: #4E7D6B;"), forms$step5$proof_lit
               ),
               tags$small(class = "text-muted",
                          "Bit-for-Bit Verification: Direct exponentiation exactly equals multiplying the imputed linear peak area by the constant scaling multiplier Sj.")
@@ -2857,9 +2836,7 @@ math_proof_server <- function(id, shared_data) {
     )
     
     
-    # --------------------------------------------------------------------------
     # 4. Step Navigation Buttons (Left to Right Slider Controls)
-    # --------------------------------------------------------------------------
     observeEvent(input$goto_step1, { updateTabsetPanel(session, "stepper_tabs", selected = "step1") })
     observeEvent(input$goto_step2, { updateTabsetPanel(session, "stepper_tabs", selected = "step2") })
     observeEvent(input$goto_step2_from_step3, { updateTabsetPanel(session, "stepper_tabs", selected = "step2") })
@@ -2870,9 +2847,7 @@ math_proof_server <- function(id, shared_data) {
     observeEvent(input$goto_step5, { updateTabsetPanel(session, "stepper_tabs", selected = "step5") })
     observeEvent(input$goto_overview, { updateTabsetPanel(session, "stepper_tabs", selected = "overview") })
     
-    # --------------------------------------------------------------------------
     # 5. Render Step-by-Step Proof or Comparative Table
-    # --------------------------------------------------------------------------
     output$proof_content <- renderUI({
       trace <- audit_data()
       req(trace)
@@ -3159,9 +3134,7 @@ math_proof_server <- function(id, shared_data) {
         trace$mat_final_linear[lipid, sample]
       } else NA
       
-      # ------------------------------------------------------------------------
       # STEP 1: RAW INGESTION & DETECTION LIMIT SCREENING
-      # ------------------------------------------------------------------------
       step1_terms <- list(
         list(
           symbol = "$i$",
@@ -3369,12 +3342,10 @@ math_proof_server <- function(id, shared_data) {
       step1_quote <- div(
         div(class = ns("quote-box"),
             icon("book-open", class = "me-2 text-primary"),
-            "Non-detects in chromatography and mass spectrometry represent left-censored data (MNAR) falling below instrument limits of detection rather than true biological absence (Idkowiak et al., Nature Communications 2025, 16:8714). Quantile Regression Imputation of Left-Censored data (QRILC) is benchmarked as the optimal strategy for left-censored MNAR omics data (Wei et al., Sci. Rep. 2018, 8:1632).")
+            "Non-detects in chromatography and mass spectrometry represent left-censored data (MNAR) falling below instrument limits of detection rather than true biological absence (Idkowiak et al., Nature Communications 2025, 16:8714). Quantile Regression Imputation of Left-Censored data (QRILC) is benchmarked as the optimal strategy for left-censored MNAR omics data (Wei et al., Sci. Rep. 2018, 8:663).")
       )
       
-      # ------------------------------------------------------------------------
       # STEP 2: VARIANCE-STABILIZING LOG2 TRANSFORMATION
-      # ------------------------------------------------------------------------
       step2_terms <- list(
         list(
           symbol = "$x_{ij}^*$",
@@ -3543,9 +3514,7 @@ math_proof_server <- function(id, shared_data) {
             "Logarithmic transformation normalizes skewed peak area distributions, stabilizes heteroscedastic instrument noise, and converts multiplicative biological relationships into additive differences for statistical modeling (Idkowiak et al., Nature Communications 2025, 16:8714; Metabolomics 2024, 20:45).")
       )
       
-      # ------------------------------------------------------------------------
       # STEP 3: QRILC TRUNCATED TAIL IMPUTATION
-      # ------------------------------------------------------------------------
       step3_terms <- list(
         list(
           symbol = "$\\text{pNAs}_j$",
@@ -3765,12 +3734,10 @@ math_proof_server <- function(id, shared_data) {
       step3_quote <- div(
         div(class = ns("quote-box"),
             icon("book-open", class = "me-2 text-primary"),
-            "Quantile Regression for Left-Censored Data (QRILC) models the truncated lower-tail Gaussian distribution for MNAR non-detects, sampling biologically plausible sub-threshold values without introducing artificial spikes or distorting variance (Lazar et al., J. Proteome Res. 2016, 15(4):1116-1125; Wei et al., Sci. Rep. 2018, 8:1632).")
+            "Quantile Regression for Left-Censored Data (QRILC) models the truncated lower-tail Gaussian distribution for MNAR non-detects, sampling biologically plausible sub-threshold values without introducing artificial spikes or distorting variance (Lazar et al., J. Proteome Res. 2016, 15(4):1116-1125; Wei et al., Sci. Rep. 2018, 8:663).")
       )
       
-      # ------------------------------------------------------------------------
       # STEP 4: SAMPLE-WISE GLOBAL MEDIAN NORMALIZATION
-      # ------------------------------------------------------------------------
       step4_terms <- list(
         list(
           symbol = "$m_j$",
@@ -3937,9 +3904,7 @@ math_proof_server <- function(id, shared_data) {
             "Sample-wise normalization removes unwanted technical and analytical sources of variation across runs (e.g. electrospray ionization shifts, autosampler volume fluctuations) so downstream analyses isolate true biological variance (Idkowiak et al., Nature Communications 2025, 16:8714).")
       )
       
-      # ------------------------------------------------------------------------
       # STEP 5: LINEAR RESTITUTION & SCALING EQUIVALENCE
-      # ------------------------------------------------------------------------
       step5_terms <- list(
         list(
           symbol = "$S_j$",
@@ -4061,7 +4026,7 @@ math_proof_server <- function(id, shared_data) {
         div(class = ns("tier-box"),
             div(class = paste(ns("tier-header"), "tier1"), icon("cube"), "Tier 1: Posed Symbolic Equation"),
             div(class = paste(ns("tier-narrative"), "tier1-desc"),
-                "We formulate linear restitution and prove the Scaling Equivalence Theorem. Restituting log2 abundances via 2^(y_norm) preserves exact normalization while restoring the original chromatographic peak area scale. Use the two dots on any equation box to toggle between the publication formula and interactive hover explanations."),
+                "We formulate linear restitution and demonstrate the linear scaling equivalence property. Restituting log2 abundances via 2^(y_norm) preserves exact normalization while restoring the original chromatographic peak area scale. Use the two dots on any equation box to toggle between the publication formula and interactive hover explanations."),
             build_dual_formula_slider("slider_step5_tier1", step5_tier1_normal, step5_tier1_hover, "Step 5: Posed Symbolic Linear Restitution & Scaling")
         ),
         
@@ -4097,14 +4062,14 @@ math_proof_server <- function(id, shared_data) {
       )
       step5_rationale <- div(
         p("Downstream biological analyses frequently require linear abundance values rather than logarithmic values. For example, computing absolute lipid class sums (e.g. Total Phosphatidylcholines = $\\sum [\\text{PC}]$), molar percentages, or biochemical precursor-to-product ratios requires summing linear quantities. Summing logarithmic numbers ($\\,\\log_2(A) + \\log_2(B)\\,$) calculates a geometric product, which is mathematically invalid for mass conservation."),
-        p("Furthermore, exponentiating the normalized log2 value proves the Scaling Equivalence Theorem:"),
+        p("Furthermore, exponentiating the normalized log2 value demonstrates the linear scaling equivalence property:"),
         p("$$2^{y_{ij}^{\\text{norm}}} = 2^{y_{ij}^{\\text{imp}} - \\delta_j} = \\frac{2^{y_{ij}^{\\text{imp}}}}{2^{\\delta_j}} = S_j \\cdot 2^{y_{ij}^{\\text{imp}}}$$"),
         p("This proves that median centering in log2 space is mathematically identical to multiplying linear raw abundances by a constant sample-specific scaling multiplier $S_j = 2^{-\\delta_j}$.")
       )
       step5_quote <- div(
         div(class = ns("quote-box"),
             icon("book-open", class = "me-2 text-primary"),
-            "Linear restitution preserves between-sample normalization while enabling quantitative mass-balance and molar summation across lipid classes (Idkowiak et al., Nature Communications 2025, 16:8714; citing van den Berg et al., BMC Genomics 2006, 7:142).")
+            "Linear restitution preserves between-sample normalization while enabling quantitative mass-balance and molar summation across lipid classes (Idkowiak et al. 2025 Nat. Commun. 16:8714 [Model: R/Python lipidomics & metabolomics statistical processing benchmark] | PMID:41027880; van den Berg et al. 2006 BMC Genomics 7:142 [Model: GC-MS metabolomics centering, scaling & log-transformation benchmark] | PMID:16762068).")
       )
       
       # Build Stepper Navset
@@ -4594,9 +4559,7 @@ math_proof_server <- function(id, shared_data) {
       )
     }
     
-    # --------------------------------------------------------------------------
     # 6. Modal: Cohort Normalization Summary Table
-    # --------------------------------------------------------------------------
     observeEvent(input$btn_cohort_summary, {
       trace <- audit_data()
       req(trace)
