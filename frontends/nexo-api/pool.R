@@ -86,9 +86,11 @@ api_pool_worker_session <- function(job) {
     if (!is.null(want$palette) && !isTRUE(all.equal(state_of(s)$palette, want$palette, check.attributes = FALSE)))
       api_palette_update(s, list(restore = want$palette))
     d <- state_of(s)$design
+    order <- as.character(unlist(want$design$timepointOrder, use.names = FALSE))
     if (is.character(want$design$unit) && is.character(want$design$type) &&
-        !isTRUE(all.equal(d[c("unit", "type", "confirmed")], want$design[c("unit", "type", "confirmed")], check.attributes = FALSE)))
-      api_design(s, want$design$unit, want$design$type, isTRUE(want$design$confirmed))
+        (!isTRUE(all.equal(d[c("unit", "type", "confirmed")], want$design[c("unit", "type", "confirmed")], check.attributes = FALSE)) ||
+         !identical(as.character(unlist(d$timepointOrder, use.names = FALSE)), order)))
+      api_design(s, want$design$unit, want$design$type, isTRUE(want$design$confirmed), if (length(order)) order)
     same(s)
   }
   s <- get("api_worker_session", envir = globalenv())

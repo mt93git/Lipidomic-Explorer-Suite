@@ -154,3 +154,15 @@ export async function writeDemoProfiles(profiles: import("./instrument-profiles"
   const state: ProfileDemoState = { ...await readDemoState(), profiles };
   await writeDemoState(state);
 }
+
+// ---------------------------------------------------------------- Follow-up studies (0043)
+// Same pattern: this browser's studies, patients, visits and links, undefined until the first change, when the
+// synthetic study (seedDemoStudies) is used.
+type StudyDemoState = DemoState & { studies?: import("../study").DemoStudyState };
+export async function readDemoStudies() {
+  return (await readDemoState() as StudyDemoState).studies;
+}
+export async function writeDemoStudies(studies: import("../study").DemoStudyState) {
+  const state: StudyDemoState = { ...await readDemoState(), studies };
+  await writeDemoState(state);
+}

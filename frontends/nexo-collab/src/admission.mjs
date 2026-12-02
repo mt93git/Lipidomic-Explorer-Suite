@@ -19,6 +19,7 @@ const ROOTS = ['canvas', 'nodes', 'document', 'tabs', 'nexo', 'comments', 'rende
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
   !(value instanceof Y.AbstractType);
+const styleOnly = value => value instanceof Y.Map && value.size === 1 && value.has('style');
 const isProtected = path => PROTECTED.some(pattern =>
   pattern.slice(0, path.length).every((segment, i) => segment === '*' || segment === path[i]));
 
@@ -112,12 +113,20 @@ export function refusal(document, update, role, userId, stamps = [], serverSeeds
   const shadow = new Y.Doc();
   Y.applyUpdate(shadow, state);
   const paths = [];
+  const nexoNodes = document.getMap('nexo').get('nodes');
   for (const name of ROOTS) {
     shadow.getMap(name).observeDeep(events => {
       for (const event of events) {
         const at = [name, ...event.path];
         if (!(event.target instanceof Y.Map)) { paths.push(at); continue; }
         for (const [key, { action, oldValue }] of event.changes.keys) {
+          // The first style (and undo of it) can create or remove a node's style-only member.
+          if (name === 'nexo' && at.length === 2 && at[1] === 'nodes' &&
+              ((action === 'add' && styleOnly(event.target.get(key))) ||
+               (action === 'delete' && nexoNodes instanceof Y.Map && styleOnly(nexoNodes.get(key))))) {
+            paths.push([...at, key, 'style']);
+            continue;
+          }
           changed([...at, key], action === 'add' ? undefined : oldValue,
             action === 'delete' ? undefined : event.target.get(key), paths);
         }

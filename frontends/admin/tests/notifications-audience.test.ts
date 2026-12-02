@@ -20,7 +20,7 @@ const released: NotificationEvent = { kind: "dataset_released", datasetId: "d-1"
 
 describe("item 1: lab-only events", () => {
   it("order requested, gate failed, results missing and access requested have no client cell", () => {
-    expect([...labOnlyKinds].sort()).toEqual(["access_requested", "gate_failed", "order_requested", "results_missing"]);
+    expect([...labOnlyKinds].sort()).toEqual(["access_requested", "clinical_workbook_changed", "gate_failed", "order_requested", "results_missing"]); // + 0045
     for (const kind of labOnlyKinds) expect(ruleAllows(kind).client, kind).toBe(false);
     for (const kind of ["shipment_received", "batch_acquired", "dataset_released", "request_answered"] as const) expect(ruleAllows(kind).client, kind).toBe(true);
   });
@@ -35,7 +35,7 @@ describe("item 1: lab-only events", () => {
 
   it("a client's people get no switch for them; lab staff still do", () => {
     expect(kindsFor("client")).toEqual(["shipment_received", "batch_acquired", "dataset_released", "request_answered"]);
-    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested"]);
+    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested", "clinical_workbook_changed"]);
   });
 
   it("the demo mirrors it: a stored demo row with a client cell on a lab-only event falls back to its default", () => {

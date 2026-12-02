@@ -1,3 +1,9 @@
+import { chartFigure } from './followUpCharts/data';
+import { chartKind, dayNote, lensNotes, showsOneVisit, summarisesPatients } from './followUpCharts/model';
+import { withLensNotes } from './followUpCharts/frame';
+import { trajectoryLens } from './followUpCharts/trajectories';
+import { pairedLens } from './followUpCharts/pairedChange';
+import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
 // Card chrome above the plot: the 36 px header (bottom border included) and the card's 1 px top and bottom
@@ -12,9 +18,11 @@ import {applyNexoStatistics as applyStatisticsToFigure, placeStatistics} from '.
 import { describesGroups } from './statistics/result';
 import { imageHeightFor } from './canvas/plotHeight';
 import type {Visual} from './state/document';
+import { connectPatientVisits, hasVisitScores, scoreVisitMap } from './editor/patientVisits';
 import {applyNexoStyle} from './editor/applyNexoStyle';
 import {applyEditor, withTeamFont} from './editor/applyEditor';
 import {figure as gcFigure,stateFrom as gcState,type GcMessage} from './groupComparison/model';
+import {ledgerFigure,ledgerTable,type LedgerTable} from './ledger/model';
 import { renderCard, updateCard, sendCardEvent, getPlot, inputsFor, confirmGroupComparison, violinStatistics, type Figure, type Node, type PlotId, type PlotResult, type Session } from './api';
 import type { RenderKind } from './api/types';
 import { cardInstanceId, fixedInstanceId } from './api/instance';
@@ -36,6 +44,7 @@ import { hasGl3d, purgePlot } from './gl';
 import { fitViolins } from './violinSpan';
 import type { VisWidget } from './network/visData';
 import { bindCompositionLegend } from './editor/compositionLegend';
+import { startHref } from './ui/startHref';
 interface Plotly {
   newPlot(el: HTMLElement, data: unknown[], layout: Record<string, unknown>, config: Record<string, unknown>): Promise<unknown>;
   react: Plotly["newPlot"];
@@ -43,7 +52,7 @@ interface Plotly {
   relayout(el: HTMLElement, update: Record<string, unknown>): Promise<unknown>;
   purge(el: HTMLElement): void;
   toImage(el: HTMLElement | { data: unknown[]; layout: Record<string, unknown> }, options: Record<string, unknown>): Promise<string>;
-  downloadImage(el: HTMLElement, options: Record<string, unknown>): Promise<unknown>;
+  downloadImage(el: HTMLElement | import('./editor/applyEditor').Figure, options: Record<string, unknown>): Promise<unknown>;
 }
 declare global { interface Window { Plotly?: Plotly } }
 let plotlyLoading: Promise<Plotly> | undefined;
@@ -62,8 +71,9 @@ export function plotlyReady(): Promise<Plotly> {
 let snapshotQueue: Promise<unknown> = Promise.resolve();
 /** `groupComparison`: the html Group comparison card, drawn live from its JSON message (src/groupComparison/model.ts). */
 /** `network`: Team's visNetwork, drawn live with Team's vis-network; frozen, it is the image of what was drawn. */
-export interface Renderer { kind: 'plotly' | 'image'; groupComparison?: true; network?: true }
-const renderers: Record<RenderKind, Renderer> = {plotly:{kind:'plotly'}, png:{kind:'image'}, visnetwork:{kind:'image', network:true}, html:{kind:'plotly', groupComparison:true}};
+/** `table`: a table card (the longitudinal significance ledger), drawn live as a Plotly table from its rows (src/ledger/model.ts). */
+export interface Renderer { kind: 'plotly' | 'image'; groupComparison?: true; network?: true; table?: true }
+export const renderers: Record<RenderKind, Renderer> = {plotly:{kind:'plotly'}, png:{kind:'image'}, visnetwork:{kind:'image', network:true}, html:{kind:'plotly', groupComparison:true}, table:{kind:'plotly', table:true}};
 /** The comparison is held back until its reference group is confirmed on the card. */
 class NeedsConfirmation extends Error { constructor(readonly token: string | undefined) { super('Confirm the reference group to compute the comparison.'); } }
 type ScreenBox = Pick<DOMRect, 'top' | 'bottom' | 'left' | 'right'>;
@@ -78,6 +88,7 @@ export type { CardStatus };
 export type CardAction = 'edit' | 'inspect' | 'duplicate' | 'finish' | 'data' | 'copy' | 'copyplot' | 'move' | 'remove' | 'design' | 'enlarge';
 export class Card {
   teamPreview=false;
+  visitDesign?:import('./state/nexo').FollowUp;
   nexoStyle?:import('./state/nexo').NexoStyle;
   /** Inputs of a fixed dashboard card as last read from Nexo's member (undo detection). */
   fixedInputs?:Record<string,unknown>;
@@ -130,6 +141,7 @@ export class Card {
   private resizeTimer = 0;
   private renderer: Renderer;
   private gcMessage?: GcMessage;
+  private ledger?: LedgerTable;
   constructor(readonly node: Node, private session: Session, private changed: () => void, kind: RenderKind = 'plotly', private restoring = false) {
     this.offAnalysis = onAnalysisChange(session.sessionId, () => {
       if (this.node.finished || this.node.kind !== 'plot' || this.disposed) return;
@@ -292,7 +304,7 @@ export class Card {
       if (view.action) {
         const { label: text, action } = view.action;
         const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
-        b.onclick = () => { if (action === 'review') location.href = '/team/'; else this.action(action); };
+        b.onclick = () => { if (action === 'review') location.href = startHref(); else this.action(action); };
         this.status.append(b);
       }
     };
@@ -321,6 +333,75 @@ export class Card {
     const key = JSON.stringify(this.cardShown() ?? null); if (key === this.shownKey) return; this.shownKey = key;
     window.dispatchEvent(new CustomEvent('nexo-card-status', { detail: { id: this.node.id } }));
   }
+  private followUp?: FollowUpIndex;
+  private followUpSelection: FollowUpSelection = {};
+  private lensStyle?: LensStyle;
+  private followUpNote = document.createElement('span');
+
+  setFollowUpView(index: FollowUpIndex | undefined, selection: FollowUpSelection, style?: LensStyle) {
+    if (this.node.kind !== 'plot') return;
+    const previous = this.followUpSelection;
+    this.followUp = index;
+    this.followUpSelection = selection;
+    this.lensStyle = style;
+    const raw = this.figure as import('./editor/applyEditor').Figure | undefined;
+    const kind = chartKind(this.node.instance?.source);
+    // Patient trajectories and paired changes take the canvas Patient lens like a Team plot; the cards that show one
+    // visit redraw for a new Day unless they pin one; the volcano and the heatmap redraw when their lens notes change.
+    if (kind && kind !== 'trajectories') {
+      if (!this.node.finished && showsOneVisit(kind) && !this.inputs.timepoint && previous.day !== selection.day) { this.reload(); return; }
+      if (kind === 'paired' ? previous.patient === selection.patient
+        : lensNotes(kind,previous).join('\n') === lensNotes(kind,selection).join('\n')) return;
+    }
+    const viewed = raw && this.view(selection, raw);
+    this.showFollowUpNote(!!selection.day && (this.renderKind === 'image' || !!viewed?.showsAllDays));
+    if (this.renderKind !== 'plotly' || previous.day === selection.day && previous.patient === selection.patient) return;
+    // The paired card gets here only for a new Patient: it redraws even without a caption (its "no pair" lens note).
+    if (raw && !(kind && (summarisesPatients(kind) || kind === 'paired')) && !viewed?.caption && !this.view(previous, raw).caption) return;
+    this.png = undefined; this.pngFor = undefined;
+    const tier = this.current;
+    if (tier === 'live' || tier === 'frozen') {
+      this.current = undefined;
+      this.setTier(tier, true);
+    }
+  }
+
+  private showFollowUpNote(show: boolean) {
+    // A follow-up card says what the lens leaves out in its own figure, under its subtitle (frame.ts withLensNotes).
+    if (!show || chartKind(this.node.instance?.source)) { this.followUpNote.remove(); return; }
+    this.followUpNote.className = 'card-follow-up-note';
+    this.followUpNote.textContent = dayNote;
+    this.followUpNote.title = this.followUpNote.textContent;
+    if (!this.followUpNote.isConnected) this.el.append(this.followUpNote);
+  }
+
+  private view(selection = this.followUpSelection, figure = this.edited()) {
+    const kind = chartKind(this.node.instance?.source);
+    if (kind === 'trajectories') return trajectoryLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1, this.lensStyle?.outline ?? '');
+    if (kind === 'paired') return pairedLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1);
+    if (kind) return {figure:withLensNotes(figure as import('./editor/applyEditor').Figure, lensNotes(kind,selection)),showsAllDays:false,caption:''};
+    return viewFigure(figure as import('./editor/applyEditor').Figure, this.followUp, selection, this.lensStyle);
+  }
+
+  private displayFigure() {
+    const viewed = this.view();
+    this.showFollowUpNote(viewed.showsAllDays);
+    return viewed.figure;
+  }
+
+  presentedPlot(raw: unknown = this.figure): (FollowUpPlot & { original: import('./editor/applyEditor').Figure }) | undefined {
+    const chart = chartKind(this.node.instance?.source);
+    if (!raw || this.renderKind !== 'plotly' || !(chart || this.followUpSelection.day || this.followUpSelection.patient)) return;
+    const original = this.edited(raw) as import('./editor/applyEditor').Figure;
+    if (chart) {
+      // The figure's title and note rows say what it draws; only a lens adds a caption.
+      const lens = chart === 'trajectories' || chart === 'paired' ? this.view(this.followUpSelection, original) : undefined;
+      return {figure:lens?.figure ?? original,original,caption:lens?.caption ?? ''};
+    }
+    const { figure, caption } = this.view(this.followUpSelection, original);
+    if (caption) return { figure, caption, original };
+  }
+
   async finish() {
     if(this.node.finished)return this.node.finished;
     const statisticsBusy=()=>!!document.querySelector('#inspector [data-statistics-status]')?.textContent?.includes('Checking or computing statistics');
@@ -343,12 +424,12 @@ export class Card {
       if(this.renderer.kind==='plotly') {
         const Plotly=await plotlyReady().catch(()=>{throw new Error(messages.notReady);});
         let gd=this.plot;
-        if(!gd || this.teamPreview) {
+        if(!gd || this.teamPreview || this.followUpSelection.day || this.followUpSelection.patient) {
           if(!this.figure)this.figure=(await this.fetchFigure().catch(()=>{throw new Error(messages.notReady);})).figure;
           temporary=document.createElement('div');
           Object.assign(temporary.style,{position:'fixed',left:'-10000px',top:'0',width:`${this.node.width}px`,height:`${this.node.height-CARD_CHROME}px`});
           document.body.append(temporary);gd=temporary;
-          const edited=applyStatisticsToFigure(this.styled(applyEditor(this.figure as import('./editor/applyEditor').Figure,(this.node.visual as Visual|undefined)?.editor),true),this.node.statistics,this.described);
+          const edited=applyStatisticsToFigure(this.styled(this.figure as import('./editor/applyEditor').Figure,true),this.node.statistics,this.described);
           await Plotly.newPlot(gd,structuredClone(edited.data),{...structuredClone(edited.layout),width:this.node.width,height:this.node.height-CARD_CHROME},{displayModeBar:false});
           await fitViolins(Plotly,gd); await placeStatistics(Plotly, gd, this.node.statistics, this.described);
           await bindCompositionLegend(Plotly,gd);
@@ -379,6 +460,7 @@ export class Card {
     const current=this.current;this.current=undefined;
     if(!this.node.finished)this.setStatus('current');
     this.el.classList.toggle('card-finished',!!this.node.finished);
+    if (this.node.finished) this.showFollowUpNote(!!this.followUpSelection.day && this.node.kind==='plot');
     const finish=this.el.querySelector<HTMLButtonElement>('.card-menu button');
     if(finish)finish.textContent=this.node.kind==='illustration'?'Edit illustration':this.node.finished?'Edit figure':'Finish plot';
     this.syncStatus();if(current)this.setTier(current);
@@ -386,6 +468,7 @@ export class Card {
   setZoom(scale: number) {
     if (this.zoom === scale) return;
     this.zoom = scale;
+    this.followUpNote.style.setProperty('--card-scale', String(scale));
     const thumb = isThumb(scale);
     this.el.classList.toggle('card-thumb', thumb);
     this.el.querySelector('header')!.inert = thumb;
@@ -444,6 +527,23 @@ export class Card {
       const url=URL.createObjectURL(blob);await rememberImage(url,blob);
       return {url,bytes:blob.size};
     })));
+  }
+  /** The report's source for this card: its current figure as the card draws it (inputs, editor, Nexo style, statistics)
+   *  through the card's own fetch, whatever its zoom tier or finished state; an image card's PNG at 2x. A data URL, so a
+   *  page SVG can carry it. Undefined when the card has nothing to draw (an illustration, or a fetch that fails). */
+  async reportSource(size?: { width: number; height: number }): Promise<{ figure?: import('./editor/applyEditor').Figure; url?: string; caption?: string } | undefined> {
+    if (this.disposed || this.node.kind !== 'plot') return undefined;
+    if (this.renderer.kind === 'plotly') {
+      const figure = (await this.fetchFigure()).figure as unknown as import('./editor/applyEditor').Figure;
+      const presented = this.presentedPlot(figure);
+      if (presented) return { figure: structuredClone(presented.figure), caption: presented.caption };
+      return { figure: structuredClone(this.edited(figure, true)) as unknown as import('./editor/applyEditor').Figure };
+    }
+    // `size` (CSS px): the report asks for the image again at the size it takes on its A4 page.
+    const instance = this.instanceId();
+    const blob = size && instance ? await renderCard(this.session.sessionId, instance, Math.round(size.width), Math.round(size.height), 'png', undefined, 2).then(async r => 'blob' in r ? r.blob : jsonImage(this.node.label, Math.round(size.width), Math.round(size.height), r.figure))
+      : await (await fetch(String(await this.loadImage(undefined, 2)))).blob();
+    return { url: await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = () => reject(r.error); r.readAsDataURL(blob); }) };
   }
   /** Steph review 4b: what the card shows now (palette/paletteRedraw.ts), undefined when it shows no plot drawing. */
   drawingSignature(): string | undefined {
@@ -586,12 +686,27 @@ export class Card {
       if (message.requiresConfirmation) throw new NeedsConfirmation(message.confirmationToken);
       this.gcMessage = message; return {figure:this.gcFigure(), provenance:result.provenance};
     });
+    if (this.renderer.table) return this.fetchMessage().then(result => {
+      this.ledger = ledgerTable(result.figure); return {figure:this.tableFigure(), provenance:result.provenance};
+    });
     return Promise.all([this.fetchMessage(), this.describe()]).then(([result]) => ({...result, figure: withTeamFont(result.figure as import('./editor/applyEditor').Figure) as unknown as Figure}));
   }
   private gcFigure(): Figure { return withTeamFont(gcFigure(gcState(this.gcMessage!, (this.node.visual as Visual | undefined)?.groupComparison), Math.round(this.node.width)) as unknown as import('./editor/applyEditor').Figure) as unknown as Figure; }
+  /** The ledger rows in the p order chosen on the card (Nexo's own style, tableSort), else Team's opening order. */
+  private tableFigure(): Figure { return withTeamFont(ledgerFigure(this.ledger!, this.nexoStyle?.tableSort ?? this.ledger!.sort?.direction ?? 'asc', Math.round(this.node.width)) as unknown as import('./editor/applyEditor').Figure) as unknown as Figure; }
   private fetchMessage(options?: RequestOptions): Promise<PlotResult> {
     const plot = this.node.id.match(/results_dashboard-plot_(pca|violin|dist|comp|heat)/)?.[1] as PlotId | undefined;
     const instance = this.instanceId();
+    if (chartKind(this.node.instance?.source)) {
+      const key = this.key();
+      let pending = this.cache.get(key);
+      if (!pending) {
+        pending = chartFigure(this.session,{label:this.node.label,instance:{source:this.node.instance?.source,inputs:{...this.inputs}}},this.followUpSelection.day,this.followUp);
+        this.cache.set(key,pending);
+        pending.catch(() => { if (this.cache.get(key) === pending) this.cache.delete(key); });
+      }
+      return pending;
+    }
     if (!plot && !instance) return Promise.reject(new Error('Missing card instance'));
     if (this.awaitingRun()) return Promise.reject(new Error(UNAVAILABLE_INPUTS));
     const width = Math.round(this.node.width), key = this.key();
@@ -603,12 +718,19 @@ export class Card {
     }
     return pending;
   }
-  private styled(figure:import('./editor/applyEditor').Figure,includeNexo=!this.teamPreview) {
+  private styled(source:import('./editor/applyEditor').Figure,includeNexo:boolean) {
+    const figure = applyEditor(source, (this.node.visual as Visual | undefined)?.editor);
     if(!includeNexo){this.el.querySelector('.nexo-style-error')?.remove();return figure;}
-    try { const styled=applyNexoStyle(figure,this.nexoStyle);this.el.querySelector('.nexo-style-error')?.remove();return styled; }
+    try {
+      const styled = applyNexoStyle(figure, this.nexoStyle);
+      this.el.querySelector('.nexo-style-error')?.remove();
+      if (this.nexoStyle?.connectPatientVisits && this.visitDesign && hasVisitScores(source, this.visitDesign))
+        return connectPatientVisits(styled, scoreVisitMap(this.visitDesign));
+      return styled;
+    }
     catch(error){let reason=this.el.querySelector<HTMLElement>('.nexo-style-error');if(!reason){reason=document.createElement('p');reason.className='nexo-style-error';reason.setAttribute('role','alert');this.el.append(reason);}reason.textContent=error instanceof Error?error.message:String(error);return figure;}
   }
-  private edited() { return applyStatisticsToFigure(this.styled(applyEditor(this.figure as import('./editor/applyEditor').Figure, (this.node.visual as Visual | undefined)?.editor)),this.node.statistics,this.described); }
+  private edited(figure: unknown = this.figure, includeNexo = !this.teamPreview) { return applyStatisticsToFigure(this.styled(figure as import('./editor/applyEditor').Figure, includeNexo),this.node.statistics,this.described); }
   private async live(revision: number) {
     this.rendering++;
     this.showLoading();
@@ -618,7 +740,7 @@ export class Card {
       const [result, Plotly] = await Promise.all([this.fetchFigure(), plotlyReady()]);
       if (revision !== this.revision) return;
       this.figure = result.figure;
-      const edited = this.edited(), parked = this.parked; this.parked = undefined;
+      const edited = this.displayFigure(), parked = this.parked; this.parked = undefined;
       // A parked 3D plot draws again in its own WebGL context: react takes the figure as newPlot would (camera included).
       const reuse = parked && hasGl3d(edited);
       if (parked && !reuse) purgePlot(Plotly, parked);
@@ -653,7 +775,7 @@ export class Card {
       const [result, Plotly] = await Promise.all([figure, plotlyReady()]);
       if (revision !== this.revision || this.disposed) return;
       this.figure = result.figure;
-      const width = Math.round(this.node.width), height = this.node.height - CARD_CHROME, edited = this.edited();
+      const width = Math.round(this.node.width), height = this.node.height - CARD_CHROME, edited = this.displayFigure();
       // toImage on the figure draws into Plotly's own hidden clone and removes it. Violins are fitted and their statistics
       // placed on a drawn plot (its calcdata and axis: violinSpan.ts, placeStatistics), and a Composition overview needs a
       // drawn plot for its legend (bindCompositionLegend), so those are drawn off screen first.
@@ -699,11 +821,12 @@ export class Card {
   }
   async refreshEditor() {
     if(this.renderer.groupComparison && this.gcMessage && !this.node.finished)this.figure=this.gcFigure();
+    if(this.renderer.table && this.ledger && !this.node.finished)this.figure=this.tableFigure();
     if(!this.figure || this.disposed || this.node.finished)return;
     this.rendering++;
     const Plotly=await plotlyReady().catch(()=>undefined);
     if(!Plotly || this.disposed){this.rendering--;this.syncStatus();return;}
-    const figure=applyStatisticsToFigure(this.styled(applyEditor(this.figure as import('./editor/applyEditor').Figure,(this.node.visual as Visual | undefined)?.editor)),this.node.statistics,this.described);
+    const figure=applyStatisticsToFigure(this.styled(this.figure as import('./editor/applyEditor').Figure,!this.teamPreview),this.node.statistics,this.described);
     const el=this.plot??document.createElement('div');
     const temporary=!this.plot;
     if(temporary)this.body.append(el);
@@ -717,7 +840,10 @@ export class Card {
   }
   async download() {
     if (this.renderer.kind === 'image' && this.png) { const link = document.createElement('a'); link.href = this.png; link.download = `${this.node.id}.png`; link.click(); return; }
-    if (!this.plot) throw new Error('Select a live plot at 50% zoom or higher to download.');
-    await (await plotlyReady()).downloadImage(this.plot, { format: 'png', filename: this.node.id });
+    const presented = this.presentedPlot();
+    const plot = presented ? withFollowUpCaption(presented.figure, presented.caption) : this.plot;
+    if (!plot) throw new Error('Select a live plot at 50% zoom or higher to download.');
+    await (await plotlyReady()).downloadImage(plot, { format: 'png', filename: this.node.id,
+      ...(presented && { width: this.node.width, height: this.node.height - CARD_CHROME }) });
   }
 }

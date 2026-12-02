@@ -2,12 +2,12 @@
 
 import { startTransition, useActionState, useId, useState, type ClipboardEvent, type ReactNode } from "react";
 import { registerSamplesAction, type RegisterSamplesPayload, type RegisterSamplesState } from "@/app/(workspace)/sample-registry/actions";
-import { applyFixes, checkSamples, columnMatches, draftFromCells, readPaste, summarizeChecks, type CheckIssue, type Fix, type Mapping } from "@/lib/sample-checks";
+import { applyFixes, checkSamples, columnMatches, draftFromCells, readPaste, summarizeChecks, type CheckIssue, type Fix, type Mapping, type PatientTimePair } from "@/lib/sample-checks";
 import { columns, emptyDraft, plural, toSampleInput, type OrderSummary, type SampleDraft, type SampleField } from "@/lib/samples";
 import { sampleCode } from "@/lib/samples-demo";
 
 // prefill: the sample list pasted in the New order wizard, offered in the paste box (the lab reviews and adds it).
-type Props = { order: OrderSummary; shipmentId: string | null; existingNames: string[]; nextSampleNumber?: number; prefill?: string | null; eyebrow?: ReactNode; children?: ReactNode };
+type Props = { order: OrderSummary; shipmentId: string | null; existingNames: string[]; existingPairs?: PatientTimePair[]; nextSampleNumber?: number; prefill?: string | null; eyebrow?: ReactNode; children?: ReactNode };
 // One grid row: the draft, and where it came from in the last paste (re-read when Map columns changes a match).
 type Row = { key: number; draft: SampleDraft; origin: number | null };
 type Source = { headers: string[] | null; cells: string[][]; mapping: Mapping; edited: boolean };
@@ -21,10 +21,11 @@ const columnOf = (field: SampleField) => columns.find(column => column.field ===
 const monoFields = new Set<SampleField>(gridFields);
 const fixLabel = (count: number) => count === 1 ? "Fix it" : count === 2 ? "Fix both" : `Fix all ${count}`;
 let nextKey = 0;
+const noPairs: PatientTimePair[] = [];
 
 // The registration screen: paste the client's Excel, see which columns were matched, fix what the checks flag
 // (errors block saving, warnings may carry a fix), then save the valid rows. Codes are assigned by the database.
-export function SampleRegistryGrid({ order, shipmentId, existingNames, nextSampleNumber = 1, prefill = null, eyebrow, children }: Props) {
+export function SampleRegistryGrid({ order, shipmentId, existingNames, existingPairs = noPairs, nextSampleNumber = 1, prefill = null, eyebrow, children }: Props) {
   const idBase = useId();
   const [rows, setRows] = useState<Row[]>([]);
   const [source, setSource] = useState<Source | null>(null);
@@ -36,7 +37,7 @@ export function SampleRegistryGrid({ order, shipmentId, existingNames, nextSampl
 
   const drafts = rows.map(row => row.draft);
   const manifest = manifestText.split(/[\t\r\n,;]+/).map(id => id.trim()).filter(Boolean);
-  const issues = checkSamples(drafts, { existingNames, manifest });
+  const issues = checkSamples(drafts, { existingNames, existingPairs, manifest });
   const summary = summarizeChecks(drafts, issues);
   const cellIssues = (row: number, field: SampleField) => issues.filter(issue => issue.row === row && issue.field === field);
   const columnErrors = new Set(issues.flatMap(issue => issue.row === null && issue.severity === "error" ? [issue.field] : []));
@@ -52,7 +53,7 @@ export function SampleRegistryGrid({ order, shipmentId, existingNames, nextSampl
     const unused = paste.headers ? paste.headers.filter((header, index) => header && !paste.mapping[index]) : [];
     const header = paste.headers ? "header row recognised" : "no header row, columns read in grid order";
     const nextDrafts = next.map(row => row.draft);
-    const checked = summarizeChecks(nextDrafts, checkSamples(nextDrafts, { existingNames, manifest }));
+    const checked = summarizeChecks(nextDrafts, checkSamples(nextDrafts, { existingNames, existingPairs, manifest }));
     setPasteNote({ text: `Added ${plural(added.length, "row")} from the paste · ${header}${unused.length ? ` · ignored ${plural(unused.length, "column")}: ${unused.join(", ")}` : ""} · ${plural(checked.errors, "error")}, ${plural(checked.warnings, "warning")}.`, empty: false });
   };
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {

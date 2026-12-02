@@ -10,8 +10,8 @@ const { readFileSync } = await import(fsName) as { readFileSync: (path: URL, enc
 const cards = readFileSync(new URL('./cards.ts', import.meta.url), 'utf8');
 
 describe('run needs (Team Canvas "Generate analysis")', () => {
-  it('names Generate analysis for the five time courses, by node id', () => {
-    for (const output of ['macroclass_plot', 'subclass_plot', 'index_plot', 'struct_plot', 'allmetrics_plot']) {
+  it('names Generate analysis for the five time courses and the significance ledger, by node id', () => {
+    for (const output of ['macroclass_plot', 'subclass_plot', 'index_plot', 'struct_plot', 'allmetrics_plot', 'ledger_table']) {
       const need = runNeedFor(`tcinstance_0123456789ab-${output}`, UNAVAILABLE_INPUTS);
       expect(need?.button).toBe('submit_longitudinal_btn');
       expect(need?.action).toBe('Generate analysis');

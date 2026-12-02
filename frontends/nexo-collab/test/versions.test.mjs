@@ -74,6 +74,25 @@ test('named save writes one row with the actor and display name', async t => {
     [['named', 'Round 2', 'checkpoint.1', 'person-b', 'Person B', 1]]);
 });
 
+test('a named version restores the board follow-up and replays it on engine recovery', async t => {
+  const { r, doc, engine, send, rows } = await setup(t);
+  const followUp = { patientField: 'PatientNumber', timepoints: [{ label: 'D0', day: 0 }, { label: 'D7', day: 8 }],
+    samples: { P01_D0: ['P01', 'D0'], P01_D7: ['P01', 'D7'] } };
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  replaceBoard(doc, boardA, { ...nexo, design });
+  await send('save', { name: 'Follow-up' });
+  assert.deepEqual(saves(r)[0].body.nexo.design, design);
+  replaceBoard(doc, boardB, nexo);
+  await send('restore', { versionId: rows()[0].id }, personB);
+  assert.deepEqual(doc.getMap('nexo').get('design'), design);
+
+  r.replies.push({ status: 409, body: { error: 'session_lost' } });
+  await engine.renew('project');
+  assert.deepEqual(r.calls.findLast(call => call.path.endsWith('/design'))?.body, {
+    unit: 'Human', type: 'paired', confirm: true, timepointOrder: ['D0', 'D7'], followUp,
+  });
+});
+
 test('named save writes savedAt in ms with lastChange in one server transaction', async t => {
   const { doc, send } = await setup(t);
   const origins = []; onCommit(doc, tx => origins.push(tx.origin));
@@ -230,6 +249,21 @@ test('after a restore a lost session reopens the restored checkpoint without the
   assert.deepEqual(reopen[0].body, { checkpointId: 'checkpoint.1', collab: { workspace: 'lab', project: 'project' } });
   assert.deepEqual(reopen.filter(c => /\/(design|analysis|cohort|palette)$/.test(c.path)).map(c => [c.path, c.body]),
     [['/api/v1/sessions/generation.3/design', { unit: 'unit-a', type: 'independent', confirm: true }]]);
+});
+
+// Staging 2026-11-19: a restore replaced the dataset origin with the checkpoint alone, so the project's preparation
+// settings were gone and the dataset link opened on Prepare. The dataset and its settings stay; recovery uses the checkpoint.
+test('a restore in a dataset project keeps the dataset and its preparation settings', async t => {
+  const { r, doc, engine, send, rows } = await setup(t);
+  const meta = doc.getMap('meta'), settings = { samples: ['Control_1', 'Treated_1'], normalizationMethod: 'median' };
+  meta.set('origin', { adminDatasetId: 'synthetic-dataset', settings });
+  await send('save', { name: 'Board A' });
+  await send('restore', { versionId: rows()[0].id });
+  assert.deepEqual(meta.get('origin'), { adminDatasetId: 'synthetic-dataset', settings, checkpointId: 'checkpoint.1' });
+  r.replies.push({ status: 409, body: { error: 'session_lost' } });
+  const from = r.calls.length;
+  await engine.renew('project');
+  assert.deepEqual(r.calls.slice(from + 1)[0].body, { checkpointId: 'checkpoint.1', collab: { workspace: 'lab', project: 'project' } });
 });
 
 // Astra review #12: the checkpoint answer advances R's revision; rows and meta.engineRevision follow it.

@@ -3,6 +3,7 @@
 api_catalog_copy <- list(
   "results_dashboard-plot_pca" = list(label = "Principal components", description = "Compare sample structure across the prepared data.", group = "Dashboard", needs = NULL),
   "results_dashboard-plot_violin" = list(label = "Feature distributions", description = "Review the distribution of selected features.", group = "Dashboard", needs = NULL),
+  "results_dashboard-plot_loadings" = list(label = "PCA loadings", description = "See which lipids drive the principal components.", group = "Dashboard", needs = NULL),
   "results_dashboard-plot_pcascore" = list(label = "PCA score analysis", description = "Compare the scores of one principal component between groups, with the tests and group medians.", group = "Dashboard", needs = NULL),
   "results_dashboard-plot_dist" = list(label = "Signal distribution", description = "Inspect the distribution of measured signal.", group = "Dashboard", needs = NULL),
   "results_dashboard-plot_comp" = list(label = "Composition overview", description = "Compare signal shares across groups.", group = "Dashboard", needs = NULL),
@@ -52,6 +53,7 @@ api_catalog_copy <- list(
   "longitudinal_tab-index_plot" = list(label = "Time course · functional index", description = "Track functional indices over time.", group = "Longitudinal", needs = "time"),
   "longitudinal_tab-struct_plot" = list(label = "Time course · structure", description = "Track structural measures over time.", group = "Longitudinal", needs = "time"),
   "longitudinal_tab-allmetrics_plot" = list(label = "Time course · all metrics", description = "Compare available metrics over time.", group = "Longitudinal", needs = "time"),
+  "longitudinal_tab-ledger_table" = list(label = "Time course · significance ledger", description = "The longitudinal module's paired results for each metric and designed transition, sortable by p.", group = "Longitudinal", needs = "time"),
   "pathway_tab-pathwayPlot" = list(label = "Lipid pathway map", description = "Explore the selected pathway comparison.", group = "Pathways", needs = NULL),
   "pathway_tab-pathwayVisNetwork" = list(label = "Interactive pathway network", description = "Explore the live network. Finish keeps it as an image.", group = "Pathways", needs = NULL),
   "cellular_org_tab-stressPlot" = list(label = "Organelle stress proxies", description = "Per-sample composition ratios (for example PE/PC, Cer/SM) by group, one panel per index. Compositional proxies.", group = "Cellular organization", needs = NULL),
@@ -64,7 +66,15 @@ api_catalog_copy <- list(
 )
 
 api_catalog_render_kinds <- c(renderPlotly = "plotly", renderPlot = "png", renderImage = "png",
-  renderVisNetwork = "visnetwork", renderUI = "html")
+  renderVisNetwork = "visnetwork", renderUI = "html", renderDT = "table")
+# Patient follow-up phase 1: Nexo shows the longitudinal module's Significance Ledger (R/modules/11_longitudinal_module.R,
+# output$ledger_table, a DT table of ledgerData) as a table card. Team's canvas table lists only the module's plots, so
+# the API process adds this one output to the longitudinal family here (the module file and Team's table are not
+# edited). Team then creates, opens on its "Significance Ledger" tab, parks and restores the copy as for any output.
+# A Team tree that already lists the output is left as it is.
+if (exists("team_plot_instance_families", inherits = TRUE) && !is.null(team_plot_instance_families$longitudinal_tab) &&
+    !"ledger_table" %in% team_plot_instance_families$longitudinal_tab$outputs)
+  team_plot_instance_families$longitudinal_tab$outputs <- c(team_plot_instance_families$longitudinal_tab$outputs, "ledger_table")
 # The Team frontend files, read once. A tree may define an output outside its family's module file
 # (Max's hooks tree: qc_pca_tab-guided_qc_plot in R/frontends/team/qc-server.R).
 api_catalog_team_texts <- local({
@@ -81,7 +91,7 @@ api_catalog_team_texts <- local({
 # frontend files agree on; NULL when none or when they disagree.
 api_catalog_render_kind <- function(output, family_file, team_dir = "R/frontends/team") {
   pattern <- paste0("output\\$", output,
-    "\\s*<-\\s*(?:[A-Za-z0-9.]+::)?(renderPlotly|renderPlot|renderImage|renderVisNetwork|renderUI)\\s*\\(")
+    "\\s*<-\\s*(?:[A-Za-z0-9.]+::)?(renderPlotly|renderPlot|renderImage|renderVisNetwork|renderUI|renderDT)\\s*\\(")
   renderers <- function(texts) unique(unlist(lapply(texts, function(text) {
     hit <- regmatches(text, regexec(pattern, text, perl = TRUE))[[1L]]
     if (length(hit) >= 2L) hit[[2L]]
@@ -143,6 +153,20 @@ api_catalog <- local({
     cached
   }
 })
+# Nexo always shows the frontend's PCA design (the dashboard cards). The Quality-check PCA scores and loadings
+# keep running in Team's backend, but Nexo never offers them, never creates them, and reopens a saved card of
+# theirs as the dashboard card. api_catalog() keeps every Team output: create and restore look entries up there.
+api_nexo_pca_aliases <- c(
+  "qc_pca_tab-pca2dPlot" = "results_dashboard-plot_pca",
+  "qc_pca_tab-pca2dVectorPlot" = "results_dashboard-plot_pca",
+  "qc_pca_tab-load2dPlot" = "results_dashboard-plot_loadings",
+  "qc_pca_tab-load2dVectorPlot" = "results_dashboard-plot_loadings")
+api_nexo_source <- function(source) {
+  if (is.character(source) && length(source) == 1L && !is.na(source) && source %in% names(api_nexo_pca_aliases))
+    unname(api_nexo_pca_aliases[[source]]) else source
+}
+# The catalog GET /api/v1/catalog serves: every Team output except those Nexo shows as the dashboard cards.
+api_catalog_served <- function() Filter(function(x) !x$id %in% names(api_nexo_pca_aliases), api_catalog())
 api_catalog_entry <- function(id) {
   entries <- Filter(function(x) identical(x$id, id), api_catalog())
   if (!length(entries)) api_abort("api_bad_request", paste("Unknown plot source:", id))

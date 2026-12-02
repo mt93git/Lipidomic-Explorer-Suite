@@ -1,6 +1,6 @@
-export type RenderKind = 'plotly' | 'png' | 'visnetwork' | 'html';
+export type RenderKind = 'plotly' | 'png' | 'visnetwork' | 'html' | 'table';
 export type Inputs = Record<string, unknown>;
-export interface Design { allowed: boolean; unit: string | null; type: string | null; confirmed: boolean; timePointsReady?: boolean }
+export interface Design { allowed: boolean; unit: string | null; type: string | null; confirmed: boolean; timePointsReady?: boolean; /** Team's time point order, once one was confirmed (nexo-api POST /design timepointOrder). */ timepointOrder?: string[]; followUp?: import('../state/nexo').FollowUp }
 export interface CatalogEntry { id: string; family: string; output: string; render: RenderKind; needs: 'de' | 'time' | null; allowedInputs: string[]; inputs?: SchemaControl[]; defaults: Inputs; tabs: Inputs; shownBy: Inputs; defaultSize: {width:number; height:number}; /** The input holding the module's own plot height (catalog.R heightInput). */ heightInput?: string; /** Chart audit b12: the Plotly event source whose clicks Team observes (catalog.R clickSource; plotlyClick.ts). */ clickSource?: string; label: string; group: string; description: string }
 export interface Catalog { version: string | number; outputs: CatalogEntry[] }
 export interface CardResult { instanceId: string; nodeId: string; source: string; family: string; render: RenderKind; allowedInputs: string[]; inputs: Inputs; settled: boolean; error: unknown; /** The module's plot height (heightInput's settled value). */ plotHeight?: number }
@@ -9,7 +9,7 @@ export type CardRender = ({figure: unknown; provenance?: unknown; render?: Rende
 export interface ApiError { error: string; message: string }
 
 export interface Node { statistics?: import('../state/document').Statistics | null; kind: 'plot' | 'illustration'; id: string; label: string; x: number; y: number; width: number; height: number; visual?: { plotTitle?: string }; finished?: { url: string; createdAt?: string; stale?: boolean; provenance?: unknown } | null; assetId?: string; assetVersion?: string; color?: string; instance?: { id?: string; instanceId?: string; source: string; inputs?: Inputs } }
-export interface Session { workspace?: string; /** Dataset opens: the workspace of a shared project of this open. */ projectWorkspace?: string; /** Render worker processes beside the main one (absent on older servers: none). */ renderWorkers?: number; nexo?: import('../state/nexo').Nexo | null; near_limit?: boolean; design?: Design; deState?: unknown; sessionId: string; checkpointSha256?: string; preparationCheck?: string; samples: unknown; lipids: unknown; preparation: unknown; inputs: Record<string, unknown>; canvas: { nexo?: import('../state/nexo').Nexo; nodes: Node[]; version?: string; libraryHidden?: boolean; tabs?: unknown } }
+export interface Session { dataset?: DatasetSession['dataset']; workspace?: string; /** Dataset opens: the workspace of a shared project of this open. */ projectWorkspace?: string; /** Render worker processes beside the main one (absent on older servers: none). */ renderWorkers?: number; nexo?: import('../state/nexo').Nexo | null; near_limit?: boolean; design?: Design; deState?: unknown; sessionId: string; checkpointSha256?: string; preparationCheck?: string; samples: unknown; lipids: unknown; preparation: unknown; inputs: Record<string, unknown>; canvas: { nexo?: import('../state/nexo').Nexo; nodes: Node[]; version?: string; libraryHidden?: boolean; tabs?: unknown } }
 export interface Figure { data: unknown[]; layout: Record<string, unknown> }
 export interface PlotResult { figure: Figure; provenance: unknown }
 
@@ -66,6 +66,7 @@ export interface CardDownload { id: string; label: string }
 export interface PreparationChoice { name: string; label: string; kind: 'samples' | 'number' | 'choice' | 'boolean' | string; choices?: string[]; min?: number; max?: number; step?: number; teamControlDefault: unknown }
 export interface PreparationChoices { error: string; reason: 'preparation_choices_required'; message: string; missing: PreparationChoice[]; availableSamples: string[];
   /** Each sample's condition group from the Metadata sheet (nexo-entry-build.md C3); absent without one. */ sampleGroups?: Record<string, string>;
+  /** Each other mapped Metadata field by sample (PatientNumber, TimePoint, Group2, Replicate): Prepare's patient follow-up. */ sampleFields?: Record<string, Record<string, string>>;
   /** A released dataset's order code and version (Prepare's title); absent for an upload. */ orderCode?: string; version?: number }
 /** A decision on a sample the quality check flagged (C3): it travels in the project's settings as outlierDecisions. */
 export interface OutlierDecision { sample: string; choice: 'keep' | 'exclude' | 'undecided'; reason?: string; by?: string }
@@ -76,5 +77,5 @@ export interface DatasetPreview { kept: number; total: number; leftOut: string[]
 /** The explicit preparation settings sent back: the selected samples plus every required setting, as received. */
 export type DatasetSettings = { samples: string[] } & Record<string, unknown>;
 /** A session prepared from a released Admin dataset: a checkpoint session plus where it came from. */
-export interface DatasetSession extends Session { dataset: { sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number } }
+export interface DatasetSession extends Session { dataset: { availableSamples?: string[]; sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number } }
 export type DatasetOpen = { status: 'choices'; choices: PreparationChoices } | { status: 'ready'; session: DatasetSession };

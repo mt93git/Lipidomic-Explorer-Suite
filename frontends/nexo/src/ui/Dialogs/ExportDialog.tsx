@@ -1,3 +1,5 @@
+import { chartKind } from '../../followUpCharts/model';
+import { chartCsv } from '../../followUpCharts/data';
 import { exportReceipts } from '../../export/changedNotice';
 import { useEffect, useId, useRef, useState } from 'react';
 import { cardCsv, exportBundle, getExportPresets, type FileDownload, type Node } from '../../api';
@@ -9,7 +11,9 @@ import { applyPreset, clampForm, defaultForm, exportRequest, imageSize, mmToInch
 import { strings as s, phrases as p, exportStrings as x } from '../strings';
 import { notify } from '../model';
 import { pngPdf } from '../../export/pngPdf';
+import { withFollowUpCaption, type FollowUpPlot } from '../../followUpView/model';
 import { PreviewDialog } from './PreviewDialog';
+import { CARD_CHROME } from '../../cards';
 import { svgBlockedReason, transparentLayout, transparentPreference, uses3d } from '../../export/honest';
 export type ExportScope = 'plot' | 'publication';
 const FORMAT_LABELS: Record<ExportFormat, string> = { pdf: 'PDF', svg: 'SVG', png: 'PNG', tiff: 'TIFF', csv: 'Data (CSV)', rscript: 'R script' };
@@ -29,19 +33,22 @@ export const imageSource = (node: Node) => { if (node.kind==='illustration'&&nod
   return el?.querySelector('img')?.src ?? el?.querySelector<HTMLCanvasElement>('.network canvas')?.toDataURL('image/png'); };
 const isSvg = (url?: string) => !!url && /^data:image\/svg|\.svg(\?|$)/.test(url);
 /** Why SVG cannot be saved for this plot (null when it can): raster images, and Plotly's WebGL (3D) scenes. */
-export const svgReason = (node: Node) => { const gd = livePlot(node) as (HTMLElement & { data?: { type?: string }[] }) | undefined;
-  return svgBlockedReason({ illustration: node.kind==='illustration'&&!!node.assetId, svgSnapshot: isSvg(node.finished?.url), plotly: !!(gd && window.Plotly), webgl: uses3d(gd?.data) }); };
+export const svgReason = (node: Node, presented?: FollowUpPlot) => { const gd = livePlot(node) as (HTMLElement & { data?: { type?: string }[] }) | undefined;
+  return svgBlockedReason({ illustration: node.kind==='illustration'&&!!node.assetId, svgSnapshot: isSvg(node.finished?.url), plotly: !!((gd || presented) && window.Plotly), webgl: uses3d(presented?.figure.data ?? gd?.data) }); };
 export const svgAvailable = (node: Node) => svgReason(node) === null;
 /** One plot as PNG/SVG: the finished snapshot when finished, else live Plotly, else the rendered PNG. The card is never resized. */
-export async function plotImage(node: Node, format: 'png' | 'svg' | 'pdf', widthMm: number, heightMm: number, dpi: number, options: { transparent?: boolean; source?: string } = {}): Promise<FileDownload> {
+export async function plotImage(node: Node, format: 'png' | 'svg' | 'pdf', widthMm: number, heightMm: number, dpi: number, options: { transparent?: boolean; source?: string; presented?: FollowUpPlot } = {}): Promise<FileDownload> {
   // Transparent paper and plot background (F21) for PNG and SVG; a finished snapshot is never changed.
   const clear = !!options.transparent && !node.finished && format !== 'pdf';
   // PDF as Team makes it (www/team/js/plot_exports.js): the PNG of this export size on one page.
-  if (format === 'pdf') return { blob: await pngPdf((await plotImage(node, 'png', widthMm, heightMm, dpi)).blob, widthMm, heightMm), filename: `${node.label}.pdf` };
+  if (format === 'pdf') return { blob: await pngPdf((await plotImage(node, 'png', widthMm, heightMm, dpi, { presented: options.presented })).blob, widthMm, heightMm), filename: `${node.label}.pdf` };
   const size = imageSize(widthMm, heightMm, dpi), filename = `${node.label}.${format}`, gd = livePlot(node);
-  if (gd && window.Plotly) {
-    const live = gd as HTMLElement & { data?: unknown[]; layout?: Record<string, unknown> };
-    const figure = clear && live.data ? { data: live.data, layout: transparentLayout(live.layout ?? {}) } : gd;
+  if ((gd || options.presented) && window.Plotly) {
+    const presented = options.presented;
+    // No caption (the follow-up cards' title and note rows say it all): a PNG keeps no line for one, so no blank band
+    // under the plot. The SVG export is unchanged.
+    const view = presented ? presented.caption.trim() || format === 'svg' ? withFollowUpCaption(presented.figure, presented.caption) : presented.figure : gd!;
+    const figure = clear && 'data' in view && view.data ? { data: view.data, layout: transparentLayout(view.layout ?? {}) } : view;
     const url = await window.Plotly.toImage(figure, { format, width: size.width, height: size.height, scale: format === 'png' ? size.scale : 1 });
     return { blob: await (await fetch(url)).blob(), filename };
   }
@@ -55,6 +62,13 @@ export async function plotImage(node: Node, format: 'png' | 'svg' | 'pdf', width
   ctx.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
   return { blob: await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode the PNG.')), 'image/png')), filename };
 }
+/** A card's quick-export size in mm at 96 px per inch. PNG and PDF: the plot without the card's title bar (the plot is
+ *  drawn at width × (height − chrome)), so the image has the plot's shape and no blank band. SVG keeps the card's size, as
+ *  before. `clamp`: the quick export's 40 to 250 mm. */
+export const cardExportMm = (node: Pick<Node, 'width' | 'height'>, { clamp = true, format }: { clamp?: boolean; format?: 'png' | 'svg' | 'pdf' } = {}) => {
+  const mm = (px: number) => { const v = Math.round(px / 96 * 25.4); return clamp ? Math.min(250, Math.max(40, v)) : v; };
+  return { widthMm: mm(node.width), heightMm: mm(format === 'svg' ? node.height : node.height - CARD_CHROME) };
+};
 const pxSummary = (widthMm: number, heightMm: number, dpi: number) => {
   const { px } = imageSize(widthMm, heightMm, dpi);
   return `${widthMm} × ${heightMm} mm (${mmToInches(widthMm).toFixed(2)} × ${mmToInches(heightMm).toFixed(2)} in) · ${px.width} × ${px.height} px at ${dpi} DPI`;
@@ -65,9 +79,10 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
   const [plot, setPlot] = useState({ widthMm: 120, heightMm: 90, dpi: 300 }), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const session = handle.getSession(), id = nodeId ?? handle.selection()[0];
   const node = session.canvas.nodes.find(n => n.id === id);
-  const noSvg = node ? svgReason(node) : null;
+  const presented = node && handle.presentedPlot?.(node.id), followUp = handle.followUpView?.()?.selection;
+  const noSvg = node ? svgReason(node, presented) : null;
   const [transparent, setTransparentState] = useState(transparentPreference.get()), setTransparent = (on: boolean) => { transparentPreference.set(on); setTransparentState(on); };
-  const [preview, setPreview] = useState(false), clear = { transparent };
+  const [preview, setPreview] = useState(false), clear = { transparent, presented };
   const selectedScope=node?.kind==='illustration'?s.exportIllustrationScope:s.exportPlotScope;
   useEffect(() => {
     const previous = document.activeElement as HTMLElement, dialog = ref.current!; open.current = true; dialog.showModal();
@@ -76,8 +91,8 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
   useEffect(() => {
     let active = true;
     void getExportPresets().then(p => { if (!active) return; setPresets(p); setForm(defaultForm(p)); 
-      // The plot export starts at the card's on-screen size (96 px per inch), within the server limits.
-      if (node) setPlot(v => { const { widthMm, heightMm } = clampForm({ ...defaultForm(p), widthMm: Math.round(node.width / 96 * 25.4), heightMm: Math.round(node.height / 96 * 25.4) }, p); return { ...v, widthMm, heightMm }; }); })
+      // The plot export starts at the plot's on-screen size (96 px per inch), within the server limits.
+      if (node) setPlot(v => { const { widthMm, heightMm } = clampForm({ ...defaultForm(p), ...cardExportMm(node, { clamp: false }) }, p); return { ...v, widthMm, heightMm }; }); })
       .catch(e => active && setError(message(e)));
     return () => { active = false; };
   }, []);
@@ -113,6 +128,7 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
     </fieldset>
     {scope === 'plot' ? <section aria-label={selectedScope}>
       {node ? <p><strong>{node.label}</strong>{node.finished ? ' · finished snapshot' : ''}</p> : <p>{s.exportSelectPlot}</p>}
+      {presented && <p className="export-summary">{presented.caption}</p>}
       {size(plot.widthMm, plot.heightMm, patch => setPlot(v => ({ ...v, ...patch })))}
       {dpiSelect(plot.dpi, dpi => setPlot(v => ({ ...v, dpi })))}
       <p className="export-summary">{plotProblems.length ? plotProblems.join(' ') : `PNG ${pxSummary(plot.widthMm, plot.heightMm, plot.dpi)}`}</p>
@@ -120,14 +136,16 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
       <footer className="export-actions">
         <button className="primary" disabled={busy || !node || !!plotProblems.length} onClick={() => node && void run(() => plotImage(node, 'png', plot.widthMm, plot.heightMm, plot.dpi, clear))}>{s.exportPng}</button>
         <button disabled={busy || !node || !!noSvg} aria-describedby={noSvg ? `${title}-svg` : undefined} onClick={() => node && void run(() => plotImage(node, 'svg', plot.widthMm, plot.heightMm, plot.dpi, clear))}>{s.exportSvg}</button>
-        <button disabled={busy || !node || !!plotProblems.length} onClick={() => node && void run(() => plotImage(node, 'pdf', plot.widthMm, plot.heightMm, plot.dpi))}>{s.exportPdf}</button>
-        {node?.kind==='plot'&&<button disabled={busy} onClick={() => void run(() => cardCsv(session.sessionId, cardInstanceId(node)))}>{s.exportCsv}</button>}
+        <button disabled={busy || !node || !!plotProblems.length} onClick={() => node && void run(() => plotImage(node, 'pdf', plot.widthMm, plot.heightMm, plot.dpi, { presented }))}>{s.exportPdf}</button>
+        {node?.kind==='plot'&&<button disabled={busy} onClick={() => void run(() => chartKind(node.instance?.source) ? chartCsv(session,node,followUp?.day) : cardCsv(session.sessionId, cardInstanceId(node)))}>{s.exportCsv}</button>}
         <button disabled={busy || !node || !!plotProblems.length} onClick={() => setPreview(true)}>{x.preview}</button>
       </footer>
-      {preview && node && <PreviewDialog node={node} sessionId={session.sessionId} widthMm={plot.widthMm} heightMm={plot.heightMm} dpi={plot.dpi} transparent={transparent && !node.finished} onClose={() => setPreview(false)}/>}
+      {preview && node && <PreviewDialog node={node} sessionId={session.sessionId} widthMm={plot.widthMm} heightMm={plot.heightMm} dpi={plot.dpi} transparent={transparent && !node.finished} presented={presented} onClose={() => setPreview(false)}/>}
       {noSvg && <p id={`${title}-svg`} className="export-reason">{noSvg}</p>}
     </section> : <section aria-label={s.exportPublicationScope}>
       <p className="export-scope-help">{s.exportPublicationHelp}</p>
+      {(followUp?.day || followUp?.patient) &&
+        <p className="export-scope-help">Publication bundles use all samples. To export this view, choose Selected plot.</p>}
       {!form || !presets ? <p>{error ? '' : 'Loading presets…'}</p> : <>
         <label>Figure<select aria-label="Figure" value={form.figureKey} disabled={busy} onChange={e => update({ figureKey: e.target.value as FigureKey })}>
           {presets.figures.map(f => { const gated = f.key === 'volcano' && !session.design?.allowed; return <option key={f.key} value={f.key} disabled={gated}>{gated ? `${f.title} · ${s.exportNeedsDesign}` : f.title}</option>; })}</select></label>

@@ -122,7 +122,7 @@ a.toc-heading:hover { color: var(--link); }
 .hero h1 { margin-bottom: 12px; }
 .lede { max-width: 62ch; color: var(--muted); font-size: 16px; line-height: 1.6; }
 
-.chooser { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 28px; }
+.chooser { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 28px; }
 .choice { display: flex; flex-direction: column; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); color: var(--ink); text-decoration: none; }
 .choice:hover { border-color: var(--link); }
 .choice-title { margin: 3px 0 6px; font-family: var(--font-title); font-size: 27px; font-weight: 600; line-height: 1.15; }

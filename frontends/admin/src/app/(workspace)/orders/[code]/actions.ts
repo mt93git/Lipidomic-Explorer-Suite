@@ -3,11 +3,12 @@
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { answerOrderRequest } from "@/lib/data/order-requests";
 import { retireDeliverable, setDeliverableVisibility } from "@/lib/data/deliverables";
+import { addOrderToStudy } from "@/lib/data/studies";
 import { parseDeclineReason } from "@/lib/order-request";
 import { DataError } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
 
-export type AnswerState = { error?: string; reason?: string };
+export type AnswerState = { error?: string; reason?: string; title?: string };
 const CODE = /^ORD\d{3,}$/;
 
 // The lab's answer to a client request: accept (admin.accept_order, with the panel as agreed) or decline with the
@@ -72,4 +73,16 @@ export async function setDeliverableVisibilityAction(_previous: AnswerState, for
 
 export async function retireDeliverableAction(_previous: AnswerState, form: FormData): Promise<AnswerState> {
   return changeDeliverable(form, id => retireDeliverable(id, String(form.get("reason") ?? "")), "retired");
+}
+
+// Add to study (0043): one of the client's studies when chosen, else a new study with the title typed (admin.create_study
+// then admin.set_order_study). The database checks the role again (any lab writer).
+export type StudyState = AnswerState;
+export async function addToStudyAction(_previous: StudyState, form: FormData): Promise<StudyState> {
+  const studyId = String(form.get("studyId") ?? "").trim();
+  const title = String(form.get("title") ?? "");
+  return answer(form, async code => {
+    await addOrderToStudy(code, studyId ? { studyId } : { title });
+    return `/orders/${code}?added=study`;
+  }, { title });
 }

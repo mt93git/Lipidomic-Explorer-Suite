@@ -2,6 +2,8 @@
 
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { DataError, getRegistryOrder, registerSamples } from "@/lib/data/samples";
+import { assignOrderVisits } from "@/lib/data/studies";
+import { visitCounts } from "@/lib/study";
 import { normalizeSampleInputs, registryClosedProblem, sampleListProblem, type SampleInput } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
 
@@ -9,7 +11,9 @@ export type RegisterSamplesPayload = { orderId: string; orderCode: string; shipm
 export type RegisterSamplesState = { error?: string };
 
 // Saves the grid all at once. The list is re-checked here (nothing from the browser is trusted), the
-// database checks it again, and on success the registry page reopens showing the generated codes.
+// database checks it again, and on success the registry page reopens showing the generated codes. When the order is
+// in a follow-up study (0043) its samples are then linked to their patients' visits and the page shows the counts; the
+// samples are saved either way, so a refused link only leaves the counts out.
 export async function registerSamplesAction(_previous: RegisterSamplesState, payload: RegisterSamplesPayload): Promise<RegisterSamplesState> {
   const session = await getAppSession();
   if (!session) return redirectAfterAction("/sign-in");
@@ -34,5 +38,13 @@ export async function registerSamplesAction(_previous: RegisterSamplesState, pay
     if (error instanceof DataError) return { error: error.message };
     throw error;
   }
-  return redirectAfterAction(`/sample-registry?order=${orderCode}&saved=${saved.length}`);
+  let linked = "";
+  try {
+    const report = await assignOrderVisits(orderCode);
+    const counts = report && visitCounts(report);
+    if (counts) linked = `&linked=${counts.linked}&visits=${counts.visits}&noday=${counts.withoutDay}&nopatient=${counts.withoutPatient}`;
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error;
+  }
+  return redirectAfterAction(`/sample-registry?order=${orderCode}&saved=${saved.length}${linked}`);
 }

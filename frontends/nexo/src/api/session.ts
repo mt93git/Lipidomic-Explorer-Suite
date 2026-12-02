@@ -30,6 +30,12 @@ export function setSessionRecovery(hook: SessionRecovery | null) { recovery = ho
 export function liveSession(id: string): string { return aliases.get(id) ?? id; }
 export function resetSessions() { aliases.clear(); failed.clear(); inFlight = null; recovery = null; }
 
+// Commit a fully prepared replacement only after its cards and settings are ready.
+export function replaceSession(lost: string, next: string) {
+  aliases.set(lost, next);
+  for (const [from, to] of aliases) if (to === lost) aliases.set(from, next);
+}
+
 async function recover(lost: string): Promise<string> {
   if (inFlight?.lost === lost) return inFlight.promise;
   // A request sent with an id that was already replaced: retry on the live one.
@@ -41,8 +47,7 @@ async function recover(lost: string): Promise<string> {
   const promise = (async () => {
     try {
       const next = await hook(lost);
-      aliases.set(lost, next);
-      for (const [from, to] of aliases) if (to === lost) aliases.set(from, next);
+      replaceSession(lost, next);
       return next;
     } catch (error) {
       failed.add(lost);

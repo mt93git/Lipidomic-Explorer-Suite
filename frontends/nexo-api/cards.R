@@ -29,12 +29,17 @@ api_card_saved <- function(s, instanceId) {
   for (node in s$canvas$nodes %||% list()) {
     if (!is.list(node) || !identical(node$kind %||% "plot", "plot")) next
     instance <- node$instance
+    # A saved QC PCA card reopens as the dashboard card (catalog.R api_nexo_source); its QC-only inputs are
+    # dropped on restore (api_saved_inputs_accepted).
     if (is.list(instance) && identical(instance$id %||% instance$instanceId, instanceId) && is.character(instance$source))
-      return(list(source = instance$source, inputs = instance$inputs %||% list()))
+      return(list(source = api_nexo_source(instance$source), inputs = instance$inputs %||% list()))
     if (is.null(instance) && is.character(node$id) && length(node$id) == 1L &&
         identical(api_card_fixed_id(node$id), instanceId) &&
-        !is.null(tryCatch(api_catalog_entry(node$id), api_bad_request = function(e) NULL)))
+        !is.null(tryCatch(api_catalog_entry(node$id), api_bad_request = function(e) NULL))) {
+      # A fixed QC PCA view is no longer the QC family's own view: it reopens as a plain dashboard card.
+      if (!identical(api_nexo_source(node$id), node$id)) return(list(source = api_nexo_source(node$id), inputs = list()))
       return(list(source = node$id, inputs = list(), fixed = TRUE))
+    }
   }
   NULL
 }
@@ -117,6 +122,15 @@ api_card_warm <- function(s, instanceId, descriptor = NULL) {
 # Create phases (goal 3 diagnosis): recorded only while the create route measures (api_timing$scope "create"), so a
 # create nested in a render's "open" or in a worker never adds phases to that render's timing.
 api_create_phase <- function(phase, since) if (identical(api_timing$scope, "create")) api_timing_add(phase, since)
+# POST /api/v1/sessions/<id>/cards: a QC PCA source asked by Nexo creates the dashboard card instead (catalog.R
+# api_nexo_source), keeping only the inputs that card accepts. Any other source is created exactly as asked.
+api_card_create_requested <- function(s, body) {
+  if (!is.list(body)) api_abort("api_bad_request", "Send a JSON object.")
+  source <- body$source; inputs <- body$inputs %||% list()
+  ours <- api_nexo_source(source)
+  if (!identical(ours, source)) { source <- ours; inputs <- api_saved_inputs_accepted(source, inputs) }
+  api_card_create(s, source, inputs, body$instanceId)
+}
 api_card_create <- function(s, source, inputs = list(), instanceId = NULL, warm = TRUE) {
   api_mutation(s, NULL, NULL, (function() {
   started <- Sys.time()
@@ -414,7 +428,7 @@ api_card_render <- function(s, instanceId, width = 800, height = 600,
   if (!is.character(format) || length(format) != 1L || is.na(format) ||
       !format %in% c("auto", "json", "plotly", "png", "svg")) api_abort("api_bad_request", "Unknown render format.")
   # "json" = whatever native JSON the card produces (plotly, visnetwork or html data).
-  if (identical(format, "json")) format <- if (card$render %in% c("plotly", "visnetwork", "html")) card$render else "json"
+  if (identical(format, "json")) format <- if (card$render %in% c("plotly", "visnetwork", "html", "table")) card$render else "json"
   # H1 returns the native renderer. No browser or image-conversion service is involved.
   if (format != "auto" && format != card$render)
     api_abort("api_unprocessable", paste("This card supports native", card$render, "rendering; requested", format))
@@ -452,6 +466,8 @@ api_card_render <- function(s, instanceId, width = 800, height = 600,
         !startsWith(value$src, "data:image/png;base64,"))
       api_abort("api_unprocessable", "The plot did not produce a PNG image.")
     png <- jsonlite::base64_dec(sub("^data:image/png;base64,", "", value$src))
+  } else if (card$render == "table") {
+    figure <- api_card_table(s$bus$tables[[card$nodeId]], value)
   } else {
     messages <- Filter(function(x) identical(x$id, instanceId), s$bus$messages("team-group-comparison-data"))
     figure <- if (length(messages)) tail(messages, 1L)[[1L]] else list(requiresConfirmation = TRUE)
@@ -480,6 +496,20 @@ api_card_render <- function(s, instanceId, width = 800, height = 600,
   }
   result
   })())
+}
+# A table card (render "table", today the longitudinal Significance Ledger): the data frame Team's DT::renderDT
+# registered for the card's output (session.R b$table_data), as columns and row records, unchanged (NA as null), with
+# the sort order Team's table opens with (DT `order`, a 0-based column index). `widget` is the output's DT JSON.
+api_card_table <- function(data, widget = NULL) {
+  if (!is.data.frame(data)) api_abort("api_unprocessable", "The plot inputs are unavailable for this session.")
+  data <- as.data.frame(data, stringsAsFactors = FALSE)
+  for (n in names(data)) if (is.factor(data[[n]])) data[[n]] <- as.character(data[[n]])
+  cell <- function(v) if (length(v) != 1L || is.na(v)) NULL else if (is.numeric(v) && !is.finite(v)) NULL else unname(v)
+  rows <- lapply(seq_len(nrow(data)), function(i) stats::setNames(lapply(names(data), function(n) cell(data[[n]][[i]])), names(data)))
+  order <- tryCatch(jsonlite::fromJSON(widget, simplifyVector = FALSE)$x$options$order[[1L]], error = function(e) NULL)
+  sort <- if (length(order) == 2L && is.numeric(order[[1L]]) && order[[1L]] + 1 <= ncol(data))
+    list(column = names(data)[[order[[1L]] + 1L]], direction = if (identical(order[[2L]], "desc")) "desc" else "asc")
+  list(columns = as.list(names(data)), rows = rows, sort = sort)
 }
 # Retina (Phase 1 close): a PNG render may be drawn at pixel ratio 2. 1 (the default) or 2 only.
 api_render_dpr <- function(dpr) {

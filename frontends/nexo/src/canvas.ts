@@ -1,5 +1,11 @@
+import { sessionCatalog } from './api/followUp';
+import { chartKind } from './followUpCharts/model';
+import { onAnalysisChange } from './analysisGeneration';
+import { readFollowUp, validSelection, writeFollowUp, type CanvasFollowUp } from './followUpView/preference';
+import { followUpIndex } from './followUpView/model';
 import { requestQueue, prefetchEnabled } from './prefetch';
 import { needsStudyDesign, enlargedHeatmap } from './canvas/cardActions';
+import { iconMarkup } from './ui/Icon';
 import { strings as s, phrases as p } from './ui/strings';
 import { completeQueuedAdd } from './canvas/queuedAdd';
 import { sanitizeSettings } from './statistics/settings';
@@ -8,11 +14,12 @@ import {dataUrl,list as illustrationAssets} from './illustrations/assets';
 import type {Visual} from './state/document';
 import {setAppearance} from './state/visualCommands';
 import { availability, availabilityReasons, groupCatalog, renderKindFor, newCardSize, pcaScoreCard } from './catalog';
+import { nexoSource, scoreFollowUp } from './pcaDesign';
 import { clickSourceFor } from './plotlyClick';
 import { place } from './place';
 import { Card } from './cards';
 import { autoRunStep, claimAutoRun } from './runNeeds';
-import { getCatalog, createCard, confirmDesign, updateCard, updatePalette, replayActions, violinStatistics, parkCards, figureIntent, type CatalogEntry, type Node, type Session } from './api';
+import { createCard, confirmDesign, updateCard, updatePalette, replayActions, violinStatistics, parkCards, figureIntent, type CatalogEntry, type Node, type Session } from './api';
 import { setSessionPalette, type WithPalette } from './palette/sessionPalette';
 import { forgetPaletteRedraw } from './palette/paletteRedraw';
 import {applyNexoStyle} from './editor/applyNexoStyle';
@@ -41,7 +48,7 @@ import { validate as validateTabs, setActive as setActiveTab, serialize as seria
 import { fitScale, revealCamera, revealAddedCamera, type Cam } from './canvas/reveal';
 import { focusCamera, FOCUS_BELOW } from './canvas/focus';
 import { titleEditCommand } from './canvas/titleEdit';
-import { overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
+import { boardCamera, overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
 import { adminSignInUrl, adminUserId } from './api/adminToken';
 import { minimapVisible, remoteViewports, type RemoteViewport } from './canvas/minimap';
 import { dropWorldPoint, type DropPoint } from './canvas/drop';
@@ -76,7 +83,7 @@ function motionMs(token: string): number {
   const value = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
   const n = parseFloat(value); return Number.isFinite(n) && n > 0 ? (value.endsWith('ms') ? n : n * 1000) : 0;
 }
-export function mountCanvas(root: HTMLElement, session: Session, host: { shellOwnsLibrary?: boolean; shellOwnsInspector?: boolean } = {}): CanvasHandle {
+export function mountCanvas(root: HTMLElement, session: Session, host: { shellOwnsLibrary?: boolean; shellOwnsInspector?: boolean; followUp?: CanvasFollowUp } = {}): CanvasHandle {
   function statisticsCommand(id:string, value:import('./state/document').Statistics|null):import('./state/commands').Command {
     const copy=structuredClone(value);
     return {kind:'setStatistics',apply(doc){return {...doc,nodes:doc.nodes.map(n=>n.id===id?{...n,statistics:structuredClone(copy)}:n)};},invert(doc){return statisticsCommand(id,(doc.nodes.find(n=>n.id===id) as Node)?.statistics??null);}};
@@ -85,6 +92,15 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   const canvas = structuredClone(session.canvas);
   const store = createStore({...canvas,nodes:migrateMarkerSymbols(canvas.nodes,session.nexo),nexo:validateNexo(session.nexo,canvas.nodes.map(n=>n.id))});
   const teamView=new Set<string>();
+  let followUp = host.followUp;
+  const initialFollowUp = JSON.stringify(store.get().nexo.design?.followUp);
+  let displayedFollowUp = initialFollowUp;
+  const lensTokens = getComputedStyle(document.documentElement);
+  const lensStyle = {
+    mutedOpacity: Number(lensTokens.getPropertyValue('--muted-opacity')),
+    outline: lensTokens.getPropertyValue('--ink').trim(),
+  };
+  let followUpSelection = followUp ? readFollowUp(followUp) : {};
   let history: Pick<ReturnType<typeof createHistory>, 'dispatch' | 'undo' | 'redo' | 'canUndo' | 'canRedo' | 'cursor'> & { origin?: { kind: string } } = createHistory(store);
   const perf = { lastDrawMs: NaN, draws: 0 };
   if (import.meta.env.VITE_API_MOCK === '1') Object.assign(window, { __nexo: { store, perf } });
@@ -181,6 +197,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   }
   function add(node: Node) {
     const c = new Card(node, session, inspect, renderKindFor(node, catalog), restoringIds.has(node.id));
+    if (followUp) c.setFollowUpView(followUp.index, followUpSelection, lensStyle);
     const fixedInputs = hasTeamInstance(node) ? undefined : store.get().nexo.nodes[node.id]?.inputs;
     if (fixedInputs) { c.fixedInputs = structuredClone(fixedInputs); Object.keys(c.inputs).forEach(k => delete c.inputs[k]); Object.assign(c.inputs, structuredClone(fixedInputs)); }
     c.onAction(action => {
@@ -231,6 +248,19 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     // The size label lives only while its card is being resized (a render mid-drag reconciles too).
     cards.forEach(c => { if (editing?.card !== c || !editing.resize) delete c.el.dataset.resizeSize; });
     const doc = store.get(), { sessionPalette, ...canvasDoc } = doc as WithPalette; Object.assign(session.canvas, canvasDoc); session.nexo=doc.nexo;
+    const savedFollowUp = doc.nexo.design?.followUp;
+    const followUpKey = JSON.stringify(savedFollowUp);
+    if (board && followUpKey !== displayedFollowUp) {
+      displayedFollowUp = followUpKey;
+      if (followUpKey === initialFollowUp) followUp = host.followUp;
+      else if (savedFollowUp?.samples) {
+        const groups = Object.fromEntries([...(host.followUp?.index.samples ?? [])].flatMap(([id, visit]) => visit.group ? [[id, visit.group]] : []));
+        followUp = { index: followUpIndex(savedFollowUp, {}, Object.keys(savedFollowUp.samples), groups),
+          key: host.followUp?.key ?? `nexo.follow-up:${board.project}:${session.dataset?.version ?? 1}` };
+      } else followUp = undefined;
+      followUpSelection = followUp ? readFollowUp(followUp) : {};
+      cards.forEach(card => card.setFollowUpView(followUp?.index, followUpSelection, lensStyle));
+    }
     // Undo/redo of a session palette change: send the restored state; every card redraws (updatePalette invalidates them).
     if (!quiet() && sessionPalette && sentPalette !== undefined && JSON.stringify(sessionPalette) !== sentPalette) {
       sentPalette = JSON.stringify(sessionPalette);
@@ -255,6 +285,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       const resized = c.node.width !== n.width || c.node.height !== n.height;
       const statisticsChanged = JSON.stringify(c.node.statistics)!==JSON.stringify(n.statistics);
       const nexo=doc.nexo.nodes[n.id]?.style;
+      const followUp = scoreFollowUp(n.instance?.source ?? n.id, doc.nexo.design);
+      const visitsChanged = nexo?.connectPatientVisits && c.visitDesign !== followUp && JSON.stringify(c.visitDesign) !== JSON.stringify(followUp);
+      c.visitDesign = followUp;
       const nexoChanged=JSON.stringify(c.nexoStyle)!==JSON.stringify(nexo)||c.teamPreview!==teamView.has(n.id);c.nexoStyle=nexo;c.teamPreview=teamView.has(n.id);
       let badge=c.el.querySelector<HTMLElement>('.nexo-style-badge');if(doc.nexo.nodes[n.id]?.style){if(!badge){badge=document.createElement('span');badge.className='nexo-style-badge';badge.textContent=s.nexoBadge;c.el.querySelector('header')?.append(badge);}badge.hidden=teamView.has(n.id);}else badge?.remove();
       const edited = JSON.stringify((c.node.visual as Visual | undefined)?.editor)!==JSON.stringify((n.visual as Visual | undefined)?.editor);
@@ -270,7 +303,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       c.plotInput = heightInputFor(n);
       // Undo removes an appearance field the node never had (visualCommands): the card's copy drops it too.
       for (const k of ['color', 'visual'] as const) if (!(k in n)) delete (c.node as Partial<typeof c.node>)[k];
-      if (restored && quiet()) { Object.assign(c.inputs, structuredClone(target)); c.reload(); }
+      if (restored && chartKind(n.instance?.source)) {
+        Object.keys(c.inputs).forEach(key => delete c.inputs[key]); Object.assign(c.inputs,structuredClone(target)); c.reload();
+      } else if (restored && quiet()) { Object.assign(c.inputs, structuredClone(target)); c.reload(); }
       else if (restored) restoreInputs(c, target as Record<string, unknown>);
       // Undo/redo of a computed control (Nexo's member): send the restored values to the Team card and redraw it.
       if (hasTeamInstance(n)) { const now = validateComputed(doc.nexo.nodes[n.id]?.inputs), key = JSON.stringify(now), instance = n.instance?.instanceId ?? n.instance?.id;
@@ -278,7 +313,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
         sentComputed.set(n.id, key); }
       if(snapshotChanged)c.refreshSnapshot();
       c.el.style.background = (n.visual as Visual | undefined)?.background ?? '';
-      if(nexoChanged || edited || statisticsChanged || comparisonChanged) void c.refreshEditor(); geometry(c, n);
+      if(visitsChanged || nexoChanged || edited || statisticsChanged || comparisonChanged) void c.refreshEditor(); geometry(c, n);
       c.setDesignRequired(needsStudyDesign(n, catalog, session.design));
       autoRun(c, n);
       c.updateTitle(); c.el.setAttribute('aria-label', n.label);
@@ -350,7 +385,10 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   function remove(ids: string[]) {
     if (!ids.some(id => store.get().nodes.some(n => n.id === id))) return;
     // Collab mode: the sidecar parks them and takes them out of the document (api.ts parkCards).
-    if (parkCards(ids)) { vp.focus({preventScroll:true}); return; }
+    const local = ids.filter(id => chartKind(store.get().nodes.find(n=>n.id===id)?.instance?.source));
+    const team = ids.filter(id => !local.includes(id));
+    if (board && local.length) history.dispatch(removeNodes(local));
+    if (parkCards(team)) { vp.focus({preventScroll:true}); return; }
     history.dispatch(removeNodes(ids)); notify(ids.length === 1 ? 'Card removed' : 'Cards removed', false, () => history.undo());
     vp.focus({preventScroll:true});
   }
@@ -361,7 +399,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     const copies: Node[] = [];
     for (const n of originals) {
       const copy = duplicateNode(n);
-      if (n.kind === 'plot') {
+      if (n.kind === 'plot' && !chartKind(n.instance?.source)) {
         const entry = catalog.find(e => e.id === copy.instance!.source || e.output === n.id.replace(/^.*-plot_/, 'plot_'));
         if (!entry) throw new Error('Unknown source');
         // Collab mode: the sidecar writes the placed copy into the document (api.ts createCard); this page adds no node.
@@ -385,7 +423,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     const pressed = copies.map((copy,i) => hasTeamInstance(copy) ? recordedActions(store.get().nexo.nodes[originals[i].id]?.actions) : []);
     await Promise.all(copies.map((copy,i) => pressed[i].length ? replayRecorded(copy.id, pressed[i], actions => replayActions(session.sessionId, copy.instance!.instanceId!, actions)) : undefined));
     // Collab mode: only the tab is this page's write (a new node and Nexo's member are the server's, admission.mjs).
-    if (board) history.dispatch(tabsCommand(tabs, copies.filter(copy => copy.kind !== 'plot').map(addNode)));
+    if (board) history.dispatch(tabsCommand(tabs, copies.filter(copy => copy.kind !== 'plot' || chartKind(copy.instance?.source)).map(addNode)));
     else history.dispatch(tabsCommand(tabs, copies.flatMap((copy,i)=>[addNode(copy),setNexoStyle(copy.id,pastedStyle??store.get().nexo.nodes[originals[i].id]?.style??{}),...(Object.keys(carried[i]).length||Object.keys(uploads[i]).length?[Object.keys(uploads[i]).length?carryUploads(copy.id,uploads[i],carried[i]):carryComputed(copy.id,carried[i])]:[]),...(pressed[i].length?[setNexoActions(copy.id,pressed[i])]:[])])));
     selected = new Set(cards.filter(c => copies.some(n => n.id === c.node.id))); draw();
     // Focus follows the new selection: a focused card stacks above a selected one (shell.css), so the original,
@@ -535,7 +573,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     if (!visible.length) return;
     const x = Math.min(...visible.map(c => c.node.x)), y = Math.min(...visible.map(c => c.node.y));
     const w = Math.max(...visible.map(c => c.node.x + c.node.width)) - x, h = Math.max(...visible.map(c => c.node.y + c.node.height)) - y;
-    const next = overviewCamera({ width: vp.clientWidth, height: vp.clientHeight }, { x, y, width: w, height: h });
+    const next = boardCamera({ width: vp.clientWidth, height: vp.clientHeight }, { x, y, width: w, height: h });
     camera.scale = next.scale; camera.x = next.x; camera.y = next.y; draw();
   }
   // Wave 2 library/canvas: fit only the selection into the unobscured viewport.
@@ -667,7 +705,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   // The overview is kept as its world centre and scale, so it comes back right even if a panel opened meanwhile.
   let overview: { x: number; y: number; scale: number } | undefined;
   const overviewPill = document.createElement('button'); overviewPill.type = 'button'; overviewPill.className = 'overview-pill'; overviewPill.hidden = true;
-  overviewPill.innerHTML = '<span aria-hidden="true">←</span>'; overviewPill.append(s.backToOverview);
+  overviewPill.innerHTML = iconMarkup('arrow-left'); overviewPill.append(s.backToOverview);
   overviewPill.onpointerdown = e => e.stopPropagation();
   overviewPill.onclick = () => backToOverview();
   vp.parentElement!.append(overviewPill);
@@ -705,6 +743,17 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       // The slot is taken at once by a placeholder (and brought into view), so the user sees where the plot
       // goes while the API creates it; queued additions do not pick the same slot.
       const slot = { ...(position ?? place([...cards.map(c => c.node), ...ghosts.map(g => g.rect)], wanted)), width, height };
+      if (chartKind(entry.id)) {
+        if (store.get().nodes.length >= 40) throw new Error(s.cardLimit);
+        const id = instanceId + '-' + entry.output;
+        const node: Node = {kind:'plot',id,label:start.label,...slot,visual:{},finished:null,instance:{instanceId,source:entry.id,inputs:{}}};
+        const doc = store.get(), tabs = validateTabs(doc.tabs,doc.nodes.map(n=>n.id));
+        assignTab(tabs,id,tabs.active);
+        history.dispatch(tabsCommand(tabs,[addNode(node)]));
+        const card = cards.find(c => c.node.id === id);
+        if (card) { selected = new Set([card]); draw(); revealAddedAfterLayout(id); flash(card); }
+        return;
+      }
       const ghost = addGhost(slot, start.label, !position);
       const clearGhost = () => removeGhost(ghost);
       signal?.addEventListener('abort', clearGhost, { once: true });
@@ -760,7 +809,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     }
   }
   search.oninput = renderLibrary;
-  const catalogReady = getCatalog().then(value => { catalog = value.outputs; renderLibrary(); }).finally(() => { catalogKnown = true; });
+  const loadCatalog = () => sessionCatalog(session).then(value => { catalog = value.outputs; renderLibrary(); }).finally(() => { catalogKnown = true; });
+  const catalogReady = loadCatalog();
+  onAnalysisChange(session.sessionId, () => { void loadCatalog().catch(error => { status.textContent = String(error); }); });
   if (!joined) void catalogReady.catch(error => { status.textContent = String(error); }).then(() => { reconcile(); reconciled = true; requestAnimationFrame(() => draw()); resendComputed(); resendActions(); });
   // Collaboration: only the first opener (who seeded the document) runs the reopen chain; a joiner never sends it again.
   else void catalogReady.catch(error => { status.textContent = String(error); }).then(() => joined).then(shared => { reconcile(); reconciled = true; requestAnimationFrame(() => draw()); if (shared?.seeded) { resendComputed(); resendActions(); } });
@@ -945,7 +996,17 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     get figureMode(){return figureMode;},figureLayer:()=>figureLayer,
     enterFigureMode(){draftCamera={...camera};figureMode=true;figureLayer.hidden=false;figureLayer.style.left=`${Math.max(0,...store.get().nodes.map(n=>n.x+n.width))+120}px`;draw();fit();},
     exitFigureMode(){figureMode=false;figureLayer.hidden=true;Object.assign(camera,draftCamera);draw();},
+    followUpView: () => followUp && { index: followUp.index, selection: followUpSelection },
+    setFollowUpView(selection) {
+      if (!followUp) return;
+      followUpSelection = validSelection(followUp.index, selection);
+      writeFollowUp(followUp, followUpSelection);
+      for (const card of cards) card.setFollowUpView(followUp.index, followUpSelection, lensStyle);
+      draw();
+    },
+    presentedPlot: id => cards.find(c => c.node.id === id)?.presentedPlot(),
     figureOf: id => cards.find(c=>c.node.id===id)?.figure as import('./editor/applyEditor').Figure | undefined,
+    cardSource: async (id,size) => cards.find(c=>c.node.id===id)?.reportSource(size),
     setStatistics: (id,statistics) => {history.dispatch(statisticsCommand(id,statistics));},
     setNexoStyle:(id,style)=>{if(isReadOnly())return;const card=cards.find(c=>c.node.id===id);if(card?.figure){try{applyNexoStyle(applyEditor(card.figure as import('./editor/applyEditor').Figure,(card.node.visual as Visual|undefined)?.editor),style);}catch(error){notify(String(error),true);return;}}history.dispatch(setNexoStyle(id,style));},
     nexoStyle:id=>store.get().nexo.nodes[id]?.style??{},
@@ -1017,7 +1078,8 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     async addCard(source, signal, position) {
       const dropped = position && { x: Math.max(0, Math.min(1e6, position.x)), y: Math.max(0, Math.min(1e6, position.y)) };
       await catalogReady;
-      const entry = catalog.find(entry => entry.id === source);
+      // A QC PCA source adds the dashboard card: Nexo always shows our PCA design (pcaDesign.ts).
+      const entry = catalog.find(entry => entry.id === nexoSource(source));
       if (!entry) throw new Error('Unknown source');
       const state = availability(entry, session.design);
       if (state !== 'add') throw new Error(availabilityReasons[state]);
@@ -1056,9 +1118,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     finishCard: id => {
       const c=cards.find(c=>c.node.id===id);if(!c)return;
       if(c.node.finished){handle.editFigure(id);return;}
-      void c.finish().then(finished=>{if(!store.get().nodes.some(n=>n.id===id))return;const sent=figureIntent(id,finished);if(sent)return sent;history.dispatch(setFinished(id,finished));}).catch(error=>notify(error.message,true));
+      void c.finish().then(finished=>{if(!store.get().nodes.some(n=>n.id===id))return;const sent=chartKind(c.node.instance?.source) ? null : figureIntent(id,finished);if(sent)return sent;history.dispatch(setFinished(id,finished));}).catch(error=>notify(error.message,true));
     },
-    editFigure: id => {if((store.get().nodes.find(n=>n.id===id) as Node|undefined)?.kind!=='plot')return;const sent=figureIntent(id,null);if(sent)void sent.catch(error=>notify(error.message,true));else history.dispatch(setFinished(id,null));},
+    editFigure: id => {if((store.get().nodes.find(n=>n.id===id) as Node|undefined)?.kind!=='plot')return;const sent=chartKind(store.get().nodes.find(n=>n.id===id)?.instance?.source) ? null : figureIntent(id,null);if(sent)void sent.catch(error=>notify(error.message,true));else history.dispatch(setFinished(id,null));},
     currentNode: () => store.get().nodes.find(n => n.id === selection()[0]),
     updateCardInputs(nodeId, inputs) {
       const c = cards.find(c => c.node.id === nodeId);
@@ -1090,6 +1152,8 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     // A module action ran on the server (Data tab button): redraw the card, no undo step.
     refreshCard(nodeId) { cards.find(c => c.node.id === nodeId)?.reload(); },
     fit, zoomTo: scale => { if (Number.isFinite(scale)) zoom(scale); },
+    // A shared board is this page's once joined (the store then holds the document); alone, once the catalog is known.
+    ready: () => catalogReady.catch(() => {}).then(() => joined).then(shared => joined && !shared ? undefined : { cards: store.get().nodes.length }),
     focusNode(id) {
       const c = cards.find(c => c.node.id === id); if (!c) return false;
       // An explicit "show me": zoom out (never in) when the card does not fit, then bring it into view.
