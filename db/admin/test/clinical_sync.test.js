@@ -111,3 +111,52 @@ describe('0046: the automatic sync', () => {
     expect((await db.query('SELECT count(*)::int AS n FROM admin.client_clinical_sync')).rows[0].n).toBe(0);
   });
 });
+
+describe('0053: the same workbook applied again (p_force)', () => {
+  const audits = async () => Number((await db.query("SELECT count(*) AS n FROM admin.audit_event WHERE entity = 'workbook_sync'")).rows[0].n);
+  const appliedAt = async (sha) => (await db.query('SELECT applied_at FROM admin.clinical_workbook WHERE client_id = $1 AND study_id IS NULL AND sha256 = $2', [C.A, sha])).rows[0].applied_at;
+
+  test('fills a patient registered after the workbook was applied; changes nothing and leaves no trace otherwise', async () => {
+    await asService();
+    const sha = 'a'.repeat(64);
+    const rows = JSON.stringify([{ patient: 'SYN-001', age: 41, draws: [] }, { patient: 'SYN-777', age: 55, sex: 'female', draws: [] }]);
+    expect(await rpc('sync_clinical_workbook', C.A, rows, sha)).toMatchObject({ unchanged: false, patients_updated: 1, unknown: 1 });
+
+    // SYN-777 is registered afterwards (its first tube is received); the workbook has not changed.
+    await as(db, U.operator);
+    await rpc('receive_tube', C.A, 'SYN-777', 0, null);
+    await asService();
+    expect(await rpc('note_clinical_sync', C.A, sha)).toBe(false);
+    expect(await rpc('sync_clinical_workbook', C.A, rows, sha)).toEqual({ unchanged: true }); // without p_force, as before
+    expect(await rpc('sync_clinical_workbook', C.A, rows, sha, false)).toEqual({ unchanged: true });
+    await as(db, null);
+    expect((await db.query("SELECT age FROM admin.patient WHERE code = 'SYN-777'")).rows[0].age).toBeNull();
+    const before = await audits();
+    const stamp = await appliedAt(sha);
+
+    await asService();
+    expect(await rpc('sync_clinical_workbook', C.A, rows, sha, true))
+      .toEqual({ unchanged: false, completed: [], patients_updated: 1, visits_dated: 0, times_set: 0, conflicts: 0, complete: 0, unknown: 0 });
+    await as(db, null);
+    expect((await db.query("SELECT age, sex FROM admin.patient WHERE code = 'SYN-777'")).rows[0]).toEqual({ age: 55, sex: 'female' });
+    expect(await audits()).toBe(before + 1);
+    const second = await appliedAt(sha);
+    expect(new Date(second) >= new Date(stamp)).toBe(true);
+
+    // Applied once more with nothing left to fill: unchanged, no audit row, the applied time untouched.
+    await asService();
+    expect(await rpc('sync_clinical_workbook', C.A, rows, sha, true)).toEqual({ unchanged: true });
+    await as(db, null);
+    expect(await audits()).toBe(before + 1);
+    expect(String(await appliedAt(sha))).toBe(String(second));
+  });
+
+  test('is still the service role\'s only, with or without p_force', async () => {
+    for (const who of [U.operator, U.admin, U.aAdmin]) {
+      await as(db, who);
+      expect(await code(rpc('sync_clinical_workbook', C.A, '[]', 'f'.repeat(64), true)), who).toBe('42501');
+    }
+    await as(db, null);
+    expect((await db.query("SELECT count(*) AS n FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'admin' AND p.proname = 'sync_clinical_workbook'")).rows[0].n).toBe(1);
+  });
+});

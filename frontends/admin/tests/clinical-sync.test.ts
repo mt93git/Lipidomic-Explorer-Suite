@@ -53,13 +53,13 @@ beforeAll(async () => {
 
 // The 0047 functions: clinical_sync_sources lists the sources that are on (as the database does); the rest answer for
 // client A, and record their arguments.
-function fakeDb(options: { changed?: boolean; refusedFirst?: boolean; sources?: typeof SOURCES } = {}) {
+function fakeDb(options: { changed?: boolean; refusedFirst?: boolean; sources?: typeof SOURCES; snapshot?: Record<string, unknown> } = {}) {
   const calls: { fn: string; args: Record<string, unknown> }[] = [];
   type Answer = { data: unknown; error: { code?: string; message: string } | null };
   const rpc = vi.fn(async (fn: string, args: Record<string, unknown>): Promise<Answer> => {
     calls.push({ fn, args });
     if (fn === "clinical_sync_sources") return { data: (options.sources ?? SOURCES).filter(item => item.enabled).map(({ client_id, client_name, site, file_id }) => ({ client_id, client_name, site, file_id })), error: null };
-    if (fn === "clinical_sync_snapshot") return { data: args.p_client_id === A ? snapshot : null, error: null };
+    if (fn === "clinical_sync_snapshot") return { data: args.p_client_id === A ? options.snapshot ?? snapshot : null, error: null };
     if (fn === "note_clinical_sync") return { data: options.changed ?? true, error: null };
     if (fn === "note_clinical_sync_refused") return { data: options.refusedFirst ?? true, error: null };
     if (fn === "sync_clinical_workbook") return { data: { unchanged: false, completed: [], patients_updated: 2, visits_dated: 0, times_set: 0, conflicts: 1, complete: 0, unknown: 0 }, error: null };
@@ -70,16 +70,58 @@ function fakeDb(options: { changed?: boolean; refusedFirst?: boolean; sources?: 
 
 beforeEach(() => { vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://db.example.test", anonKey: "anon" }); });
 
-describe("clinical workbook sync, one pass", () => {
-  it("runs per source that is on (two clients, one on): reads that client's workbook once; an unchanged workbook does nothing", async () => {
-    const log = vi.fn(), notify = vi.fn();
+describe("clinical workbook sync, the same workbook read again", () => {
+  it("is applied again when a patient registered after it has fields to fill, and says so once", async () => {
+    const notify = vi.fn();
+    const lines: SyncLine[] = [];
+    // The workbook has not changed (changed: false), but SYN-001 and SYN-003 were registered after it was applied.
     const { rpc, calls } = fakeDb({ changed: false });
+    const result = await syncOnce({ rpc, getBytes: async () => workbook, notify, log: line => lines.push(line) });
+    expect(result.status).toBe("applied");
+    const sync = calls.find(call => call.fn === "sync_clinical_workbook")!;
+    expect(sync.args).toMatchObject({ p_client_id: A, p_force: true, p_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect((sync.args.p_rows as Record<string, unknown>[]).find(row => row.patient === "SYN-001")).toMatchObject({ disease_category: "Type A", age: 47 });
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(lines)).not.toMatch(PRIVATE);
+  });
+
+  it("stays unchanged when the database says the second application changed nothing", async () => {
+    const notify = vi.fn();
+    const base = fakeDb({ changed: false });
+    const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => fn === "sync_clinical_workbook" ? { data: { unchanged: true }, error: null } : base.rpc(fn, args));
+    const result = await syncOnce({ rpc, getBytes: async () => workbook, notify, log: vi.fn() });
+    expect(result).toEqual({ status: "unchanged", clients: [{ clientId: A, status: "unchanged", sha: expect.stringMatching(/^[0-9a-f]{12}$/) }] });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("does not announce again the conflicts of a workbook that did not change", async () => {
+    const notify = vi.fn();
+    // Nothing to fill but the application fills one collection time: applied, announced for the time, not for the old conflicts.
+    const base = fakeDb({ changed: false });
+    const rpc = vi.fn(async (fn: string, args: Record<string, unknown>) => fn === "sync_clinical_workbook"
+      ? { data: { unchanged: false, completed: [], patients_updated: 0, visits_dated: 0, times_set: 0, conflicts: 2, complete: 0, unknown: 0 }, error: null } : base.rpc(fn, args));
+    const result = await syncOnce({ rpc, getBytes: async () => workbook, notify, log: vi.fn() });
+    expect(result.clients[0]).toMatchObject({ status: "applied", notified: false });
+    expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("clinical workbook sync, one pass", () => {
+  it("runs per source that is on (two clients, one on): reads that client's workbook once; an unchanged workbook with nothing left to fill writes nothing", async () => {
+    const log = vi.fn(), notify = vi.fn();
+    // Every patient already holds what the workbook gives it (SYN-002's age and SYN-003's category stay as conflicts).
+    const filled = { ...snapshot, patients: [
+      { ...snapshot.patients[0], disease_category: "Type A", age: 47, sex: "female" },
+      { ...snapshot.patients[1], sex: "male" },
+      snapshot.patients[2],
+    ] };
+    const { rpc, calls } = fakeDb({ changed: false, snapshot: filled });
     const getBytes = vi.fn(async () => workbook);
     const result = await syncOnce({ env: {}, rpc, getBytes, notify, log });
     expect(result).toEqual({ status: "unchanged", clients: [{ clientId: A, status: "unchanged", sha: expect.stringMatching(/^[0-9a-f]{12}$/) }] });
     expect(getBytes).toHaveBeenCalledTimes(1);
     expect(getBytes).toHaveBeenCalledWith({ site: SOURCES[0].site, fileId: SOURCES[0].file_id }); // B's workbook is never read
-    expect(calls.map(call => call.fn)).toEqual(["clinical_sync_sources", "note_clinical_sync"]);
+    expect(calls.map(call => call.fn)).toEqual(["clinical_sync_sources", "note_clinical_sync", "clinical_sync_snapshot"]);
     expect(calls[1].args).toEqual({ p_client_id: A, p_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(notify).not.toHaveBeenCalled();
     expect(log).toHaveBeenLastCalledWith({ event: "clinical-workbook-sync", clientId: A, status: "unchanged", sha: result.clients[0].sha });
@@ -103,6 +145,7 @@ describe("clinical workbook sync, one pass", () => {
     expect(result.clients).toEqual([expect.objectContaining({ clientId: A, status: "applied", patientsUpdated: 2, visitsDated: 0, timesSet: 0, conflicts: 2, complete: 0, notified: true })]);
     const sync = calls.find(call => call.fn === "sync_clinical_workbook")!;
     expect(sync.args.p_client_id).toBe(A);
+    expect(sync.args.p_force).toBe(false); // a new workbook is applied as always
     const rows = sync.args.p_rows as Record<string, unknown>[];
     expect(rows.find(row => row.patient === "SYN-001")).toMatchObject({ disease_category: "Type A", age: 47, sex: "female" });
     expect(rows.find(row => row.patient === "SYN-003")).toMatchObject({ disease_category: null }); // two values: not applied
