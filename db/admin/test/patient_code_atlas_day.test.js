@@ -114,6 +114,7 @@ test('legacy MRN-shaped patient codes keep the check unvalidated and cannot be a
 
 test('a pending day prevents manual marking for the Atlas and still allows unmarking', async () => {
   db = await freshDb();
+  await db.query("UPDATE admin.visit SET received_on = '2099-03-01' WHERE id = $1", [id(117)]);
   await db.query('UPDATE admin.sample SET visit_id = $1 WHERE id = $2', [id(117), id(104)]);
   await as(db, U.operator);
   await mark(true);

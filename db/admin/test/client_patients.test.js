@@ -41,7 +41,7 @@ describe('0047: one patient per client', () => {
     expect(await rpc('receive_tube', C.A, 'SYN001', 7, null)).toMatchObject({ visit_id: tube.visit_id, visit_created: false });
     const p1 = await rpc('receive_tube', C.A, 'SYN-001', null, null);
     const p2 = await rpc('receive_tube', C.A, 'SYN-001', null, null);
-    expect(p1.visit_id).not.toBe(p2.visit_id);
+    expect(p2).toMatchObject({ visit_id: p1.visit_id, visit_created: false });
 
     await as(db, null);
     const studyB = (await db.query("INSERT INTO admin.study(client_id, title) VALUES ($1, 'Synthetic second study') RETURNING id", [C.A])).rows[0].id;

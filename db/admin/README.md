@@ -28,6 +28,7 @@ Plain SQL migrations for the Lipidomic Explorer Admin schema, plus a PGlite test
 | `migrations/0042_minor_permissions.sql` | Small permission fixes (2026-11-14). `admin.record_audit_export(p_entity, p_order, p_rows, p_truncated)`: lab staff (Owner, Admin, Operator) only, SECURITY DEFINER, called by the Audit log's Export CSV route before the file is sent; one `audit_event` row (entity `audit_export`, no client, actor = the exporter) with the filter and the row count. `admin.next_client_code()` (0037): refuses a signed-in caller who is not a lab Owner or Admin (clients and Operators could call it and spend codes); EXECUTE stays with `authenticated` because it is `admin.client.code`'s default, and `create_client` / `approve_access_request` still give new clients their code. Tests: `test/minor_permissions.test.js` (6). |
 | `migrations/0048_study_dataset.sql` | Study datasets (2026-11-30; `docs/integration/admin-nexo-open.md`, "Study datasets"). `admin.study_dataset` (client, study, `version` > 0 unique per study, `storage_path`, `sha256`, `source_dataset_ids uuid[]`: the released order datasets it combines, `sample_count`, `lipid_count`, `status` `released`/`withdrawn`, `released_at`, `released_by`): RLS read for lab staff of the client, no direct writes, no delete, `zz_audit`, and a `frozen_version` trigger (only released → withdrawn). `admin.publish_study_dataset(study, expected_version, path, sha256, sources, samples, lipids)` (lab writers): the sources must be exactly the study's released, current order datasets, something must be new since the latest released version, and every order of that version must still be there (a version only adds); PT409 on a stale version; the path is `admin.study_dataset_path` (`<client>/<STDnnn>/study-datasets/<sha256>/study-dataset-v<N>.xlsx`). `admin.withdraw_study_dataset(id, reason)` (an eligible release signer). `admin.nexo_dataset`, `admin.nexo_dataset_for_caller` and `admin.is_nexo_object` (so the `nexo_reader` storage policy) also answer for a released, unwithdrawn study dataset none of whose sources was withdrawn (`order_code` = the study code); same signatures, result types and grants, and order datasets get exactly the rows they got before. Storage: `admin_files_study_insert` and `admin_files_study_orphan_delete` (lab writers, study paths of a live study of that client; delete only while no study dataset records the path). Tests: `test/study_dataset.test.js` (7); `test/storage_cleanup.test.js`'s policy inventory lists the two new policies. |
 | `migrations/0050_patient_code_atlas_day.sql` | Rejects medical-record-number-shaped patient codes in `receive_tube` and `assign_order_visits`. Assignment lists skipped samples under `without_patient`. The patient code check is validated when all existing rows pass and reports only the count of violating rows otherwise. `set_sample_destination` refuses Atlas marking while the visit day is pending. Covered by `test/patient_code_atlas_day.test.js`. |
+| `migrations/0051_atlas_bridge.sql` | [Behaviour Atlas bridge](../../docs/integration/admin-atlas-bridge.md), revised after [both review rounds](../../docs/integration/admin-atlas-bridge-review-0051.md). Visits store requests and an editable reception date (default: today in New York by the wall clock). `receive_tube` accepts optional request and reception fields and reuses pending visits on the same date, retrying when a concurrent writer moves that draw. An Atlas request issues a permanent token and UUID. The visit trigger refuses direct writes of the token, issue and request timestamps, and retries a taken token. Tokens are read under visit row-level security. Lab writers use `set_visit_atlas_request` and `set_visit_received_on`. On reassignment a live sample mark adds the request to the new visit unless it was cleared. If the visit cannot take the request, the move is refused. `auto_mark_atlas_samples` reports skipped samples when issuance is refused. Partner recipients are NFKC-normalised, trimmed of Unicode separators and controls, and refused if they contain seven or more Unicode decimal digits. A clinical day a visit with a token cannot take is reported as a conflict. Batch writers lock patients in UUID order before locking visits. The registry revision is bumped by deferred triggers. The `atlas_reader` role reads the registry through `atlas_expectations()`. 0051 checks the reader role before creating bridge objects or granting access, and is applied in one transaction. Covered by `test/atlas_bridge.test.js` and `test/atlas_bridge_two_sessions.sh` (below). |
 | `test/auth_stub.sql` | Test-only stand-in for Supabase: `auth.users`, `auth.uid()` reading `request.jwt.claim.sub`, roles `authenticated`, `anon` and `authenticator`. **Do not apply to Supabase.** |
 | `test/pilot_stub.sql` | Test-only copy of Team's `pilot_projects`, `pilot_members`, `pilot_files` with their RLS and grants, verbatim from `pilot/supabase/schema.sql`. **Do not apply to Supabase.** |
 | `test/storage_stub.sql` | Test-only stand-in for Supabase Storage's `storage.buckets` and `storage.objects` (unique `(bucket_id, name)`, RLS on objects, privileges for `authenticated`) so the `admin-files` policies run in PGlite, plus Team's bucket `case-files` and its two object policies verbatim from `pilot/supabase/schema.sql` (0007 adds a policy next to them). **Do not apply to Supabase.** |
@@ -146,6 +147,23 @@ The tests boot PGlite (Postgres 17 in WASM), apply `test/auth_stub.sql` and `mig
 synthetic data as the superuser, then `SET ROLE authenticated` and set `request.jwt.claim.sub` per test user, so RLS
 applies (the first tests assert `current_user = authenticated`, not superuser, no BYPASSRLS). No lab data is used.
 
+PGlite runs one session, so lock order and races between transactions are checked by hand against a temporary local
+PostgreSQL (15 or later; `initdb`, `pg_ctl`, `postgres` and `psql` on PATH):
+
+```sh
+bash db/admin/test/atlas_bridge_two_sessions.sh            # migrations/ of this checkout
+bash db/admin/test/atlas_bridge_two_sessions.sh /some/dir  # another folder of migrations, e.g. an older 0051
+```
+
+It creates a cluster in a new temporary folder that listens only on a Unix socket there, applies the stubs and every
+migration in its own transaction, seeds synthetic rows and runs the two-session scenarios of the 0051 review
+(R6: the clinical import and a reception-date change can run concurrently; R7: the import and automatic Atlas
+marking can run concurrently for two patients; R8: a date correction mid-reception preserves both draws;
+R9: two marked samples can move to the same visit concurrently; R14: a token another session holds is retried;
+R16: concurrent receptions for different patients both return a visit and record an audit event).
+It prints PASS or FAIL per scenario and `N of M two-session scenarios passed`, exits 1 on any failure and removes the
+cluster. Sessions are paced with `pg_sleep` and row locks (about 20 seconds in all). It is not part of `npm test` or CI.
+
 ## Apply to Supabase (staging)
 
 Apply `migrations/*.sql` in filename order with `psql -v ON_ERROR_STOP=1` as the migration owner. On staging,
@@ -162,6 +180,9 @@ cannot be released (build a new version). Supabase provides
 `auth.users`, `auth.uid()` and `authenticated`. The SECURITY DEFINER helpers and triggers rely on the owner bypassing
 RLS (Supabase's `postgres` role does); the application must connect as `authenticated`, never as the owner or service
 role. Expose the `admin` schema in the API settings if PostgREST is used.
+
+0051 is applied in a single transaction. For a manual apply use
+`psql -v ON_ERROR_STOP=1 --single-transaction -f migrations/0051_atlas_bridge.sql`.
 
 0012 was applied to staging on 2026-11-09 with Gerardo's OK: `staging.integration.mjs` 64/64, both 0012 checks
 included; on the Storage volume the removed orphan's bytes are gone and the recorded dataset file stays. It needs

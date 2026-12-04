@@ -33,10 +33,12 @@ export const ALL_TABLES = [
   'name_map', 'dataset', 'signature', 'audit_event', 'job', 'release_policy', 'invitation', 'shipping_instructions', 'access_request', 'deliverable',
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
-  'client_clinical_source', 'client_clinical_sync', 'study_dataset',
+  'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
+// Internal state updated by triggers and covered by its own tests.
+export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 
@@ -70,7 +72,7 @@ export const count = async (db, sql, params = []) =>
   (await db.query(`SELECT count(*)::int AS n FROM (${sql}) q`, params)).rows[0].n;
 
 // Populate every table, for two clients, as the migration owner.
-async function seedAll(db) {
+export async function seedAll(db) {
   await as(db, null);
   for (const [key, u] of Object.entries(U)) await db.query('INSERT INTO auth.users(id, email) VALUES ($1, $2)', [u, `${key.toLowerCase()}@example.test`]);
   const q = (sql, p) => db.query(sql, p);
