@@ -6,7 +6,7 @@ import { receptionProblem } from "@/lib/atlas-request";
 import { getEnvironment } from "@/lib/environment";
 import { labelVisionEnabled, MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
-import { standardName, type PatientKind } from "@/lib/sample-label";
+import type { PatientKind } from "@/lib/sample-label";
 import { CodeTakenError, NOT_A_PATIENT_ID, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { getAppSession } from "@/lib/session";
@@ -16,9 +16,10 @@ import { getAppSession } from "@/lib/session";
 export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string };
 // 0051: who asked for the tube, what it is for (behaviour_atlas, partner_centre and its recipient), its reception date.
 // createOnly: the code is the page's suggestion, so it must still be new for the client when saved (U2's review).
-// kind: Patient or Donor as chosen on the page, for a patient ID that is a bare number (2026-12-04).
+// kind: Patient or Donor as chosen on the page, for a patient ID that is a bare number (2026-12-04). chosen: the stored
+// person picked in "Which person is this tube?" (only that step sends it, second review).
 export type ReceiveTubeInput = {
-  client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind | null;
+  client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind | null; chosen?: string | null;
   requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null; createOnly?: boolean;
 };
 const ORDER = /^ORD\d{3,}$/;
@@ -37,16 +38,17 @@ async function staff() {
 export async function receiveTubeAction(input: ReceiveTubeInput): Promise<ReceiveTubeState> {
   const session = await staff();
   // The standard name (lib/sample-label.ts), applied again here whatever the page sent: P-<n>, Donor-<n>, or a study's
-  // code as before. The data layer applies it once more as it finds the stored person (an exact stored spelling is a
-  // person picked among several), so the text goes on as sent.
+  // code as before. The data layer applies it once more as it finds the stored person (a stored spelling picks one
+  // person among several only with chosen, second review), so the text goes on as sent. A text that is not a person's
+  // ID by itself (P31D5) may still be a stored code: the data layer looks it up, and refuses it when it is none.
   const kind = input.kind === "patient" || input.kind === "donor" ? input.kind : null;
-  const parsed = standardName(String(input.patient ?? ""), kind);
+  const chosen = typeof input.chosen === "string" && input.chosen ? input.chosen : null;
   if (!session.clients.some(client => client.id === input.client)) return { ok: false, error: "Choose the client first." };
   if (input.order !== null && !ORDER.test(String(input.order))) return { ok: false, error: "That order code is not valid." };
   // admin.receive_tube refuses a record-number-like code (0050); so does the page, before the store, without repeating it
   // (review round 2, A24).
   if (looksLikeRecordNumber(String(input.patient ?? ""))) return { ok: false, error: PATIENT_RECORD_NUMBER };
-  if (!parsed) return { ok: false, error: NOT_A_PATIENT_ID };
+  if (!String(input.patient ?? "").trim()) return { ok: false, error: NOT_A_PATIENT_ID };
   if (input.day !== null && !(Number.isInteger(input.day) && Math.abs(input.day) <= 99999)) return { ok: false, error: "The study day must be a whole number." };
   const requests = {
     requestedBy: input.requestedBy ? String(input.requestedBy) : null,
@@ -62,7 +64,7 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
     if (requests.requestedBy !== null && !(await getRequesters(input.client)).some(person => person.userId === requests.requestedBy)) {
       return { ok: false, error: "Choose who asked for the tube from the list." };
     }
-    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}) });
+    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}) });
     return { ok: true, message: tubeMessage(tube), tube };
   } catch (error) {
     if (error instanceof CodeTakenError) return { ok: false, error: error.message, ...(error.next ? { suggested: error.next } : {}) };

@@ -3,7 +3,7 @@
 // (lib/sample-label.ts) and typing, scan, photo, the suggestion and the server all go through it. Existing records are
 // never renamed: a stored old spelling ("Patient-31", "D-24") is found and kept; two stored people that are one under
 // the standard are never guessed between. Any other prefix (a study's patient code) is stored as before. Synthetic data only.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { receiveTubeAction } from "@/app/(workspace)/receive/actions";
@@ -104,11 +104,13 @@ describe("a stored person written the old way", () => {
     expect(findStoredPerson("12345", ["P-1"], "patient")).toBeNull();
   });
 
-  it("two stored people that are one under the standard: no guess, both are the choices; an exact stored spelling is a choice", () => {
+  it("two stored people that are one under the standard: no guess, both are the choices; only the person chosen picks one", () => {
     expect(findStoredPerson("p31", ["Patient-31", "SYN-001", "P-31"])).toEqual({ choices: ["Patient-31", "P-31"] });
     expect(findStoredPerson("Donor-24", ["D-24", "Donor-024"])).toEqual({ choices: ["D-24", "Donor-024"] });
-    expect(findStoredPerson("Patient-31", ["Patient-31", "P-31"])).toEqual({ code: "Patient-31" });
-    expect(findStoredPerson("P-31", ["Patient-31", "P-31"])).toEqual({ code: "P-31" });
+    // A text that equals one stored spelling is not a choice by itself (second review).
+    expect(findStoredPerson("Patient-31", ["Patient-31", "P-31"])).toEqual({ choices: ["Patient-31", "P-31"] });
+    expect(findStoredPerson("Patient-31", ["Patient-31", "P-31"], null, "Patient-31")).toEqual({ code: "Patient-31" });
+    expect(findStoredPerson("P-31", ["Patient-31", "P-31"], null, "P-31")).toEqual({ code: "P-31" });
   });
 
   it("the demo's receive_tube records the tube on the stored person, and creates only a new one with the standard name", () => {
@@ -123,7 +125,8 @@ describe("a stored person written the old way", () => {
     expect(made.result).toMatchObject({ patient: "Donor-7", patientCreated: true });
     const both = { ...state, patients: [...state.patients, { id: "new-31", clientId: "example-cedar", code: "P-31", status: "pending_clinical" as const, diseaseCategory: null }] };
     expect(() => receiveTubeInDemo(both, "example-cedar", { patient: "patient 31", day: null, orderCode: null }, next)).toThrow(/Patient-31.*P-31/);
-    expect(receiveTubeInDemo(both, "example-cedar", { patient: "Patient-31", day: null, orderCode: null }, next).result.patient).toBe("Patient-31");
+    expect(() => receiveTubeInDemo(both, "example-cedar", { patient: "Patient-31", day: null, orderCode: null }, next)).toThrow(/Patient-31 and P-31/);
+    expect(receiveTubeInDemo(both, "example-cedar", { patient: "Patient-31", day: null, orderCode: null, chosen: "Patient-31" }, next).result.patient).toBe("Patient-31");
   });
 });
 
@@ -236,5 +239,109 @@ describe("the confirm step", () => {
   it("suggests the next standard name counting both spellings", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("Patient-30", "Patient-12", "P-5")} draws={drawsOf("P-5")} receive={vi.fn()} archived={["P-40"]} today="2099-03-22" />);
     expect(screen.getByRole("button", { name: "Use suggested: P-41" })).toBeVisible();
+  });
+});
+
+// The second review of U2 and the standard name (2026-12-04): a late read never uses a kind changed meanwhile, the
+// suggestion and the save-time check read codes with one parser, and only the "Which person is this tube?" step picks a
+// stored person among several.
+describe("second review", () => {
+  const deferred = <T,>() => {
+    let settle: (value: T) => void = () => {};
+    const promise = new Promise<T>(resolve => { settle = resolve; });
+    return { promise, settle: (value: T) => settle(value) };
+  };
+  const rows = (...items: [string, string | null][]) => items.map(([code, archived], i) => ({ id: `p-${i + 1}`, client_id: "example-cedar", code, archived_at: archived }));
+  function liveWith(patients: ReturnType<typeof rows>) {
+    live();
+    const tables = fakePostgrest({ patient: patients, visit: [{ id: "v-1", patient_id: "p-1", requested_for: [], received_on: "2099-03-01", patient: { code: patients[0].code } }] });
+    const rpc = vi.fn().mockResolvedValue({ data: { patient_id: "p-1", visit_id: "v-1", patient_created: false, visit_created: true, received_on: "2099-03-01" }, error: null });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: tables.from }) } as never);
+    return { rpc, sent: () => rpc.mock.calls.at(-1)![1].p_code };
+  }
+
+  it("1. changing Patient or Donor drops a photo read started before: a late bare number is not put under review", async () => {
+    const answer = deferred<{ text: string }>();
+    const readPhoto = vi.fn(() => answer.promise);
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("P-30")} draws={drawsOf("P-30")} receive={vi.fn()} today="2099-03-22" readPhoto={readPhoto as never} />);
+    expect(screen.getByRole("radio", { name: "Patient" })).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Label photo"), { target: { files: [new File([new Uint8Array([1])], "label.jpg", { type: "image/jpeg" })] } });
+    await waitFor(() => expect(readPhoto).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("radio", { name: "Donor" }));
+    await act(async () => { answer.settle({ text: "31" }); });
+    expect(screen.queryByText(/^(Patient|Donor) (P|Donor)-31$/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(screen.getByLabelText("Label text")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Photo (optional)" })).toBeEnabled();
+  });
+
+  it("2. the suggestion counts an archived person stored with another spelling of the kind and number", () => {
+    expect(suggestCode("patient", ["P-30"], ["Patient_031"])).toBe("P-32");
+    expect(suggestCode("donor", ["Donor-3"], ["donor.004"])).toBe("Donor-5");
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("P-30")} draws={drawsOf("P-30")} archived={["Patient_031"]} receive={vi.fn()} today="2099-03-22" />);
+    expect(screen.getByRole("button", { name: "Use suggested: P-32" })).toBeVisible();
+  });
+
+  it("2. a refused suggestion never offers the same code again (the person was stored meanwhile with another spelling)", async () => {
+    const { rpc } = liveWith(rows(["P-30", null], ["Patient_031", null]));
+    await expect(receiveTube("example-cedar", { patient: "P-31", day: null, orderCode: null, createOnly: true })).rejects.toThrow("Patient_031 was just used for this client: nothing was recorded. The next free code is P-32.");
+    liveWith(rows(["P-30", null], ["Patient_031", "2099-01-01"]));
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "P-31", day: null, createOnly: true }))
+      .toMatchObject({ ok: false, suggested: "P-32" });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("3. a stored spelling sent without the person chosen is not a choice: two stored people are refused and named", async () => {
+    // Only Patient-31 existed when the label was read; P-31 exists when the tube is saved.
+    const { rpc, sent } = liveWith(rows(["Patient-31", null], ["P-31", null]));
+    await expect(receiveTube("example-cedar", { patient: "Patient-31", day: null, orderCode: null })).rejects.toThrow(/Patient-31 and P-31 are both P-31/);
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "Patient-31", day: null })).toMatchObject({ ok: false, error: expect.stringMatching(/Patient-31 and P-31/) });
+    expect(rpc).not.toHaveBeenCalled();
+    // The person chosen in "Which person is this tube?" is that person.
+    await receiveTube("example-cedar", { patient: "Patient-31", day: null, orderCode: null, chosen: "Patient-31" });
+    expect(sent()).toBe("Patient-31");
+    await receiveTubeAction({ client: "example-cedar", order: null, patient: "P-31", day: null, chosen: "P-31" });
+    expect(sent()).toBe("P-31");
+    // The only stored person that matches is simply that person.
+    const one = liveWith(rows(["Patient-31", null]));
+    await receiveTube("example-cedar", { patient: "Patient-31", day: null, orderCode: null });
+    expect(one.sent()).toBe("Patient-31");
+  });
+
+  it("3. the page sends the person chosen only from the Which person step", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "Patient-31 · day pending", tube: tube({ patient: "Patient-31", storedCode: "Patient-31", patientCreated: false }) });
+    const { unmount } = render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("Patient-31")} draws={drawsOf("Patient-31")} receive={receive} today="2099-03-22" />);
+    readLabel("p31");
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByRole("heading", { name: "Tube recorded" });
+    expect(receive.mock.lastCall![0]).toMatchObject({ patient: "Patient-31" });
+    expect(receive.mock.lastCall![0]).not.toHaveProperty("chosen");
+    unmount();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("Patient-31", "P-31")} draws={drawsOf("P-31")} receive={receive} today="2099-03-22" />);
+    readLabel("patient 31");
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "Which person is this tube?" })).getByRole("radio", { name: "Patient-31" }));
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(receive.mock.lastCall![0]).toMatchObject({ patient: "Patient-31", chosen: "Patient-31" }));
+  });
+
+  it("3. the whole label is looked up among the stored codes before a day is split off: a stored P31D5 is that person", async () => {
+    expect(findStoredPerson("P31D5", ["P31D5", "P-31"])).toEqual({ code: "P31D5" });
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "P31D5 · day pending", tube: tube({ patient: "P31D5", storedCode: "P31D5", patientCreated: false }) });
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("P31D5", "P-31")} draws={drawsOf("P31D5")} receive={receive} today="2099-03-22" />);
+    readLabel("p31d5");
+    expect(screen.getByText("Patient P31D5")).toBeVisible();
+    expect(screen.getByLabelText("Day of the visit")).toHaveValue(null);
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByRole("heading", { name: "Tube recorded" });
+    expect(receive.mock.lastCall![0]).toMatchObject({ patient: "P31D5", day: null });
+    // The server finds it as itself too.
+    const { sent } = liveWith(rows(["P31D5", null], ["P-31", null]));
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "P31D5", day: null })).toMatchObject({ ok: true });
+    expect(sent()).toBe("P31D5");
+    // Without such a stored code, the same label is still P-31 on day 5.
+    expect(readSampleLabel("P31D5").label).toMatchObject({ patient: "P-31", day: 5 });
   });
 });

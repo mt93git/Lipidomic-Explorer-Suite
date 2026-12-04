@@ -18,13 +18,16 @@ import styles from "./study.module.css";
 // what was read, so a misread ID is seen before Confirm: it stays in this page's memory only (an object URL, dropped when
 // the tube is recorded, at Change ID and at the next label), is never stored and is not sent anywhere from here. Text
 // that came from a photo or a barcode and looks like a medical record number is never put on screen.
-// Each photo or barcode read has an attempt number; typing, the suggestion, Change ID and Stop camera start a new one,
-// so a late answer of an older read is dropped and never replaces the label under review (U2's review).
+// Each photo or barcode read has an attempt number; typing, the suggestion, Change ID, Stop camera and a change of
+// Patient or Donor start a new one, so a late answer of an older read is dropped and never replaces the label under
+// review, nor is read with a kind changed meanwhile (U2's review, second review).
 
 // What Confirm hands over: the label with the day picked (null = Day pending); suggested: it is the caller's suggested
 // code ("Use suggested: X"), so the caller records it only if it is still new (create-only).
-// kind: Patient or Donor as chosen (the server reads a bare number with it again).
-export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null; suggested?: true; kind?: PatientKind };
+// kind: Patient or Donor as chosen (the server reads a bare number with it again). chosen: the stored person picked in
+// "Which person is this tube?", set only by that step (second review: the server takes a stored spelling as a choice
+// only with it).
+export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null; suggested?: true; kind?: PatientKind; chosen?: string };
 export type DaySuggestion = { day: number | null; note: string };
 type Props = {
   onConfirm: (label: ConfirmedLabel) => void;
@@ -35,6 +38,8 @@ type Props = {
   // The stored people the label names when two or more are one under the standard (Patient-31 and P-31): the confirm
   // step asks which one, and Confirm waits for the answer.
   choices?: (patient: string) => readonly string[];
+  // The caller's stored code that is the whole label (P31D5), looked up before a day is read off it (second review).
+  whole?: (text: string) => string | null;
   readPhoto?: (photo: File) => Promise<{ text: string } | { error: string }>;
   // onRead: the next label was read (the caller drops what it shows of the previous tube).
   onRead?: () => void;
@@ -66,7 +71,7 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
   return (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
 }
 
-export function LabelCapture({ onConfirm, suggestDay, spell, choices, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null }: Props) {
+export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null }: Props) {
   const [text, setText] = useState("");
   const [kind, setKind] = useState<PatientKind | null>(kinds?.initial ?? null);
   const kindGroup = useRef<HTMLFieldSetElement>(null);
@@ -155,8 +160,10 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, readPhoto,
   // typed: the text is the person's own. What a photo or a barcode gave is not put in the field when it looks like a
   // medical record number (the notice says so without repeating it). Answers whether a label was read.
   // The kind chosen reads a bare number (31 is P-31 or Donor-31); a prefix says the kind itself (lib/sample-label.ts).
+  // A stored code that is the whole label is that person (P31D5 is not P-31 on day 5): looked up first.
   function read(value: string, typed = false, suggested = false) {
-    const reading = readSampleLabel(value, { kind });
+    const stored = looksLikeRecordNumber(value) ? null : whole?.(value) ?? null;
+    const reading = stored ? { label: { patient: stored, raw: value }, nearMisses: [] } : readSampleLabel(value, { kind });
     setReview(reading.label, suggested);
     setNearMisses(reading.nearMisses);
     if (!reading.label) { setText(typed || !looksLikeRecordNumber(value) ? value : ""); onRead?.(); }
@@ -218,7 +225,8 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, readPhoto,
     if (saving || !person) return;
     const day = pending ? null : dayText.trim();
     if (day !== null && !DAY_TEXT.test(day)) { setDayError("Enter the study day (a whole number) or choose Day pending."); return; }
-    const confirmedLabel: ConfirmedLabel = { ...label, patient: person, day: day === null ? null : Number(day), ...(kind ? { kind } : {}), ...(fromSuggestion ? { suggested: true as const } : {}) };
+    const confirmedLabel: ConfirmedLabel = { ...label, patient: person, day: day === null ? null : Number(day), ...(kind ? { kind } : {}),
+      ...(among.length > 1 && picked ? { chosen: picked } : {}), ...(fromSuggestion ? { suggested: true as const } : {}) };
     onConfirm(confirmedLabel);
   }
 
@@ -273,7 +281,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, readPhoto,
     {kinds && <fieldset ref={kindGroup} className="field" role="radiogroup" aria-label="Patient or donor">
       <legend className="field-label">Patient or donor</legend>
       {(["patient", "donor"] as const).map(item => <label key={item} style={{ display: "inline-flex", gap: 8, alignItems: "center", marginRight: 18, minHeight: 44 }}>
-        <input type="radio" name="label-capture-kind" style={{ width: "auto" }} checked={kind === item} onChange={() => setKind(item)} /> {kindLabel(item)}
+        <input type="radio" name="label-capture-kind" style={{ width: "auto" }} checked={kind === item} onChange={() => { supersede(); setKind(item); }} /> {kindLabel(item)}
       </label>)}
     </fieldset>}
     <div className="field">

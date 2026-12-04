@@ -7,7 +7,7 @@ import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Re
 import { demoPeopleSeed } from "../people";
 import { standardName } from "../sample-label";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { CodeTakenError, intakeDraws, intakePatients, patientKind, receiveTubeInDemo, rosterPatients, storedPatientCode, suggestCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
+import { intakeDraws, intakePatients, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -168,18 +168,15 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     if (input.requestedBy != null && !isUuid(input.requestedBy)) throw new DataError("Choose who asked for the tube from the list.");
     // The standard name again (2026-12-04), never the browser's word: a patient or a donor already stored in an old
     // spelling (Patient-31, D-24) is recorded on that person with its stored spelling, a new one gets P-<n> or
-    // Donor-<n>; two stored people that are one under the standard are refused before the call. A study's own code goes
-    // on as before (admin.receive_tube matches it ignoring case), with no read.
+    // Donor-<n>; two stored people the text names are refused before the call unless the page sent the one picked
+    // (chosen, second review). A text that is no person's ID by itself (P31D5) may be a stored code: it is looked up.
+    // A study's own code goes on as before (admin.receive_tube matches it ignoring case), with no read.
     // A suggested code is create-only (U2's review): decided now, at save time and before the reception is recorded,
-    // from every code of the client (an archived one is taken too).
-    const codes = standardName(input.patient, input.kind ?? null)?.kind || input.createOnly ? await clientPatients(db, clientId) : [];
+    // from every code of the client (an archived one is taken too), with the suggestion's parser (second review).
+    const named = standardName(input.patient, input.kind ?? null);
+    const codes = !named || named.kind || input.createOnly || input.chosen ? await clientPatients(db, clientId) : [];
+    if (input.createOnly) refuseTakenCode(input, codes.map(row => ({ code: row.code, archived: row.archived_at !== null })));
     const patientCode = storedPatientCode(input, codes.map(row => row.code));
-    if (input.createOnly) {
-      const used = codes.find(row => row.code.toLowerCase() === patientCode.toLowerCase());
-      if (used) {
-        throw new CodeTakenError(used.code, suggestCode(patientKind(used.code), codes.filter(row => !row.archived_at).map(row => row.code), codes.filter(row => row.archived_at).map(row => row.code)));
-      }
-    }
     let answer: { data: unknown; error: DbError | null };
     try {
       answer = await db.rpc("receive_tube", {

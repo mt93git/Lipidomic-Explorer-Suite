@@ -6,7 +6,7 @@ import { looksLikeRecordNumber } from "./atlas-file-name";
 import { mergeDemoRequests, takenTokens, type Requester, type RequestInput } from "./atlas-request";
 import { DataError, plural } from "./samples";
 import { labToday } from "./lab-time";
-import { findStoredPerson, prefixKind, readSampleLabel, STANDARD_PREFIX, standardName, type PatientKind } from "./sample-label";
+import { findStoredPerson, personKey, personParts, prefixKind, readSampleLabel, STANDARD_PREFIX, standardName, type PatientKind } from "./sample-label";
 import type { DemoStudyState, Patient, Visit } from "./study";
 
 // admin.receive_tube's refusal of a record-number-like patient code (0050), word for word.
@@ -26,8 +26,9 @@ export type ClientIntake = {
 };
 // The requests of 0051 are optional: today's call (patient, day, order) keeps working. createOnly: the code was the
 // suggested one ("Use suggested: X"): it must still be new for the client when the tube is saved, else nothing is
-// recorded (two tabs, two people). kind: Patient or Donor as chosen, for a patient written as a bare number.
-export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null } & Partial<RequestInput>;
+// recorded (two tabs, two people). kind: Patient or Donor as chosen, for a patient written as a bare number. chosen: the
+// stored person picked in "Which person is this tube?" (second review): only it picks one among several stored people.
+export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null } & Partial<RequestInput>;
 // comment: the tube's comment as stored (0054), read back with the rest; a second reception shows the one already there.
 // patient: the code as stored, read back after saving; null when it could not be read (the receipt then names no code,
 // never the typed one: review round 2, A4). visitCreated false: a second reception of the same
@@ -98,11 +99,11 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   const patients = [...state.patients];
   const visits = [...state.visits];
   const own = patients.filter(item => item.clientId === clientId).map(item => item.code);
+  // A suggested code (create-only) that exists by now, in any spelling: nothing is recorded, and the next one is offered.
+  if (input.createOnly) refuseTakenCode(input, own.map(code => ({ code, archived: false })));
   // The standard name again, on the stored person if there is one (its stored spelling), as the live data layer does.
   const code = storedPatientCode(input, own);
   let patient = patients.find(item => item.clientId === clientId && item.code.toLowerCase() === code.toLowerCase());
-  // A suggested code (create-only) that exists by now: nothing is recorded, and the next one is offered.
-  if (patient && input.createOnly) throw new CodeTakenError(patient.code, suggestCode(patientKind(patient.code), own));
   const patientCreated = !patient;
   if (!patient) {
     patient = { id: nextId(), clientId, code, status: "pending_clinical", diseaseCategory: null };
@@ -150,8 +151,7 @@ export function intakeDraws(patients: readonly Pick<Patient, "id" | "code">[], v
 // p_code !~ '^[Dd]-', the Atlas's healthy donor); anything else is a patient. The kinds and their standard names
 // (P-<n>, Donor-<n>) are lib/sample-label.ts's.
 export type { PatientKind } from "./sample-label";
-const CODE = /^([A-Za-z]+)-?(\d+)$/;
-export const patientKind = (code: string): PatientKind => prefixKind(CODE.exec(code.trim())?.[1] ?? "") === "donor" ? "donor" : "patient";
+export const patientKind = (code: string): PatientKind => personParts(code)?.kind === "donor" ? "donor" : "patient";
 export const kindLabel = (kind: PatientKind) => kind === "donor" ? "Donor" : "Patient";
 // The kind of the client's last reception, or null without one.
 export const lastKind = (draws: readonly IntakeDraw[]): PatientKind | null => draws.length ? patientKind(draws[draws.length - 1].code) : null;
@@ -162,18 +162,20 @@ export const lastKind = (draws: readonly IntakeDraw[]): PatientKind | null => dr
 // without padding (P-31, Donor-25; 2026-12-04), so a donor is always offered as Donor-<n>. taken: the client's archived
 // codes; they never give the prefix but their numbers count, so an archived code is never offered. Null without a live
 // code of that kind, or when the label reader would not read the code back as itself (a record-number-like number).
+// Every code is read with sample-label.ts's personParts, the parser of the save-time check (second review): an
+// archived Patient_031 beside a live P-30 makes P-31 taken, so P-32 is offered.
 const prefixGroup = (prefix: string) => { const standard = prefixKind(prefix); return standard ? STANDARD_PREFIX[standard].toLowerCase() : prefix.toLowerCase(); };
 export function suggestCode(kind: PatientKind, codes: readonly string[], taken: readonly string[] = []): string | null {
   const prefixes = new Map<string, { count: number; spellings: Map<string, number>; highest: number; width: number }>();
   for (const code of codes) {
-    const match = CODE.exec(code.trim());
-    if (!match || patientKind(code) !== kind) continue;
-    const key = prefixGroup(match[1]);
+    const parts = personParts(code);
+    if (!parts || patientKind(code) !== kind) continue;
+    const key = prefixGroup(parts.prefix);
     const entry = prefixes.get(key) ?? { count: 0, spellings: new Map(), highest: -1, width: 0 };
     entry.count++;
-    entry.spellings.set(match[1], (entry.spellings.get(match[1]) ?? 0) + 1);
-    entry.highest = Math.max(entry.highest, Number(match[2]));
-    entry.width = Math.max(entry.width, match[2].length);
+    entry.spellings.set(parts.prefix, (entry.spellings.get(parts.prefix) ?? 0) + 1);
+    entry.highest = Math.max(entry.highest, Number(parts.number));
+    entry.width = Math.max(entry.width, parts.number.length);
     prefixes.set(key, entry);
   }
   const most = <T,>(items: Iterable<[T, number]>, name: (item: T) => string) =>
@@ -182,8 +184,8 @@ export function suggestCode(kind: PatientKind, codes: readonly string[], taken: 
   if (best === undefined) return null;
   const entry = prefixes.get(best)!;
   for (const code of taken) {
-    const match = CODE.exec(code.trim());
-    if (match && prefixGroup(match[1]) === best) entry.highest = Math.max(entry.highest, Number(match[2]));
+    const parts = personParts(code);
+    if (parts && prefixGroup(parts.prefix) === best) entry.highest = Math.max(entry.highest, Number(parts.number));
   }
   const standard = prefixKind(best);
   const code = standard ? `${STANDARD_PREFIX[standard]}-${entry.highest + 1}` : `${most(entry.spellings, spelling => spelling)}-${String(entry.highest + 1).padStart(entry.width, "0")}`;
@@ -201,10 +203,23 @@ export class CodeTakenError extends DataError {
   }
 }
 
+// A suggested code (create-only) is taken when a stored code of the client, archived or not, is the same person under
+// sample-label.ts's personKey (any spelling of the kind and number, the parser of the suggestion): nothing is recorded
+// and the next code is offered, never the refused one again (second review).
+export function refuseTakenCode(input: Pick<TubeInput, "patient" | "kind">, codes: readonly { code: string; archived: boolean }[]): void {
+  const asked = standardName(input.patient, input.kind ?? null)?.code ?? input.patient.trim();
+  const key = personKey(asked);
+  const used = codes.find(row => row.code === input.patient.trim() || personKey(row.code) === key);
+  if (!used) return;
+  const next = suggestCode(patientKind(used.code), codes.filter(row => !row.archived).map(row => row.code), codes.filter(row => row.archived).map(row => row.code));
+  throw new CodeTakenError(used.code, next && personKey(next) !== key ? next : null);
+}
+
 // The code a reception is recorded under (2026-12-04), on the server, never trusting the browser: the standard name of
 // what was sent (lib/sample-label.ts), or the stored spelling of the client's person it names (no record is renamed).
-// codes: every code of the client, archived ones included. Two stored people that are one under the standard are
-// never guessed between (PersonChoiceError): the page asks which, and sends that one's exact stored spelling.
+// codes: every code of the client, archived ones included. Two stored people that the text names are never guessed
+// between (PersonChoiceError), even when the text is exactly one stored spelling: only input.chosen, the person picked
+// in "Which person is this tube?", picks one (second review). The only stored person the text names is that person.
 export const NOT_A_PATIENT_ID = "A patient ID is letters and a number, like Yale-012.";
 export class PersonChoiceError extends DataError {
   readonly choices: string[];
@@ -213,8 +228,8 @@ export class PersonChoiceError extends DataError {
     this.choices = choices;
   }
 }
-export function storedPatientCode(input: Pick<TubeInput, "patient" | "kind">, codes: readonly string[]): string {
-  const found = findStoredPerson(input.patient, codes, input.kind ?? null);
+export function storedPatientCode(input: Pick<TubeInput, "patient" | "kind" | "chosen">, codes: readonly string[]): string {
+  const found = findStoredPerson(input.patient, codes, input.kind ?? null, input.chosen ?? null);
   if (!found) throw new DataError(NOT_A_PATIENT_ID);
   if ("choices" in found) throw new PersonChoiceError(standardName(input.patient, input.kind ?? null)?.code ?? input.patient, found.choices);
   return found.code;

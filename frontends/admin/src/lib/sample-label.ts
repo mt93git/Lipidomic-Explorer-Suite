@@ -51,6 +51,15 @@ const unpadded = (number: string) => number.replace(/^0+(?=\d)/, "");
 const NUMBER_ONLY = /^\d{1,4}$/;
 const PERSON = new RegExp(`^${PATIENT}$`, "i");
 
+// THE one parser of a person's code (second review, 2026-12-04): the prefix and the number as written, and the kind the
+// prefix names (null for a study's own prefix); any separator, any case. standardName, personKey and the suggested code
+// (study-intake.ts suggestCode, patientKind) all read codes with it, so what is suggested and what is found taken agree.
+// Null when the text is not letters and a number.
+export function personParts(text: string): { prefix: string; number: string; kind: PatientKind | null } | null {
+  const match = normalise(text).match(PERSON);
+  return match ? { prefix: match[1], number: match[2], kind: prefixKind(match[1]) } : null;
+}
+
 // THE one rule of a person's name, used by typing, scan, photo, the suggestion and the server (receive/actions.ts and
 // data/study-intake.ts apply it again before recording). A text with the prefix P/Patient or D/Donor gives P-<n> or
 // Donor-<n> (its kind wins over the kind chosen); a bare number of one to four digits gives the chosen kind's name
@@ -60,10 +69,10 @@ export function standardName(text: string, chosen: PatientKind | null = null): {
   const clean = normalise(text);
   if (looksLikeRecordNumber(clean)) return null;
   if (NUMBER_ONLY.test(clean)) return chosen ? { code: `${STANDARD_PREFIX[chosen]}-${unpadded(clean)}`, kind: chosen } : null;
-  const match = clean.match(PERSON);
-  if (!match) return null;
-  const kind = prefixKind(match[1]);
-  return kind ? { code: `${STANDARD_PREFIX[kind]}-${unpadded(match[2])}`, kind } : { code: patientPseudonym(match[1], match[2], true), kind: null };
+  const parts = personParts(clean);
+  if (!parts) return null;
+  const { prefix, number, kind } = parts;
+  return kind ? { code: `${STANDARD_PREFIX[kind]}-${unpadded(number)}`, kind } : { code: patientPseudonym(prefix, number, true), kind: null };
 }
 
 // One person under the standard: "patient:31" / "donor:24" for the two kinds (any spelling, any padding), else the code
@@ -74,19 +83,28 @@ export function personKey(code: string): string {
 }
 
 // The client's stored person a text names, never renaming one (existing records keep their spelling):
-// - a text that is exactly a stored code (a person picked among several) is that person;
-// - a patient or donor is the stored one of the same kind and number in any spelling (Patient-31, P-031 for "p31"),
-//   used with its stored spelling; two or more such stored people: { choices } (never guessed between);
+// - the stored people the text names: a stored code that is the whole text (P31D5 is that person, before any day is
+//   read off it), and for a patient or a donor every stored one of the same kind and number in any spelling
+//   (Patient-31, P-031 for "p31");
+// - one of them: that person, with its stored spelling; two or more: { choices }, never guessed between, also when the
+//   text is exactly one stored spelling (second review: a text is not a choice). person: the stored person picked in
+//   "Which person is this tube?" (only that step sends it): it is that person when it is one of them;
 // - none stored: the standard name, for a new person; a study's code goes on as read (the database matches it
 //   ignoring case). Null when the text is not a person's ID. stored: every code of the client, archived ones included.
 export type StoredPerson = { code: string } | { choices: string[] };
-export function findStoredPerson(text: string, stored: readonly string[], chosen: PatientKind | null = null): StoredPerson | null {
-  const exact = stored.find(code => code === text.trim());
-  if (exact !== undefined) return { code: exact };
+export function findStoredPerson(text: string, stored: readonly string[], chosen: PatientKind | null = null, person: string | null = null): StoredPerson | null {
   const read = standardName(text, chosen);
-  if (!read) return null;
-  const same = storedSpellings(read.code, stored);
-  return same.length > 1 ? { choices: same } : { code: same[0] ?? read.code };
+  const named = [...new Set([...stored.filter(code => code === text.trim()), ...(read ? storedSpellings(read.code, stored) : [])])];
+  if (person !== null && named.includes(person)) return { code: person };
+  if (named.length > 1) return { choices: named };
+  if (named.length === 1) return { code: named[0] };
+  return read ? { code: read.code } : null;
+}
+// The client's stored code that is the whole label (ignoring case and spacing), looked up before the label is split into
+// a person and a day: a stored P31D5 is that person, not P-31 on day 5 (second review). Null when there is none.
+export function wholeStoredCode(text: string, stored: readonly string[]): string | null {
+  const clean = normalise(text).toLowerCase();
+  return clean ? stored.find(code => normalise(code).toLowerCase() === clean) ?? null : null;
 }
 // The stored people a patient's or a donor's text names, in any spelling (none for a study's code). The confirm step asks
 // which one whenever there are two or more, also when one of them is spelled exactly as read.
