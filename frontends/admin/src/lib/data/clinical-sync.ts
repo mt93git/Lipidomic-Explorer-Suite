@@ -90,22 +90,30 @@ async function syncClient(source: SyncSource, rpc: Rpc, deps: SyncDeps, env: Env
 
   const sha = sha256(bytes);
   const changed = await call<boolean>(rpc, "note_clinical_sync", { p_client_id: clientId, p_sha256: sha });
-  if (!changed) return { clientId, status: "unchanged", sha: short(sha) };
+  const unchanged: ClientSyncResult = { clientId, status: "unchanged", sha: short(sha) };
 
   const row = await call<SyncSnapshotRow | null>(rpc, "clinical_sync_snapshot", { p_client_id: clientId });
   if (!row) throw new Error("the client was not found");
   const snapshot = snapshotFromSync(row);
   const preview = previewFor(await readWorkbookTable(bytes, MAX_SYNC_BYTES), snapshot);
   bytes = new Uint8Array(0); // the workbook is not needed any more
-  if ("error" in preview) throw new Error(`the workbook could not be read: ${preview.error}`); // parser messages quote no cell
+  if ("error" in preview) {
+    if (!changed) return unchanged; // the same unreadable workbook: said once, when it changed
+    throw new Error(`the workbook could not be read: ${preview.error}`); // parser messages quote no cell
+  }
+  // The same workbook is applied again only when that fills something: a patient or a tube registered after the
+  // workbook last changed, or a field the reader did not understand before (0053). Otherwise nothing is written.
+  const fills = preview.patientsUpdated + preview.visitsDated + preview.timesSet + preview.complete > 0;
+  if (!changed && !fills) return unchanged;
   const applied = await call<{ unchanged: boolean; completed?: string[]; patients_updated?: number; visits_dated?: number; times_set?: number; conflicts?: number; complete?: number; unknown?: number }>(
-    rpc, "sync_clinical_workbook", { p_client_id: clientId, p_rows: preview.rows, p_sha256: sha });
-  if (applied.unchanged) return { clientId, status: "unchanged", sha: short(sha) };
+    rpc, "sync_clinical_workbook", { p_client_id: clientId, p_rows: preview.rows, p_sha256: sha, p_force: !changed });
+  if (applied.unchanged) return unchanged;
 
   const conflicts = conflictFields(preview.conflicts, snapshot.stored.map(patient => patient.code));
   const completed = applied.completed ?? [];
   const counts = { patients: applied.patients_updated ?? 0, visits: applied.visits_dated ?? 0, times: applied.times_set ?? 0 };
-  const notified = counts.patients + counts.visits + counts.times > 0 || conflicts.length > 0 || completed.length > 0;
+  // The conflicts of a workbook that did not change were announced when it was first applied.
+  const notified = counts.patients + counts.visits + counts.times > 0 || completed.length > 0 || (changed && conflicts.length > 0);
   if (notified) await notify({ kind: "clinical_workbook_changed", ...facts, sync: "applied", ...counts, completed, conflicts });
   return {
     clientId, status: "applied", sha: short(sha), patientsUpdated: counts.patients, visitsDated: counts.visits, timesSet: counts.times,
