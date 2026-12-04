@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
 
 // Reads a tube label by camera (the browser's BarcodeDetector, when it has one) or by typing/pasting, then always shows
@@ -10,8 +11,11 @@ import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabe
 // Privacy: the camera frame is read in the browser only. The detector looks at the live <video>; no frame is drawn,
 // stored or uploaded, the camera is stopped as soon as a code is read, and this component makes no network call
 // (tests/label-capture.test.tsx checks the source for upload APIs). "Take photo" appears only when the caller passes
-// readPhoto (the server has a vision model, lib/label-vision.ts): the chosen photo is handed to it as is, never kept
-// here, and whatever comes back goes through the same reader and confirm step. "Photo (optional)" is that button.
+// readPhoto (the server has a vision model, lib/label-vision.ts): the chosen photo is handed to it and whatever comes
+// back goes through the same reader and confirm step. "Photo (optional)" is that button. The photo is then shown beside
+// what was read, so a misread ID is seen before Confirm: it stays in this page's memory only (an object URL, dropped at
+// Confirm, at Change ID and at the next label), is never stored and is not sent anywhere from here. Text that came from
+// a photo or a barcode and looks like a medical record number is never put on screen.
 
 // What Confirm hands over: the label with the day picked (null = Day pending).
 export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null };
@@ -55,10 +59,19 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
   const stream = useRef<MediaStream | null>(null);
   const cancelled = useRef(false);
   const photoInput = useRef<HTMLInputElement>(null);
+  // The photo the label on screen was read from (an object URL), to compare before Confirm.
+  const [preview, setPreviewState] = useState<string | null>(null);
+  const previewUrl = useRef<string | null>(null);
+  function setPreview(photo: File | null) {
+    if (previewUrl.current) URL.revokeObjectURL(previewUrl.current);
+    previewUrl.current = photo && typeof URL.createObjectURL === "function" ? URL.createObjectURL(photo) : null;
+    setPreviewState(previewUrl.current);
+  }
 
   // A label to confirm: the day field starts at the label's day, else empty (the suggestion is a button, never pre-filled).
   function setReview(read: SampleLabel | null) {
     const label = read && spell ? { ...read, patient: spell(read.patient) } : read;
+    setPreview(null);
     setReviewState(label);
     setPending(false);
     setDayError(null);
@@ -79,7 +92,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
     return () => { live = false; };
   }, []);
   // Leaving the page mid-scan still turns the camera off.
-  useEffect(() => () => { cancelled.current = true; stream.current?.getTracks().forEach(track => track.stop()); }, []);
+  useEffect(() => () => { cancelled.current = true; stream.current?.getTracks().forEach(track => track.stop()); if (previewUrl.current) URL.revokeObjectURL(previewUrl.current); }, []);
 
   function stopCamera() {
     cancelled.current = true;
@@ -90,11 +103,14 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
 
   // Every label read is the next tube, also one that is only suggested ("SYN-002 extra"): the caller drops what it shows
   // of the previous tube (review round 2, A3).
-  function read(value: string) {
+  // typed: the text is the person's own. What a photo or a barcode gave is not put in the field when it looks like a
+  // medical record number (the notice says so without repeating it). Answers whether a label was read.
+  function read(value: string, typed = false) {
     const reading = readSampleLabel(value);
     setReview(reading.label);
     setNearMisses(reading.nearMisses);
-    if (!reading.label) { setText(value); onRead?.(); }
+    if (!reading.label) { setText(typed || !looksLikeRecordNumber(value) ? value : ""); onRead?.(); }
+    return reading.label !== null;
   }
 
   async function scan() {
@@ -130,7 +146,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
     try {
       const result = await readPhoto(file);
       if ("error" in result) setCameraError(result.error);
-      else read(result.text);
+      else if (read(result.text)) setPreview(file);
     } catch {
       setCameraError("The photo could not be read here. Type or paste the label text instead.");
     } finally {
@@ -140,7 +156,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    read(text);
+    read(text, true);
   }
 
   function confirm(label: SampleLabel) {
@@ -157,6 +173,12 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
     <p className="field-label">Read from the label</p>
     <p><strong>{formatSampleLabel(review)}</strong></p>
     <small className="field-hint">Label text: <span className="mono">{review.raw}</span></small>
+    {preview && <figure style={{ margin: 0 }}>
+      {/* A blob: URL of the photo just taken: next/image cannot load it. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={preview} alt="The photo of the label" style={{ display: "block", maxWidth: "100%", maxHeight: 300, borderRadius: 6 }} onError={() => setPreview(null)} />
+      <figcaption className="field-hint">Check the ID against the photo before you confirm.</figcaption>
+    </figure>}
     <div className="field">
       <label className="field-label" htmlFor="label-capture-day">Day of the visit</label>
       <input id="label-capture-day" type="number" inputMode="numeric" step={1} value={pending ? "" : dayText} disabled={pending}
@@ -199,5 +221,6 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
         <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} />
       </>}
     </div>
+    {readPhoto && <small className="field-hint">Photo: one tube, with the label text level (not sideways or upside down).</small>}
   </form>;
 }

@@ -6,6 +6,7 @@ import { AtlasFileName } from "@/components/atlas-file-name";
 import { LabelCapture, type ConfirmedLabel } from "@/components/label-capture";
 import { destinationLabels, fileNameWithheld, REQUEST_DESTINATIONS, receptionProblem, requestedForLabel, SAVE_NOT_CONFIRMED, type RequestDestination, type Requester } from "@/lib/atlas-request";
 import { labToday } from "@/lib/lab-time";
+import { PHOTO_MAX_BYTES, PHOTO_TOO_BIG, shrinkPhoto } from "@/lib/photo-shrink";
 import { plural } from "@/lib/samples";
 import { suggestDay, usualGap, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
 import { dayHeading, patientHref } from "@/lib/study-view";
@@ -146,7 +147,14 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
           onConfirm={label => { void confirm(label); }}
           suggestDay={patient => suggestDay(patient, patients, gap)}
           spell={patient => patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code ?? patient}
-          readPhoto={readPhoto ? async photo => { const form = new FormData(); form.set("image", photo); return readPhoto(form); } : undefined}
+          readPhoto={readPhoto ? async photo => {
+            // Small and upright first (lib/photo-shrink.ts); a photo still over the reader's limit says so here.
+            const image = await shrinkPhoto(photo);
+            if (image.size > PHOTO_MAX_BYTES) return { error: PHOTO_TOO_BIG };
+            const form = new FormData();
+            form.set("image", image);
+            return readPhoto(form);
+          } : undefined}
           last={result?.ok ? `Last recorded: ${result.message}` : null}
           onRead={() => { current.current++; setResult(null); }}
         />

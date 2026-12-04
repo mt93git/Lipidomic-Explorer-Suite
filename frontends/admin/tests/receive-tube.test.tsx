@@ -428,6 +428,14 @@ describe("Photo (optional)", () => {
     expect(fetch).not.toHaveBeenCalled();
     vi.unstubAllEnvs();
   });
+
+  it("says a photo still over 5 MB is too big, without sending it", async () => {
+    const readPhoto = vi.fn();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={vi.fn()} readPhoto={readPhoto} />);
+    fireEvent.change(screen.getByLabelText("Label photo"), { target: { files: [new File([new Uint8Array(5 * 1024 * 1024 + 1)], "big.jpg", { type: "image/jpeg" })] } });
+    expect(await screen.findByText(/The photo must be 5 MB at most/)).toBeVisible();
+    expect(readPhoto).not.toHaveBeenCalled();
+  });
 });
 
 // Round 2 of the screens review (docs/integration/admin-atlas-bridge-review-screens.md, decisions FIX).
