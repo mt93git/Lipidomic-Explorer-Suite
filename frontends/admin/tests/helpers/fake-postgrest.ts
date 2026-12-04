@@ -1,9 +1,10 @@
 // A small in-memory stand-in for the PostgREST query builder of supabase-js, for the live read/write adapters.
 // It applies filters, ordering (Postgres defaults: ASC puts NULLs last, DESC puts NULLs first), limit and
 // maybeSingle to plain rows, so a test sees which row a query really selects. Optional unique checks return
-// the 23505 error Postgres would. Only the builder methods the adapters use are implemented.
+// the 23505 error Postgres would. An optional row cap (maxRows) cuts every answer as PostgREST's max-rows does (1000
+// by default), so a read that goes past it must page with range(). Only the builder methods the adapters use exist.
 type Row = Record<string, unknown>;
-type Result = { data: unknown; error: { code: string; message: string } | null };
+type Result = { data: unknown; error: { code: string; message: string } | null; count?: number };
 type Unique = (row: Row, others: Row[]) => string | null;
 
 const nil = (value: unknown) => value ?? null;
@@ -12,13 +13,19 @@ class Query implements PromiseLike<Result> {
   private filters: ((row: Row) => boolean)[] = [];
   private orders: { column: string; ascending: boolean; nullsFirst: boolean }[] = [];
   private max?: number;
+  private window?: { from: number; to: number };
   private single = false;
   private patch?: Row;
   private insertRow?: Row;
+  private counted?: { head: boolean };
 
-  constructor(private rows: Row[], private unique?: Unique) {}
+  constructor(private rows: Row[], private unique?: Unique, private maxRows?: number) {}
 
-  select() { return this; }
+  // { count: "exact", head: true }: the number of matching rows in `count`, and no rows when head is set.
+  select(_columns?: string, options?: { count?: "exact"; head?: boolean }) {
+    if (options?.count) this.counted = { head: options.head === true };
+    return this;
+  }
   eq(column: string, value: unknown) { this.filters.push(row => row[column] === value); return this; }
   is(column: string, value: null) { this.filters.push(row => nil(row[column]) === value); return this; }
   in(column: string, values: unknown[]) { this.filters.push(row => values.includes(row[column])); return this; }
@@ -33,6 +40,7 @@ class Query implements PromiseLike<Result> {
     return this;
   }
   limit(count: number) { this.max = count; return this; }
+  range(from: number, to: number) { this.window = { from, to }; return this; }
   maybeSingle() { this.single = true; return this; }
   insert(row: Row) { this.insertRow = row; return this; }
   update(patch: Row) { this.patch = patch; return this; }
@@ -66,7 +74,11 @@ class Query implements PromiseLike<Result> {
       }
       return 0;
     });
+    if (this.window) rows = rows.slice(this.window.from, this.window.to + 1);
     if (this.max !== undefined) rows = rows.slice(0, this.max);
+    const total = rows.length;
+    if (this.maxRows !== undefined) rows = rows.slice(0, this.maxRows);
+    if (this.counted) return { data: this.counted.head ? null : rows, error: null, count: total };
     if (!this.single) return { data: rows, error: null };
     if (rows.length > 1) return { data: null, error: { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" } };
     return { data: rows[0] ?? null, error: null };
@@ -77,6 +89,6 @@ class Query implements PromiseLike<Result> {
   }
 }
 
-export function fakePostgrest(tables: Record<string, Row[]>, unique: Record<string, Unique> = {}) {
-  return { from: (table: string) => new Query((tables[table] ??= []), unique[table]) };
+export function fakePostgrest(tables: Record<string, Row[]>, unique: Record<string, Unique> = {}, options: { maxRows?: number } = {}) {
+  return { from: (table: string) => new Query((tables[table] ??= []), unique[table], options.maxRows) };
 }

@@ -6,7 +6,7 @@ import { applyDemoState } from "../samples-demo";
 import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
 import { demoPeopleSeed } from "../people";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { intakePatients, receiveTubeInDemo, usualGap, type ClientIntake, type TubeInput, type TubeResult } from "../study-intake";
+import { intakePatients, receiveTubeInDemo, rosterPatients, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -59,6 +59,60 @@ export async function getClientIntake(client: { id: string; name: string }): Pro
     .map(order => ({ code: order.code, title: order.description }));
   const list = intakePatients(state.patients.filter(patient => patient.clientId === client.id), state.visits);
   return { client, orders, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id) };
+}
+
+// PostgREST answers RANGE_PAGE rows at most (its max-rows, 1000 by default): a read that can pass that goes page by
+// page, in a stable order, as data/audit.ts's readIn does.
+const RANGE_PAGE = 1000;
+type Ranged = { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: DbError | null }> };
+async function readPaged<T>(query: () => Ranged): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += RANGE_PAGE) {
+    const { data, error } = await query().range(from, from + RANGE_PAGE - 1);
+    if (error) throw refusal(error);
+    const rows = (data ?? []) as T[];
+    out.push(...rows);
+    if (rows.length < RANGE_PAGE) return out;
+  }
+}
+
+// The Patients page and the client page (U1, 2026-12-04): each client's patients with their tubes' days and clinical
+// status, in the side panel's order. Live mode reads the client's patients and visits by client_id, by id, page by
+// page (no in() over patient ids: its URL fails for a large client); demo mode reads the demo store.
+export async function getPatientRoster(clients: readonly { id: string; name: string }[]): Promise<ClientRoster[]> {
+  if (live()) {
+    const db = await adminDb();
+    return Promise.all(clients.map(async (client): Promise<ClientRoster> => {
+      const [rows, visits] = await Promise.all([
+        readPaged<{ id: string; code: string; status: RosterPatient["status"] }>(() =>
+          db.from("patient").select("id, code, status").eq("client_id", client.id).is("archived_at", null).order("id")),
+        readPaged<{ patient_id: string; day: number | null }>(() =>
+          db.from("visit").select("patient_id, day").eq("client_id", client.id).is("archived_at", null).order("id")),
+      ]);
+      const tubes = visits.map(row => ({ patientId: row.patient_id, day: row.day }));
+      return { client: { id: client.id, name: client.name }, patients: rosterPatients(rows, tubes) };
+    }));
+  }
+  const state = await demoStudyState();
+  return clients.map(client => ({
+    client: { id: client.id, name: client.name },
+    patients: rosterPatients(state.patients.filter(patient => patient.clientId === client.id), state.visits),
+  }));
+}
+
+// Clients' Patients column: the number of live patients of each client (a count per client, no rows read).
+export async function patientCounts(clientIds: readonly string[]): Promise<Record<string, number>> {
+  if (live()) {
+    const db = await adminDb();
+    const counts = await Promise.all(clientIds.map(async id => {
+      const { count, error } = await db.from("patient").select("id", { count: "exact", head: true }).eq("client_id", id).is("archived_at", null);
+      if (error) throw refusal(error);
+      return [id, count ?? 0] as const;
+    }));
+    return Object.fromEntries(counts);
+  }
+  const state = await demoStudyState();
+  return Object.fromEntries(clientIds.map(id => [id, state.patients.filter(patient => patient.clientId === id).length]));
 }
 
 // Who may ask for a tube of this client (0051, requested_by): the lab's staff as admin.is_lab_staff counts them (live,

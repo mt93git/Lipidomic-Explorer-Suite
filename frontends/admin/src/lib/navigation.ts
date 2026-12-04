@@ -25,6 +25,7 @@ export const navigation: NavGroup[] = [
   ] },
   { title: "CLIENTS", audience: "staff", items: [
     { label: "Clients", href: "/clients", phase: "Phase 1 · Wave 2", description: "Manage client organizations and their memberships.", ready: true },
+    { label: "Patients", href: "/patients", phase: "Phase 2 · Follow-up studies", description: "Each client's patients, their tubes by day and clinical status.", ready: true },
   ] },
   { title: "ORGANIZATION", audience: "staff", items: [
     { label: "People", href: "/people", phase: "Phase 1 · Wave 2", description: "Invite people and review their access.", ready: true },

@@ -4,7 +4,7 @@
 // the tube later go to orders of any of the client's studies. Pure functions; the data layer is data/study-intake.ts.
 import { looksLikeRecordNumber } from "./atlas-file-name";
 import { mergeDemoRequests, takenTokens, type Requester, type RequestInput } from "./atlas-request";
-import { DataError } from "./samples";
+import { DataError, plural } from "./samples";
 import { labToday } from "./lab-time";
 import type { DemoStudyState, Patient, Visit } from "./study";
 
@@ -59,6 +59,22 @@ export function intakePatients(patients: readonly Pick<Patient, "id" | "code">[]
     const own = visits.filter(visit => visit.patientId === patient.id);
     return { code: patient.code, days: own.flatMap(visit => visit.day === null ? [] : [visit.day]), pending: own.filter(visit => visit.day === null).length };
   }).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+}
+
+// A patient of the Patients page (U1, 2026-12-04): the side panel's days and tubes, and the clinical status.
+export type RosterPatient = IntakePatient & { status: Patient["status"] };
+export type ClientRoster = { client: { id: string; name: string }; patients: RosterPatient[] };
+export function rosterPatients(patients: readonly Pick<Patient, "id" | "code" | "status">[], visits: readonly Pick<Visit, "patientId" | "day">[]): RosterPatient[] {
+  const status = new Map(patients.map(patient => [patient.code, patient.status]));
+  return intakePatients(patients, visits).map(patient => ({ ...patient, status: status.get(patient.code) ?? "pending_clinical" }));
+}
+
+// A patient's tubes as Receive a tube's side panel writes them: "Days 0, 14 · 3 tubes · 1 day pending", or "No tube yet".
+export function tubeSummary(patient: IntakePatient): string {
+  const tubes = patient.days.length + patient.pending;
+  if (!tubes) return "No tube yet";
+  return [patient.days.length ? `Days ${[...patient.days].sort((a, b) => a - b).join(", ")}` : null, plural(tubes, "tube"),
+    patient.pending ? `${plural(patient.pending, "day")} pending` : null].filter(Boolean).join(" · ");
 }
 
 // admin.receive_tube over the demo's records: the same patient (case-insensitive), a dated draw reused, a pending draw
