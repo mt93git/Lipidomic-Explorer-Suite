@@ -1,6 +1,7 @@
 import "server-only";
+import { looksLikeRecordNumber } from "./atlas-file-name";
 import { getEnvironment } from "./environment";
-import { readSampleLabel, type LabelReading } from "./sample-label";
+import { LABEL_RECORD_NUMBER, readSampleLabel, type LabelReading } from "./sample-label";
 
 // Reads the patient ID on a tube-label photo with a vision model, optional: a model on this machine or the lab's
 // network (LABEL_VISION_URL, an OpenAI-compatible chat completions endpoint such as
@@ -12,11 +13,18 @@ import { readSampleLabel, type LabelReading } from "./sample-label";
 // Privacy: the image travels in memory only (a data: URL in the request body; OpenAI is asked not to store it). It is
 // never written to disk, the database, storage or a log; the log lines below carry no image, prompt, key or answer,
 // only a status. The prompt asks only for the patient ID. Whatever the model returns goes through sample-label.ts and
-// the same confirm step as a typed label.
+// the same confirm step as a typed label; an answer that looks like a medical record number is refused here and never
+// leaves the server.
 
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
+// OpenAI answered 400 ("unsupported image") to a HEIC photo (measured 2026-12-04), so HEIC and HEIF are refused with
+// their own words, without a call.
+const OPENAI_PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+// OpenAI's reasoning models spend this budget thinking before they answer: with 1024, 3 of 39 synthetic labels came back
+// empty (finish_reason "length", measured 2026-12-04); the longest full answer took 1102 tokens.
+const OPENAI_MAX_COMPLETION_TOKENS = 4096;
 export const VISION_PROMPT = "You read sample tube labels. Reply with only the patient ID printed on the label: letters and a number, "
   + "like Yale-012 (add -D and the day only if a day is printed, like Yale-012-D5). No other words. If you cannot read a patient ID, reply NONE.";
 
@@ -76,10 +84,11 @@ export async function readLabelPhoto(photo: { bytes: Uint8Array; type: string },
   const config = labelVisionConfig(deps.env ?? process.env);
   if (!config) return { error: "Label photos are not available on this server. Type or scan the label instead." };
   if (!PHOTO_TYPES.has(photo.type)) return { error: "Choose a photo (JPEG, PNG, WebP or HEIC)." };
+  if (config.openai && !OPENAI_PHOTO_TYPES.has(photo.type)) return { error: "HEIC photos cannot be read here. Take the photo as JPEG, or type or scan the label instead." };
   if (!photo.bytes.byteLength || photo.bytes.byteLength > MAX_PHOTO_BYTES) return { error: "The photo must be 5 MB at most." };
   // OpenAI: no stored completion, and no temperature or max_tokens (some of its models refuse them); a token budget
   // that leaves room for a reasoning model's thinking. A local server keeps the deterministic, short request.
-  const limits = config.openai ? { store: false, max_completion_tokens: 1024 } : { temperature: 0, max_tokens: 32 };
+  const limits = config.openai ? { store: false, max_completion_tokens: OPENAI_MAX_COMPLETION_TOKENS } : { temperature: 0, max_tokens: 32 };
   const body = {
     model: config.model,
     ...limits,
@@ -112,5 +121,6 @@ export async function readLabelPhoto(photo: { bytes: Uint8Array; type: string },
   }
   const text = cleanAnswer(content);
   if (!text || /^none$/i.test(text)) return { error: "No patient ID could be read on the photo. Type or scan the label instead." };
+  if (looksLikeRecordNumber(text)) return { error: LABEL_RECORD_NUMBER };
   return { text, reading: readSampleLabel(text) };
 }

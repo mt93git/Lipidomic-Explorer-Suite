@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanAnswer, labelVisionConfig, labelVisionEnabled, OPENAI_CHAT_URL, readLabelPhoto, VISION_PROMPT } from "@/lib/label-vision";
+import { LABEL_RECORD_NUMBER } from "@/lib/sample-label";
 
 let server: Server;
 let url = "";
@@ -75,6 +76,15 @@ describe("label vision adapter", () => {
     expect(await readLabelPhoto(photo, { env: {} })).toEqual({ error: expect.stringMatching(/not available/) });
   });
 
+  it("refuses an answer that looks like a medical record number without returning or logging it", async () => {
+    const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn"), vi.spyOn(console, "info")];
+    for (const content of ["MR 1234567", "MR-1234567", "Patient ID: 12-34-567"]) {
+      answer = { status: 200, content };
+      expect(await readLabelPhoto(photo, { env: env() })).toEqual({ error: LABEL_RECORD_NUMBER });
+    }
+    for (const spy of logs) expect(spy).not.toHaveBeenCalled();
+  });
+
   it("sends no Authorization header without LABEL_VISION_API_KEY", async () => {
     answer = { status: 200, content: "Yale-012" };
     await readLabelPhoto(photo, { env: env() });
@@ -109,9 +119,19 @@ describe("label vision through the OpenAI API (a fake fetch: no network)", () =>
     expect(url).toBe("https://api.openai.com/v1/chat/completions");
     expect((init!.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
     const body = JSON.parse(String(init!.body)) as Record<string, unknown>;
-    expect(body).toMatchObject({ model: "synthetic-vision", store: false, messages: [{ role: "system", content: VISION_PROMPT }, { role: "user" }] });
+    expect(body).toMatchObject({ model: "synthetic-vision", store: false, max_completion_tokens: 4096, messages: [{ role: "system", content: VISION_PROMPT }, { role: "user" }] });
     expect(body).not.toHaveProperty("temperature");
     expect(JSON.stringify(body)).not.toContain(KEY);
+  });
+
+  it("refuses a HEIC photo without calling OpenAI, which does not take it; a local reader still gets it", async () => {
+    const fetch = fakeFetch();
+    for (const type of ["image/heic", "image/heif"]) {
+      expect(await readLabelPhoto({ ...photo, type }, { env: openaiEnv, fetch })).toEqual({ error: expect.stringMatching(/HEIC photos cannot be read here/) });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    answer = { status: 200, content: "Yale-012" };
+    expect(await readLabelPhoto({ ...photo, type: "image/heic" }, { env: env() })).toMatchObject({ text: "Yale-012" });
   });
 
   it("never logs the key or the answer when OpenAI refuses or fails", async () => {
