@@ -56,3 +56,5 @@
 /* U2's review: a long code (the review, the finished state and its Open link, the patient page heading) wraps instead of
    widening the page at 390 px. */
 .wrap { overflow-wrap: anywhere; min-width: 0; }
+/* The confirm step's name of the person read from the label (its standard name, or its stored spelling): large. */
+.standardName { display: inline-block; font-size: 22px; line-height: 1.25; }

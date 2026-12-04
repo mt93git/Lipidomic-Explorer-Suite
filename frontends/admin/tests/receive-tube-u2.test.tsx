@@ -181,7 +181,7 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     expect(screen.queryByRole("button", { name: /^Use suggested/ })).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Donor" }));
     expect(screen.queryByRole("button", { name: /^Use suggested/ })).toBeNull();
-    expect(screen.getByLabelText("Label text")).toHaveAttribute("placeholder", "e.g. Donor-01");
+    expect(screen.getByLabelText("Label text")).toHaveAttribute("placeholder", "e.g. Donor-1");
     fireEvent.click(screen.getByRole("radio", { name: "Patient" }));
     expect(screen.getByLabelText("Label text")).toHaveAttribute("placeholder", "e.g. Yale-012");
   });
@@ -212,7 +212,7 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     expect(screen.queryByRole("button", { name: /^Use suggested/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     expect(screen.getByText("Patient SYN-005")).toBeVisible();
-    expect(screen.getByText("You chose Donor, but this code reads as a patient.")).toBeVisible();
+    expect(screen.getByText("Read as a patient")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
   });
@@ -432,7 +432,8 @@ describe("4. review fixes", () => {
     expect(suggestCode("patient", ["SYN-999999"])).toBeNull();
     // 0051 (line 55, admin.is_atlas_bridge_code: p_code !~ '^[Dd]-'): the single letter D is a donor, as Donor is.
     for (const code of ["D-24", "d-3", "D07"]) expect(patientKind(code)).toBe("donor");
-    expect(suggestCode("donor", ["D-07", "D-08", "SYN-001"])).toBe("D-09");
+    // The standard name (2026-12-04): a donor is offered as Donor-<n>, never D-<n> (the bridge refuses D).
+    expect(suggestCode("donor", ["D-07", "D-08", "SYN-001"])).toBe("Donor-9");
     expect(suggestCode("patient", ["D-07", "D-08"])).toBeNull();
   });
 
@@ -479,9 +480,10 @@ describe("4. review fixes", () => {
     const long = `Synthetic-${"0".repeat(5)}1`;
     const receive = vi.fn().mockResolvedValue({ ok: true, message: `${long} · day pending`, tube: tube({ patient: long, storedCode: long, day: null }) });
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
-    readLabel(long);
+    // The label text is shown only when it differs from the name read (2026-12-04): written with an underscore here.
+    readLabel(long.replace("-", "_"));
     expect(screen.getByText(`Patient ${long}`)).toHaveClass(styles.wrap);
-    expect(screen.getByText(long, { selector: "span" })).toHaveClass(styles.wrap);
+    expect(screen.getByText(long.replace("-", "_"), { selector: "span" })).toHaveClass(styles.wrap);
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     const done = (await finished()).closest("section")!;

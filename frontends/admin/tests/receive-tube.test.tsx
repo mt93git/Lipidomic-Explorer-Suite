@@ -257,9 +257,11 @@ describe("receive a tube: who asked, what for, the reception date, the token and
   });
 
   it("an Atlas request for a code that is not a bridge code is refused with the reason, and nothing is recorded", async () => {
-    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "D-92", day: 1, requestedFor: ["behaviour_atlas"] }))
+    // A prefix of more than twelve letters is not a bridge code (D-92 no longer serves here: it is stored as Donor-92,
+    // a bridge code, since the standard name of 2026-12-04).
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "Syntheticcode-92", day: 1, requestedFor: ["behaviour_atlas"] }))
       .toEqual({ ok: false, error: "The patient code is not an Atlas bridge code" });
-    expect((await intakeOf()).patients.some(patient => patient.code === "D-92")).toBe(false);
+    expect((await intakeOf()).patients.some(patient => patient.code === "Syntheticcode-92")).toBe(false);
   });
 });
 

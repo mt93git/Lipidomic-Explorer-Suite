@@ -6,8 +6,8 @@ import { receptionProblem } from "@/lib/atlas-request";
 import { getEnvironment } from "@/lib/environment";
 import { labelVisionEnabled, MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
-import { parsePatientId } from "@/lib/sample-label";
-import { CodeTakenError, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
+import { standardName, type PatientKind } from "@/lib/sample-label";
+import { CodeTakenError, NOT_A_PATIENT_ID, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { getAppSession } from "@/lib/session";
 
@@ -16,8 +16,9 @@ import { getAppSession } from "@/lib/session";
 export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string };
 // 0051: who asked for the tube, what it is for (behaviour_atlas, partner_centre and its recipient), its reception date.
 // createOnly: the code is the page's suggestion, so it must still be new for the client when saved (U2's review).
+// kind: Patient or Donor as chosen on the page, for a patient ID that is a bare number (2026-12-04).
 export type ReceiveTubeInput = {
-  client: string; order: string | null; patient: string; day: number | null;
+  client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind | null;
   requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null; createOnly?: boolean;
 };
 const ORDER = /^ORD\d{3,}$/;
@@ -35,13 +36,17 @@ async function staff() {
 // 0051 (a requester of the lab or of the client, a bridge code and a reception date for the Atlas).
 export async function receiveTubeAction(input: ReceiveTubeInput): Promise<ReceiveTubeState> {
   const session = await staff();
-  const parsed = parsePatientId(String(input.patient ?? ""), { keepCase: true });
+  // The standard name (lib/sample-label.ts), applied again here whatever the page sent: P-<n>, Donor-<n>, or a study's
+  // code as before. The data layer applies it once more as it finds the stored person (an exact stored spelling is a
+  // person picked among several), so the text goes on as sent.
+  const kind = input.kind === "patient" || input.kind === "donor" ? input.kind : null;
+  const parsed = standardName(String(input.patient ?? ""), kind);
   if (!session.clients.some(client => client.id === input.client)) return { ok: false, error: "Choose the client first." };
   if (input.order !== null && !ORDER.test(String(input.order))) return { ok: false, error: "That order code is not valid." };
   // admin.receive_tube refuses a record-number-like code (0050); so does the page, before the store, without repeating it
   // (review round 2, A24).
   if (looksLikeRecordNumber(String(input.patient ?? ""))) return { ok: false, error: PATIENT_RECORD_NUMBER };
-  if (!parsed || parsed.day !== undefined) return { ok: false, error: "A patient ID is letters and a number, like Yale-012." };
+  if (!parsed) return { ok: false, error: NOT_A_PATIENT_ID };
   if (input.day !== null && !(Number.isInteger(input.day) && Math.abs(input.day) <= 99999)) return { ok: false, error: "The study day must be a whole number." };
   const requests = {
     requestedBy: input.requestedBy ? String(input.requestedBy) : null,
@@ -57,7 +62,7 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
     if (requests.requestedBy !== null && !(await getRequesters(input.client)).some(person => person.userId === requests.requestedBy)) {
       return { ok: false, error: "Choose who asked for the tube from the list." };
     }
-    const tube = await receiveTube(input.client, { patient: parsed.patient, day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}) });
+    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}) });
     return { ok: true, message: tubeMessage(tube), tube };
   } catch (error) {
     if (error instanceof CodeTakenError) return { ok: false, error: error.message, ...(error.next ? { suggested: error.next } : {}) };

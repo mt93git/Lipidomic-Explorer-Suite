@@ -9,7 +9,8 @@ import { destinationLabels, fileNameWithheld, REQUEST_DESTINATIONS, receptionPro
 import { labToday } from "@/lib/lab-time";
 import { PHOTO_MAX_BYTES, PHOTO_TOO_BIG, shrinkPhoto } from "@/lib/photo-shrink";
 import { plural } from "@/lib/samples";
-import { kindLabel, lastKind, patientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
+import { kindLabel, lastKind, patientKind, type PatientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
+import { findStoredPerson, storedSpellings } from "@/lib/sample-label";
 import { dayHeading, patientHref } from "@/lib/study-view";
 import styles from "./study.module.css";
 
@@ -19,8 +20,9 @@ const LATE_UNCONFIRMED = "The save of a tube confirmed earlier could not be conf
 // suggested: the suggested code was used meanwhile (create-only) and this is the next free one, offered at the review.
 export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string };
 // createOnly: only when the code is the page's suggestion; the server records it only if it is still new.
+// kind: Patient or Donor as chosen, sent with the label (a bare number is read with it again on the server).
 export type ReceiveInput = {
-  client: string; order: string | null; patient: string; day: number | null;
+  client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind;
   requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null; createOnly?: boolean;
 };
 type Props = {
@@ -98,7 +100,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     setResult(null);
     setLateError(null);
     try {
-      const outcome = await receive({ client: client.id, order: order || null, patient: label.patient, day: label.day, ...requests, ...(label.suggested ? { createOnly: true } : {}) });
+      const outcome = await receive({ client: client.id, order: order || null, patient: label.patient, day: label.day, ...(label.kind ? { kind: label.kind } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}) });
       if (ticket === current.current) setResult(outcome);
       else if (!outcome.ok) setLateError(LATE_REFUSAL);
       if (!outcome.ok && outcome.suggested) setTaken(list => [...list, label.patient]);
@@ -132,6 +134,13 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
   const receptionDate = () => receivedOn || defaultDay;
 
   const pending = patients.reduce((sum, patient) => sum + patient.pending, 0);
+  // Every code of the client, archived ones too: a person stored the old way (Patient-31, D-24) is found by kind and
+  // number and named by its stored spelling; two of them for one standard name are asked about (lib/sample-label.ts).
+  const stored = [...patients.map(patient => patient.code), ...archived];
+  const spell = (patient: string) => {
+    const found = findStoredPerson(patient, stored);
+    return found && "code" in found && found.code !== patient ? found.code : patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code ?? patient;
+  };
   return <div className="detail-grid">
     <section className="panel" aria-labelledby="receive-tube-title">
       <div className="eyebrow">Step 2 of 2 · {client.name}</div>
@@ -186,7 +195,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
           sameDraw={(patient, day) => sameDrawNotice(patient, day, draws, receptionDate(), defaultDay)}
           onConfirm={label => { void confirm(label); }}
           suggestDay={patient => suggestDay(patient, patients, gap)}
-          spell={patient => patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code ?? patient}
+          spell={spell} choices={patient => storedSpellings(patient, stored)}
           readPhoto={readPhoto ? async photo => {
             // Small and upright first (lib/photo-shrink.ts); a photo still over the reader's limit says so here.
             const image = await shrinkPhoto(photo);

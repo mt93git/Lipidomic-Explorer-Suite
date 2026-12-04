@@ -5,8 +5,9 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
 import { demoPeopleSeed } from "../people";
+import { standardName } from "../sample-label";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { CodeTakenError, intakeDraws, intakePatients, patientKind, receiveTubeInDemo, rosterPatients, suggestCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
+import { CodeTakenError, intakeDraws, intakePatients, patientKind, receiveTubeInDemo, rosterPatients, storedPatientCode, suggestCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -165,11 +166,16 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     // 0051: who asked, what for, the reception date (null: today in New York for a new visit; a reused visit keeps its own).
     // The requester goes to a uuid parameter: checked before the call (review A12).
     if (input.requestedBy != null && !isUuid(input.requestedBy)) throw new DataError("Choose who asked for the tube from the list.");
+    // The standard name again (2026-12-04), never the browser's word: a patient or a donor already stored in an old
+    // spelling (Patient-31, D-24) is recorded on that person with its stored spelling, a new one gets P-<n> or
+    // Donor-<n>; two stored people that are one under the standard are refused before the call. A study's own code goes
+    // on as before (admin.receive_tube matches it ignoring case), with no read.
     // A suggested code is create-only (U2's review): decided now, at save time and before the reception is recorded,
     // from every code of the client (an archived one is taken too).
+    const codes = standardName(input.patient, input.kind ?? null)?.kind || input.createOnly ? await clientPatients(db, clientId) : [];
+    const patientCode = storedPatientCode(input, codes.map(row => row.code));
     if (input.createOnly) {
-      const codes = await clientPatients(db, clientId);
-      const used = codes.find(row => row.code.toLowerCase() === input.patient.toLowerCase());
+      const used = codes.find(row => row.code.toLowerCase() === patientCode.toLowerCase());
       if (used) {
         throw new CodeTakenError(used.code, suggestCode(patientKind(used.code), codes.filter(row => !row.archived_at).map(row => row.code), codes.filter(row => row.archived_at).map(row => row.code)));
       }
@@ -177,7 +183,7 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     let answer: { data: unknown; error: DbError | null };
     try {
       answer = await db.rpc("receive_tube", {
-        p_client_id: clientId, p_code: input.patient, p_day: input.day, p_order_id: orderId,
+        p_client_id: clientId, p_code: patientCode, p_day: input.day, p_order_id: orderId,
         p_requested_by: input.requestedBy ?? null, p_requested_for: input.requestedFor ?? [], p_partner_recipient: input.partnerRecipient ?? null,
         p_received_on: input.receivedOn ?? null,
       });
