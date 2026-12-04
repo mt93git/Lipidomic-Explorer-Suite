@@ -6,7 +6,7 @@ import { applyDemoState } from "../samples-demo";
 import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
 import { demoPeopleSeed } from "../people";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { intakePatients, receiveTubeInDemo, usualGap, type ClientIntake, type TubeInput, type TubeResult } from "../study-intake";
+import { intakePatients, receiveTubeInDemo, rosterPatients, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -59,6 +59,45 @@ export async function getClientIntake(client: { id: string; name: string }): Pro
     .map(order => ({ code: order.code, title: order.description }));
   const list = intakePatients(state.patients.filter(patient => patient.clientId === client.id), state.visits);
   return { client, orders, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id) };
+}
+
+// The Patients page and the client page (U1, 2026-12-04): each client's patients with their tubes' days and clinical
+// status, in the side panel's order. One read per client, as getClientIntake does; demo mode reads the demo store.
+export async function getPatientRoster(clients: readonly { id: string; name: string }[]): Promise<ClientRoster[]> {
+  if (live()) {
+    const db = await adminDb();
+    return Promise.all(clients.map(async (client): Promise<ClientRoster> => {
+      const patients = await db.from("patient").select("id, code, status").eq("client_id", client.id).is("archived_at", null);
+      if (patients.error) throw refusal(patients.error);
+      const rows = (patients.data ?? []) as { id: string; code: string; status: RosterPatient["status"] }[];
+      const visits = rows.length
+        ? await db.from("visit").select("patient_id, day").in("patient_id", rows.map(row => row.id)).is("archived_at", null)
+        : { data: [], error: null };
+      if (visits.error) throw refusal(visits.error);
+      const tubes = ((visits.data ?? []) as { patient_id: string; day: number | null }[]).map(row => ({ patientId: row.patient_id, day: row.day }));
+      return { client: { id: client.id, name: client.name }, patients: rosterPatients(rows, tubes) };
+    }));
+  }
+  const state = await demoStudyState();
+  return clients.map(client => ({
+    client: { id: client.id, name: client.name },
+    patients: rosterPatients(state.patients.filter(patient => patient.clientId === client.id), state.visits),
+  }));
+}
+
+// Clients' Patients column: the number of live patients of each client (a count per client, no rows read).
+export async function patientCounts(clientIds: readonly string[]): Promise<Record<string, number>> {
+  if (live()) {
+    const db = await adminDb();
+    const counts = await Promise.all(clientIds.map(async id => {
+      const { count, error } = await db.from("patient").select("id", { count: "exact", head: true }).eq("client_id", id).is("archived_at", null);
+      if (error) throw refusal(error);
+      return [id, count ?? 0] as const;
+    }));
+    return Object.fromEntries(counts);
+  }
+  const state = await demoStudyState();
+  return Object.fromEntries(clientIds.map(id => [id, state.patients.filter(patient => patient.clientId === id).length]));
 }
 
 // Who may ask for a tube of this client (0051, requested_by): the lab's staff as admin.is_lab_staff counts them (live,

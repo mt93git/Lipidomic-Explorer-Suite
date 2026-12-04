@@ -2,14 +2,19 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { ClinicalSourceCard } from "@/components/clinical-source-card";
+import { PatientsEmpty } from "@/components/patient-roster";
 import directory from "@/components/directory.module.css";
 import type { SyncState } from "@/lib/clinical-source";
 import { getClinicalSyncState } from "@/lib/data/clinical-source";
 import { billingLabels, clientPermissions, getClient, kindLabels, memberRoleLabels } from "@/lib/data/clients";
 import { listClientDocuments, type ClientDocument } from "@/lib/data/deliverables";
+import { getPatientRoster } from "@/lib/data/study-intake";
 import { deliverableKinds } from "@/lib/deliverables";
 import { lastActive, lowerFirst, personLabel, stageTone } from "@/lib/directory";
 import { formatLabInstant } from "@/lib/lab-time";
+import { plural } from "@/lib/samples";
+import type { RosterPatient } from "@/lib/study-intake";
+import { patientHref } from "@/lib/study-view";
 import { requireWorkspace } from "@/lib/session";
 import { ActionForm } from "../../release/action-form";
 import { archiveClientAction, setMembersPrepareAction, setNexoAccessAction, updateClientAction } from "../actions";
@@ -17,6 +22,8 @@ import { ClientFields, DemoActor } from "../client-fields";
 import styles from "../clients.module.css";
 
 export const metadata: Metadata = { title: "Client details" };
+// The Patients card lists this many codes, then See all.
+const PATIENT_LINKS = 8;
 
 // Client detail (prototype a18): who the client's people are, its orders, and three cards: Nexo access (the
 // prototype's "Team workspace": Team is retired, Nexo is where released datasets open), Documents and Billing.
@@ -26,9 +33,10 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
   const { id } = await params;
   const [client, permissions, query] = await Promise.all([getClient(id), clientPermissions(), searchParams]);
   if (!client) notFound();
-  const [documents, clinical] = await Promise.all([
+  const [documents, clinical, patients] = await Promise.all([
     listClientDocuments(client.id).catch((): ClientDocument[] | null => null),
     getClinicalSyncState(client.id).catch((): SyncState | null => null),
+    getPatientRoster([{ id: client.id, name: client.name }]).then(([roster]) => roster.patients, (): RosterPatient[] | null => null),
   ]);
   const canEdit = permissions.canEdit && !client.archivedAt;
   const billing = client.billingMethod ? billingLabels[client.billingMethod] ?? client.billingMethod : null;
@@ -77,6 +85,19 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
             </tr>)}</tbody>
           </table></div>
           : <p className={`${directory.boxBody} muted`}>No orders for this client yet.</p>}
+      </section>
+      <section className={directory.card} aria-labelledby="patients"><h2 id="patients" className={directory.boxTitle}>Patients</h2>
+        <div className={directory.boxBody}>
+          {patients === null ? <p className="muted">Patients could not be read.</p>
+            : patients.length
+            ? <>
+              <p>{plural(patients.length, "patient")}</p>
+              <ul className={directory.list} aria-label="First patients">{patients.slice(0, PATIENT_LINKS).map(patient => <li key={patient.code}>
+                <Link className="mono" href={patientHref(client.id, patient.code)}>{patient.code}</Link></li>)}</ul>
+              <p><Link href={`/patients?client=${encodeURIComponent(client.id)}`}>See all {plural(patients.length, "patient")}</Link></p>
+            </>
+            : <PatientsEmpty clientId={client.id} />}
+        </div>
       </section>
     </div>
 

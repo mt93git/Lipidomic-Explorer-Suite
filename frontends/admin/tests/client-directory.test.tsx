@@ -42,13 +42,13 @@ describe("a17 Clients", () => {
   it("lists each client with its colour square, code, type, billing, users, open orders and released; New client opens its form", async () => {
     render(await ClientsPage({ searchParams: Promise.resolve({}) }));
     const table = screen.getByRole("table", { name: "Active clients" });
-    expect(headers(table)).toEqual(["Client", "Type", "Billing", "Users", "Open orders", "Released"]);
+    expect(headers(table)).toEqual(["Client", "Type", "Billing", "Users", "Patients", "Open orders", "Released"]);
     const atlas = within(table).getByRole("link", { name: "Example Atlas" }).closest("tr")!;
     expect(squareOf(atlas)).toBe("atlas"); // the pipeline's colour
     const cells = within(atlas).getAllByRole("cell").map(cell => cell.textContent);
     expect(cells[0]).toContain("CL-001");
-    expect(cells.slice(1)).toEqual(["PI lab", "charge code", "1", expect.stringMatching(/^\d+$/), expect.stringMatching(/^\d+$/)]);
-    expect(Number(cells[5])).toBeGreaterThan(0); // Atlas has released example orders
+    expect(cells.slice(1)).toEqual(["PI lab", "charge code", "1", "0", expect.stringMatching(/^\d+$/), expect.stringMatching(/^\d+$/)]);
+    expect(Number(cells[6])).toBeGreaterThan(0); // Atlas has released example orders
     expect(screen.getByRole("link", { name: "New client" })).toHaveAttribute("href", "/clients/new");
     expect(screen.queryByRole("region", { name: "New client" })).toBeNull();
   });
