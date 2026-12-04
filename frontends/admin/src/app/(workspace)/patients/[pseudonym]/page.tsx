@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { PatientTimeline } from "@/components/patient-timeline";
-import { getAtlasMovieCounts } from "@/lib/data/atlas-movies";
+import { atlasStatuses } from "@/lib/atlas-status";
+import { readAtlasStatus } from "@/lib/data/atlas-status";
+import { getRequesters } from "@/lib/data/study-intake";
 import { getPatientOverview } from "@/lib/data/studies";
 import { requireWorkspace } from "@/lib/session";
-import { atlasCode } from "@/lib/study-view";
 
 type Props = { params: Promise<{ pseudonym: string }>; searchParams: Promise<{ client?: string | string[] }> };
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
@@ -16,17 +17,17 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 // One pseudonymous patient of a client (0047): clinical status and fields, then the tubes by day, each with the samples
 // derived from it grouped by study and order (a patient is in every study whose orders hold samples of their tubes),
-// and the Behaviour Atlas mark. Lab staff only.
+// the Behaviour Atlas mark, and each visit's requests, Atlas token and status (0051). Lab staff only.
 export default async function PatientPage({ params, searchParams }: Props) {
   const session = await requireWorkspace("staff");
   const [{ pseudonym }, query] = await Promise.all([params, searchParams]);
   const client = session.clients.find(item => item.id === one(query.client));
   const overview = client ? await getPatientOverview({ id: client.id, name: client.name }, decodeURIComponent(pseudonym)) : null;
   if (!client || !overview) notFound();
-  const movieCounts = getAtlasMovieCounts(overview.visits.flatMap(visit => {
-    const atlas = atlasCode(overview.patient.code, visit.day);
-    return atlas.error === null ? [atlas.code] : [];
-  }));
+  // 0051: the Atlas's status of each visit's token, read from its status file for this request only.
+  const draws = overview.visits.flatMap(visit => visit.tubeToken && visit.tubeIssue ? [{ key: visit.id, token: visit.tubeToken, issue: visit.tubeIssue }] : []);
+  const atlas = atlasStatuses(draws, readAtlasStatus(draws), new Date());
+  const requesters = await getRequesters(client.id);
   return <>
     <div className="page-heading">
       <div>
@@ -36,6 +37,6 @@ export default async function PatientPage({ params, searchParams }: Props) {
       </div>
       <div className="heading-actions"><Link className="button secondary" href={`/receive?client=${encodeURIComponent(client.id)}`}>Receive a tube</Link></div>
     </div>
-    <PatientTimeline overview={overview} movieCounts={movieCounts} />
+    <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} />
   </>;
 }

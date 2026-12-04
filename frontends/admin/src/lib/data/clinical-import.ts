@@ -30,29 +30,34 @@ export const labDate = (iso: string | null | undefined) => iso ? new Intl.DateTi
 
 type PatientRow = { id: string; code: string; status: string; disease_category: string | null; diagnosis: string | null; age: number | null; sex: StoredPatient["sex"];
   hospitalized: boolean | null; care_level: string | null; died_in_hospital: boolean | null; days_to_discharge: number | null };
-type VisitRow = { id: string; patient_id: string; day: number | null; collection_time: string | null; order_id: string | null };
+type VisitRow = { id: string; patient_id: string; day: number | null; collection_time: string | null; order_id: string | null; received_on?: string | null };
 type Db = Awaited<ReturnType<typeof adminDb>>;
 
-export function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[], visits: (VisitRow & { receivedOn: string | null })[]): Pick<ClinicalSnapshot, "stored" | "pending"> {
+// A pending visit is placed by its own reception date (0051, received_on) when it has one, else by its order's received
+// date (receivedOn here): the date of the order's shipment is not the date of every tube of it (database review R25).
+type SnapshotVisit = VisitRow & { receivedOn: string | null; received_on?: string | null };
+export function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[], visits: SnapshotVisit[]): Pick<ClinicalSnapshot, "stored" | "pending"> {
   const stored = patients.map(({ id, code, status, ...fields }) => ({
     code, complete: status === "complete", ...fields,
     visits: visits.filter(visit => visit.patient_id === id).map(visit => ({ id: visit.id, day: visit.day, collection_time: visit.collection_time })),
   }));
   const pending = visits.filter(visit => visit.day === null).map(visit => {
     const patient = patients.find(item => item.id === visit.patient_id)!;
-    return { visitId: visit.id, patient: patient.code, receivedOn: visit.receivedOn, takenDays: visits.filter(other => other.patient_id === visit.patient_id && other.day !== null).map(other => other.day!) };
+    return { visitId: visit.id, patient: patient.code, receivedOn: visit.received_on ?? visit.receivedOn, takenDays: visits.filter(other => other.patient_id === visit.patient_id && other.day !== null).map(other => other.day!) };
   });
   return { stored, pending };
 }
 
 // What admin.clinical_sync_snapshot (0047) returns for the hourly sync, which runs as the service role (no SELECT on
-// these tables): the client, its live patients and their live visits with a pending visit's order received time.
-export type SyncSnapshotRow = { client: ClinicalClient; patients: PatientRow[]; visits: (VisitRow & { received_at: string | null })[] };
+// these tables): the client, its live patients and their live visits with a pending visit's order received time, and the
+// visit's own received_on when the function returns it (0047's does not yet: the order's date is used until it does).
+export type SyncSnapshotRow = { client: ClinicalClient; patients: PatientRow[]; visits: (VisitRow & { received_at: string | null; received_on?: string | null })[] };
 export function snapshotFromSync(row: SyncSnapshotRow): ClinicalSnapshot {
   return { client: row.client, ...snapshotOf(row.patients, row.visits.map(({ received_at, ...visit }) => ({ ...visit, receivedOn: labDate(received_at) }))) };
 }
 
-// Live: the client's patients and visits, and for each pending visit its order's received date (the newest shipment).
+// Live: the client's patients and visits with their reception dates, and for each pending visit its order's received
+// date (the newest shipment), used only when the visit has no reception date.
 // Through the signed-in user's client (RLS).
 export async function liveSnapshot(db: Db, client: ClinicalClient): Promise<ClinicalSnapshot> {
   const patients = await db.from("patient").select("id, code, status, disease_category, diagnosis, age, sex, hospitalized, care_level, died_in_hospital, days_to_discharge")
@@ -60,11 +65,11 @@ export async function liveSnapshot(db: Db, client: ClinicalClient): Promise<Clin
   if (patients.error) throw refusal(patients.error);
   const patientRows = (patients.data ?? []) as PatientRow[];
   const visits = patientRows.length
-    ? await db.from("visit").select("id, patient_id, day, collection_time, order_id").in("patient_id", patientRows.map(row => row.id)).is("archived_at", null)
+    ? await db.from("visit").select("id, patient_id, day, collection_time, order_id, received_on").in("patient_id", patientRows.map(row => row.id)).is("archived_at", null)
     : { data: [], error: null };
   if (visits.error) throw refusal(visits.error);
   const visitRows = (visits.data ?? []) as VisitRow[];
-  const orderIds = [...new Set(visitRows.filter(row => row.day === null && row.order_id).map(row => row.order_id!))];
+  const orderIds = [...new Set(visitRows.filter(row => row.day === null && !row.received_on && row.order_id).map(row => row.order_id!))];
   const shipments = orderIds.length
     ? await db.from("shipment").select("order_id, received_at").in("order_id", orderIds).is("archived_at", null).not("received_at", "is", null)
     : { data: [], error: null };
@@ -88,7 +93,7 @@ async function demoSnapshot(client: ClinicalClient): Promise<{ snapshot: Clinica
   const patients = state.patients.filter(patient => patient.clientId === client.id);
   const visits = state.visits.filter(visit => patients.some(patient => patient.id === visit.patientId)).map(visit => ({
     id: visit.id, patient_id: visit.patientId, day: visit.day, collection_time: visit.collectionTime ?? null, order_id: visit.orderCode ?? null,
-    receivedOn: orders.find(order => order.code === visit.orderCode)?.received ?? null,
+    receivedOn: orders.find(order => order.code === visit.orderCode)?.received ?? null, received_on: visit.receivedOn ?? null,
   }));
   return { state, snapshot: { client, ...snapshotOf(patients.map(demoPatientRow), visits) } };
 }

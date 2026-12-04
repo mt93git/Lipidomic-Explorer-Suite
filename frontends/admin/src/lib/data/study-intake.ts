@@ -3,10 +3,12 @@ import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
+import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
+import { demoPeopleSeed } from "../people";
 import { seedDemoStudies, type DemoStudyState } from "../study";
 import { intakePatients, receiveTubeInDemo, usualGap, type ClientIntake, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
-import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
+import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
 // "Receive a tube" (0045, 0047) for /receive: a client's tube, no study. Live mode reads admin.order, patient and visit
 // through the signed-in user's client (RLS applies) and writes only through admin.receive_tube; demo mode keeps this
@@ -20,9 +22,9 @@ export async function adminDb() {
   if (!client) throw new DataError("Your session is not available. Sign in again.");
   return client.schema("admin");
 }
+// A read refused: permission, or a sentence of ours; never the raw message (review round 2, A31).
 export function refusal(error: DbError): DataError {
-  if (error.code === "42501" || /permission denied|row-level security/i.test(error.message)) return new DataError("You do not have permission to do this for this client.");
-  return new DataError(error.message);
+  return new DataError(readRefusalMessage(error));
 }
 export async function demoStudyState(): Promise<DemoStudyState> {
   return (await readDemoStudies()) ?? seedDemoStudies();
@@ -45,7 +47,7 @@ export async function getClientIntake(client: { id: string; name: string }): Pro
     if (visits.error) throw refusal(visits.error);
     const list = intakePatients(patientRows, ((visits.data ?? []) as { patient_id: string; day: number | null }[]).map(row => ({ patientId: row.patient_id, day: row.day })));
     return {
-      client, patients: list, usualGap: usualGap(list),
+      client, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id),
       orders: ((orders.data ?? []) as { code: string; title: string | null }[]).map(row => ({ code: row.code, title: row.title ?? "" })),
     };
   }
@@ -56,7 +58,33 @@ export async function getClientIntake(client: { id: string; name: string }): Pro
     .slice(0, RECENT_ORDERS)
     .map(order => ({ code: order.code, title: order.description }));
   const list = intakePatients(state.patients.filter(patient => patient.clientId === client.id), state.visits);
-  return { client, orders, patients: list, usualGap: usualGap(list) };
+  return { client, orders, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id) };
+}
+
+// Who may ask for a tube of this client (0051, requested_by): the lab's staff as admin.is_lab_staff counts them (live,
+// role owner, admin or operator: a lab "member" is not), then the live members of THIS client, by name (review A8).
+// Live mode reads them through the signed-in user's client (RLS applies); a refusal leaves the list empty (the field is
+// optional), never the page broken.
+export const LAB_STAFF_ROLES = ["owner", "admin", "operator"] as const;
+export async function getRequesters(clientId: string): Promise<Requester[]> {
+  const byName = (a: Requester, b: Requester) => a.kind !== b.kind ? (a.kind === "lab_staff" ? -1 : 1) : a.name.localeCompare(b.name);
+  if (live()) {
+    const db = await adminDb();
+    const [staff, members] = await Promise.all([
+      db.from("lab_staff").select("user_id, display_name").in("role", [...LAB_STAFF_ROLES]).is("archived_at", null),
+      db.from("client_member").select("user_id, display_name").eq("client_id", clientId).is("archived_at", null),
+    ]);
+    const name = (row: { user_id: string; display_name: string | null }) => row.display_name || `User ${row.user_id.slice(0, 8)}`;
+    type Row = { user_id: string; display_name: string | null };
+    return [
+      ...(staff.error ? [] : (staff.data ?? []) as Row[]).map((row): Requester => ({ userId: row.user_id, name: name(row), kind: "lab_staff" })),
+      ...(members.error ? [] : (members.data ?? []) as Row[]).map((row): Requester => ({ userId: row.user_id, name: name(row), kind: "client_member" })),
+    ].sort(byName);
+  }
+  const people = ((await readDemoPeople()) ?? demoPeopleSeed()).people;
+  return people.filter(person => !person.archivedAt
+    && (person.kind === "lab_staff" ? (LAB_STAFF_ROLES as readonly string[]).includes(person.role) : person.clientId === clientId))
+    .map((person): Requester => ({ userId: person.userId, name: person.name, kind: person.kind })).sort(byName);
 }
 
 // admin.receive_tube: the client's patient (created if new) and the visit for that day, or a pending visit (day null).
@@ -70,10 +98,39 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
       if (!order.data) throw new DataError(`Order ${input.orderCode} is not an order of this client.`);
       orderId = (order.data as { id: string }).id;
     }
-    const { data, error } = await db.rpc("receive_tube", { p_client_id: clientId, p_code: input.patient, p_day: input.day, p_order_id: orderId });
-    if (error) throw refusal(error);
-    const row = data as { patient_created: boolean; visit_created: boolean };
-    return { patient: input.patient, day: input.day, patientCreated: row.patient_created, visitCreated: row.visit_created };
+    // 0051: who asked, what for, the reception date (null: today in New York for a new visit; a reused visit keeps its own).
+    // The requester goes to a uuid parameter: checked before the call (review A12).
+    if (input.requestedBy != null && !isUuid(input.requestedBy)) throw new DataError("Choose who asked for the tube from the list.");
+    let answer: { data: unknown; error: DbError | null };
+    try {
+      answer = await db.rpc("receive_tube", {
+        p_client_id: clientId, p_code: input.patient, p_day: input.day, p_order_id: orderId,
+        p_requested_by: input.requestedBy ?? null, p_requested_for: input.requestedFor ?? [], p_partner_recipient: input.partnerRecipient ?? null,
+        p_received_on: input.receivedOn ?? null,
+      });
+    } catch {
+      throw new DataError(SAVE_NOT_CONFIRMED); // the answer was lost: the tube may be saved (review round 2, A28)
+    }
+    if (answer.error) throw new DataError(refusalMessage(answer.error));
+    const row = answer.data as { patient_id: string; visit_id: string; patient_created: boolean; visit_created: boolean; received_on?: string | null; tube_token?: string | null; tube_issue?: string | null };
+    // The receipt comes from ONE read of what the database stored: the visit's date, token, issue and requests with its
+    // patient's code as stored (review round 2, A22: never the date of the call mixed with requests read later). When
+    // that read fails, the receipt has only the call's own answer: no patient code (never the typed one), no requests,
+    // no file name, and it says the tube was saved (review A4, S4).
+    const read = await db.from("visit").select("received_on, tube_token, tube_issue, requested_for, patient:patient(code)").eq("id", row.visit_id).maybeSingle()
+      .then(result => result, () => ({ data: null, error: { message: "unreadable" } }));
+    const stored = (read.error ? null : read.data) as { received_on?: unknown; tube_token?: unknown; tube_issue?: unknown; requested_for?: unknown; patient?: { code?: unknown } | null } | null;
+    const text = (value: unknown) => typeof value === "string" ? value : null;
+    const storedCode = text(stored?.patient?.code);
+    const requestedFor = Array.isArray(stored?.requested_for) && stored.requested_for.every(item => typeof item === "string") ? stored.requested_for as string[] : null;
+    const readBack = stored !== null && storedCode !== null && requestedFor !== null;
+    const source = readBack
+      ? { receivedOn: text(stored.received_on), token: text(stored.tube_token), issue: text(stored.tube_issue) }
+      : { receivedOn: row.received_on ?? null, token: row.tube_token ?? null, issue: row.tube_issue ?? null };
+    return {
+      patient: readBack ? storedCode : null, day: input.day, patientCreated: row.patient_created, visitCreated: row.visit_created,
+      visitId: row.visit_id, ...source, requestedFor: readBack ? requestedFor : null, readBack, storedCode: readBack ? storedCode : null,
+    };
   }
   const state = await demoStudyState();
   if (input.orderCode && !applyDemoState(demoOrders, await readDemoState()).some(order => order.code === input.orderCode && order.clientId === clientId)) {

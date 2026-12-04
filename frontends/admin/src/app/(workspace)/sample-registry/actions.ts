@@ -3,6 +3,7 @@
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { DataError, getRegistryOrder, registerSamples } from "@/lib/data/samples";
 import { assignOrderVisits } from "@/lib/data/studies";
+import { encodeAtlasSkips } from "@/lib/atlas-matrix";
 import { visitCounts } from "@/lib/study";
 import { normalizeSampleInputs, registryClosedProblem, sampleListProblem, type SampleInput } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
@@ -38,13 +39,18 @@ export async function registerSamplesAction(_previous: RegisterSamplesState, pay
     if (error instanceof DataError) return { error: error.message };
     throw error;
   }
+  // The samples are saved: whatever the link or the automatic Atlas path does now (a refusal or any other failure) is
+  // said on the page beside them, never instead of them (review A13).
   let linked = "";
   try {
     const report = await assignOrderVisits(orderCode);
     const counts = report && visitCounts(report);
     if (counts) linked = `&linked=${counts.linked}&visits=${counts.visits}&noday=${counts.withoutDay}&nopatient=${counts.withoutPatient}`;
-  } catch (error) {
-    if (!(error instanceof DataError)) throw error;
+    // 0051: why the automatic path did not request a live neutrophil sample's visit for the Atlas, or that it could not run.
+    if (report?.atlasSkipped?.length) linked += `&atlasskip=${encodeURIComponent(encodeAtlasSkips(report.atlasSkipped))}`;
+    if (report?.atlasFailed) linked += "&atlasfail=1";
+  } catch {
+    linked = "&linkfail=1";
   }
   return redirectAfterAction(`/sample-registry?order=${orderCode}&saved=${saved.length}${linked}`);
 }

@@ -1,0 +1,146 @@
+// A visit's requests (0051, docs/integration/admin-atlas-bridge.md): who asked for the tube, what it is for (the
+// Behaviour Atlas, a partner centre and its recipient) and its reception date; the Atlas token is issued the first time
+// the visit is requested for the Atlas. Pure functions: the checks "Receive a tube" makes before the store, the labels
+// the pages show, and the demo's stand-ins for admin.guard_atlas_visit with the same refusals.
+import { isAtlasBridgeCode, isCalendarDate, looksLikeRecordNumber } from "./atlas-file-name";
+import { DataError } from "./samples";
+import type { Visit } from "./study";
+
+export const REQUEST_DESTINATIONS = ["behaviour_atlas", "partner_centre"] as const;
+export type RequestDestination = (typeof REQUEST_DESTINATIONS)[number];
+export const destinationLabels: Record<RequestDestination, string> = { behaviour_atlas: "Behaviour Atlas", partner_centre: "Partner centre" };
+const ATLAS: RequestDestination = "behaviour_atlas";
+const PARTNER: RequestDestination = "partner_centre";
+
+// The new arguments of admin.receive_tube (p_requested_by, p_requested_for, p_partner_recipient, p_received_on).
+export type RequestInput = { requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null };
+// Someone who may ask for a tube: lab staff, or a live member of the tube's client.
+export type Requester = { userId: string; name: string; kind: "lab_staff" | "client_member" };
+
+export const RECIPIENT_REQUIRED = "A partner recipient is required for a partner centre request";
+export const RECIPIENT_RECORD_NUMBER = "The partner recipient must not contain a medical record number";
+const MAX_RECIPIENT = 200;
+
+// What "Receive a tube" refuses before reaching the store (the database checks it all again).
+export function receptionProblem(input: RequestInput): string | null {
+  if (input.requestedBy !== null && !/^[A-Za-z0-9-]{1,64}$/.test(input.requestedBy)) return "Choose who asked for the tube from the list.";
+  if (!input.requestedFor.every(item => (REQUEST_DESTINATIONS as readonly string[]).includes(item))) return "Choose what the tube is for from the list.";
+  if (input.receivedOn !== null && !isCalendarDate(input.receivedOn)) return "Enter the reception date as a calendar date.";
+  const recipient = input.partnerRecipient?.trim() ?? "";
+  if (input.requestedFor.includes(PARTNER) && !recipient) return RECIPIENT_REQUIRED;
+  if (looksLikeRecordNumber(recipient)) return RECIPIENT_RECORD_NUMBER;
+  if (recipient.length > MAX_RECIPIENT) return `The partner recipient must be ${MAX_RECIPIENT} characters at most.`;
+  return null;
+}
+
+// "Behaviour Atlas · Partner centre (Synthetic centre)", or "Nothing requested".
+export function requestedForLabel(requestedFor: readonly string[] | undefined, recipient: string | null | undefined): string {
+  // A recipient stored before a check could catch it (typographic dashes, full-width digits) is never shown.
+  const shown = recipient && looksLikeRecordNumber(recipient) ? "recipient hidden: it looks like a record number" : recipient;
+  const labels = REQUEST_DESTINATIONS.filter(item => requestedFor?.includes(item))
+    .map(item => item === PARTNER && shown ? `${destinationLabels[item]} (${shown})` : destinationLabels[item]);
+  return labels.length ? labels.join(" · ") : "Nothing requested";
+}
+export const isAtlasRequested = (visit: Pick<Visit, "requestedFor">) => Boolean(visit.requestedFor?.includes(ATLAS));
+
+// One rule for Receive a tube and the patient page (point 6): the file name is offered for a visit with a token while its
+// Atlas request is active, and only from what the database stored. Null when it is offered, else why it is not.
+export const REQUEST_REMOVED = "The Atlas request was removed: no file name is offered.";
+export const NOT_READ_BACK = "The stored patient code and requests of this tube could not be read back: no file name is offered.";
+export function fileNameWithheld(visit: { requestedFor: readonly string[] | null | undefined; readBack?: boolean }): string | null {
+  if (visit.readBack === false || !visit.requestedFor) return NOT_READ_BACK;
+  return visit.requestedFor.includes(ATLAS) ? null : REQUEST_REMOVED;
+}
+
+// ---------------------------------------------------------------- what a refusal of the database may say
+
+// A date correction always carries a date (review round 2, A33).
+export const CORRECTION_NEEDS_DATE = "A correction requires a valid reception date: the date is never emptied.";
+export const PENDING_DATE_TAKEN = "This patient already has a visit with the day pending received on that date.";
+const PERMISSION = "You do not have permission to do this for this client.";
+const GENERIC = "The database refused the change. Nothing was saved.";
+// The answer of a write did not arrive (no SQLSTATE and no PostgREST code: the network, a gateway, a timeout): the
+// database may have committed it, so the page never says that nothing was saved (review round 2, A28).
+export const SAVE_NOT_CONFIRMED = "The save could not be confirmed. Look at the patient's page before trying again.";
+const ANSWERED = /^(?:[0-9A-Z]{5}|PGRST\d+)$/;
+// The codes our functions raise with a sentence written for the page (0047, 0050, 0051). Anything else (a type error, a
+// constraint, a crash) is said in our words: a raw message would repeat the value received or name an index.
+const OWN_MESSAGES = new Set(["22023", "55000", "P0001", "P0002", "23514"]);
+const INTERNAL = /relation|constraint|index|violates|syntax|invalid input|column|function|schema|\buuid\b|"|[0-9a-f]{8}-[0-9a-f]{4}-/i;
+export function refusalMessage(error: { code?: string; message: string }): string {
+  if (error.code === "42501" || /permission denied|row-level security/i.test(error.message)) return PERMISSION;
+  if (!error.code || !ANSWERED.test(error.code)) return SAVE_NOT_CONFIRMED;
+  if (error.code === "23505" && /visit_pending_reception/.test(error.message)) return PENDING_DATE_TAKEN;
+  if (/not found/i.test(error.message) && (error.code === "P0002" || INTERNAL.test(error.message))) return "That record was not found. Reload the page.";
+  if (OWN_MESSAGES.has(error.code) && !INTERNAL.test(error.message) && !looksLikeRecordNumber(error.message)) return error.message;
+  return GENERIC;
+}
+// A read of these screens that failed: never its raw message (a schema-cache error names an internal table, review
+// round 2, A31).
+export const READ_FAILED = "The records could not be read. Reload the page.";
+export const readRefusalMessage = (error: { code?: string; message: string }): string =>
+  error.code === "42501" || /permission denied|row-level security/i.test(error.message) ? PERMISSION : READ_FAILED;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
+
+// ---------------------------------------------------------------- demo (admin.guard_atlas_visit, merge_visit_requests)
+
+const ALPHABET = "BCDFGHJKLMNPQRSTVWXZ23456789";
+// T- and five of the 28 characters, each equally likely (bytes 252 to 255 are drawn again, as the database does).
+export function newAtlasToken(): string {
+  let token = "T-";
+  while (token.length < 7) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < 252) token += ALPHABET[byte % 28];
+  }
+  return token;
+}
+
+// taken: the tokens other visits already hold (the database's UNIQUE retries on a collision; so does the demo).
+export type DemoIssuance = { token?: () => string; id: () => string; now?: string; taken?: ReadonlySet<string> };
+export const takenTokens = (visits: readonly Pick<Visit, "tubeToken">[]): Set<string> => new Set(visits.flatMap(visit => visit.tubeToken ? [visit.tubeToken] : []));
+
+function freshToken(issuance: DemoIssuance): string {
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const token = (issuance.token ?? newAtlasToken)();
+    if (!issuance.taken?.has(token)) return token;
+  }
+  throw new DataError("No free Atlas token could be drawn. Try again.");
+}
+
+// Request the visit for the Atlas: a token and its issue the first time (refused, with the database's words, for a
+// patient code that is not a bridge code, a visit without a reception date or a day outside 0 to 999).
+export function requestDemoAtlas(visit: Visit, patientCode: string, issuance: DemoIssuance): Visit {
+  if (isAtlasRequested(visit)) return visit;
+  if (!isAtlasBridgeCode(patientCode)) throw new DataError("The patient code is not an Atlas bridge code");
+  if (!isCalendarDate(visit.receivedOn)) throw new DataError("Enter a valid reception date before requesting the Atlas");
+  if (visit.day !== null && (visit.day < 0 || visit.day > 999)) throw new DataError("The Atlas visit day must be between 0 and 999");
+  const fresh = !visit.tubeToken;
+  return {
+    ...visit,
+    requestedFor: [...new Set([...(visit.requestedFor ?? []), ATLAS])].sort(),
+    tubeToken: fresh ? freshToken(issuance) : visit.tubeToken,
+    tubeIssue: fresh ? issuance.id() : visit.tubeIssue,
+    atlasRequestedAt: visit.atlasRequestedAt ?? issuance.now ?? new Date().toISOString(),
+  };
+}
+
+// Remove the Atlas request (admin.set_visit_atlas_request(false)): the token stays, the time of the removal is kept.
+export function clearDemoAtlasRequest(visit: Visit, now = new Date().toISOString()): Visit {
+  if (!isAtlasRequested(visit)) return visit;
+  return { ...visit, requestedFor: (visit.requestedFor ?? []).filter(item => item !== ATLAS), requestClearedAt: now };
+}
+
+// A reception's requests merged into its visit: what it is for is the union, the first requester stays, a new recipient
+// replaces the old one; asking for the Atlas issues the token as requestDemoAtlas does.
+export function mergeDemoRequests(visit: Visit, patientCode: string, input: Omit<RequestInput, "receivedOn">, issuance: DemoIssuance): Visit {
+  const merged: Visit = {
+    ...visit,
+    requestedBy: visit.requestedBy ?? input.requestedBy,
+    requestedFor: [...new Set([...(visit.requestedFor ?? []), ...input.requestedFor.filter(item => item !== ATLAS)])].sort(),
+    partnerRecipient: input.partnerRecipient?.trim() || visit.partnerRecipient || null,
+  };
+  if (merged.requestedFor?.includes(PARTNER) && !merged.partnerRecipient) throw new DataError(RECIPIENT_REQUIRED);
+  if (looksLikeRecordNumber(merged.partnerRecipient)) throw new DataError(RECIPIENT_RECORD_NUMBER);
+  return input.requestedFor.includes(ATLAS) ? requestDemoAtlas(merged, patientCode, issuance) : merged;
+}

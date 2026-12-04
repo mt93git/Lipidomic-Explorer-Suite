@@ -28,3 +28,20 @@
 /* 0047: a tube's samples, grouped by study and order. */
 .group { margin: 8px 0 0; }
 .group h4 { margin: 0 0 2px; font-size: var(--text-sm); color: var(--muted); font-weight: 600; }
+/* 0051: a visit's requests, its Atlas token and status, and the movie's file name. */
+.requests { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 8px; font-size: var(--text-sm); }
+.requests div { display: flex; gap: 5px; }
+.requests dt { color: var(--muted); }
+.requests dd { margin: 0; }
+.token { margin: 6px 0; font-size: var(--text-sm); }
+.atlasStatus { color: var(--muted); }
+.fileName { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--tint); }
+.fileFields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; max-width: 520px; }
+.fileFields :global(.field-label) { margin: 0; }
+.fileFields input, .fileFields select { border: 1px solid #bfcbd5; padding: 6px 10px; border-radius: 5px; background: white; color: var(--ink); font: inherit; font-size: var(--text-sm); }
+.nameLine { margin: 8px 0 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.reason { margin: 8px 0 0; font-size: var(--text-sm); color: var(--warning); }
+.visitForms { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; font-size: var(--text-sm); }
+.visitForms form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.visitForms input[type="date"] { border: 1px solid #bfcbd5; padding: 4px 8px; border-radius: 5px; font: inherit; font-size: var(--text-xs); }
+.receipt { margin: 12px 0 0; }

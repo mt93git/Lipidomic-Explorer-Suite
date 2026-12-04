@@ -1,18 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "@/components/app-link";
+import { AtlasFileName } from "@/components/atlas-file-name";
 import { LabelCapture, type ConfirmedLabel } from "@/components/label-capture";
+import { destinationLabels, fileNameWithheld, REQUEST_DESTINATIONS, receptionProblem, requestedForLabel, SAVE_NOT_CONFIRMED, type RequestDestination, type Requester } from "@/lib/atlas-request";
+import { labToday } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
-import { suggestDay, usualGap, type IntakeOrder, type IntakePatient } from "@/lib/study-intake";
-import { patientHref } from "@/lib/study-view";
+import { suggestDay, usualGap, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
+import { dayHeading, patientHref } from "@/lib/study-view";
+import styles from "./study.module.css";
 
-export type ReceiveResult = { ok: true; message: string } | { ok: false; error: string };
+const LATE_REFUSAL = "A tube confirmed earlier was not recorded. Look at the patients list before receiving it again.";
+const LATE_UNCONFIRMED = "The save of a tube confirmed earlier could not be confirmed. Look at the patients list before receiving it again.";
+
+export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string };
+export type ReceiveInput = {
+  client: string; order: string | null; patient: string; day: number | null;
+  requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null;
+};
 type Props = {
   client: { id: string; name: string };
   orders: IntakeOrder[];
   patients: IntakePatient[];
-  receive: (input: { client: string; order: string | null; patient: string; day: number | null }) => Promise<ReceiveResult>;
+  receive: (input: ReceiveInput) => Promise<ReceiveResult>;
+  // 0051: who may ask for a tube of this client, and today in New York when the page was made (only shown: the date
+  // a tube gets by default is decided when it is saved).
+  requesters?: readonly Requester[];
+  today?: string;
   // Only when the server has a vision model configured (a local one or the OpenAI API); see lib/label-vision.ts.
   readPhoto?: (form: FormData) => Promise<{ text: string } | { error: string }>;
 };
@@ -21,32 +36,63 @@ type Props = {
 // the confirm step (a suggestion from the patient's last tube and the client's usual gap is one click away) or Day
 // pending, optionally the order it arrived with, and Confirm creates the client's patient if new and the tube (visit).
 // No study: the tube's derived samples go to the client's studies through their orders. Each confirmed tube updates
-// the client's patients beside it and the suggestions for the next one.
-export function ReceiveTube({ client, orders, patients: initial, receive, readPhoto }: Props) {
+// the client's patients beside it and the suggestions for the next one. 0051: who asked for the tube, what it is for
+// (the Behaviour Atlas, a partner centre and its recipient) and its reception date go with it and stay for the next
+// tube; after saving, the visit's Atlas token and the movie's file name (or why it is not offered), and the notice of
+// a second reception of the same draw.
+export function ReceiveTube({ client, orders, patients: initial, receive, readPhoto, requesters = [], today }: Props) {
   const [patients, setPatients] = useState(initial);
   const [order, setOrder] = useState("");
+  const [requestedBy, setRequestedBy] = useState("");
+  const [requestedFor, setRequestedFor] = useState<RequestDestination[]>([]);
+  const [recipient, setRecipient] = useState("");
+  // The reception date typed by hand; empty: the default, today in New York decided when the tube is SAVED (the store
+  // gets null and the database takes its own today), never the day the screen opened (review A2). The field shows that
+  // default, refreshed when it is focused and after every save.
+  const [receivedOn, setReceivedOn] = useState("");
+  const [defaultDay, setDefaultDay] = useState(() => today ?? labToday());
   const [result, setResult] = useState<ReceiveResult | null>(null);
-  const [busy, setBusy] = useState(false);
+  // A failure of a tube whose answer came after the next label was read: one line that names neither that tube nor its
+  // error, so nothing of one tube shows next to another (review round 2, A24).
+  const [lateError, setLateError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(0);
+  // The tube on screen: each Confirm and each label read takes a new number, so an answer for an earlier tube never
+  // shows its receipt or file name next to another tube (review A3).
+  const current = useRef(0);
   const gap = usualGap(patients);
 
+  const requests = {
+    requestedBy: requestedBy || null, requestedFor, receivedOn: receivedOn || null,
+    partnerRecipient: requestedFor.includes("partner_centre") ? recipient.trim() || null : null,
+  };
   async function confirm(label: ConfirmedLabel) {
-    setBusy(true);
+    const problem = receptionProblem(requests);
+    if (problem) { setResult({ ok: false, error: problem }); return; }
+    const ticket = ++current.current;
+    setSaving(count => count + 1);
     setResult(null);
+    setLateError(null);
     try {
-      const outcome = await receive({ client: client.id, order: order || null, patient: label.patient, day: label.day });
-      setResult(outcome);
-      if (outcome.ok) setPatients(current => {
-        const known = current.find(item => item.code.toLowerCase() === label.patient.toLowerCase());
+      const outcome = await receive({ client: client.id, order: order || null, patient: label.patient, day: label.day, ...requests });
+      if (ticket === current.current) setResult(outcome);
+      else if (!outcome.ok) setLateError(LATE_REFUSAL);
+      // A second reception of the same draw adds no tube to the patient's count.
+      if (outcome.ok && outcome.tube?.visitCreated !== false) setPatients(list => {
+        const known = list.find(item => item.code.toLowerCase() === label.patient.toLowerCase());
         const next = known ?? { code: label.patient, days: [], pending: 0 };
         const updated = label.day === null ? { ...next, pending: next.pending + 1 } : { ...next, days: next.days.includes(label.day) ? next.days : [...next.days, label.day] };
-        return [...current.filter(item => item !== known), updated].sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
+        return [...list.filter(item => item !== known), updated].sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
       });
     } catch {
-      setResult({ ok: false, error: "The tube could not be recorded. Try again." });
+      // The answer was lost: the tube may be saved, so the page never says it was not (review round 2, A28).
+      if (ticket === current.current) setResult({ ok: false, error: SAVE_NOT_CONFIRMED });
+      else setLateError(LATE_UNCONFIRMED);
     } finally {
-      setBusy(false);
+      setSaving(count => count - 1);
+      setDefaultDay(labToday());
     }
   }
+  const busy = saving > 0;
 
   const pending = patients.reduce((sum, patient) => sum + patient.pending, 0);
   return <div className="detail-grid">
@@ -62,16 +108,52 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
           </select>
           <small className="field-hint">Optional. Its received date lets the clinical workbook give a pending tube its day.</small>
         </div>}
+        <fieldset className="field" aria-describedby="receive-tube-request-hint">
+          <legend className="field-label">Request</legend>
+          <div className="field">
+            <label className="field-label" htmlFor="receive-tube-requested-by">Asked for by</label>
+            <select id="receive-tube-requested-by" value={requestedBy} onChange={event => setRequestedBy(event.target.value)}>
+              <option value="">Not recorded</option>
+              {(["lab_staff", "client_member"] as const).map(kind => {
+                const people = requesters.filter(person => person.kind === kind);
+                return people.length > 0 && <optgroup key={kind} label={kind === "lab_staff" ? "Lab" : client.name}>
+                  {people.map(person => <option key={person.userId} value={person.userId}>{person.name}</option>)}
+                </optgroup>;
+              })}
+            </select>
+          </div>
+          <div className="field" role="group" aria-label="What the tube is for">
+            <span className="field-label">For</span>
+            {REQUEST_DESTINATIONS.map(item => <label key={item} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input type="checkbox" style={{ width: "auto" }} checked={requestedFor.includes(item)}
+                onChange={event => setRequestedFor(current => event.target.checked ? [...current, item].sort() : current.filter(other => other !== item))} />
+              {destinationLabels[item]}
+            </label>)}
+          </div>
+          {requestedFor.includes("partner_centre") && <div className="field">
+            <label className="field-label" htmlFor="receive-tube-recipient">Partner recipient</label>
+            <input id="receive-tube-recipient" value={recipient} maxLength={200} onChange={event => setRecipient(event.target.value)} />
+            <small>The centre or person the tube goes to. Never a record number.</small>
+          </div>}
+          <div className="field">
+            <label className="field-label" htmlFor="receive-tube-received-on">Reception date</label>
+            <input id="receive-tube-received-on" type="date" value={receivedOn || defaultDay} onFocus={() => setDefaultDay(labToday())}
+              onChange={event => setReceivedOn(event.target.value)} />
+            <small id="receive-tube-request-hint">Today in New York unless you change it. A second tube of the same draw keeps the date of the first.</small>
+          </div>
+        </fieldset>
         <LabelCapture
           onConfirm={label => { void confirm(label); }}
           suggestDay={patient => suggestDay(patient, patients, gap)}
           spell={patient => patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code ?? patient}
           readPhoto={readPhoto ? async photo => { const form = new FormData(); form.set("image", photo); return readPhoto(form); } : undefined}
           last={result?.ok ? `Last recorded: ${result.message}` : null}
-          onRead={() => setResult(null)}
+          onRead={() => { current.current++; setResult(null); }}
         />
         {busy && <p className="field-hint" role="status">Recording the tube…</p>}
         {result && !result.ok && <p className="field-error" role="alert">{result.error}</p>}
+        {lateError && <p className="field-error" role="alert">{lateError}</p>}
+        {result?.ok && result.tube && <TubeReceipt tube={result.tube} />}
       </div>
     </section>
     <section className="panel" aria-labelledby="receive-tube-patients">
@@ -91,4 +173,26 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
         : <p className="empty-state">No patient yet: the first tube creates one.</p>}
     </section>
   </div>;
+}
+
+// After saving: a second reception's notice, what the visit is requested for, its Atlas token and the movie's file name
+// (or why it is not offered). A pending day is "Day pending", and the file name never carries a day. The patient is
+// named only by its stored code; when that could not be read back the receipt says the tube was saved and names no code
+// (review round 2, A4).
+function TubeReceipt({ tube }: { tube: TubeResult }) {
+  const heading = tube.patient ? `${tube.patient} · ${dayHeading(tube.day)}` : dayHeading(tube.day);
+  return <section className={styles.receipt} aria-label={`Recorded tube ${heading}`}>
+    {!tube.patient && <p className="field-hint" role="status">The tube was saved. Its stored patient code could not be read back.</p>}
+    {!tube.visitCreated && <p className="notice warning" role="status">
+      <strong>Second reception of this draw.</strong> One more reception of {heading} is recorded on the same visit{tube.receivedOn ? `: its reception date stays ${tube.receivedOn}` : ""}{tube.token ? <> and it keeps its token <span className="mono">{tube.token}</span></> : null}.
+    </p>}
+    <dl className={styles.requests}>
+      <div><dt>Received</dt><dd>{tube.receivedOn ?? "Date not recorded"}</dd></div>
+      <div><dt>Requested for</dt><dd>{tube.requestedFor ? requestedForLabel(tube.requestedFor, null) : "Could not be read back"}</dd></div>
+    </dl>
+    {/* The same rule as the patient page: a file name only while the Atlas request is active, built only from what the
+        database stored (review A4, A7, S2, S4). */}
+    {tube.token && <AtlasFileName key={tube.token} token={tube.token} patientCode={tube.storedCode ?? ""} receivedOn={tube.receivedOn ?? null}
+      withheld={fileNameWithheld({ requestedFor: tube.requestedFor, readBack: tube.readBack !== false && tube.storedCode != null })} />}
+  </section>;
 }

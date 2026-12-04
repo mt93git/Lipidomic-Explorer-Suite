@@ -1,15 +1,23 @@
 "use server";
 
 import { redirectAfterAction } from "@/lib/action-redirect";
-import { receiveTube } from "@/lib/data/study-intake";
+import { getRequesters, receiveTube } from "@/lib/data/study-intake";
+import { receptionProblem } from "@/lib/atlas-request";
 import { getEnvironment } from "@/lib/environment";
 import { labelVisionEnabled, MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
 import { parsePatientId } from "@/lib/sample-label";
-import { tubeMessage } from "@/lib/study-intake";
+import { PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
+import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { getAppSession } from "@/lib/session";
 
-export type ReceiveTubeState = { ok: true; message: string } | { ok: false; error: string };
+// tube: what the page shows after saving (the token and its file name, or a second reception's notice).
+export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string };
+// 0051: who asked for the tube, what it is for (behaviour_atlas, partner_centre and its recipient), its reception date.
+export type ReceiveTubeInput = {
+  client: string; order: string | null; patient: string; day: number | null;
+  requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null;
+};
 const ORDER = /^ORD\d{3,}$/;
 
 async function staff() {
@@ -21,16 +29,34 @@ async function staff() {
 
 // Confirm on "Receive a tube" (0047): the client's patient (created if new, pending_clinical) and the visit for the day
 // picked, or a pending visit (day null), through admin.receive_tube. No study: the tube's derived samples go to the
-// client's studies later, through their orders. The database checks the role again (lab writers).
-export async function receiveTubeAction(input: { client: string; order: string | null; patient: string; day: number | null }): Promise<ReceiveTubeState> {
+// client's studies later, through their orders. The database checks the role again (lab writers) and the requests of
+// 0051 (a requester of the lab or of the client, a bridge code and a reception date for the Atlas).
+export async function receiveTubeAction(input: ReceiveTubeInput): Promise<ReceiveTubeState> {
   const session = await staff();
   const parsed = parsePatientId(String(input.patient ?? ""), { keepCase: true });
   if (!session.clients.some(client => client.id === input.client)) return { ok: false, error: "Choose the client first." };
   if (input.order !== null && !ORDER.test(String(input.order))) return { ok: false, error: "That order code is not valid." };
+  // admin.receive_tube refuses a record-number-like code (0050); so does the page, before the store, without repeating it
+  // (review round 2, A24).
+  if (looksLikeRecordNumber(String(input.patient ?? ""))) return { ok: false, error: PATIENT_RECORD_NUMBER };
   if (!parsed || parsed.day !== undefined) return { ok: false, error: "A patient ID is letters and a number, like Yale-012." };
   if (input.day !== null && !(Number.isInteger(input.day) && Math.abs(input.day) <= 99999)) return { ok: false, error: "The study day must be a whole number." };
+  const requests = {
+    requestedBy: input.requestedBy ? String(input.requestedBy) : null,
+    requestedFor: Array.isArray(input.requestedFor) ? [...new Set(input.requestedFor.map(String))].sort() : [],
+    partnerRecipient: input.partnerRecipient ? String(input.partnerRecipient).trim() || null : null,
+    receivedOn: input.receivedOn ? String(input.receivedOn) : null,
+  };
+  const problem = receptionProblem(requests);
+  if (problem) return { ok: false, error: problem };
+  if (!requests.requestedFor.includes("partner_centre")) requests.partnerRecipient = null;
   try {
-    return { ok: true, message: tubeMessage(await receiveTube(input.client, { patient: parsed.patient, day: input.day, orderCode: input.order })) };
+    // Only someone of the list the page offers (lab staff and the live members of this client, review A8 and A12).
+    if (requests.requestedBy !== null && !(await getRequesters(input.client)).some(person => person.userId === requests.requestedBy)) {
+      return { ok: false, error: "Choose who asked for the tube from the list." };
+    }
+    const tube = await receiveTube(input.client, { patient: parsed.patient, day: input.day, orderCode: input.order, ...requests });
+    return { ok: true, message: tubeMessage(tube), tube };
   } catch (error) {
     if (error instanceof DataError) return { ok: false, error: error.message };
     throw error;

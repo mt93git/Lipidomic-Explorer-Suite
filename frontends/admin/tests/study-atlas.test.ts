@@ -7,8 +7,19 @@ describe("Atlas code", () => {
   it("is the pseudonym, -D and the day, and matches the Atlas pattern", () => {
     expect(atlasCode("Yale-012", 5)).toEqual({ code: "Yale-012-D5", error: null });
     expect(atlasCode(" SYN-001 ", 0)).toEqual({ code: "SYN-001-D0", error: null });
-    expect(atlasCode("Syn007", 14)).toEqual({ code: "Syn007-D14", error: null });
     expect(ATLAS_PATTERN.test("Yale-012-D5")).toBe(true);
+  });
+
+  // Review A15: only a BRIDGE CODE gives an Atlas code (0051 refuses the request otherwise): never the donor prefix D,
+  // a code without its hyphen, a record-number-like code, or a day above 999.
+  it("is never presented for a code that is not a bridge code, or a day above 999", () => {
+    for (const code of ["D-92", "d-92", "Syn007", "ABCDEFGHIJKLM-1"]) {
+      const result = atlasCode(code, 7);
+      expect(result.error).toMatch(/not an Atlas bridge code/);
+      expect(result.error).not.toBeNull();
+    }
+    expect(atlasCode("SYN-001", 1000).error).toMatch(/between 0 and 999/);
+    expect(atlasCode("SYN-001", 999)).toEqual({ code: "SYN-001-D999", error: null });
   });
 
   it("refuses a pseudonym that is not letters then digits, and says why", () => {

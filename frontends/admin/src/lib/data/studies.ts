@@ -1,11 +1,13 @@
 import "server-only";
-import { goesToAtlasByMatrix } from "../atlas-matrix";
+import { atlasSkips, goesToAtlasByMatrix, type AtlasSkip } from "../atlas-matrix";
+import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, requestDemoAtlas, takenTokens } from "../atlas-request";
+import { isCalendarDate } from "../atlas-file-name";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
-import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, visitAtlasCode, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
+import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -27,7 +29,12 @@ async function admin() {
   if (!client) throw new DataError("Your session is not available. Sign in again.");
   return client.schema("admin");
 }
+// A read refused: permission, or a sentence of ours; never the raw message, which can name an internal table (review
+// round 2, A31). A write's refusal goes through atlasRefusal (refusalMessage) or, on the order page, writeRefusal.
 function refusal(error: DbError): DataError {
+  return new DataError(readRefusalMessage(error));
+}
+function writeRefusal(error: DbError): DataError {
   if (error.code === "42501" || /permission denied|row-level security/i.test(error.message)) return new DataError("You do not have permission to do this for this client.");
   return new DataError(error.message);
 }
@@ -95,11 +102,11 @@ export async function addOrderToStudy(code: string, target: { studyId: string } 
     let studyId = "studyId" in target ? target.studyId : "";
     if (title !== null) {
       const created = await db.rpc("create_study", { p_client_id: order.client_id, p_title: title });
-      if (created.error) throw refusal(created.error);
+      if (created.error) throw writeRefusal(created.error);
       studyId = String(created.data);
     }
     const { error } = await db.rpc("set_order_study", { p_order_id: order.id, p_study_id: studyId });
-    if (error) throw refusal(error);
+    if (error) throw writeRefusal(error);
     return;
   }
   const [order, state] = await Promise.all([demoOrder(code), demoState()]);
@@ -121,21 +128,35 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
     const { db, order } = await liveOrder(code);
     if (!order.study_id) return null;
     const { data, error } = await db.rpc("assign_order_visits", { p_order_id: order.id });
-    if (error) throw refusal(error);
+    if (error) throw writeRefusal(error);
     const row = data as ReportRow;
+    let atlasSkipped: AtlasSkip[] = [];
+    let atlasFailed = false;
     if (row.linked > 0) {
-      const samples = await db.from("sample").select("id, matrix").eq("order_id", order.id).is("archived_at", null).not("visit_id", "is", null);
-      if (samples.error) throw refusal(samples.error);
-      const eligible = ((samples.data ?? []) as Pick<SampleRow, "id" | "matrix">[])
-        .filter(sample => goesToAtlasByMatrix(sample.matrix)).map(sample => sample.id);
-      if (eligible.length) {
-        const marks = await db.rpc("auto_mark_atlas_samples", { p_sample_ids: eligible });
-        if (marks.error) throw refusal(marks.error);
+      // The samples are saved and linked whatever happens here: a failure of the automatic path (its read of the linked
+      // samples, its refusal or a thrown error) is reported with the counts, never instead of them (review A13, and
+      // round 2: the read before the call).
+      try {
+        const samples = await db.from("sample").select("id, sample_code, matrix").eq("order_id", order.id).is("archived_at", null).not("visit_id", "is", null);
+        if (samples.error) throw samples.error;
+        const eligible = ((samples.data ?? []) as Pick<SampleRow, "id" | "sample_code" | "matrix">[]).filter(sample => goesToAtlasByMatrix(sample.matrix));
+        if (eligible.length) {
+          const marks = await db.rpc("auto_mark_atlas_samples", { p_sample_ids: eligible.map(sample => sample.id) });
+          if (marks.error) atlasFailed = true;
+          else {
+            // 0051: {marked, skipped: [{sample_id, reason}]}: why a visit was not requested for the Atlas.
+            const skipped = (marks.data as { skipped?: { sample_id: string; reason: string }[] } | null)?.skipped ?? [];
+            atlasSkipped = atlasSkips(skipped, new Map(eligible.map(sample => [sample.id, sample.sample_code])));
+          }
+        }
+      } catch {
+        atlasFailed = true;
       }
     }
     return {
       linked: row.linked, visits: row.visits, patientsCreated: row.patients_created, visitsCreated: row.visits_created,
       withoutDay: row.without_day.map(item => ({ sampleCode: item.sample_code, timePointTerm: item.time_point_term })), withoutPatient: row.without_patient,
+      ...(atlasSkipped.length ? { atlasSkipped } : {}), ...(atlasFailed ? { atlasFailed } : {}),
     };
   }
   const [order, state] = await Promise.all([demoOrder(code), demoState()]);
@@ -144,12 +165,28 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
   const result = assignVisits(state, order.clientId, samples, () => crypto.randomUUID());
   const atlas = new Set(state.atlas ?? []);
   const unmarked = new Set(state.atlasUnmarked ?? []);
+  const visits = [...result.state.visits];
+  const atlasSkipped: AtlasSkip[] = [];
+  // As auto_mark_atlas_samples (0049, 0051): a dated visit (day 0 or more) not removed from the Atlas by hand is
+  // requested for the Atlas; a refusal skips the sample and says why, and never stops the others. A visit with a pending
+  // or negative day is left alone without a reason, as the database does (it selects only v.day >= 0 and returns false
+  // for the others; review S6).
   for (const sample of samples) {
-    if (goesToAtlasByMatrix(sample.matrix) && !unmarked.has(sample.code)
-      && visitAtlasCode(result.state, result.state.sampleVisit[sample.code]).error === null) atlas.add(sample.code);
+    if (!goesToAtlasByMatrix(sample.matrix) || unmarked.has(sample.code) || atlas.has(sample.code)) continue;
+    const index = visits.findIndex(visit => visit.id === result.state.sampleVisit[sample.code]);
+    const visit = visits[index];
+    if (!visit || visit.day === null || visit.day < 0 || (visit.requestClearedAt && !isAtlasRequested(visit))) continue;
+    const patient = result.state.patients.find(item => item.id === visit.patientId);
+    try {
+      visits[index] = requestDemoAtlas(visit, patient?.code ?? "", { id: () => crypto.randomUUID(), taken: takenTokens(visits.filter(item => item.id !== visit.id)) });
+      atlas.add(sample.code);
+    } catch (error) {
+      if (!(error instanceof DataError)) throw error;
+      atlasSkipped.push(...atlasSkips([{ sample_id: sample.code, reason: error.message }], new Map([[sample.code, sample.code]])));
+    }
   }
-  await writeDemoStudies({ ...result.state, atlas: [...atlas] });
-  return result.report;
+  await writeDemoStudies({ ...result.state, visits, atlas: [...atlas] });
+  return atlasSkipped.length ? { ...result.report, atlasSkipped } : result.report;
 }
 
 // ---------------------------------------------------------------- study and patient pages (phase 2C, 0047)
@@ -159,12 +196,17 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
 
 type PatientRow = { id: string; client_id: string; code: string; status: Patient["status"]; disease_category: string | null; diagnosis?: string | null; age?: number | null;
   sex?: Patient["sex"]; hospitalized?: boolean | null; care_level?: string | null; died_in_hospital?: boolean | null; days_to_discharge?: number | null };
-type VisitRow = { id: string; patient_id: string; day: number | null; label: string | null; order_id: string | null; collection_time?: string | null };
+type VisitRow = {
+  id: string; patient_id: string; day: number | null; label: string | null; order_id: string | null; collection_time?: string | null;
+  tube_token?: string | null; tube_issue?: string | null; requested_by?: string | null; requested_for?: string[] | null; partner_recipient?: string | null;
+  received_on?: string | null; atlas_requested_at?: string | null; requested_for_cleared_at?: string | null;
+};
 type SampleRow = { id: string; sample_code: string; order_id: string; matrix: string | null; visit_id: string | null; patient_term: string | null; time_point_term: string | null };
 type Db = Awaited<ReturnType<typeof admin>>;
 const SAMPLE_COLUMNS = "id, sample_code, order_id, matrix, visit_id, patient_term, time_point_term";
 const PATIENT_COLUMNS = "id, client_id, code, status, disease_category, diagnosis, age, sex, hospitalized, care_level, died_in_hospital, days_to_discharge";
-const VISIT_COLUMNS = "id, patient_id, day, label, order_id, collection_time";
+// 0051: the visit's requests and its Atlas token.
+const VISIT_COLUMNS = "id, patient_id, day, label, order_id, collection_time, tube_token, tube_issue, requested_by, requested_for, partner_recipient, received_on, atlas_requested_at, requested_for_cleared_at";
 const none = { data: [], error: null };
 
 const toPatient = (row: PatientRow): Patient => ({
@@ -173,6 +215,8 @@ const toPatient = (row: PatientRow): Patient => ({
 });
 const toVisit = (row: VisitRow, orders: Map<string, OrderRef>): Visit => ({
   id: row.id, patientId: row.patient_id, day: row.day, label: row.label, orderCode: row.order_id ? orders.get(row.order_id)?.code ?? null : null, collectionTime: row.collection_time ?? null,
+  tubeToken: row.tube_token, tubeIssue: row.tube_issue, requestedBy: row.requested_by, requestedFor: row.requested_for ?? undefined, partnerRecipient: row.partner_recipient,
+  receivedOn: row.received_on, atlasRequestedAt: row.atlas_requested_at, requestClearedAt: row.requested_for_cleared_at,
 });
 
 // The demo's samples the study pages can show: the synthetic studies', then this browser's registered ones.
@@ -284,20 +328,93 @@ export async function getPatientOverview(client: { id: string; name: string }, p
 }
 
 // Mark a sample as going to the Behaviour Atlas, or unmark it (admin.set_sample_destination; lab writers). The
-// database refuses a sample whose visit gives no valid Atlas code, as the demo does here.
-export async function setAtlasMark(sampleCode: string, on: boolean): Promise<void> {
+// database refuses a sample whose visit gives no valid Atlas code, as the demo does here. Only a sample of a visit of
+// THAT patient of THAT client (review round 2, A20): the database function takes only the sample id, so the sample and
+// its visit are read first, through RLS, and refused when they are another's.
+export const NOT_THIS_PATIENTS_SAMPLE = "That sample is not a sample of this patient.";
+export async function setAtlasMark(clientId: string, patientCode: string, sampleCode: string, on: boolean): Promise<void> {
   if (live()) {
     const db = await admin();
-    const found = await db.from("sample").select("id").eq("sample_code", sampleCode).maybeSingle();
+    const found = await db.from("sample").select("id, visit_id").eq("sample_code", sampleCode).eq("client_id", clientId).maybeSingle();
     if (found.error) throw refusal(found.error);
-    if (!found.data) throw new DataError(`Sample ${sampleCode} was not found.`);
-    const { error } = await db.rpc("set_sample_destination", { p_sample_id: (found.data as { id: string }).id, p_destination: "behaviour_atlas", p_on: on });
-    if (error) throw refusal(error);
+    const sample = found.data as { id: string; visit_id: string | null } | null;
+    if (!sample?.visit_id) throw new DataError(NOT_THIS_PATIENTS_SAMPLE);
+    await liveVisitOf(clientId, patientCode, sample.visit_id, NOT_THIS_PATIENTS_SAMPLE);
+    const { error } = await db.rpc("set_sample_destination", { p_sample_id: sample.id, p_destination: "behaviour_atlas", p_on: on });
+    if (error) throw atlasRefusal(error);
     return;
   }
-  const result = markDemoAtlas(await demoState(), sampleCode, on);
+  const state = await demoState();
+  const visit = state.visits.find(item => item.id === state.sampleVisit[sampleCode]);
+  const owner = visit && state.patients.find(item => item.id === visit.patientId && item.clientId === clientId);
+  if (!owner || owner.code.toLowerCase() !== patientCode.trim().toLowerCase()) throw new DataError(NOT_THIS_PATIENTS_SAMPLE);
+  const result = markDemoAtlas(state, sampleCode, on);
   if ("error" in result) throw new DataError(result.error);
   await writeDemoStudies(result.state);
+}
+
+// The patient page's actions on a visit (0051): request it for the Atlas or remove the request
+// (admin.set_visit_atlas_request; removing keeps the token), and correct its reception date
+// (admin.set_visit_received_on; a visit with a token keeps one). Lab writers; the database checks the role again.
+// Both write only a visit of THAT patient of THAT client, in live mode as in the demo (review A1, S5): the database
+// functions take only the visit id, so the visit is read first, through RLS, and refused when it is another's.
+export const NOT_THIS_PATIENT = "That visit is not a visit of this patient.";
+const INVALID_VISIT = "That visit is not valid.";
+
+async function liveVisitOf(clientId: string, patientCode: string, visitId: string, notThis = NOT_THIS_PATIENT): Promise<Db> {
+  if (!isUuid(visitId)) throw new DataError(notThis === NOT_THIS_PATIENT ? INVALID_VISIT : notThis);
+  const db = await admin();
+  const visit = await db.from("visit").select("id, patient_id, client_id").eq("id", visitId).eq("client_id", clientId).is("archived_at", null).maybeSingle();
+  if (visit.error) throw refusal(visit.error);
+  const patientId = (visit.data as { patient_id: string } | null)?.patient_id;
+  if (!patientId) throw new DataError(notThis);
+  const patient = await db.from("patient").select("code").eq("id", patientId).eq("client_id", clientId).is("archived_at", null).maybeSingle();
+  if (patient.error) throw refusal(patient.error);
+  const code = (patient.data as { code: string } | null)?.code;
+  if (!code || code.toLowerCase() !== patientCode.trim().toLowerCase()) throw new DataError(notThis);
+  return db;
+}
+const atlasRefusal = (error: DbError) => new DataError(refusalMessage(error));
+
+export async function setVisitAtlasRequest(clientId: string, patientCode: string, visitId: string, on: boolean): Promise<void> {
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { error } = await db.rpc("set_visit_atlas_request", { p_visit_id: visitId, p_on: on });
+    if (error) throw atlasRefusal(error);
+    return;
+  }
+  const state = await demoState();
+  const { visit, patient } = demoVisit(state, clientId, patientCode, visitId);
+  const next = on ? requestDemoAtlas(visit, patient.code, { id: () => crypto.randomUUID(), taken: takenTokens(state.visits.filter(item => item.id !== visitId)) }) : clearDemoAtlasRequest(visit);
+  await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? next : item) });
+}
+
+// A correction always carries a date: without one it is refused, never turned into an erasure (review round 2, A33: an
+// erased date on a pending visit lets the next reception of that date create another visit).
+export async function setVisitReceivedOn(clientId: string, patientCode: string, visitId: string, receivedOn: string | null): Promise<void> {
+  if (receivedOn === null || !receivedOn.trim()) throw new DataError(CORRECTION_NEEDS_DATE);
+  if (!isCalendarDate(receivedOn)) throw new DataError("Enter the reception date as a calendar date.");
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { error } = await db.rpc("set_visit_received_on", { p_visit_id: visitId, p_received_on: receivedOn });
+    if (error) throw atlasRefusal(error);
+    return;
+  }
+  const state = await demoState();
+  const { visit } = demoVisit(state, clientId, patientCode, visitId);
+  // visit_pending_reception (0051): one pending-day visit per patient and reception date (review A16).
+  if (visit.day === null
+    && state.visits.some(other => other.id !== visit.id && other.patientId === visit.patientId && other.day === null && other.receivedOn === receivedOn)) {
+    throw new DataError(PENDING_DATE_TAKEN);
+  }
+  await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? { ...visit, receivedOn } : item) });
+}
+
+function demoVisit(state: DemoStudyState, clientId: string, patientCode: string, visitId: string) {
+  const visit = state.visits.find(item => item.id === visitId);
+  const patient = visit && state.patients.find(item => item.id === visit.patientId && item.clientId === clientId);
+  if (!visit || !patient || patient.code.toLowerCase() !== patientCode.trim().toLowerCase()) throw new DataError(NOT_THIS_PATIENT);
+  return { visit, patient };
 }
 
 // The client of a study (for the old study-level addresses, which now redirect to the client's pages); null when none.

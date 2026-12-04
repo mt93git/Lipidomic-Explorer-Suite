@@ -73,6 +73,25 @@ describe("sample registry page", () => {
     expect(screen.getByRole("status")).toHaveTextContent("3 samples linked to 2 visits · 1 without a day");
     expect(screen.getByRole("status")).not.toHaveTextContent("without a patient");
   });
+  it("says why the automatic path did not request a live neutrophil sample's visit for the Atlas (0051)", async () => {
+    vi.mocked(getRegistryOrder).mockResolvedValue({ order: { ...order, stage: 2 }, shipment, samples: [] });
+    render(await page({ order: "ORD042", saved: "4", linked: "3", visits: "2", noday: "0", nopatient: "0", atlasskip: "code.ORD042-S001,date.ORD042-S002,bogus.ORD042-S003" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Behaviour Atlas: 2 live neutrophil samples not requested for the Atlas: "
+      + "the patient code is not an Atlas bridge code (ORD042-S001); the visit has no reception date (ORD042-S002).");
+  });
+  // Review A13: a failed link or automatic path is said next to the saved samples, never instead of them.
+  it("says when the link or the automatic Atlas path failed, beside the saved samples", async () => {
+    vi.mocked(getRegistryOrder).mockResolvedValue({ order: { ...order, stage: 2 }, shipment, samples: [] });
+    const view = render(await page({ order: "ORD042", saved: "4", linked: "3", visits: "2", noday: "0", nopatient: "0", atlasfail: "1" }));
+    expect(screen.getByRole("status")).toHaveTextContent("4 samples registered.");
+    expect(screen.getByRole("status")).toHaveTextContent("3 samples linked to 2 visits");
+    expect(screen.getByRole("status")).toHaveTextContent("Behaviour Atlas: the automatic path could not run for these samples; they are saved. Mark the live neutrophil samples by hand on their patient's page.");
+    view.unmount();
+    render(await page({ order: "ORD042", saved: "4", linkfail: "1" }));
+    expect(screen.getByRole("status")).toHaveTextContent("4 samples registered.");
+    expect(screen.getByRole("status")).toHaveTextContent("Follow-up study: the samples are saved, but they could not be linked to their visits. The link runs again the next time samples of this order are saved; ask the lab admin if it keeps failing.");
+  });
+
   it("keeps the plain heading and no paste box when the order's registry is closed", async () => {
     vi.mocked(getRegistryOrder).mockResolvedValue({ order: { ...order, stage: 4 }, shipment, samples: [] });
     render(await page({ order: "ORD042" }));
