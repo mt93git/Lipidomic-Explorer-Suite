@@ -82,3 +82,58 @@ describe("a draw whose day the workbook cannot give yet", () => {
     expect(result.patients).toEqual([expect.objectContaining({ patient: "Yale-908", age: 50, draws: [] })]);
   });
 });
+
+// The hospital workbook writes its first cohort as bare numbers (1, 2, 3...) and a later one without padding or hyphen
+// (Yale30); the Admin stores P-19 and Yale-030, and the Behaviour Atlas matches both. Synthetic values only.
+describe("patient IDs as the hospital workbook writes them", () => {
+  const empty = { disease_category: null, diagnosis: null, age: null, sex: null, hospitalized: null, care_level: null, died_in_hospital: null, days_to_discharge: null };
+  const stored = (code: string, visits: { id: string; day: number | null; collection_time: string | null }[] = []) => ({ code, complete: false, visits, ...empty });
+
+  it("reads a Patient ID that is only a number of one to four digits as the patient P-<number>", () => {
+    const sheet = parseClinicalSheet([["Patient ID", "Disease Category", "Age"], [19, "Type A", 54], ["007", "Type B", 61], ["19", null, null]]);
+    expect(sheet.skippedRows).toEqual([]);
+    expect(sheet.patients).toEqual([
+      expect.objectContaining({ patient: "P-19", disease_category: "Type A", age: 54 }),
+      expect.objectContaining({ patient: "P-7", disease_category: "Type B", age: 61 }),
+    ]);
+  });
+
+  it("never reads a longer number as a patient (it could be a record number) and does not quote it", () => {
+    const sheet = parseClinicalSheet([["Patient ID", "Age"], [1234567, 40], ["12345", 41], ["19-2", 42]]);
+    expect(sheet.patients).toEqual([]);
+    expect(sheet.skippedRows).toEqual([2, 3, 4].map(row => ({ row, reason: "The Patient ID is not a pseudonym like Yale-003" })));
+    expect(JSON.stringify(sheet)).not.toMatch(/1234567|12345/);
+  });
+
+  it("merges the rows of one patient written with and without padding, under its first spelling", () => {
+    const sheet = parseClinicalSheet("Patient ID\tDisease category\nYale30\tType A\nYale-030-D2\t");
+    expect(sheet.conflicts).toEqual([]);
+    expect(sheet.patients).toEqual([expect.objectContaining({ patient: "Yale-30", disease_category: "Type A", draws: [{ day: 2, collection_time: null }] })]);
+  });
+
+  it("matches a workbook ID to the stored patient ignoring case, separator and leading zeros, with the stored spelling", () => {
+    const sheet = parseClinicalSheet("Patient ID\tDisease category\n19\tType A\nYale30\tType B\nyale 004\tType C");
+    const plan = planClinicalImport(sheet, [stored("P-19"), stored("Yale-030"), stored("Yale-4")]);
+    expect(plan.unknownPatients).toEqual([]);
+    expect(plan.rows.map(row => [row.patient, row.disease_category])).toEqual([["P-19", "Type A"], ["Yale-030", "Type B"], ["Yale-4", "Type C"]]);
+    expect(plan.patientsUpdated).toBe(3);
+  });
+
+  it("prefers the exact code and never guesses between two stored patients that differ only in leading zeros", () => {
+    const both = [stored("Yale-30"), stored("Yale-030")];
+    const exact = planClinicalImport(parseClinicalSheet("Patient ID\tDisease category\nYale-30\tType A"), both);
+    expect(exact.rows.map(row => row.patient)).toEqual(["Yale-30"]);
+    const unclear = planClinicalImport(parseClinicalSheet("Patient ID\tDisease category\nYale-0030\tType A"), both);
+    expect(unclear.rows).toEqual([]);
+    expect(unclear.unknownPatients).toEqual(["Yale-0030"]);
+  });
+
+  it("gives a pending visit of the stored patient its day from a draw written with another spelling", () => {
+    const sheet = parseClinicalSheet([["Patient ID", "Date of ED presentation", "Date of Collection"], ["Yale30", "2031-03-01", "2031-03-03"]],
+      { pending: [{ visitId: "v-1", patient: "Yale-030", receivedOn: "2031-03-04", takenDays: [] }] });
+    expect(sheet.visitDays).toEqual([{ visitId: "v-1", patient: "Yale-030", day: 2 }]);
+    const plan = planClinicalImport(sheet, [stored("Yale-030", [{ id: "v-1", day: null, collection_time: null }])]);
+    expect(plan.rows).toEqual([expect.objectContaining({ patient: "Yale-030", visit_days: [{ visit_id: "v-1", day: 2 }] })]);
+    expect(plan.visitsDated).toBe(1);
+  });
+});
