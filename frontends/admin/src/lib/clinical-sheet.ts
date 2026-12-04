@@ -208,6 +208,20 @@ function readField(field: PatientField, value: Cell): Read<unknown> {
   }
 }
 
+// One key for a patient across the workbook and the Admin, as the Behaviour Atlas matches them: the letters without
+// case and the number without leading zeros, whatever separates them (Yale30, Yale-030 and "yale 30" are one patient).
+export function patientKey(code: string): string {
+  const match = code.trim().match(/^([A-Za-z]+)[\s._-]*0*(\d+)$/);
+  return match ? `${match[1].toLowerCase()}-${match[2]}` : code.trim().toLowerCase();
+}
+
+// The hospital workbook numbers its first cohort 1, 2, 3...; the Admin and the Behaviour Atlas call those patients P-1,
+// P-2, P-3. Only a whole number of one to four digits is read this way: a longer one could be a record number and
+// stays unread, like any other cell that is not a pseudonym.
+export const NUMBER_ONLY_PREFIX = "P";
+const numberOnlyPatient = (id: string): { patient: string; day?: number } | null =>
+  /^\d{1,4}$/.test(id) ? { patient: `${NUMBER_ONLY_PREFIX}-${Number(id)}` } : null;
+
 export function parseClinicalSheet(input: string | Cell[][], options: { pending?: PendingVisit[] } = {}): ClinicalSheet {
   const empty: ClinicalSheet = { patients: [], visitDays: [], ignoredColumns: [], dateColumns: [], conflicts: [], skippedRows: [] };
   const table: Cell[][] = typeof input === "string" ? readTsv(input) : input;
@@ -232,13 +246,17 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
 
   // Rows are numbered as in Excel (the header is its own row).
   const byPatient = new Map<string, PatientRows>();
+  // One patient written two ways in the workbook (Yale30, Yale-030) is one patient here, under its first spelling.
+  const spellings = new Map<string, string>();
   const skippedRows: ClinicalSheet["skippedRows"] = [];
   const conflicts: ClinicalConflict[] = [];
   rows.forEach((row, index) => {
     if (blank(row)) return;
     const excelRow = headerIndex + index + 2;
     const id = clean(row[patientColumn]);
-    const parsed = id ? parsePatientId(id) : null;
+    const read = id ? parsePatientId(id) ?? numberOnlyPatient(id) : null;
+    const parsed = read ? { ...read, patient: spellings.get(patientKey(read.patient)) ?? read.patient } : null;
+    if (parsed && !spellings.has(patientKey(parsed.patient))) spellings.set(patientKey(parsed.patient), parsed.patient);
     // The ID is shown only when it is shaped like a pseudonym prefix: a name or an MRN in this column is not quoted.
     if (!parsed) { skippedRows.push({ row: excelRow, reason: id ? "The Patient ID is not a pseudonym like Yale-003" : "No Patient ID" }); return; }
     const entry: PatientRows = byPatient.get(parsed.patient) ?? { values: new Map(), ed: [], discharge: [], draws: [] };
@@ -308,7 +326,7 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
       } else if (!known || (!known.collection_time && time)) draws.set(day, { day, collection_time: time });
       inMemory.push({ day, collectedDay: draw.collected?.day ?? null });
     }
-    memoryDraws.set(patient.toLowerCase(), inMemory);
+    memoryDraws.set(patientKey(patient), inMemory);
     patients.push({
       patient,
       disease_category: value("disease_category"), diagnosis: value("diagnosis"), age: value("age"), sex: value("sex"),
@@ -324,12 +342,12 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
   for (const visit of options.pending ?? []) {
     const received = dayOf(visit.receivedOn);
     if (received === null) continue;
-    const candidates = [...new Set((memoryDraws.get(visit.patient.toLowerCase()) ?? [])
+    const candidates = [...new Set((memoryDraws.get(patientKey(visit.patient)) ?? [])
       .filter(draw => draw.collectedDay !== null && received - draw.collectedDay >= 0 && received - draw.collectedDay <= MATCH_WINDOW_DAYS && !visit.takenDays.includes(draw.day))
       .map(draw => draw.day))];
     if (candidates.length > 1) { conflicts.push({ patient: visit.patient, field: "visit day", values: candidates.map(String), message: "Several draws match the order's received date: pick the day by hand" }); continue; }
     if (candidates.length === 1) {
-      const key = `${visit.patient.toLowerCase()} ${candidates[0]}`;
+      const key = `${patientKey(visit.patient)} ${candidates[0]}`;
       claimed.set(key, [...(claimed.get(key) ?? []), { visitId: visit.visitId, patient: visit.patient, day: candidates[0] }]);
     }
   }
@@ -369,14 +387,22 @@ export function clinicalComplete(p: Omit<ClinicalPatient, "patient" | "draws">):
 // the same way, plus the rows to send. Patients not in the study are listed, never created.
 export function planClinicalImport(sheet: ClinicalSheet, stored: readonly StoredPatient[]): ClinicalPreview {
   // The workbook's own conflicts name a known patient with its stored spelling (SYN-002, not the parser's Syn-002).
-  const spelling = new Map(stored.map(patient => [patient.code.toLowerCase(), patient.code]));
-  const conflicts = sheet.conflicts.map(item => ({ ...item, patient: spelling.get(item.patient.toLowerCase()) ?? item.patient }));
+  // The stored patient a workbook ID names: the same code ignoring case, else the only stored patient with the same
+  // letters and number (Yale30 is Yale-030, 19 is P-19). Two stored patients that differ only in padding: no guess.
+  const alike = new Map<string, StoredPatient[]>();
+  for (const patient of stored) alike.set(patientKey(patient.code), [...(alike.get(patientKey(patient.code)) ?? []), patient]);
+  const storedFor = (name: string): StoredPatient | undefined => {
+    const exact = stored.find(item => item.code.toLowerCase() === name.toLowerCase());
+    const sameKey = alike.get(patientKey(name)) ?? [];
+    return exact ?? (sameKey.length === 1 ? sameKey[0] : undefined);
+  };
+  const conflicts = sheet.conflicts.map(item => ({ ...item, patient: storedFor(item.patient)?.code ?? item.patient }));
   const unknownPatients: string[] = [];
   const rows: ApplyRow[] = [];
   let patientsUpdated = 0, timesSet = 0, complete = 0;
   const dated = new Set(sheet.visitDays.map(item => item.visitId));
   for (const row of sheet.patients) {
-    const current = stored.find(item => item.code.toLowerCase() === row.patient.toLowerCase());
+    const current = storedFor(row.patient);
     if (!current) { unknownPatients.push(row.patient); continue; }
     const merged = { ...current };
     let changed = false;
@@ -388,7 +414,7 @@ export function planClinicalImport(sheet: ClinicalSheet, stored: readonly Stored
     }
     if (changed) patientsUpdated++;
     if (!current.complete && clinicalComplete(merged)) complete++;
-    const visitDays = sheet.visitDays.filter(item => item.patient.toLowerCase() === row.patient.toLowerCase());
+    const visitDays = sheet.visitDays.filter(item => item.patient.toLowerCase() === current.code.toLowerCase());
     const days = new Map(current.visits.map(visit => [visit.day, visit]));
     for (const item of visitDays) days.set(item.day, { id: item.visitId, day: item.day, collection_time: null });
     for (const draw of row.draws) {
