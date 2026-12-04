@@ -7,16 +7,18 @@ import { getEnvironment } from "@/lib/environment";
 import { labelVisionEnabled, MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
 import { parsePatientId } from "@/lib/sample-label";
-import { PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
+import { CodeTakenError, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { getAppSession } from "@/lib/session";
 
-// tube: what the page shows after saving (the token and its file name, or a second reception's notice).
-export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string };
+// tube: what the page shows after saving (the token and its file name, or a second reception's notice). suggested: a
+// suggested code was used meanwhile (create-only), and this is the next free one, offered on the page.
+export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string };
 // 0051: who asked for the tube, what it is for (behaviour_atlas, partner_centre and its recipient), its reception date.
+// createOnly: the code is the page's suggestion, so it must still be new for the client when saved (U2's review).
 export type ReceiveTubeInput = {
   client: string; order: string | null; patient: string; day: number | null;
-  requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null;
+  requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null; createOnly?: boolean;
 };
 const ORDER = /^ORD\d{3,}$/;
 
@@ -55,9 +57,10 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
     if (requests.requestedBy !== null && !(await getRequesters(input.client)).some(person => person.userId === requests.requestedBy)) {
       return { ok: false, error: "Choose who asked for the tube from the list." };
     }
-    const tube = await receiveTube(input.client, { patient: parsed.patient, day: input.day, orderCode: input.order, ...requests });
+    const tube = await receiveTube(input.client, { patient: parsed.patient, day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}) });
     return { ok: true, message: tubeMessage(tube), tube };
   } catch (error) {
+    if (error instanceof CodeTakenError) return { ok: false, error: error.message, ...(error.next ? { suggested: error.next } : {}) };
     if (error instanceof DataError) return { ok: false, error: error.message };
     throw error;
   }

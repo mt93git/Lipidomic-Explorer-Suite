@@ -188,8 +188,15 @@ async function receiveTubes(page: Page, origin: string, code: string) {
     await label.getByRole("button", { name: "Use this ID" }).click();
     await label.getByLabel("Day of the visit").fill(String(day));
     await label.getByRole("button", { name: "Confirm", exact: true }).click();
-    await expect(label.getByText(new RegExp(`Last recorded: ${patient} · day ${day}\\b`))).toBeVisible(slow);
+    // Receive a tube ends in its finished state (U2): "Tube recorded" with what was recorded, then "Receive another
+    // tube" brings the label field back for the next reception.
+    const done = label.getByRole("region", { name: /^Recorded tube / });
+    await expect(done.getByRole("heading", { name: "Tube recorded" })).toBeVisible(slow);
+    await expect(done.getByText(patient, { exact: true })).toBeVisible();
+    await expect(done.getByText("Day", { exact: true }).locator("xpath=following-sibling::dd")).toHaveText(String(day));
     await expect(row.locator("dd")).toContainText(new RegExp(`\\b${day}\\b`));
+    await done.getByRole("button", { name: "Receive another tube" }).click();
+    await expect(label.getByLabel("Label text")).toBeVisible(slow);
   }
 }
 

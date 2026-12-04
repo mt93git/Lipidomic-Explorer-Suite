@@ -9,7 +9,9 @@ import { plural } from "./samples";
 export type Study = { id: string; clientId: string; code: string; title: string };
 export type Patient = { id: string; clientId: string; code: string; status: "pending_clinical" | "complete"; diseaseCategory: string | null } & Partial<PatientClinical>;
 // 0045: day null is "Day pending" (a tube received before its day is known); orderCode: the order it arrived with.
-export type Visit = { id: string; patientId: string; day: number | null; label: string | null; orderCode?: string | null; collectionTime?: string | null } & VisitRequest;
+export type Visit = { id: string; patientId: string; day: number | null; label: string | null; orderCode?: string | null; collectionTime?: string | null } & VisitRequest & VisitComment;
+// The tube's comment (0054): one line of 280 characters at most, who wrote it (a user id) and when.
+export type VisitComment = { comment?: string | null; commentBy?: string | null; commentAt?: string | null };
 // The visit's requests (0051, docs/integration/admin-atlas-bridge.md): who asked (requested_by), what for
 // (behaviour_atlas, partner_centre and its recipient), the reception date, and the Atlas token with its issue, set once
 // the visit is first requested for the Atlas and never changed. requestClearedAt: when the Atlas request was removed.

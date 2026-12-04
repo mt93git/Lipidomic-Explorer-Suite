@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cookies } from "next/headers";
 import { registerSamplesAction } from "@/app/(workspace)/sample-registry/actions";
-import { addOrderToStudy, assignOrderVisits, getOrderStudy, getPatientOverview, getStudyOverview, setAtlasMark, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
+import { addOrderToStudy, assignOrderVisits, getOrderStudy, getPatientOverview, getStudyOverview, setAtlasMark, setTubeComment, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
 import { getClientIntake, getRequesters, receiveTube } from "@/lib/data/study-intake";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
@@ -234,6 +234,22 @@ describe("visit requests (0051)", () => {
     return { rpc, from };
   };
 
+  // 0054: the patient page (lab staff only) reads each tube's comment from admin.visit_comment, never from admin.visit.
+  it("live: the patient page reads the comments from admin.visit_comment", async () => {
+    const { from } = liveVisits();
+    const tables = fakePostgrest({
+      patient: [{ id: "p-1", client_id: "c-1", code: "SYN-001", archived_at: null }],
+      visit: [{ id: V1, patient_id: "p-1", client_id: "c-1", day: 0, label: null, archived_at: null }, { id: V2, patient_id: "p-1", client_id: "c-1", day: 7, label: null, archived_at: null }],
+      visit_comment: [{ visit_id: V1, comment: "Cap loose", comment_by: "u-1", comment_at: "2099-03-01T15:00:00Z" }, { visit_id: V3, comment: "Another's", comment_by: "u-1", comment_at: "2099-03-01T15:00:00Z" }],
+    });
+    const selects: string[] = [];
+    from.mockImplementation((table: string) => { const query = tables.from(table); const select = query.select.bind(query); query.select = (columns?: string) => { selects.push(`${table}: ${columns}`); return select(columns); }; return query; });
+    const overview = (await getPatientOverview({ id: "c-1", name: "Synthetic Lab Alpha" }, "SYN-001"))!;
+    expect(overview.visits.map(visit => [visit.day, visit.comment ?? null, visit.commentBy ?? null])).toEqual([[0, "Cap loose", "u-1"], [7, null, null]]);
+    expect(selects.filter(item => item.startsWith("visit:")).join()).not.toMatch(/comment/);
+    expect(selects).toContain("visit_comment: visit_id, comment, comment_by, comment_at");
+  });
+
   it("live: calls set_visit_atlas_request and set_visit_received_on and passes on the database's refusal", async () => {
     const { rpc } = liveVisits();
     await setVisitAtlasRequest("c-1", "SYN-001", V1, false);
@@ -242,6 +258,21 @@ describe("visit requests (0051)", () => {
     expect(rpc).toHaveBeenCalledWith("set_visit_received_on", { p_visit_id: V1, p_received_on: "2099-03-02" });
     rpc.mockResolvedValueOnce({ data: null, error: { code: "22023", message: "The patient code is not an Atlas bridge code" } });
     await expect(setVisitAtlasRequest("c-1", "SYN-001", V1, true)).rejects.toThrow("The patient code is not an Atlas bridge code");
+  });
+
+  // U2 (0054): the tube's comment goes through admin.set_visit_comment, only for a visit of the page's patient and
+  // client, and a refusal is said in the database's own sentence (never the text typed).
+  it("live: calls set_visit_comment for the page's own visit and answers what was stored", async () => {
+    const { rpc } = liveVisits();
+    rpc.mockResolvedValueOnce({ data: { comment: "Cap loose", comment_by: "u-1", comment_at: "2099-03-01T15:00:00Z" }, error: null });
+    expect(await setTubeComment("c-1", "syn-001", V1, " Cap loose ", "ignored-live")).toEqual({ comment: "Cap loose", commentBy: "u-1", commentAt: "2099-03-01T15:00:00Z" });
+    expect(rpc).toHaveBeenCalledWith("set_visit_comment", { p_visit_id: V1, p_comment: " Cap loose " });
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "only lab staff (owner, admin, operator) may comment on a tube" } });
+    await expect(setTubeComment("c-1", "SYN-001", V1, "Fine", "u-1")).rejects.toThrow("You do not have permission to do this for this client.");
+    rpc.mockClear();
+    await expect(setTubeComment("c-1", "SYN-001", V2, "Fine", "u-1")).rejects.toThrow("That visit is not a visit of this patient.");
+    await expect(setTubeComment("c-1", "SYN-001", V1, "MRN 1234567", "u-1")).rejects.toThrow("A comment must not contain a medical record number");
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   // Review A1 and S5: a form of patient A carrying the visit of patient B (or of another client) changes nothing.
@@ -371,7 +402,83 @@ describe("receive a tube, live (0051)", () => {
     expect(rpc).toHaveBeenCalledWith("receive_tube", { p_client_id: "c-1", p_code: "YALE-012", p_day: null, p_order_id: null, p_requested_by: "20000000-0000-4000-8000-000000000001",
       p_requested_for: ["behaviour_atlas", "partner_centre"], p_partner_recipient: "Synthetic centre", p_received_on: "2099-03-02" });
     expect(result).toEqual({ patient: "Yale-012", day: null, patientCreated: false, visitCreated: false, visitId: "v-1", receivedOn: "2099-03-01",
-      token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051", requestedFor: ["behaviour_atlas", "partner_centre"], readBack: true, storedCode: "Yale-012" });
+      token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051", requestedFor: ["behaviour_atlas", "partner_centre"], readBack: true, storedCode: "Yale-012", comment: null });
+  });
+
+  // U2: the client's draws, oldest first (the kind of the last reception, a draw already received), with their dates.
+  it("gives Receive a tube the client's draws, oldest first, with their reception dates", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "synthetic" });
+    const tables = fakePostgrest({
+      order: [], lab_staff: [], client_member: [],
+      patient: [{ id: "p-1", client_id: "c-1", code: "SYN-001", archived_at: null }, { id: "p-2", client_id: "c-1", code: "Donor-24", archived_at: null }],
+      visit: [
+        { id: "v-3", patient_id: "p-2", client_id: "c-1", day: null, received_on: "2099-03-02", created_at: "2099-03-02T10:00:00Z", archived_at: null },
+        { id: "v-1", patient_id: "p-1", client_id: "c-1", day: 0, received_on: "2099-03-01", created_at: "2099-03-01T10:00:00Z", archived_at: null },
+        { id: "v-2", patient_id: "p-1", client_id: "c-1", day: 7, received_on: null, created_at: "2099-03-01T11:00:00Z", archived_at: "2099-03-05T00:00:00Z" },
+      ],
+    });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc: vi.fn(), from: tables.from }) } as never);
+    expect((await getClientIntake({ id: "c-1", name: "Synthetic client" })).draws).toEqual([
+      { code: "SYN-001", day: 0, receivedOn: "2099-03-01" }, { code: "Donor-24", day: null, receivedOn: "2099-03-02" }]);
+  });
+
+  // U2 (0054): a second reception shows the comment already on the visit, read from the lab-only admin.visit_comment
+  // (never a column of admin.visit, which a client member reads).
+  it("reads back the visit's comment with the receipt, from admin.visit_comment", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "synthetic" });
+    const tables = fakePostgrest({
+      visit: [{ id: "v-1", patient_id: "p-1", requested_for: [], received_on: "2099-03-01", tube_token: null, tube_issue: null, patient: { code: "Yale-012" } }],
+      visit_comment: [{ visit_id: "v-1", comment: "Cap loose", comment_by: "20000000-0000-4000-8000-000000000001", comment_at: "2099-03-01T15:00:00Z" }],
+    });
+    const selects: string[] = [];
+    const from = (table: string) => { const query = tables.from(table); const select = query.select.bind(query); query.select = (columns?: string) => { selects.push(`${table}: ${columns}`); return select(columns); }; return query; };
+    const rpc = vi.fn().mockResolvedValue({ data: { patient_id: "p-1", visit_id: "v-1", patient_created: false, visit_created: false, received_on: "2099-03-01" }, error: null });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from }) } as never);
+    expect((await receiveTube("c-1", { patient: "Yale-012", day: null, orderCode: null })).comment)
+      .toEqual({ comment: "Cap loose", commentBy: "20000000-0000-4000-8000-000000000001", commentAt: "2099-03-01T15:00:00Z" });
+    expect(selects.filter(item => item.startsWith("visit:")).join()).not.toMatch(/comment/);
+    expect(selects).toContain("visit_comment: comment, comment_by, comment_at");
+  });
+
+  // Review of U2: the suggestion reads every patient of the client page by page by client_id (as getPatientRoster), the
+  // archived ones apart (their codes are taken, never offered), and the tubes by client_id too.
+  it("reads the client's patients and tubes page by page by client_id, archived codes apart", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "synthetic" });
+    // More than PostgREST's 1000 rows (max-rows): the fake caps each answer the same way, and refuses an in() on visits.
+    const ids = Array.from({ length: 1203 }, (_, index) => index + 1);
+    const pad = (n: number) => String(n).padStart(4, "0");
+    const tables = fakePostgrest({
+      order: [], lab_staff: [], client_member: [],
+      patient: [...ids.map(n => ({ id: `p-${pad(n)}`, client_id: "c-1", code: `SYN-${pad(n)}`, archived_at: n === 1203 ? "2099-03-05T00:00:00Z" : null })),
+        { id: "p-x", client_id: "c-2", code: "SYN-9000", archived_at: null }],
+      visit: ids.map(n => ({ id: `v-${pad(n)}`, patient_id: `p-${pad(n)}`, client_id: "c-1", day: 0, received_on: null, created_at: `2099-03-01T10:00:00.${pad(n)}Z`, archived_at: null })),
+    }, {}, { maxRows: 1000 });
+    const from = (table: string) => { const query = tables.from(table); if (table === "visit") query.in = () => { throw new Error("in() over the patient ids"); }; return query; };
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc: vi.fn(), from }) } as never);
+    const intake = await getClientIntake({ id: "c-1", name: "Synthetic client" });
+    expect(intake.patients).toHaveLength(1202);
+    expect(intake.archived).toEqual(["SYN-1203"]);
+    expect(intake.draws).toHaveLength(1202);
+    expect(intake.draws!.at(-1)).toEqual({ code: "SYN-1202", day: 0, receivedOn: null });
+  });
+
+  // Review of U2: a suggested code is create-only, decided at save time before anything is recorded.
+  it("refuses a suggested code that exists by then (archived included), before the call, and offers the next one", async () => {
+    vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "synthetic" });
+    const tables = fakePostgrest({
+      patient: [{ id: "p-1", client_id: "c-1", code: "SYN-001", archived_at: null }, { id: "p-2", client_id: "c-1", code: "SYN-002", archived_at: "2099-03-05T00:00:00Z" },
+        { id: "p-3", client_id: "c-2", code: "SYN-003", archived_at: null }],
+      visit: [{ id: "v-1", patient_id: "p-9", requested_for: [], received_on: "2099-03-01", patient: { code: "SYN-003" } }],
+    });
+    const rpc = vi.fn().mockResolvedValue({ data: { patient_id: "p-9", visit_id: "v-1", patient_created: true, visit_created: true, received_on: "2099-03-01" }, error: null });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: tables.from }) } as never);
+    await expect(receiveTube("c-1", { patient: "syn-001", day: null, orderCode: null, createOnly: true }))
+      .rejects.toThrow("SYN-001 was just used for this client: nothing was recorded. The next free code is SYN-003.");
+    await expect(receiveTube("c-1", { patient: "SYN-002", day: null, orderCode: null, createOnly: true })).rejects.toMatchObject({ next: "SYN-003" });
+    expect(rpc).not.toHaveBeenCalled();
+    // Another client's code is not this client's: recorded.
+    expect(await receiveTube("c-1", { patient: "SYN-003", day: null, orderCode: null, createOnly: true })).toMatchObject({ patient: "SYN-003", patientCreated: true });
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -384,7 +491,7 @@ describe("screens review round 2: the data seam", () => {
   };
   // A read refused for one table, with an error of PostgREST's schema cache that names an internal table.
   const refused = (table: string, tables: ReturnType<typeof fakePostgrest>) => (name: string) => name !== table ? tables.from(name) : {
-    select() { return this; }, eq() { return this; }, is() { return this; }, in() { return this; }, not() { return this; }, order() { return this; }, limit() { return this; }, maybeSingle() { return this; },
+    select() { return this; }, eq() { return this; }, is() { return this; }, in() { return this; }, not() { return this; }, order() { return this; }, limit() { return this; }, range() { return this; }, maybeSingle() { return this; },
     then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { code: "PGRST205", message: `Could not find the table 'admin.${table}' in the schema cache` } }).then(resolve),
   };
   const saved = { data: { patient_id: "p-1", visit_id: "v-1", patient_created: false, visit_created: false, received_on: "2099-03-01", tube_token: "T-7K3QF",

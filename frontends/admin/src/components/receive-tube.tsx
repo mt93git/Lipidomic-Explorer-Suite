@@ -1,24 +1,27 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "@/components/app-link";
 import { AtlasFileName } from "@/components/atlas-file-name";
 import { LabelCapture, type ConfirmedLabel } from "@/components/label-capture";
+import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { destinationLabels, fileNameWithheld, REQUEST_DESTINATIONS, receptionProblem, requestedForLabel, SAVE_NOT_CONFIRMED, type RequestDestination, type Requester } from "@/lib/atlas-request";
 import { labToday } from "@/lib/lab-time";
 import { PHOTO_MAX_BYTES, PHOTO_TOO_BIG, shrinkPhoto } from "@/lib/photo-shrink";
 import { plural } from "@/lib/samples";
-import { suggestDay, usualGap, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
+import { kindLabel, lastKind, patientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
 import { dayHeading, patientHref } from "@/lib/study-view";
 import styles from "./study.module.css";
 
 const LATE_REFUSAL = "A tube confirmed earlier was not recorded. Look at the patients list before receiving it again.";
 const LATE_UNCONFIRMED = "The save of a tube confirmed earlier could not be confirmed. Look at the patients list before receiving it again.";
 
-export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string };
+// suggested: the suggested code was used meanwhile (create-only) and this is the next free one, offered at the review.
+export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string };
+// createOnly: only when the code is the page's suggestion; the server records it only if it is still new.
 export type ReceiveInput = {
   client: string; order: string | null; patient: string; day: number | null;
-  requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null;
+  requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null; createOnly?: boolean;
 };
 type Props = {
   client: { id: string; name: string };
@@ -31,6 +34,12 @@ type Props = {
   today?: string;
   // Only when the server has a vision model configured (a local one or the OpenAI API); see lib/label-vision.ts.
   readPhoto?: (form: FormData) => Promise<{ text: string } | { error: string }>;
+  // U2: the client's tubes, oldest first (the kind of the last reception, a draw already received), and the comment's
+  // save (the server action by default).
+  draws?: readonly IntakeDraw[];
+  saveComment?: SaveComment;
+  // The client's archived patients' codes: taken, so never suggested.
+  archived?: readonly string[];
 };
 
 // "Receive a tube" (0047): read the tube's patient ID (scan, type, or photo read by a vision model), pick the day at
@@ -40,9 +49,21 @@ type Props = {
 // the client's patients beside it and the suggestions for the next one. 0051: who asked for the tube, what it is for
 // (the Behaviour Atlas, a partner centre and its recipient) and its reception date go with it and stay for the next
 // tube; after saving, the visit's Atlas token and the movie's file name (or why it is not offered), and the notice of
-// a second reception of the same draw.
-export function ReceiveTube({ client, orders, patients: initial, receive, readPhoto, requesters = [], today }: Props) {
+// a second reception of the same draw. U2 (2026-12-04): Patient or Donor first with the next code suggested, the notice
+// of a draw already received BEFORE Confirm, and a finished state ("Tube recorded", a comment, "Receive another tube",
+// "Open <code>") that replaces the label area, so a second reception is never recorded by accident. U2's review: while
+// a tube saves, its review stays with "Saving..." and nothing else can be confirmed or read; a suggested code is
+// recorded only if it is still new (else the next one is offered), and the suggestion never offers an archived code.
+export function ReceiveTube({ client, orders, patients: initial, receive, readPhoto, requesters = [], today, draws: initialDraws = [], saveComment, archived = [] }: Props) {
   const [patients, setPatients] = useState(initial);
+  // Codes found taken on this screen (a suggestion used meanwhile), counted as taken with the archived ones.
+  const [taken, setTaken] = useState<readonly string[]>([]);
+  const inFlight = useRef(false);
+  const [draws, setDraws] = useState<readonly IntakeDraw[]>(initialDraws);
+  // Each "Receive another tube" shows a new, empty label area with its first field focused.
+  const [round, setRound] = useState(0);
+  const doneHeading = useRef<HTMLHeadingElement>(null);
+  const names = new Map(requesters.map(person => [person.userId, person.name]));
   const [order, setOrder] = useState("");
   const [requestedBy, setRequestedBy] = useState("");
   const [requestedFor, setRequestedFor] = useState<RequestDestination[]>([]);
@@ -67,16 +88,21 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     partnerRecipient: requestedFor.includes("partner_centre") ? recipient.trim() || null : null,
   };
   async function confirm(label: ConfirmedLabel) {
+    // One tube at a time: a second Confirm before the answer records nothing.
+    if (inFlight.current) return;
     const problem = receptionProblem(requests);
     if (problem) { setResult({ ok: false, error: problem }); return; }
+    inFlight.current = true;
     const ticket = ++current.current;
     setSaving(count => count + 1);
     setResult(null);
     setLateError(null);
     try {
-      const outcome = await receive({ client: client.id, order: order || null, patient: label.patient, day: label.day, ...requests });
+      const outcome = await receive({ client: client.id, order: order || null, patient: label.patient, day: label.day, ...requests, ...(label.suggested ? { createOnly: true } : {}) });
       if (ticket === current.current) setResult(outcome);
       else if (!outcome.ok) setLateError(LATE_REFUSAL);
+      if (!outcome.ok && outcome.suggested) setTaken(list => [...list, label.patient]);
+      if (outcome.ok) setDraws(list => [...list, { code: outcome.tube?.storedCode ?? label.patient, day: label.day, receivedOn: outcome.tube?.receivedOn ?? requests.receivedOn ?? labToday() }]);
       // A second reception of the same draw adds no tube to the patient's count.
       if (outcome.ok && outcome.tube?.visitCreated !== false) setPatients(list => {
         const known = list.find(item => item.code.toLowerCase() === label.patient.toLowerCase());
@@ -89,11 +115,21 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       if (ticket === current.current) setResult({ ok: false, error: SAVE_NOT_CONFIRMED });
       else setLateError(LATE_UNCONFIRMED);
     } finally {
+      inFlight.current = false;
       setSaving(count => count - 1);
       setDefaultDay(labToday());
     }
   }
   const busy = saving > 0;
+  const done = result?.ok ? result : null;
+  // The result is the step's end: focus moves to it.
+  useEffect(() => { if (done) doneHeading.current?.focus(); }, [done]);
+  function another() {
+    setResult(null);
+    setLateError(null);
+    setRound(count => count + 1);
+  }
+  const receptionDate = () => receivedOn || defaultDay;
 
   const pending = patients.reduce((sum, patient) => sum + patient.pending, 0);
   return <div className="detail-grid">
@@ -143,7 +179,11 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
             <small id="receive-tube-request-hint">Today in New York unless you change it. A second tube of the same draw keeps the date of the first.</small>
           </div>
         </fieldset>
-        <LabelCapture
+        {done ? <TubeDone ref={doneHeading} client={client.id} result={done} names={names} saveComment={saveComment} onAnother={another} /> : <LabelCapture
+          key={round} focusFirst={round > 0}
+          kinds={{ initial: lastKind(draws), suggest: kind => suggestCode(kind, patients.map(patient => patient.code), [...archived, ...taken]) }}
+          saving={busy} offer={result && !result.ok ? result.suggested ?? null : null}
+          sameDraw={(patient, day) => sameDrawNotice(patient, day, draws, receptionDate(), defaultDay)}
           onConfirm={label => { void confirm(label); }}
           suggestDay={patient => suggestDay(patient, patients, gap)}
           spell={patient => patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code ?? patient}
@@ -155,13 +195,11 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
             form.set("image", image);
             return readPhoto(form);
           } : undefined}
-          last={result?.ok ? `Last recorded: ${result.message}` : null}
           onRead={() => { current.current++; setResult(null); }}
-        />
+        />}
         {busy && <p className="field-hint" role="status">Recording the tube…</p>}
         {result && !result.ok && <p className="field-error" role="alert">{result.error}</p>}
         {lateError && <p className="field-error" role="alert">{lateError}</p>}
-        {result?.ok && result.tube && <TubeReceipt tube={result.tube} />}
       </div>
     </section>
     <section className="panel" aria-labelledby="receive-tube-patients">
@@ -183,24 +221,37 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
   </div>;
 }
 
-// After saving: a second reception's notice, what the visit is requested for, its Atlas token and the movie's file name
-// (or why it is not offered). A pending day is "Day pending", and the file name never carries a day. The patient is
-// named only by its stored code; when that could not be read back the receipt says the tube was saved and names no code
-// (review round 2, A4).
-function TubeReceipt({ tube }: { tube: TubeResult }) {
-  const heading = tube.patient ? `${tube.patient} · ${dayHeading(tube.day)}` : dayHeading(tube.day);
-  return <section className={styles.receipt} aria-label={`Recorded tube ${heading}`}>
-    {!tube.patient && <p className="field-hint" role="status">The tube was saved. Its stored patient code could not be read back.</p>}
-    {!tube.visitCreated && <p className="notice warning" role="status">
+// The step's end (U2): "Tube recorded" and what was recorded (patient or donor, day, reception date, requested for),
+// a second reception's notice, the Atlas token and the movie's file name (or why it is not offered), the tube's comment,
+// then "Receive another tube" (the one filled button) and "Open <code>". A pending day is "Pending", and the file name
+// never carries a day. The patient is named only by its stored code; when that could not be read back the receipt says
+// the tube was saved and names no code (review round 2, A4), and offers no link and no comment.
+type DoneProps = { client: string; result: { message: string; tube?: TubeResult }; names: ReadonlyMap<string, string>; saveComment?: SaveComment; onAnother: () => void; ref: React.Ref<HTMLHeadingElement> };
+function TubeDone({ client, result, names, saveComment, onAnother, ref }: DoneProps) {
+  const tube = result.tube;
+  const code = tube?.patient ?? null;
+  const heading = tube ? (tube.patient ? `${tube.patient} · ${dayHeading(tube.day)}` : dayHeading(tube.day)) : result.message;
+  return <section className={`${styles.receipt} ${styles.done} ${styles.wrap}`} aria-label={`Recorded tube ${heading}`}>
+    <h3 ref={ref} tabIndex={-1}>Tube recorded</h3>
+    {tube && !tube.patient && <p className="field-hint" role="status">The tube was saved. Its stored patient code could not be read back.</p>}
+    {tube && !tube.visitCreated && <p className="notice warning" role="status">
       <strong>Second reception of this draw.</strong> One more reception of {heading} is recorded on the same visit{tube.receivedOn ? `: its reception date stays ${tube.receivedOn}` : ""}{tube.token ? <> and it keeps its token <span className="mono">{tube.token}</span></> : null}.
     </p>}
-    <dl className={styles.requests}>
+    {tube ? <dl className={styles.requests}>
+      {tube.patient && <div><dt>{kindLabel(patientKind(tube.patient))}</dt><dd className="mono">{tube.patient}</dd></div>}
+      <div><dt>Day</dt><dd>{tube.day === null ? "Pending" : tube.day}</dd></div>
       <div><dt>Received</dt><dd>{tube.receivedOn ?? "Date not recorded"}</dd></div>
       <div><dt>Requested for</dt><dd>{tube.requestedFor ? requestedForLabel(tube.requestedFor, null) : "Could not be read back"}</dd></div>
-    </dl>
+    </dl> : <p>{result.message}</p>}
     {/* The same rule as the patient page: a file name only while the Atlas request is active, built only from what the
         database stored (review A4, A7, S2, S4). */}
-    {tube.token && <AtlasFileName key={tube.token} token={tube.token} patientCode={tube.storedCode ?? ""} receivedOn={tube.receivedOn ?? null}
+    {tube?.token && <AtlasFileName key={tube.token} token={tube.token} patientCode={tube.storedCode ?? ""} receivedOn={tube.receivedOn ?? null}
       withheld={fileNameWithheld({ requestedFor: tube.requestedFor, readBack: tube.readBack !== false && tube.storedCode != null })} />}
+    {tube?.visitId && tube.storedCode && <TubeCommentField client={client} patient={tube.storedCode} visit={tube.visitId} label="Add a comment"
+      initial={tube.comment} names={names} save={saveComment} />}
+    <div className={styles.doneActions}>
+      <button type="button" className="button" onClick={onAnother}>Receive another tube</button>
+      {code && <Link className={`button secondary ${styles.wrap}`} href={patientHref(client, code)}>Open {code}</Link>}
+    </div>
   </section>;
 }

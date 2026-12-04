@@ -38,6 +38,10 @@ function readLabel(text: string) {
   fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
 }
+// U2: the step ends in "Tube recorded" (its region names the tube) instead of the label field; "Receive another tube"
+// brings the label field back.
+const recorded = (name: string) => screen.findByRole("region", { name: `Recorded tube ${name}` });
+const another = () => fireEvent.click(screen.getByRole("button", { name: "Receive another tube" }));
 const side = () => screen.getByRole("heading", { name: /patients?$/ }).closest("section")!;
 const patientDays = (code: string) => within(side()).getByText(code).closest("div")!.querySelector("dd");
 const CEDAR = { id: "example-cedar", name: "Example Cedar" };
@@ -80,16 +84,17 @@ describe("receive a tube (demo store)", () => {
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText("Last recorded: SYN-001 · day 21")).toBeVisible();
+    expect(await recorded("SYN-001 · D21")).toBeVisible();
 
     // A new patient: no suggestion; Day pending.
+    another();
     readLabel("Yale-012");
     expect(screen.getByLabelText("Day of the visit")).toHaveValue(null);
     expect(screen.queryByRole("button", { name: /Use suggested/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText("Last recorded: Yale-012 · day pending")).toBeVisible();
+    expect(await recorded("Yale-012 · Day pending")).toBeVisible();
 
     const after = (await intakeOf());
     expect(after.patients.find(patient => patient.code === "SYN-001")?.days).toEqual([0, 7, 14, 21]);
@@ -106,24 +111,26 @@ describe("receive a tube (demo store)", () => {
     expect(screen.getByText("Patient SYN-099")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText("Last recorded: SYN-099 · day pending")).toBeVisible();
+    expect(await recorded("SYN-099 · Day pending")).toBeVisible();
     expect((await intakeOf()).patients.map(patient => patient.code)).toContain("SYN-099");
   });
 
-  it("clears the last tube's line as soon as the next label is read, and shows it as one line above the label field", async () => {
+  // U2: the last tube's result is the step's end, in place of the label field; the next tube starts from "Receive another
+  // tube", and the result is gone from then on.
+  it("shows the last tube's result in place of the label field, and drops it for the next tube", async () => {
     const intake = (await intakeOf());
     render(<ReceiveTube client={CEDAR} orders={intake.orders} patients={intake.patients} receive={receiveTubeAction} />);
     readLabel("Yale-012");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    const last = await screen.findByText("Last recorded: Yale-012 · day pending");
-    expect(last).toHaveAttribute("role", "status");
-    expect(last.compareDocumentPosition(screen.getByLabelText("Label text")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await recorded("Yale-012 · Day pending")).toBeVisible();
+    expect(screen.queryByLabelText("Label text")).toBeNull();
+    another();
     readLabel("SYN-002");
     expect(screen.getByRole("button", { name: "Confirm" })).toBeVisible();
-    expect(screen.queryByText(/Last recorded/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Recorded tube/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
-    expect(screen.queryByText(/Last recorded/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /^Recorded tube/ })).not.toBeInTheDocument();
   });
 
   it("refreshes the client's patients panel after every Confirm, Day pending included", async () => {
@@ -134,13 +141,14 @@ describe("receive a tube (demo store)", () => {
     readLabel("syn-002");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByText("Last recorded: SYN-002 · day pending");
+    await recorded("SYN-002 · Day pending");
     expect(patientDays("SYN-002")).toHaveTextContent(/^Days 0, 7, 14 · 4 tubes · 1 day pending$/);
     expect(side()).toHaveTextContent("Usual gap between visits: 7 days · 1 tube with day pending.");
+    another();
     readLabel("Yale-012");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByText("Last recorded: Yale-012 · day pending");
+    await recorded("Yale-012 · Day pending");
     expect(within(side()).getByRole("heading")).toHaveTextContent("5 patients");
     expect(patientDays("Yale-012")).toHaveTextContent(/^1 tube · 1 day pending$/);
     expect(side()).toHaveTextContent("2 tubes with day pending");
@@ -153,7 +161,7 @@ describe("receive a tube (demo store)", () => {
     readLabel("SYN-003");
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: 21" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByText("Last recorded: SYN-003 · day 21");
+    await recorded("SYN-003 · D21");
     expect(patientDays("SYN-003")).toHaveTextContent(/^Days 0, 7, 14, 21 · 4 tubes$/);
   });
 
@@ -167,11 +175,13 @@ describe("receive a tube (demo store)", () => {
 
 describe("receive a tube: who asked, what for, the reception date, the token and the file name (0051)", () => {
   const requesters = [{ userId: "example-staff", name: "Demo Operator", kind: "lab_staff" as const }, { userId: "example-requester", name: "Demo Requester", kind: "client_member" as const }];
+  // U2: a tube already recorded on screen is closed with "Receive another tube" first.
   const confirmPending = async (code: string) => {
+    if (screen.queryByRole("button", { name: "Receive another tube" })) another();
     readLabel(code);
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    return screen.findByText(`Last recorded: ${code} · day pending`);
+    return recorded(`${code} · Day pending`);
   };
 
   it("lists the requesters of the lab and of the client, defaults the date to today and sends them all with the tube", async () => {
@@ -192,7 +202,7 @@ describe("receive a tube: who asked, what for, the reception date, the token and
     readLabel("SYN-001");
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByText("Last recorded: SYN-001 · day 21");
+    expect(await screen.findByRole("heading", { name: "Tube recorded" })).toBeVisible();
     expect(receive).toHaveBeenCalledWith({ client: "example-cedar", order: null, patient: "SYN-001", day: 21, requestedBy: "example-requester",
       requestedFor: ["behaviour_atlas", "partner_centre"], partnerRecipient: "Synthetic centre", receivedOn: "2099-02-28" });
   });
@@ -232,7 +242,7 @@ describe("receive a tube: who asked, what for, the reception date, the token and
     // The same pending draw on the same date: the same visit and token, no new tube in the side panel.
     await confirmPending("P-91");
     const again = screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" });
-    expect(within(again).getByRole("status")).toHaveTextContent(`Second reception of this draw. One more reception of P-91 · Day pending is recorded on the same visit: its reception date stays 2099-03-01 and it keeps its token ${token}.`);
+    expect(within(again).getByText(/^Second reception of this draw\./).closest("[role=status]")).toHaveTextContent(`Second reception of this draw. One more reception of P-91 · Day pending is recorded on the same visit: its reception date stays 2099-03-01 and it keeps its token ${token}.`);
     expect(patientDays("P-91")).toHaveTextContent(/^1 tube · 1 day pending$/);
   });
 
@@ -255,11 +265,13 @@ describe("receive a tube: who asked, what for, the reception date, the token and
 
 // The review of 4 December 2026 (docs/integration/admin-atlas-bridge-review-screens.md).
 describe("receive a tube: findings of the screens review", () => {
+  // U2: a tube already recorded on screen is closed with "Receive another tube" first.
   const confirmPending = async (code: string) => {
+    if (screen.queryByRole("button", { name: "Receive another tube" })) another();
     readLabel(code);
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    return screen.findByText(`Last recorded: ${code} · day pending`);
+    return screen.findByRole("heading", { name: "Tube recorded" });
   };
   const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "P-91", day: null, patientCreated: true, visitCreated: true, visitId: "v-1", receivedOn: "2099-03-01",
     token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051", requestedFor: ["behaviour_atlas"], readBack: true, storedCode: "P-91", ...extra });
@@ -291,22 +303,20 @@ describe("receive a tube: findings of the screens review", () => {
     }
   });
 
-  // Review A3: B is read while A is still saving; A's late answer must not show next to B's label.
-  it("never shows a late answer for one tube next to another tube", async () => {
+  // Review A3, then U2's review: B cannot be read while A is still saving (the label area waits), so A's answer is
+  // only ever shown next to A.
+  it("never shows a late answer for one tube next to another tube: no other label is read while one saves", async () => {
     let finish: (value: { ok: true; message: string; tube: TubeResult }) => void = () => {};
     const receive = vi.fn(() => new Promise<{ ok: true; message: string; tube: TubeResult }>(resolve => { finish = resolve; }));
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
     readLabel("P-91");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    readLabel("SYN-002");
-    expect(screen.getByText("Patient SYN-002")).toBeVisible();
+    expect(screen.queryByLabelText("Label text")).toBeNull();
+    expect(screen.getByText("Patient P-91")).toBeVisible();
     await act(async () => { finish({ ok: true, message: "P-91 · day pending", tube: tube() }); });
-    expect(screen.queryByRole("region", { name: /^Recorded tube/ })).toBeNull();
-    expect(screen.queryByRole("group", { name: /^File name for/ })).toBeNull();
-    expect(screen.queryByText(/Last recorded: P-91/)).toBeNull();
-    expect(screen.getByText("Patient SYN-002")).toBeVisible();
-    expect(patientDays("P-91")).toHaveTextContent(/^1 tube · 1 day pending$/); // the tube itself was saved
+    expect(screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" })).toBeVisible();
+    expect(patientDays("P-91")).toHaveTextContent(/^1 tube · 1 day pending$/);
   });
 
   // Review A4 and S4: what the database stored could not be read back: no file name, and the page says so.
@@ -454,17 +464,20 @@ describe("receive a tube: screens review round 2", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   };
 
-  // A3: a label of another patient that is only suggested ("SYN-002 extra") is the next tube too.
+  // A3: a label of another patient that is only suggested ("SYN-002 extra") is the next tube too; while P-91 saves no
+  // label at all is read (U2's review), so its receipt never shows next to another.
   it("A3: never shows a receipt or file name of one tube next to a suggested label of another", async () => {
     const { receive, settle } = deferred();
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
     confirmPending("P-91");
-    readLabel("SYN-002 extra");
-    expect(screen.getByRole("button", { name: "Use Patient SYN-002" })).toBeVisible();
+    expect(screen.queryByLabelText("Label text")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Use Patient/ })).toBeNull();
     await act(async () => { settle().resolve({ ok: true, message: "P-91 · day pending", tube: tube() }); });
+    expect(screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" })).toBeVisible();
+    another();
+    readLabel("SYN-002 extra");
     expect(screen.queryByRole("region", { name: /^Recorded tube/ })).toBeNull();
     expect(screen.queryByRole("group", { name: /^File name for/ })).toBeNull();
-    expect(screen.queryByText(/Last recorded: P-91/)).toBeNull();
     expect(screen.getByRole("button", { name: "Use Patient SYN-002" })).toBeVisible();
   });
 
@@ -473,6 +486,7 @@ describe("receive a tube: screens review round 2", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
     confirmPending("P-91");
     await screen.findByRole("region", { name: "Recorded tube P-91 · Day pending" });
+    another();
     readLabel("SYN-002 extra");
     expect(screen.queryByRole("region", { name: /^Recorded tube/ })).toBeNull();
     expect(screen.queryByRole("group", { name: /^File name for/ })).toBeNull();
@@ -480,17 +494,20 @@ describe("receive a tube: screens review round 2", () => {
   });
 
   // A24: an error for one tube never shows next to another, and never repeats the code it was refused for.
-  it("A24: a late refusal of one tube never shows its code or its error next to another tube", async () => {
+  it("A24: a refusal of one tube shows with that tube only, and goes away with the next label", async () => {
     const { receive, settle } = deferred();
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
     // (A record-number-like label never reaches Confirm: the label field refuses it without showing it.)
     confirmPending("SYN-091");
-    readLabel("SYN-002");
+    expect(screen.queryByLabelText("Label text")).toBeNull();
     await act(async () => { settle().resolve({ ok: false, error: "The requester must be lab staff or a live client member" }); });
+    expect(screen.getByText("Patient SYN-091")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("The requester must be lab staff or a live client member");
+    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    readLabel("SYN-002");
     expect(screen.getByText("Patient SYN-002")).toBeVisible();
     expect(document.body).not.toHaveTextContent(/SYN-091/);
-    expect(document.body).not.toHaveTextContent("The requester must be lab staff or a live client member");
-    expect(screen.getByRole("alert")).toHaveTextContent("A tube confirmed earlier was not recorded. Look at the patients list before receiving it again.");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("A24: the action refuses a record-number-like patient code before the store, without repeating it", async () => {
@@ -519,6 +536,7 @@ describe("receive a tube: screens review round 2", () => {
     const receipt = await screen.findByRole("region", { name: "Recorded tube Day pending" });
     expect(receipt).toHaveTextContent("The tube was saved. Its stored patient code could not be read back.");
     expect(receipt).not.toHaveTextContent("P-91");
-    expect(screen.getByText("Last recorded: Tube saved · day pending")).toBeVisible();
+    expect(within(receipt).getByRole("heading", { name: "Tube recorded" })).toBeVisible();
+    expect(within(receipt).queryByRole("link", { name: /^Open/ })).toBeNull();
   });
 });

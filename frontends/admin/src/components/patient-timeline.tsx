@@ -1,9 +1,11 @@
 import Link from "@/components/app-link";
 import { AtlasFileName } from "@/components/atlas-file-name";
 import { AtlasToggle } from "@/components/atlas-toggle";
+import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { VisitAtlasActions } from "@/components/visit-atlas-actions";
 import { isAtlasBridgeCode } from "@/lib/atlas-file-name";
 import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
+import { tubeComment } from "@/lib/study-intake";
 import { dayHeading, patientTubes, statusLabel, type PatientOverview } from "@/lib/study-view";
 import styles from "./study.module.css";
 
@@ -18,7 +20,8 @@ export type TimelineAtlas = { statuses: Readonly<Record<string, string>>; notice
 // Atlas token with the Atlas's status and the movie's file name, the actions to remove (or make) the Atlas request and
 // to correct the reception date, and the samples derived from it, grouped by study and order (matrix, sample, the
 // Atlas toggle). A tube not split yet says so. A pending day is "Day pending", never a day.
-export function PatientTimeline({ overview, atlas, requesters = [] }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[] }) {
+// U2: each tube's comment (0054) under its line. saveComment: for tests only (the field calls the server action).
+export function PatientTimeline({ overview, atlas, requesters = [], saveComment }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[]; saveComment?: SaveComment }) {
   const { patient } = overview;
   const tubes = patientTubes(overview);
   const names = new Map(requesters.map(person => [person.userId, person.name]));
@@ -56,6 +59,7 @@ export function PatientTimeline({ overview, atlas, requesters = [] }: { overview
               <div><dt>Requested for</dt><dd>{requestedForLabel(visit.requestedFor, visit.partnerRecipient)}{!requested && visit.requestClearedAt ? " · Atlas request removed" : ""}</dd></div>
               {visit.requestedBy && <div><dt>Asked by</dt><dd>{names.get(visit.requestedBy) ?? "Someone no longer listed"}</dd></div>}
             </dl>
+            <TubeCommentField client={overview.clientId} patient={patient.code} visit={visit.id} label="Comments" initial={tubeComment(visit)} names={names} save={saveComment} />
             {visit.tubeToken && <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null}
               status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />}
             <VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}

@@ -6,6 +6,7 @@ import { looksLikeRecordNumber } from "./atlas-file-name";
 import { mergeDemoRequests, takenTokens, type Requester, type RequestInput } from "./atlas-request";
 import { DataError, plural } from "./samples";
 import { labToday } from "./lab-time";
+import { readSampleLabel } from "./sample-label";
 import type { DemoStudyState, Patient, Visit } from "./study";
 
 // admin.receive_tube's refusal of a record-number-like patient code (0050), word for word.
@@ -15,9 +16,19 @@ export const PATIENT_RECORD_NUMBER = "Use a patient pseudonym without a medical 
 export type IntakePatient = { code: string; days: number[]; pending: number };
 export type IntakeOrder = { code: string; title: string };
 // requesters: who may ask for a tube of this client (lab staff and the client's live members, 0051).
-export type ClientIntake = { client: { id: string; name: string }; orders: IntakeOrder[]; patients: IntakePatient[]; usualGap: number | null; requesters?: Requester[] };
-// The requests of 0051 are optional: today's call (patient, day, order) keeps working.
-export type TubeInput = { patient: string; day: number | null; orderCode: string | null } & Partial<RequestInput>;
+// draws: the client's tubes (visits), oldest first, for the kind of the last reception and the notice of a draw already
+// received (U2, 2026-12-04).
+export type IntakeDraw = { code: string; day: number | null; receivedOn: string | null };
+// archived: the codes of the client's archived patients, taken for the suggested code (never offered again).
+export type ClientIntake = {
+  client: { id: string; name: string }; orders: IntakeOrder[]; patients: IntakePatient[]; usualGap: number | null; requesters?: Requester[];
+  draws?: IntakeDraw[]; archived?: string[];
+};
+// The requests of 0051 are optional: today's call (patient, day, order) keeps working. createOnly: the code was the
+// suggested one ("Use suggested: X"): it must still be new for the client when the tube is saved, else nothing is
+// recorded (two tabs, two people).
+export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean } & Partial<RequestInput>;
+// comment: the tube's comment as stored (0054), read back with the rest; a second reception shows the one already there.
 // patient: the code as stored, read back after saving; null when it could not be read (the receipt then names no code,
 // never the typed one: review round 2, A4). visitCreated false: a second reception of the same
 // draw (its reception date stays). token and issue: the visit's Atlas token, once it was requested for the Atlas (by
@@ -26,7 +37,7 @@ export type TubeInput = { patient: string; day: number | null; orderCode: string
 export type TubeResult = {
   patient: string | null; day: number | null; patientCreated: boolean; visitCreated: boolean;
   visitId?: string; receivedOn?: string | null; token?: string | null; issue?: string | null; requestedFor?: string[] | null;
-  readBack?: boolean; storedCode?: string | null;
+  readBack?: boolean; storedCode?: string | null; comment?: TubeComment | null;
 };
 
 // The client's usual gap between two visits of a patient: the most frequent difference between consecutive dated visits
@@ -87,6 +98,11 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   const patients = [...state.patients];
   const visits = [...state.visits];
   let patient = patients.find(item => item.clientId === clientId && item.code.toLowerCase() === input.patient.toLowerCase());
+  // A suggested code (create-only) that exists by now: nothing is recorded, and the next one is offered.
+  if (patient && input.createOnly) {
+    const own = patients.filter(item => item.clientId === clientId).map(item => item.code);
+    throw new CodeTakenError(patient.code, suggestCode(patientKind(patient.code), own));
+  }
   const patientCreated = !patient;
   if (!patient) {
     patient = { id: nextId(), clientId, code: input.patient, status: "pending_clinical", diseaseCategory: null };
@@ -108,6 +124,7 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
     result: {
       patient: patient.code, day: input.day, patientCreated, visitCreated, visitId: merged.id, receivedOn: merged.receivedOn ?? null,
       token: merged.tubeToken ?? null, issue: merged.tubeIssue ?? null, requestedFor: merged.requestedFor ?? [], readBack: true, storedCode: patient.code,
+      comment: tubeComment(merged),
     },
   };
 }
@@ -118,3 +135,91 @@ export function tubeMessage(result: TubeResult): string {
   const visit = result.day === null ? "day pending" : `day ${result.day}${result.visitCreated ? "" : " (visit already there)"}`;
   return `${result.patient ?? "Tube saved"} · ${visit}`;
 }
+
+// ---------------------------------------------------------------- U2 (2026-12-04): kind, suggested code, same draw
+
+// The client's tubes as Receive a tube needs them, oldest first (the caller's order): the patient's code, the day and
+// the reception date.
+export function intakeDraws(patients: readonly Pick<Patient, "id" | "code">[], visits: readonly Pick<Visit, "patientId" | "day" | "receivedOn">[]): IntakeDraw[] {
+  const code = new Map(patients.map(patient => [patient.id, patient.code]));
+  return visits.flatMap(visit => code.has(visit.patientId) ? [{ code: code.get(visit.patientId)!, day: visit.day, receivedOn: visit.receivedOn ?? null }] : []);
+}
+
+// No column says whether a patient is a donor: the code's prefix does. "Donor" in any case is a donor, and so is the
+// single letter D, as migration 0051 defines a donor code (0051_atlas_bridge.sql line 55, admin.is_atlas_bridge_code:
+// p_code !~ '^[Dd]-', the Atlas's healthy donor); anything else is a patient.
+export type PatientKind = "patient" | "donor";
+const CODE = /^([A-Za-z]+)-?(\d+)$/;
+const DONOR_PREFIXES = new Set(["d", "donor"]);
+export const patientKind = (code: string): PatientKind => DONOR_PREFIXES.has(CODE.exec(code.trim())?.[1].toLowerCase() ?? "") ? "donor" : "patient";
+export const kindLabel = (kind: PatientKind) => kind === "donor" ? "Donor" : "Patient";
+// The kind of the client's last reception, or null without one.
+export const lastKind = (draws: readonly IntakeDraw[]): PatientKind | null => draws.length ? patientKind(draws[draws.length - 1].code) : null;
+
+// The next code of that kind: the client's prefix most used for it by its LIVE patients (its most used spelling; a tie
+// goes to the first in alphabetical order), the highest number recorded with it plus one, with the client's zero
+// padding. taken: the client's archived codes; they never give the prefix but their numbers count, so an archived code
+// is never offered. Null without a live code of that kind, or when the label reader would not read the code back as
+// itself (a record-number-like number, for one).
+export function suggestCode(kind: PatientKind, codes: readonly string[], taken: readonly string[] = []): string | null {
+  const prefixes = new Map<string, { count: number; spellings: Map<string, number>; highest: number; width: number }>();
+  for (const code of codes) {
+    const match = CODE.exec(code.trim());
+    if (!match || patientKind(code) !== kind) continue;
+    const key = match[1].toLowerCase();
+    const entry = prefixes.get(key) ?? { count: 0, spellings: new Map(), highest: -1, width: 0 };
+    entry.count++;
+    entry.spellings.set(match[1], (entry.spellings.get(match[1]) ?? 0) + 1);
+    entry.highest = Math.max(entry.highest, Number(match[2]));
+    entry.width = Math.max(entry.width, match[2].length);
+    prefixes.set(key, entry);
+  }
+  const most = <T,>(items: Iterable<[T, number]>, name: (item: T) => string) =>
+    [...items].sort((a, b) => b[1] - a[1] || name(a[0]).localeCompare(name(b[0]), "en"))[0]?.[0];
+  const best = most([...prefixes].map(([key, entry]) => [key, entry.count] as [string, number]), key => key);
+  if (best === undefined) return null;
+  const entry = prefixes.get(best)!;
+  for (const code of taken) {
+    const match = CODE.exec(code.trim());
+    if (match && match[1].toLowerCase() === best) entry.highest = Math.max(entry.highest, Number(match[2]));
+  }
+  const code = `${most(entry.spellings, spelling => spelling)}-${String(entry.highest + 1).padStart(entry.width, "0")}`;
+  const read = readSampleLabel(code).label;
+  return read && read.patient === code && read.day === undefined && read.tube === undefined ? code : null;
+}
+
+// A suggested code that is no longer new when the tube is saved (create-only): nothing was recorded; next: the next free
+// code of the same kind (null without one), offered on the page.
+export class CodeTakenError extends DataError {
+  readonly next: string | null;
+  constructor(code: string, next: string | null) {
+    super(`${code} was just used for this client: nothing was recorded. ${next ? `The next free code is ${next}.` : "Read the label again."}`);
+    this.next = next;
+  }
+}
+
+// The confirm step's notice of a second reception, before Confirm: the same patient (any case) and day, or the same
+// pending draw (day pending, same reception date), as admin.receive_tube reuses a visit. Null when it is a new draw.
+export const SAME_DRAW = "this records a second tube of the same draw.";
+export function sameDrawNotice(patient: string, day: number | null, draws: readonly IntakeDraw[], receptionDate: string, today: string): string | null {
+  const same = draws.find(draw => draw.code.toLowerCase() === patient.toLowerCase()
+    && (day === null ? draw.day === null && draw.receivedOn === receptionDate : draw.day === day));
+  if (!same) return null;
+  return same.receivedOn === today ? `Already received today: ${SAME_DRAW}` : same.receivedOn ? `Already received on ${same.receivedOn}: ${SAME_DRAW}` : `Already received: ${SAME_DRAW}`;
+}
+
+// ---------------------------------------------------------------- the tube's comment (0054)
+
+export type TubeComment = { comment: string | null; commentBy: string | null; commentAt: string | null };
+export const COMMENT_MAX = 280;
+// admin.set_visit_comment's refusals, word for word.
+export const COMMENT_RECORD_NUMBER = "A comment must not contain a medical record number";
+export const COMMENT_TOO_LONG = "A comment is 280 characters at most";
+// The comment's problem before it is sent (the database checks the same), never repeating the text.
+export function commentProblem(text: string): string | null {
+  const clean = text.trim();
+  if (clean.length > COMMENT_MAX) return COMMENT_TOO_LONG;
+  return looksLikeRecordNumber(clean) ? COMMENT_RECORD_NUMBER : null;
+}
+export const tubeComment = (visit: Pick<Visit, "comment" | "commentBy" | "commentAt">): TubeComment | null =>
+  visit.comment ? { comment: visit.comment, commentBy: visit.commentBy ?? null, commentAt: visit.commentAt ?? null } : null;

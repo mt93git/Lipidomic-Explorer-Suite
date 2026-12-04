@@ -6,7 +6,7 @@ import { applyDemoState } from "../samples-demo";
 import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
 import { demoPeopleSeed } from "../people";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { intakePatients, receiveTubeInDemo, rosterPatients, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
+import { CodeTakenError, intakeDraws, intakePatients, patientKind, receiveTubeInDemo, rosterPatients, suggestCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -31,23 +31,25 @@ export async function demoStudyState(): Promise<DemoStudyState> {
 }
 
 // The client's recent live orders (newest first, for "Arrived with order") and its patients with their tubes' days.
+// Live mode reads the client's patients and tubes by client_id, page by page (as getPatientRoster); the archived
+// patients' codes come apart (archived): the suggested code never offers one.
 export async function getClientIntake(client: { id: string; name: string }): Promise<ClientIntake> {
   if (live()) {
     const db = await adminDb();
-    const [orders, patients] = await Promise.all([
+    const [orders, patients, visits] = await Promise.all([
       db.from("order").select("code, title").eq("client_id", client.id).is("archived_at", null).order("order_number", { ascending: false }).limit(RECENT_ORDERS),
-      db.from("patient").select("id, code").eq("client_id", client.id).is("archived_at", null),
+      clientPatients(db, client.id),
+      // Oldest first: the last one gives the kind preselected on Receive a tube (U2).
+      readPaged<{ patient_id: string; day: number | null; received_on: string | null }>(() =>
+        db.from("visit").select("patient_id, day, received_on").eq("client_id", client.id).is("archived_at", null).order("created_at").order("id")),
     ]);
     if (orders.error) throw refusal(orders.error);
-    if (patients.error) throw refusal(patients.error);
-    const patientRows = (patients.data ?? []) as { id: string; code: string }[];
-    const visits = patientRows.length
-      ? await db.from("visit").select("patient_id, day").in("patient_id", patientRows.map(row => row.id)).is("archived_at", null)
-      : { data: [], error: null };
-    if (visits.error) throw refusal(visits.error);
-    const list = intakePatients(patientRows, ((visits.data ?? []) as { patient_id: string; day: number | null }[]).map(row => ({ patientId: row.patient_id, day: row.day })));
+    const patientRows = patients.filter(row => !row.archived_at);
+    const tubes = visits.map(row => ({ patientId: row.patient_id, day: row.day, receivedOn: row.received_on }));
+    const list = intakePatients(patientRows, tubes);
     return {
-      client, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id),
+      client, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id), draws: intakeDraws(patientRows, tubes),
+      archived: patients.filter(row => row.archived_at).map(row => row.code),
       orders: ((orders.data ?? []) as { code: string; title: string | null }[]).map(row => ({ code: row.code, title: row.title ?? "" })),
     };
   }
@@ -57,8 +59,16 @@ export async function getClientIntake(client: { id: string; name: string }): Pro
     .sort((a, b) => b.code.localeCompare(a.code))
     .slice(0, RECENT_ORDERS)
     .map(order => ({ code: order.code, title: order.description }));
-  const list = intakePatients(state.patients.filter(patient => patient.clientId === client.id), state.visits);
-  return { client, orders, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id) };
+  const own = state.patients.filter(patient => patient.clientId === client.id);
+  const list = intakePatients(own, state.visits);
+  return { client, orders, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id), draws: intakeDraws(own, state.visits), archived: [] };
+}
+
+// Every patient of the client, archived ones included (their codes stay taken), page by page by client_id.
+type Db = Awaited<ReturnType<typeof adminDb>>;
+function clientPatients(db: Db, clientId: string) {
+  return readPaged<{ id: string; code: string; archived_at: string | null }>(() =>
+    db.from("patient").select("id, code, archived_at").eq("client_id", clientId).order("id"));
 }
 
 // PostgREST answers RANGE_PAGE rows at most (its max-rows, 1000 by default): a read that can pass that goes page by
@@ -155,6 +165,15 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     // 0051: who asked, what for, the reception date (null: today in New York for a new visit; a reused visit keeps its own).
     // The requester goes to a uuid parameter: checked before the call (review A12).
     if (input.requestedBy != null && !isUuid(input.requestedBy)) throw new DataError("Choose who asked for the tube from the list.");
+    // A suggested code is create-only (U2's review): decided now, at save time and before the reception is recorded,
+    // from every code of the client (an archived one is taken too).
+    if (input.createOnly) {
+      const codes = await clientPatients(db, clientId);
+      const used = codes.find(row => row.code.toLowerCase() === input.patient.toLowerCase());
+      if (used) {
+        throw new CodeTakenError(used.code, suggestCode(patientKind(used.code), codes.filter(row => !row.archived_at).map(row => row.code), codes.filter(row => row.archived_at).map(row => row.code)));
+      }
+    }
     let answer: { data: unknown; error: DbError | null };
     try {
       answer = await db.rpc("receive_tube", {
@@ -174,6 +193,10 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     const read = await db.from("visit").select("received_on, tube_token, tube_issue, requested_for, patient:patient(code)").eq("id", row.visit_id).maybeSingle()
       .then(result => result, () => ({ data: null, error: { message: "unreadable" } }));
     const stored = (read.error ? null : read.data) as { received_on?: unknown; tube_token?: unknown; tube_issue?: unknown; requested_for?: unknown; patient?: { code?: unknown } | null } | null;
+    // The comment already on the visit (a second reception): the lab-only admin.visit_comment (0054); unreadable, none.
+    const noted = await db.from("visit_comment").select("comment, comment_by, comment_at").eq("visit_id", row.visit_id).maybeSingle()
+      .then(result => result, () => ({ data: null, error: { message: "unreadable" } }));
+    const note = (noted.error ? null : noted.data) as { comment?: unknown; comment_by?: unknown; comment_at?: unknown } | null;
     const text = (value: unknown) => typeof value === "string" ? value : null;
     const storedCode = text(stored?.patient?.code);
     const requestedFor = Array.isArray(stored?.requested_for) && stored.requested_for.every(item => typeof item === "string") ? stored.requested_for as string[] : null;
@@ -184,6 +207,7 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     return {
       patient: readBack ? storedCode : null, day: input.day, patientCreated: row.patient_created, visitCreated: row.visit_created,
       visitId: row.visit_id, ...source, requestedFor: readBack ? requestedFor : null, readBack, storedCode: readBack ? storedCode : null,
+      comment: readBack && note ? tubeComment({ comment: text(note.comment), commentBy: text(note.comment_by), commentAt: text(note.comment_at) }) : null,
     };
   }
   const state = await demoStudyState();

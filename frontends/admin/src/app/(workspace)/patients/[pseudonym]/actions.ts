@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { CORRECTION_NEEDS_DATE } from "@/lib/atlas-request";
-import { setAtlasMark, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
+import { setAtlasMark, setTubeComment, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
 import { DataError } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
+import { commentProblem, type TubeComment } from "@/lib/study-intake";
 import { patientHref } from "@/lib/study-view";
 
 export type AtlasState = { error?: string };
@@ -77,4 +78,29 @@ export async function setVisitReceivedOnAction(_previous: VisitState, form: Form
   const value = form.get("receivedOn");
   if (typeof value !== "string" || !value.trim()) return { error: CORRECTION_NEEDS_DATE };
   return visitAction(form, (client, patient, visit) => setVisitReceivedOn(client, patient, visit, value.trim()));
+}
+
+// A tube's comment (0054), saved from the patient page and from Receive a tube's finished state: the same stored text.
+// Called directly (not a form), so the field keeps what was typed when it is refused; a refusal never repeats it.
+export type CommentInput = { client: string; patient: string; visit: string; comment: string };
+export type CommentState = ({ ok: true } & TubeComment) | { ok: false; error: string };
+export async function saveTubeCommentAction(input: CommentInput): Promise<CommentState> {
+  const session = await getAppSession();
+  if (!session) return redirectAfterAction("/sign-in");
+  if (session.view !== "staff") return redirectAfterAction("/client/home");
+  const client = String(input.client ?? "");
+  const patient = String(input.patient ?? "").trim();
+  const visit = String(input.visit ?? "");
+  const comment = typeof input.comment === "string" ? input.comment : "";
+  if (!VISIT.test(visit) || !session.clients.some(item => item.id === client) || !patient) return { ok: false, error: "That visit is not valid." };
+  const problem = commentProblem(comment);
+  if (problem) return { ok: false, error: problem };
+  try {
+    const saved = await setTubeComment(client, patient, visit, comment, session.userId);
+    revalidatePath(`/patients/${encodeURIComponent(patient)}`);
+    return { ok: true, ...saved };
+  } catch (error) {
+    if (error instanceof DataError) return { ok: false, error: error.message };
+    throw error;
+  }
 }

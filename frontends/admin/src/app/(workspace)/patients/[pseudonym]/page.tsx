@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { PatientTimeline } from "@/components/patient-timeline";
+import styles from "@/components/study.module.css";
 import { atlasStatuses } from "@/lib/atlas-status";
 import { readAtlasStatus } from "@/lib/data/atlas-status";
 import { getRequesters } from "@/lib/data/study-intake";
@@ -32,7 +33,7 @@ export default async function PatientPage({ params, searchParams }: Props) {
     <div className="page-heading">
       <div>
         <div className="eyebrow"><Link href={`/clients/${encodeURIComponent(client.id)}`}>{client.name}</Link> / Patient</div>
-        <h1 className="mono">{overview.patient.code}</h1>
+        <h1 className={`mono ${styles.wrap}`}>{overview.patient.code}</h1>
         <p>{overview.studies.length ? <>In {overview.studies.map((study, i) => <span key={study.id}>{i > 0 && ", "}<Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</span>)}</> : "In no study yet: no sample of its tubes is in an order of a study."}</p>
       </div>
       <div className="heading-actions"><Link className="button secondary" href={`/receive?client=${encodeURIComponent(client.id)}`}>Receive a tube</Link></div>

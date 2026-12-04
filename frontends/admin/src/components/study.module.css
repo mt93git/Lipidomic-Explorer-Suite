@@ -45,3 +45,14 @@
 .visitForms form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .visitForms input[type="date"] { border: 1px solid #bfcbd5; padding: 4px 8px; border-radius: 5px; font: inherit; font-size: var(--text-xs); }
 .receipt { margin: 12px 0 0; }
+
+/* U2 (2026-12-04): a tube's comment, on the patient page and Receive a tube's finished state; one line growing to three. */
+.comment { margin: 8px 0; max-width: 560px; }
+.comment textarea { display: block; width: 100%; min-height: 0; resize: none; border: 1px solid #bfcbd5; padding: 10px 12px; border-radius: 5px; background: white; color: var(--ink); }
+.comment small { display: block; color: var(--muted); font-size: var(--text-xs); margin-top: 5px; }
+.commentActions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+/* Receive a tube's finished state: what was recorded, then its two ends. */
+.doneActions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+/* U2's review: a long code (the review, the finished state and its Open link, the patient page heading) wraps instead of
+   widening the page at 390 px. */
+.wrap { overflow-wrap: anywhere; min-width: 0; }

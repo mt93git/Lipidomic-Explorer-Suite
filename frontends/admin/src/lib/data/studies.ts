@@ -7,6 +7,7 @@ import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
+import { commentProblem, type TubeComment } from "../study-intake";
 import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
@@ -201,6 +202,8 @@ type VisitRow = {
   tube_token?: string | null; tube_issue?: string | null; requested_by?: string | null; requested_for?: string[] | null; partner_recipient?: string | null;
   received_on?: string | null; atlas_requested_at?: string | null; requested_for_cleared_at?: string | null;
 };
+// 0054: a tube's comment, in the lab-only admin.visit_comment (never a column of admin.visit, which clients read).
+type CommentRow = { visit_id: string; comment: string | null; comment_by: string | null; comment_at: string | null };
 type SampleRow = { id: string; sample_code: string; order_id: string; matrix: string | null; visit_id: string | null; patient_term: string | null; time_point_term: string | null };
 type Db = Awaited<ReturnType<typeof admin>>;
 const SAMPLE_COLUMNS = "id, sample_code, order_id, matrix, visit_id, patient_term, time_point_term";
@@ -310,6 +313,10 @@ export async function getPatientOverview(client: { id: string; name: string }, p
   const visitRows = await db.from("visit").select(VISIT_COLUMNS).eq("patient_id", row.id).is("archived_at", null);
   if (visitRows.error) throw refusal(visitRows.error);
   const tubes = (visitRows.data ?? []) as VisitRow[];
+  // Each tube's comment (0054): this page is lab staff's only, and so is admin.visit_comment.
+  const commentRows = tubes.length ? await db.from("visit_comment").select("visit_id, comment, comment_by, comment_at").in("visit_id", tubes.map(item => item.id)) : none;
+  if (commentRows.error) throw refusal(commentRows.error);
+  const comments = new Map(((commentRows.data ?? []) as CommentRow[]).map(item => [item.visit_id, item]));
   const sampleRows = tubes.length ? await db.from("sample").select(SAMPLE_COLUMNS).in("visit_id", tubes.map(item => item.id)).is("archived_at", null) : none;
   if (sampleRows.error) throw refusal(sampleRows.error);
   const rows = (sampleRows.data ?? []) as SampleRow[];
@@ -319,7 +326,10 @@ export async function getPatientOverview(client: { id: string; name: string }, p
   const studyIds = [...new Set([...orders.values()].map(item => item.study_id).filter((id): id is string => Boolean(id)))];
   const studyRows = studyIds.length ? await db.from("study").select("id, client_id, code, title").in("id", studyIds).order("study_number") : none;
   if (studyRows.error) throw refusal(studyRows.error);
-  const visits = tubes.map(item => toVisit(item, orders));
+  const visits = tubes.map((item): Visit => {
+    const note = comments.get(item.id);
+    return { ...toVisit(item, orders), ...(note ? { comment: note.comment, commentBy: note.comment_by, commentAt: note.comment_at } : {}) };
+  });
   const visitIds = new Set(visits.map(item => item.id));
   return {
     clientId: client.id, clientName: client.name, patient: toPatient(row), visits,
@@ -408,6 +418,27 @@ export async function setVisitReceivedOn(clientId: string, patientCode: string, 
     throw new DataError(PENDING_DATE_TAKEN);
   }
   await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? { ...visit, receivedOn } : item) });
+}
+
+// The tube's comment (0054, admin.set_visit_comment; the roles that receive tubes): trimmed, empty clears it, 280
+// characters at most, never a record-number-like text. Only a visit of THAT patient of THAT client, as above. author:
+// the signed-in user, for the demo (the database takes auth.uid()). Answers what was stored.
+export async function setTubeComment(clientId: string, patientCode: string, visitId: string, text: string, author: string): Promise<TubeComment> {
+  const problem = commentProblem(text);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { data, error } = await db.rpc("set_visit_comment", { p_visit_id: visitId, p_comment: text });
+    if (error) throw atlasRefusal(error);
+    const saved = (data ?? {}) as { comment?: string | null; comment_by?: string | null; comment_at?: string | null };
+    return { comment: saved.comment ?? null, commentBy: saved.comment_by ?? null, commentAt: saved.comment_at ?? null };
+  }
+  const state = await demoState();
+  const { visit } = demoVisit(state, clientId, patientCode, visitId);
+  const comment = text.trim() || null;
+  const saved: TubeComment = { comment, commentBy: comment ? author : null, commentAt: comment ? new Date().toISOString() : null };
+  await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? { ...visit, ...saved } : item) });
+  return saved;
 }
 
 function demoVisit(state: DemoStudyState, clientId: string, patientCode: string, visitId: string) {
