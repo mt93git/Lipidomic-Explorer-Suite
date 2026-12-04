@@ -33,12 +33,13 @@ export const ALL_TABLES = [
   'name_map', 'dataset', 'signature', 'audit_event', 'job', 'release_policy', 'invitation', 'shipping_instructions', 'access_request', 'deliverable',
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
-  'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision',
+  'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
-// Internal state updated by triggers and covered by its own tests.
-export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision'];
+// Internal state updated by triggers and covered by its own tests; visit_comment (0054): the lab's comment on a tube,
+// kept out of the audit trail on purpose (its own comment_by and comment_at say who and when).
+export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 
@@ -121,6 +122,10 @@ export async function seedAll(db) {
     await q('INSERT INTO admin.client_clinical_sync(client_id, checked_at) VALUES ($1, now())', [c]);
     await q("INSERT INTO admin.client_clinical_source(client_id, site, file_id, enabled, set_by) VALUES ($1, $2, $3, $4, $5)",
       [c, `https://synthetic${k}-my.sharepoint.com/personal/synthetic_person_${k}`, `0a1b2c3d-0000-4000-8000-00000000000${k}`, k === 1, U.admin]);
+  }
+  // 0054: the lab's comment on client B's visit (lab-only); a database stopped before 0054 has no such table.
+  if ((await q("SELECT to_regclass('admin.visit_comment') IS NOT NULL AS present")).rows[0].present) {
+    await q("INSERT INTO admin.visit_comment(visit_id, comment, comment_by, comment_at) VALUES ($1, 'Synthetic lab comment', $2, now())", [id(217), U.operator]);
   }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);
