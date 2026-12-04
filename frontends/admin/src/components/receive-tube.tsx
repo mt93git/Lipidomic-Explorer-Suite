@@ -165,7 +165,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       </div>
     </section>
     <section className="panel" aria-labelledby="receive-tube-patients">
-      <div className="eyebrow">Patients of {client.name} · <Link href={`/patients?client=${encodeURIComponent(client.id)}`}>See all</Link></div>
+      <div className="eyebrow">Patients of {client.name} · <Link href={`/patients?client=${encodeURIComponent(client.id)}`}>See all patients</Link></div>
       <h2 id="receive-tube-patients">{plural(patients.length, "patient")}</h2>
       <p className="field-hint">Usual gap between visits: {gap === null ? "not known yet" : plural(gap, "day")}{pending ? ` · ${plural(pending, "tube")} with day pending` : ""}.</p>
       {patients.length

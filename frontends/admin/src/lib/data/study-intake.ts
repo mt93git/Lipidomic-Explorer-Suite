@@ -61,20 +61,35 @@ export async function getClientIntake(client: { id: string; name: string }): Pro
   return { client, orders, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id) };
 }
 
+// PostgREST answers RANGE_PAGE rows at most (its max-rows, 1000 by default): a read that can pass that goes page by
+// page, in a stable order, as data/audit.ts's readIn does.
+const RANGE_PAGE = 1000;
+type Ranged = { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: DbError | null }> };
+async function readPaged<T>(query: () => Ranged): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += RANGE_PAGE) {
+    const { data, error } = await query().range(from, from + RANGE_PAGE - 1);
+    if (error) throw refusal(error);
+    const rows = (data ?? []) as T[];
+    out.push(...rows);
+    if (rows.length < RANGE_PAGE) return out;
+  }
+}
+
 // The Patients page and the client page (U1, 2026-12-04): each client's patients with their tubes' days and clinical
-// status, in the side panel's order. One read per client, as getClientIntake does; demo mode reads the demo store.
+// status, in the side panel's order. Live mode reads the client's patients and visits by client_id, by id, page by
+// page (no in() over patient ids: its URL fails for a large client); demo mode reads the demo store.
 export async function getPatientRoster(clients: readonly { id: string; name: string }[]): Promise<ClientRoster[]> {
   if (live()) {
     const db = await adminDb();
     return Promise.all(clients.map(async (client): Promise<ClientRoster> => {
-      const patients = await db.from("patient").select("id, code, status").eq("client_id", client.id).is("archived_at", null);
-      if (patients.error) throw refusal(patients.error);
-      const rows = (patients.data ?? []) as { id: string; code: string; status: RosterPatient["status"] }[];
-      const visits = rows.length
-        ? await db.from("visit").select("patient_id, day").in("patient_id", rows.map(row => row.id)).is("archived_at", null)
-        : { data: [], error: null };
-      if (visits.error) throw refusal(visits.error);
-      const tubes = ((visits.data ?? []) as { patient_id: string; day: number | null }[]).map(row => ({ patientId: row.patient_id, day: row.day }));
+      const [rows, visits] = await Promise.all([
+        readPaged<{ id: string; code: string; status: RosterPatient["status"] }>(() =>
+          db.from("patient").select("id, code, status").eq("client_id", client.id).is("archived_at", null).order("id")),
+        readPaged<{ patient_id: string; day: number | null }>(() =>
+          db.from("visit").select("patient_id, day").eq("client_id", client.id).is("archived_at", null).order("id")),
+      ]);
+      const tubes = visits.map(row => ({ patientId: row.patient_id, day: row.day }));
       return { client: { id: client.id, name: client.name }, patients: rosterPatients(rows, tubes) };
     }));
   }

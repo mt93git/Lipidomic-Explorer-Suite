@@ -1,6 +1,8 @@
 // U1 of the 2026-12-04 UX sweep: patients reachable from the menu (/patients), from the client page and from Clients,
 // for lab staff only. Demo mode through the real session (cookies), plus the live reads over a fake PostgREST.
 // Synthetic data only.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,6 +36,7 @@ const { sidebarNavigation } = await import("@/lib/navigation");
 const { seedDemoStudies } = await import("@/lib/study");
 const { statusLabel } = await import("@/lib/study-view");
 const { fakePostgrest } = await import("./helpers/fake-postgrest");
+const { default: directory } = await import("@/components/directory.module.css");
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -143,13 +146,49 @@ describe("/patients", () => {
     expect(screen.queryAllByRole("region")).toHaveLength(0);
   });
 
-  it("a client-zone user gets what the patient page gives them", async () => {
-    jar.set(viewCookie, "client");
-    const patient = await PatientPage({ params: Promise.resolve({ pseudonym: "SYN-003" }), searchParams: Promise.resolve({ client: "example-cedar" }) }).catch((error: Error) => error.message);
-    const patients = await PatientsPage({ searchParams: Promise.resolve({}) }).catch((error: Error) => error.message);
-    expect(patient).toMatch(/^redirect:/);
-    expect(patients).toBe(patient);
+  it("exactly 20 patients in view, split across two clients: no filter; 21 split across two clients: the filter", async () => {
+    await addPatients("example-harbor", 16, "SYN-H"); // + Example Cedar's 4 = 20
+    const twenty = await patientsPage();
+    expect(rowsOf(screen.getByRole("region", { name: "Example Cedar" })).length + rowsOf(screen.getByRole("region", { name: "Example Harbor" })).length).toBe(20);
+    expect(screen.queryByLabelText("Filter by patient code")).toBeNull();
+    twenty.unmount();
+
+    await addPatients("example-atlas", 1, "SYN-A"); // 21: 4 + 16 + 1 over three clients, the filter counts them all
+    await patientsPage();
+    expect(screen.getByLabelText("Filter by patient code")).toBeVisible();
   });
+
+  it("21 patients split across two clients: the filter", async () => {
+    await addPatients("example-harbor", 17, "SYN-H"); // + Example Cedar's 4 = 21
+    await patientsPage();
+    expect(screen.getAllByRole("region")).toHaveLength(2);
+    expect(screen.getByLabelText("Filter by patient code")).toBeVisible();
+  });
+
+  it("a client id that is not one of the session's clients is not found, alone or beside a known one", async () => {
+    await expect(PatientsPage({ searchParams: Promise.resolve({ client: "example-nowhere" }) })).rejects.toThrow("not-found");
+    await expect(PatientsPage({ searchParams: Promise.resolve({ client: ["example-cedar", "example-nowhere"] }) })).rejects.toThrow("not-found");
+    await expect(PatientsPage({ searchParams: Promise.resolve({ client: "example-cedar,example-nowhere" }) })).rejects.toThrow("not-found");
+  });
+
+  it("a client-zone user asking for /patients?client=<id> gets what the patient page gives them", async () => {
+    jar.set(viewCookie, "client");
+    for (const client of [undefined, "example-cedar", "example-nowhere"]) {
+      const patient = await PatientPage({ params: Promise.resolve({ pseudonym: "SYN-003" }), searchParams: Promise.resolve({ client: client ?? "example-cedar" }) }).catch((error: Error) => error.message);
+      const patients = await PatientsPage({ searchParams: Promise.resolve(client ? { client } : {}) }).catch((error: Error) => error.message);
+      expect(patient).toMatch(/^redirect:/);
+      expect(patients).toBe(patient);
+    }
+  });
+
+  it("patient codes wrap anywhere in the table, and the roster has no inline style", async () => {
+    await addPatients("example-harbor", 1, "SYN-LONG-CODE-WITHOUT-ANY-SPACE-THAT-WOULD-WIDEN-THE-PAGE");
+    const { container } = await patientsPage({ client: "example-harbor" });
+    const cell = screen.getByRole("link", { name: /^SYN-LONG-CODE/ }).closest("td")!;
+    expect(cell).toHaveClass(directory.code);
+    expect(container.querySelectorAll("[style]")).toHaveLength(0);
+  });
+
 });
 
 describe("Client page and Clients", () => {
@@ -162,6 +201,34 @@ describe("Client page and Clients", () => {
     expect(links.at(-1)).toHaveAttribute("href", "/patients?client=example-cedar");
     expect(links.slice(0, -1).map(link => link.getAttribute("href"))).toEqual(
       (await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.map(patient => `/patients/${patient.code}?client=example-cedar`));
+  });
+
+  it("client page: the codes wrap anywhere, so a long code cannot widen the page at 390 px", async () => {
+    render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
+    const codes = within(screen.getByRole("list", { name: "First patients" })).getAllByRole("listitem");
+    for (const code of codes) expect(code).toHaveClass(directory.code);
+    const css = readFileSync(resolve(process.cwd(), "src/components/directory.module.css"), "utf8");
+    expect(css).toMatch(/\n\.code \{[^}]*overflow-wrap: anywhere;/);
+  });
+
+  it("client page of an archived client: the count and the codes as plain text, no link, no Receive a tube", async () => {
+    const clients = await import("@/lib/data/clients");
+    const cedar = (await clients.getClient("example-cedar"))!;
+    vi.spyOn(clients, "getClient").mockResolvedValueOnce({ ...cedar, archivedAt: "2099-01-01T00:00:00Z" });
+    const one = render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
+    const panel = screen.getByRole("region", { name: "Patients" });
+    expect(within(panel).getByText("4 patients")).toBeVisible();
+    const codes = (await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.map(patient => patient.code);
+    expect(within(within(panel).getByRole("list", { name: "First patients" })).getAllByRole("listitem").map(item => item.textContent)).toEqual(codes);
+    expect(within(panel).queryAllByRole("link")).toHaveLength(0);
+    one.unmount();
+
+    const meridian = (await clients.getClient("example-meridian"))!;
+    vi.spyOn(clients, "getClient").mockResolvedValueOnce({ ...meridian, archivedAt: "2099-01-01T00:00:00Z" });
+    render(await ClientPage({ params: Promise.resolve({ id: "example-meridian" }), searchParams: Promise.resolve({}) }));
+    const empty = screen.getByRole("region", { name: "Patients" });
+    expect(within(empty).getByText("No patients.")).toBeVisible();
+    expect(within(empty).queryAllByRole("link")).toHaveLength(0);
   });
 
   it("client page: eight codes at most", async () => {
@@ -200,9 +267,9 @@ describe("Client page and Clients", () => {
     spy.mockRestore();
   });
 
-  it("Receive a tube: the side panel heading has a quiet See all link", async () => {
+  it("Receive a tube: the side panel heading has a quiet See all patients link", async () => {
     render(await ReceivePage({ searchParams: Promise.resolve({ client: "example-cedar" }) }));
-    const link = screen.getByRole("link", { name: "See all" });
+    const link = screen.getByRole("link", { name: "See all patients" });
     expect(link).toHaveAttribute("href", "/patients?client=example-cedar");
     expect(link).not.toHaveClass("button");
   });
@@ -230,8 +297,9 @@ describe("live reads", () => {
         { id: "p4", client_id: B, code: "SYN-001", status: "pending_clinical", archived_at: null },
       ],
       visit: [
-        { patient_id: "p1", day: 14, archived_at: null }, { patient_id: "p1", day: 0, archived_at: null }, { patient_id: "p1", day: null, archived_at: null },
-        { patient_id: "p2", day: 7, archived_at: "2099-01-01T00:00:00Z" },
+        { id: "v1", client_id: A, patient_id: "p1", day: 14, archived_at: null }, { id: "v2", client_id: A, patient_id: "p1", day: 0, archived_at: null },
+        { id: "v3", client_id: A, patient_id: "p1", day: null, archived_at: null },
+        { id: "v4", client_id: A, patient_id: "p2", day: 7, archived_at: "2099-01-01T00:00:00Z" },
       ],
     });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => db } as never);
@@ -247,6 +315,50 @@ describe("live reads", () => {
       ["Example C", []],
     ]);
     expect(statusLabel(roster[0].patients[1].status)).toBe("Complete");
+  });
+
+  // PostgREST answers 1000 rows at most (max-rows): the fake caps each answer the same way. An in() over every patient
+  // id builds a URL too long for a large client: refuseIn makes the fake refuse it on the visits.
+  function cappedDb(tables: Parameters<typeof fakePostgrest>[0], { refuseIn = false } = {}) {
+    const db = fakePostgrest(tables, {}, { maxRows: 1000 });
+    const from = db.from;
+    db.from = (table: string) => {
+      const query = from(table);
+      if (refuseIn && table === "visit") query.in = () => { throw new Error("in() over the patient ids: the URL fails for a large client"); };
+      return query;
+    };
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => db } as never);
+  }
+  const code = (n: number) => `SYN-${String(n).padStart(4, "0")}`;
+  const manyPatients = () => [
+    ...Array.from({ length: 1001 }, (_, i) => ({ id: `p${String(1001 - i).padStart(4, "0")}`, client_id: A, code: code(i + 1), status: "pending_clinical", archived_at: null })),
+    { id: "q1", client_id: B, code: "SYN-B", status: "pending_clinical", archived_at: null },
+  ];
+
+  it("1001 patients: every one is read, page by page, in the side panel's order", async () => {
+    live.on = true;
+    cappedDb({ patient: manyPatients(), visit: [] });
+    const [roster] = await getPatientRoster([{ id: A, name: "Example A" }]);
+    expect(roster.patients).toHaveLength(1001);
+    expect(roster.patients.map(item => item.code)).toEqual(Array.from({ length: 1001 }, (_, i) => code(i + 1)));
+  });
+
+  it("a large client's visits are read by client, not by an in() over its patient ids", async () => {
+    live.on = true;
+    cappedDb({ patient: manyPatients(), visit: [{ id: "v1", client_id: A, patient_id: "p0001", day: 0, archived_at: null }] }, { refuseIn: true });
+    const [roster] = await getPatientRoster([{ id: A, name: "Example A" }]);
+    expect(roster.patients.find(item => item.code === code(1001))).toMatchObject({ days: [0], pending: 0 });
+  });
+
+  it("1001 visits: every tube is read, page by page", async () => {
+    live.on = true;
+    const visit = Array.from({ length: 1001 }, (_, i) => ({ id: `v${String(i).padStart(4, "0")}`, client_id: A, patient_id: i % 2 ? "p1" : "p2", day: i % 2 ? i : null, archived_at: null }));
+    cappedDb({
+      patient: [{ id: "p1", client_id: A, code: "SYN-001", status: "complete", archived_at: null }, { id: "p2", client_id: A, code: "SYN-002", status: "pending_clinical", archived_at: null }],
+      visit: [...visit, { id: "w1", client_id: B, patient_id: "q1", day: 3, archived_at: null }],
+    });
+    const [roster] = await getPatientRoster([{ id: A, name: "Example A" }]);
+    expect(roster.patients.map(item => [item.code, item.days.length, item.pending])).toEqual([["SYN-001", 500, 0], ["SYN-002", 0, 501]]);
   });
 
   it("the counts are the live patients of each client", async () => {

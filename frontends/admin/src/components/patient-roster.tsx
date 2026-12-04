@@ -36,12 +36,12 @@ export function PatientRoster({ sections }: { sections: RosterSection[] }) {
       <input id={`${id}-filter`} type="search" value={query} autoComplete="off" spellCheck={false} onChange={event => setQuery(event.target.value)} />
     </div>}
     {wanted && !shown.length && <p className="muted" role="status">No patient matches.</p>}
-    {shown.map(({ client, rows, matches }) => <section className={directory.card} style={{ marginTop: 20 }} aria-labelledby={`${id}-${client.id}`} key={client.id}>
-      <h2 className={directory.boxTitle}><span id={`${id}-${client.id}`}>{client.name}</span> <span className="muted" style={{ fontWeight: 400 }}>{plural(rows.length, "patient")}</span></h2>
+    {shown.map(({ client, rows, matches }) => <section className={`${directory.card} ${directory.roster}`} aria-labelledby={`${id}-${client.id}`} key={client.id}>
+      <h2 className={directory.boxTitle}><span id={`${id}-${client.id}`}>{client.name}</span> <span className={`muted ${directory.count}`}>{plural(rows.length, "patient")}</span></h2>
       <div className={`${directory.inset} ${directory.scroll}`}><table className={directory.table} aria-label={`Patients of ${client.name}`}>
         <thead><tr><th scope="col">Patient</th><th scope="col">Tubes</th><th scope="col">Status</th></tr></thead>
         <tbody>{matches.map(row => <tr key={row.code}>
-          <td className={directory.mono}><Link href={row.href}>{row.code}</Link></td>
+          <td className={`${directory.mono} ${directory.code}`}><Link href={row.href}>{row.code}</Link></td>
           <td>{row.tubes}</td>
           <td>{row.status}</td>
         </tr>)}</tbody>

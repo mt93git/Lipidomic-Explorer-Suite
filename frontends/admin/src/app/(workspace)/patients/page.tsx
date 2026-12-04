@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { PatientRoster, PatientsEmpty, type RosterSection } from "@/components/patient-roster";
 import { getPatientRoster } from "@/lib/data/study-intake";
@@ -19,6 +20,9 @@ export default async function PatientsPage({ searchParams }: { searchParams: Pro
   const params = await searchParams;
   const clients = [...session.clients].sort((a, b) => a.name.localeCompare(b.name));
   const chosen = parseFilters(params, clients).clients;
+  // A client id that is not one of the session's clients is not found (parseFilters drops it; the page would show all).
+  const asked = [params.client ?? []].flat().flatMap(value => value.split(",")).map(value => value.trim()).filter(Boolean);
+  if (asked.some(id => !chosen.includes(id))) notFound();
   const scope = chosen.length ? clients.filter(client => chosen.includes(client.id)) : clients;
   const roster = await getPatientRoster(scope);
   const sections: RosterSection[] = roster.filter(item => item.patients.length > 0).map(item => ({

@@ -92,11 +92,13 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
             : patients.length
             ? <>
               <p>{plural(patients.length, "patient")}</p>
-              <ul className={directory.list} aria-label="First patients">{patients.slice(0, PATIENT_LINKS).map(patient => <li key={patient.code}>
-                <Link className="mono" href={patientHref(client.id, patient.code)}>{patient.code}</Link></li>)}</ul>
-              <p><Link href={`/patients?client=${encodeURIComponent(client.id)}`}>See all {plural(patients.length, "patient")}</Link></p>
+              <ul className={directory.list} aria-label="First patients">{patients.slice(0, PATIENT_LINKS).map(patient => <li className={directory.code} key={patient.code}>
+                {client.archivedAt ? <span className="mono">{patient.code}</span>
+                  : <Link className="mono" href={patientHref(client.id, patient.code)}>{patient.code}</Link>}</li>)}</ul>
+              {!client.archivedAt && <p><Link href={`/patients?client=${encodeURIComponent(client.id)}`}>See all {plural(patients.length, "patient")}</Link></p>}
             </>
-            : <PatientsEmpty clientId={client.id} />}
+            // An archived client's card is read-only: the count and the codes, no link and no Receive a tube.
+            : client.archivedAt ? <p className="muted">No patients.</p> : <PatientsEmpty clientId={client.id} />}
         </div>
       </section>
     </div>

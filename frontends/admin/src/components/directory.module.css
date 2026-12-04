@@ -56,6 +56,11 @@
 .inset { margin: 16px 18px; }
 .inset .table td, .inset .table th { padding: 11px 13px; }
 .list { margin: 0 0 10px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+/* Patients (U1): a client's section on the Patients page, its patient count beside the bold name, and a patient code,
+   which wraps anywhere so a long one cannot widen the page at 390 px. */
+.roster { margin-top: 20px; }
+.count { font-weight: 400; }
+.code { overflow-wrap: anywhere; }
 .switchRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .switchRow p { margin: 0; }
 .manage { margin-top: 22px; display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 20px; align-items: start; }
