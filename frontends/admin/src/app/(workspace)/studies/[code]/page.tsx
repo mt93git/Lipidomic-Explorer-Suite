@@ -4,12 +4,12 @@ import Link from "@/components/app-link";
 import { StudyDatasetPanel } from "@/components/study-dataset-panel";
 import { StudyMatrix } from "@/components/study-matrix";
 import styles from "@/components/study.module.css";
-import { getAtlasMovieCounts } from "@/lib/data/atlas-movies";
+import { atlasStatuses } from "@/lib/atlas-status";
+import { readAtlasStatus } from "@/lib/data/atlas-status";
 import { getStudyDatasets } from "@/lib/data/study-datasets";
 import { getStudyOverview } from "@/lib/data/studies";
-import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
-import { studyAtlasCodes } from "@/lib/study-view";
+import { studyAtlasDraws } from "@/lib/study-view";
 
 type Props = { params: Promise<{ code: string }>; searchParams?: Promise<{ published?: string; atlas?: string }> };
 const CODE = /^STD\d{3,}$/i;
@@ -31,8 +31,10 @@ export default async function StudyPage({ params, searchParams }: Props) {
   if (!overview) notFound();
   const datasets = await getStudyDatasets(overview.study.code);
   const orders = [...new Set(overview.samples.map(item => item.orderCode).filter(Boolean))].sort();
-  const atlasCodes = atlasOnly ? studyAtlasCodes(overview) : [];
-  const movieCounts = atlasOnly ? getAtlasMovieCounts(atlasCodes) : {};
+  // 0051: each Atlas code with its visit's token and the Atlas's status of it (read from its status file, this request only).
+  const atlasDraws = atlasOnly ? studyAtlasDraws(overview) : [];
+  const tokens = atlasDraws.flatMap(draw => draw.token && draw.issue ? [{ key: draw.code, token: draw.token, issue: draw.issue }] : []);
+  const atlas = atlasStatuses(tokens, atlasOnly ? readAtlasStatus(tokens) : { readable: false }, new Date());
   const studyPath = `/studies/${overview.study.code}`;
   return <>
     <div className="page-heading">
@@ -53,11 +55,12 @@ export default async function StudyPage({ params, searchParams }: Props) {
         <Link className="filter-chip" href={studyPath} aria-current={atlasOnly ? undefined : "page"}>All samples</Link>
         <Link className="filter-chip" href={`${studyPath}?atlas=1`} aria-current={atlasOnly ? "page" : undefined}>Atlas</Link>
       </nav>
-      {atlasOnly ? (atlasCodes.length > 0
-        ? <ul className={styles.atlasCodes} aria-label="Atlas codes">{atlasCodes.map(code => {
-          const count = movieCounts[code];
-          return <li key={code}><span className="mono">{code}</span>{count === undefined ? null : <> · {plural(count, "movie")}</>}</li>;
-        })}</ul>
+      {atlasOnly && atlas.notice && <p className="notice warning" role="status">{atlas.notice}</p>}
+      {atlasOnly ? (atlasDraws.length > 0
+        ? <ul className={styles.atlasCodes} aria-label="Atlas codes">{atlasDraws.map(draw => <li key={draw.code}>
+          <span className="mono">{draw.code}</span>
+          {draw.token ? <> · <span className="mono">{draw.token}</span> · {atlas.statuses[draw.code]}</> : <> · No Atlas token: request the visit on the patient page</>}
+        </li>)}</ul>
         : <p className="empty-state">No samples in this study are marked for the Atlas.</p>)
         : <StudyMatrix overview={overview} />}
     </section>

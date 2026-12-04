@@ -20,3 +20,9 @@ export function formatLabInstant(iso: string): string {
   const value = new Date(iso);
   return Number.isNaN(value.getTime()) ? "" : instant.format(value);
 }
+
+const isoDay = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: LAB_TIME_ZONE });
+// "2099-03-01": today in the lab's zone, as admin.receive_tube defaults a new visit's reception date (0051).
+export function labToday(now: Date = new Date()): string {
+  return isoDay.format(now);
+}

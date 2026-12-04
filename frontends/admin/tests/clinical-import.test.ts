@@ -54,7 +54,8 @@ async function workbook(): Promise<File> {
 
 describe("clinical workbook import (demo)", () => {
   it("previews and applies only the allowlist; dropped columns and real dates never reach the preview, the rows or the store", async () => {
-    await receiveTube("example-cedar", { patient: "SYN-002", day: null, orderCode: "ORD057" });
+    // 0051: the tube's own reception date places it (database review R25); here it is the order's, 2026-11-02.
+    await receiveTube("example-cedar", { patient: "SYN-002", day: null, orderCode: "ORD057", receivedOn: "2026-11-02" });
     const form = new FormData();
     form.set("client", "example-cedar");
     form.set("workbook", await workbook());
@@ -82,9 +83,23 @@ describe("clinical workbook import (demo)", () => {
     const stored = await readDemoStudies();
     const syn2 = stored!.patients.find(patient => patient.code === "SYN-002")!;
     expect(stored!.visits.filter(visit => visit.patientId === syn2.id).map(visit => visit.day).sort((a, b) => a! - b!)).toEqual([0, 7, 12, 14]);
-    const kept = JSON.stringify(stored);
+    // The visit's reception date is the lab's (typed at reception), not a value of the workbook.
+    const kept = JSON.stringify(stored).replaceAll('"receivedOn":"2026-11-02"', "");
     expect(kept).not.toMatch(SECRETS);
     for (const day of epochDays) expect(kept).not.toContain(day);
+  });
+
+  // Database review R25: the order's shipment date is not the date of every tube of the order. A tube of ORD057
+  // (shipped 2026-11-02) received on 2026-12-20 is not the draw of 2026-11-01.
+  it("places a pending tube by its own reception date, not by its order's shipment date", async () => {
+    await receiveTube("example-cedar", { patient: "SYN-002", day: null, orderCode: "ORD057", receivedOn: "2026-12-20" });
+    const form = new FormData();
+    form.set("client", "example-cedar");
+    form.set("workbook", await workbook());
+    const result = await previewClinicalAction(form);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.preview).toMatchObject({ visitsDated: 0 });
+    expect(result.preview.rows.find(row => row.patient === "SYN-002")).toMatchObject({ visit_days: [] });
   });
 
   it("Apply re-reads the rows: smuggled keys and date-shaped values are dropped before they are stored", async () => {

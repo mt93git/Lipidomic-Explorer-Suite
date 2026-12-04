@@ -1,18 +1,27 @@
 import Link from "@/components/app-link";
+import { AtlasFileName } from "@/components/atlas-file-name";
 import { AtlasToggle } from "@/components/atlas-toggle";
-import type { AtlasMovieCounts } from "@/lib/data/atlas-movies";
-import { plural } from "@/lib/samples";
+import { VisitAtlasActions } from "@/components/visit-atlas-actions";
+import { isAtlasBridgeCode } from "@/lib/atlas-file-name";
+import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
 import { dayHeading, patientTubes, statusLabel, type PatientOverview } from "@/lib/study-view";
 import styles from "./study.module.css";
 
 const yesNo = (value: boolean | null | undefined) => value === null || value === undefined ? null : value ? "Yes" : "No";
 
-// One patient of a client (0047): status and the approved clinical fields, then the tubes (visits) by day, each with its
-// Behaviour Atlas code (or why it has none) and the samples derived from it, grouped by study and order (matrix,
-// sample, the Atlas toggle). A tube not split yet says so.
-export function PatientTimeline({ overview, movieCounts = {} }: { overview: PatientOverview; movieCounts?: AtlasMovieCounts }) {
+// The Atlas's view of the visits' tokens (lib/atlas-status.ts): the status text by visit id, and the page's notice
+// when the Atlas has not read the registry lately.
+export type TimelineAtlas = { statuses: Readonly<Record<string, string>>; notice: string | null };
+
+// One patient of a client (0047): status and the approved clinical fields, then the tubes (visits) by day, each with
+// its Behaviour Atlas code (or why it has none), its requests (0051: what for, who asked, the reception date), its
+// Atlas token with the Atlas's status and the movie's file name, the actions to remove (or make) the Atlas request and
+// to correct the reception date, and the samples derived from it, grouped by study and order (matrix, sample, the
+// Atlas toggle). A tube not split yet says so. A pending day is "Day pending", never a day.
+export function PatientTimeline({ overview, atlas, requesters = [] }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[] }) {
   const { patient } = overview;
   const tubes = patientTubes(overview);
+  const names = new Map(requesters.map(person => [person.userId, person.name]));
   const facts: [string, string | number | null | undefined][] = [
     ["Disease category", patient.diseaseCategory], ["Diagnosis", patient.diagnosis], ["Age", patient.age === 90 ? "90 or older" : patient.age],
     ["Sex", patient.sex], ["Hospitalized", yesNo(patient.hospitalized)], ["Care level", patient.careLevel],
@@ -29,24 +38,36 @@ export function PatientTimeline({ overview, movieCounts = {} }: { overview: Pati
     </section>
     <section className="panel" aria-labelledby="visits-title">
       <div className="eyebrow">Follow-up</div><h2 id="visits-title">Tubes by day</h2>
+      {atlas?.notice && <p className="notice warning" role="status">{atlas.notice}</p>}
       {tubes.length === 0
         ? <p className="empty-state">No tube yet.</p>
-        : <ol className={styles.timeline} aria-label="Tubes">{tubes.map(({ visit, atlas, groups }) => {
-          const movieCount = atlas.error === null ? movieCounts[atlas.code] : undefined;
-          return <li className={styles.visit} key={visit.id}>
-            <h3>{dayHeading(visit.day)}{visit.label ? ` · ${visit.label}` : ""}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</h3>
-            <p className={styles.code} data-error={atlas.error !== null}>
-              {atlas.error === null ? <>Atlas code <span className="mono">{atlas.code}</span></> : <>No Atlas code: {atlas.error}</>}
-              {movieCount !== undefined && <> · {plural(movieCount, "movie")}</>}
-            </p>
+        : <ol className={styles.timeline} aria-label="Tubes">{tubes.map(({ visit, atlas: code, groups }) => {
+          const heading = dayHeading(visit.day);
+          const requested = isAtlasRequested(visit);
+          return <li className={styles.visit} key={visit.id} id={`visit-${visit.id}`}>
+            <h3>{heading}{visit.label ? ` · ${visit.label}` : ""}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</h3>
+            {visit.day === null
+              ? <p className={styles.code}>No Atlas code yet: the day is pending.</p>
+              : <p className={styles.code} data-error={code.error !== null}>
+                {code.error === null ? <>Atlas code <span className="mono">{code.code}</span></> : <>No Atlas code: {code.error}</>}
+              </p>}
+            <dl className={styles.requests} aria-label={`Requests of ${heading}`}>
+              <div><dt>Received</dt><dd>{visit.receivedOn ?? "Date not recorded"}</dd></div>
+              <div><dt>Requested for</dt><dd>{requestedForLabel(visit.requestedFor, visit.partnerRecipient)}{!requested && visit.requestClearedAt ? " · Atlas request removed" : ""}</dd></div>
+              {visit.requestedBy && <div><dt>Asked by</dt><dd>{names.get(visit.requestedBy) ?? "Someone no longer listed"}</dd></div>}
+            </dl>
+            {visit.tubeToken && <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null}
+              status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />}
+            <VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
+              requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={isAtlasBridgeCode(patient.code)} />
             {groups.length === 0
               ? <p className="muted"><small>Tube received{visit.orderCode ? ` with ${visit.orderCode}` : ""} · not split yet.</small></p>
               : groups.map(group => <div className={styles.group} key={`${group.study?.code ?? ""}-${group.orderCode}`}>
                 <h4>{group.study ? <><Link className="mono" href={`/studies/${group.study.code}`}>{group.study.code}</Link> · {group.study.title}</> : "No study"} · Order <Link className="mono" href={`/orders/${group.orderCode}`}>{group.orderCode}</Link></h4>
-                <ul className={styles.samples} aria-label={`Samples of ${dayHeading(visit.day)} in ${group.study?.code ?? "no study"} ${group.orderCode}`}>{group.samples.map(item => <li className={styles.sample} key={item.code} id={item.code}>
+                <ul className={styles.samples} aria-label={`Samples of ${heading} in ${group.study?.code ?? "no study"} ${group.orderCode}`}>{group.samples.map(item => <li className={styles.sample} key={item.code} id={item.code}>
                   <span className={styles.chip}>{item.matrix ?? "sample"}</span>
                   <Link className="mono" href={`/samples/${item.code}`}>{item.code}</Link>
-                  <AtlasToggle client={overview.clientId} patient={patient.code} sample={item.code} marked={item.atlas} atlas={atlas} movieCount={movieCount} />
+                  <AtlasToggle client={overview.clientId} patient={patient.code} sample={item.code} marked={item.atlas} atlas={code} />
                 </li>)}</ul>
               </div>)}
           </li>;

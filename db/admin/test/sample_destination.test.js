@@ -15,6 +15,7 @@ const rows = async (sample) => (await db.query(
 // (Atlas code SYN-001-D0).
 async function linkSeededSample() {
   await as(db, null);
+  await db.query("UPDATE admin.visit SET received_on = '2099-03-01' WHERE id = $1", [id(117)]);
   await db.query('UPDATE admin.sample SET visit_id = $1 WHERE id = $2', [id(117), id(104)]);
 }
 

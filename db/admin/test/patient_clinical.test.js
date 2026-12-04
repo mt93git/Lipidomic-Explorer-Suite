@@ -28,7 +28,7 @@ async function studyOrder() {
 }
 
 describe('0045: receive a tube', () => {
-  test('creates the patient (pending_clinical) and the visit; the same day reuses it; Day pending makes a new visit each time', async () => {
+  test('creates the patient and visit and reuses a pending visit received on the same date', async () => {
     const o = await studyOrder();
     await as(db, U.operator);
     const first = await rpc('receive_tube', C.A, 'Yale-012', 3, o);
@@ -36,9 +36,9 @@ describe('0045: receive a tube', () => {
     expect(await rpc('receive_tube', C.A, 'yale-012', 3, o)).toMatchObject({ patient_id: first.patient_id, visit_id: first.visit_id, patient_created: false, visit_created: false });
     const pending1 = await rpc('receive_tube', C.A, 'Yale-012', null, o);
     const pending2 = await rpc('receive_tube', C.A, 'Yale012', null, null);
-    expect(pending1.visit_id).not.toBe(pending2.visit_id);
+    expect(pending2).toMatchObject({ visit_id: pending1.visit_id, visit_created: false });
     const visits = (await db.query('SELECT day, order_id FROM admin.visit WHERE patient_id = $1 ORDER BY day NULLS LAST, order_id NULLS LAST', [first.patient_id])).rows;
-    expect(visits).toEqual([{ day: 3, order_id: o }, { day: null, order_id: o }, { day: null, order_id: null }]);
+    expect(visits).toEqual([{ day: 3, order_id: o }, { day: null, order_id: o }]);
     expect((await db.query('SELECT code, status FROM admin.patient WHERE id = $1', [first.patient_id])).rows[0]).toEqual({ code: 'Yale-012', status: 'pending_clinical' });
   });
 

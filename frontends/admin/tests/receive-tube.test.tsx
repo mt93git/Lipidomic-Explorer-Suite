@@ -2,7 +2,7 @@
 // label's day, else empty with "Use suggested: <the patient's next day>", or Day pending), and Confirm creates the
 // client's patient and the tube (visit) in this browser's demo store, with no study; the client's patients panel and
 // "Last recorded" follow. Synthetic data only.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readLabelPhotoAction, receiveTubeAction } from "@/app/(workspace)/receive/actions";
@@ -10,16 +10,16 @@ import ReceiveTubeRedirect from "@/app/(workspace)/studies/[code]/receive/page";
 import StudyPage from "@/app/(workspace)/studies/[code]/page";
 import { ReceiveTube } from "@/components/receive-tube";
 import { ReceiveTubePanel } from "@/components/receive-tube-panel";
-import { getAtlasMovieCounts } from "@/lib/data/atlas-movies";
+import { readAtlasStatus } from "@/lib/data/atlas-status";
 import { getClientIntake } from "@/lib/data/study-intake";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { getAppSession, requireWorkspace } from "@/lib/session";
-import { suggestDay, usualGap } from "@/lib/study-intake";
+import { suggestDay, tubeMessage, usualGap, type TubeResult } from "@/lib/study-intake";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
-vi.mock("@/lib/data/atlas-movies", () => ({ getAtlasMovieCounts: vi.fn() }));
+vi.mock("@/lib/data/atlas-status", () => ({ readAtlasStatus: vi.fn(() => ({ readable: false })) }));
 vi.mock("@/lib/session", () => ({ getAppSession: vi.fn(), requireWorkspace: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("not-found"); }, redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
@@ -165,6 +165,195 @@ describe("receive a tube (demo store)", () => {
   });
 });
 
+describe("receive a tube: who asked, what for, the reception date, the token and the file name (0051)", () => {
+  const requesters = [{ userId: "example-staff", name: "Demo Operator", kind: "lab_staff" as const }, { userId: "example-requester", name: "Demo Requester", kind: "client_member" as const }];
+  const confirmPending = async (code: string) => {
+    readLabel(code);
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    return screen.findByText(`Last recorded: ${code} · day pending`);
+  };
+
+  it("lists the requesters of the lab and of the client, defaults the date to today and sends them all with the tube", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "SYN-001 · day 21" });
+    const intake = await intakeOf();
+    expect(intake.requesters?.map(person => person.name)).toEqual(expect.arrayContaining(["Demo Operator", "Demo Requester"]));
+    expect(intake.requesters?.some(person => person.name === "Demo Client Admin")).toBe(false); // another client's member
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={intake.patients} receive={receive} requesters={requesters} today="2099-03-01" />);
+    const by = screen.getByLabelText("Asked for by");
+    expect(within(by).getAllByRole("option").map(option => option.textContent)).toEqual(["Not recorded", "Demo Operator", "Demo Requester"]);
+    expect(within(by).getByRole("group", { name: "Example Cedar" })).toHaveTextContent("Demo Requester");
+    expect(screen.getByLabelText("Reception date")).toHaveValue("2099-03-01");
+    fireEvent.change(by, { target: { value: "example-requester" } });
+    fireEvent.click(screen.getByLabelText("Behaviour Atlas"));
+    fireEvent.click(screen.getByLabelText("Partner centre"));
+    fireEvent.change(screen.getByLabelText("Partner recipient"), { target: { value: " Synthetic centre " } });
+    fireEvent.change(screen.getByLabelText("Reception date"), { target: { value: "2099-02-28" } });
+    readLabel("SYN-001");
+    fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText("Last recorded: SYN-001 · day 21");
+    expect(receive).toHaveBeenCalledWith({ client: "example-cedar", order: null, patient: "SYN-001", day: 21, requestedBy: "example-requester",
+      requestedFor: ["behaviour_atlas", "partner_centre"], partnerRecipient: "Synthetic centre", receivedOn: "2099-02-28" });
+  });
+
+  it("refuses a partner centre without a recipient, or with a record number, before sending anything", async () => {
+    const receive = vi.fn();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    fireEvent.click(screen.getByLabelText("Partner centre"));
+    readLabel("SYN-001");
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("A partner recipient is required for a partner centre request");
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "SYN-001", day: 1, requestedFor: ["partner_centre"], partnerRecipient: "Centre 123 4567" }))
+      .toEqual({ ok: false, error: "The partner recipient must not contain a medical record number" });
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "SYN-001", day: 1, receivedOn: "2099-02-30" }))
+      .toEqual({ ok: false, error: "Enter the reception date as a calendar date." });
+    expect(receive).not.toHaveBeenCalled();
+  });
+
+  it("after saving shows the token and the file name to copy; a second reception of the pending draw says so and keeps its date and token", async () => {
+    const intake = await intakeOf();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={intake.patients} receive={receiveTubeAction} />);
+    fireEvent.click(screen.getByLabelText("Behaviour Atlas"));
+    // Typed: the default is the day of the save (review A2), and this test's clock is not in 2099.
+    fireEvent.change(screen.getByLabelText("Reception date"), { target: { value: "2099-03-01" } });
+    await confirmPending("P-91");
+    const receipt = screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" });
+    expect(receipt).not.toHaveTextContent(/D0/);
+    expect(within(receipt).getByText("Received").nextSibling).toHaveTextContent("2099-03-01");
+    const file = within(receipt).getByRole("group", { name: /^File name for T-[BCDFGHJKLMNPQRSTVWXZ23456789]{5}$/ });
+    const token = file.getAttribute("aria-label")!.replace("File name for ", "");
+    fireEvent.change(within(file).getByLabelText("Conditions"), { target: { value: "Vehicle TL0259" } });
+    expect(within(file).getByLabelText("File name")).toHaveTextContent(`20990301_P91_Behaviour_Vehicle_TL0259_${token}.nd2`);
+    expect(within(file).getByRole("button", { name: "Copy file name" })).toBeVisible();
+    expect(screen.queryByText(/Second reception/)).toBeNull();
+
+    // The same pending draw on the same date: the same visit and token, no new tube in the side panel.
+    await confirmPending("P-91");
+    const again = screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" });
+    expect(within(again).getByRole("status")).toHaveTextContent(`Second reception of this draw. One more reception of P-91 · Day pending is recorded on the same visit: its reception date stays 2099-03-01 and it keeps its token ${token}.`);
+    expect(patientDays("P-91")).toHaveTextContent(/^1 tube · 1 day pending$/);
+  });
+
+  it("says why no file name is offered for a one-letter prefix other than P, and shows only the token", async () => {
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receiveTubeAction} today="2099-03-01" />);
+    fireEvent.click(screen.getByLabelText("Behaviour Atlas"));
+    await confirmPending("Q-12");
+    const file = screen.getByRole("group", { name: /^File name for T-/ });
+    expect(within(file).getByRole("note")).toHaveTextContent(/single letter other than P/);
+    expect(within(file).queryByLabelText("Conditions")).toBeNull();
+    expect(within(file).queryByRole("button", { name: "Copy file name" })).toBeNull();
+  });
+
+  it("an Atlas request for a code that is not a bridge code is refused with the reason, and nothing is recorded", async () => {
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "D-92", day: 1, requestedFor: ["behaviour_atlas"] }))
+      .toEqual({ ok: false, error: "The patient code is not an Atlas bridge code" });
+    expect((await intakeOf()).patients.some(patient => patient.code === "D-92")).toBe(false);
+  });
+});
+
+// The review of 4 December 2026 (docs/integration/admin-atlas-bridge-review-screens.md).
+describe("receive a tube: findings of the screens review", () => {
+  const confirmPending = async (code: string) => {
+    readLabel(code);
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    return screen.findByText(`Last recorded: ${code} · day pending`);
+  };
+  const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "P-91", day: null, patientCreated: true, visitCreated: true, visitId: "v-1", receivedOn: "2099-03-01",
+    token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051", requestedFor: ["behaviour_atlas"], readBack: true, storedCode: "P-91", ...extra });
+
+  // Review A2: the screen opened before midnight in New York, the tube saved after it: the date is the day of the save.
+  it("decides the default reception date when the tube is saved, never when the screen opened", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2099-03-02T04:58:00Z")); // 23:58 on 1 March in New York
+      const receive = vi.fn(receiveTubeAction);
+      render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+      fireEvent.click(screen.getByLabelText("Behaviour Atlas"));
+      await confirmPending("P-91");
+      const first = within(screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" })).getByRole("group", { name: /^File name for / }).getAttribute("aria-label");
+      expect(within(screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" })).getByText("Received").nextSibling).toHaveTextContent("2099-03-01");
+      vi.setSystemTime(new Date("2099-03-02T05:01:00Z")); // 00:01 on 2 March in New York
+      await confirmPending("P-91");
+      expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ receivedOn: null }));
+      const receipt = screen.getByRole("region", { name: "Recorded tube P-91 · Day pending" });
+      expect(within(receipt).getByText("Received").nextSibling).toHaveTextContent("2099-03-02");
+      expect(screen.queryByText(/Second reception/)).toBeNull(); // not yesterday's visit and token
+      expect(within(receipt).getByRole("group", { name: /^File name for / }).getAttribute("aria-label")).not.toBe(first);
+      // A date typed by hand is sent as typed.
+      fireEvent.change(screen.getByLabelText("Reception date"), { target: { value: "2099-02-27" } });
+      await confirmPending("P-92");
+      expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ receivedOn: "2099-02-27" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Review A3: B is read while A is still saving; A's late answer must not show next to B's label.
+  it("never shows a late answer for one tube next to another tube", async () => {
+    let finish: (value: { ok: true; message: string; tube: TubeResult }) => void = () => {};
+    const receive = vi.fn(() => new Promise<{ ok: true; message: string; tube: TubeResult }>(resolve => { finish = resolve; }));
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    readLabel("P-91");
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    readLabel("SYN-002");
+    expect(screen.getByText("Patient SYN-002")).toBeVisible();
+    await act(async () => { finish({ ok: true, message: "P-91 · day pending", tube: tube() }); });
+    expect(screen.queryByRole("region", { name: /^Recorded tube/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /^File name for/ })).toBeNull();
+    expect(screen.queryByText(/Last recorded: P-91/)).toBeNull();
+    expect(screen.getByText("Patient SYN-002")).toBeVisible();
+    expect(patientDays("P-91")).toHaveTextContent(/^1 tube · 1 day pending$/); // the tube itself was saved
+  });
+
+  // Review A4 and S4: what the database stored could not be read back: no file name, and the page says so.
+  it("offers no file name when the stored code or requests could not be read back, and says so", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "P-91 · day pending", tube: tube({ readBack: false, storedCode: null, requestedFor: null }) });
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    await confirmPending("P-91");
+    const file = screen.getByRole("group", { name: "File name for T-7K3QF" });
+    expect(within(file).getByRole("note")).toHaveTextContent("The stored patient code and requests of this tube could not be read back: no file name is offered.");
+    expect(within(file).queryByLabelText("Conditions")).toBeNull();
+    expect(screen.getByRole("region", { name: /^Recorded tube/ })).toHaveTextContent("Requested forCould not be read back");
+  });
+
+  // Review A4: the file name uses the code as stored (p-91 stored, P-91 typed): the constructor refuses p-91.
+  it("builds the file name from the stored code, not the typed one", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "p-91 · day pending", tube: tube({ patient: "P-91", storedCode: "p-91" }) });
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    readLabel("P-91");
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    const file = await screen.findByRole("group", { name: "File name for T-7K3QF" });
+    expect(within(file).getByRole("note")).toHaveTextContent(/single letter other than P/);
+    expect(within(file).queryByLabelText("Conditions")).toBeNull();
+  });
+
+  // Review A7 and S2: one rule with the patient page: no file name while the visit's Atlas request is removed.
+  it("offers no file name on the receipt for a visit whose Atlas request was removed, as the patient page", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "P-91 · day pending", tube: tube({ visitCreated: false, requestedFor: ["partner_centre"] }) });
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    await confirmPending("P-91");
+    const file = screen.getByRole("group", { name: "File name for T-7K3QF" });
+    expect(file).toHaveTextContent("The Atlas request was removed: no file name is offered.");
+    expect(within(file).queryByLabelText("Conditions")).toBeNull();
+    expect(within(file).queryByRole("button", { name: "Copy file name" })).toBeNull();
+  });
+
+  // Review A8: the action accepts only a requester of the list (lab staff or a live member of this client).
+  it("refuses a requester who is not lab staff or a live member of this client, before recording anything", async () => {
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "SYN-077", day: 1, requestedBy: "example-client-member" }))
+      .toEqual({ ok: false, error: "Choose who asked for the tube from the list." });
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "SYN-077", day: 1, requestedBy: "texto" }))
+      .toEqual({ ok: false, error: "Choose who asked for the tube from the list." });
+    expect((await intakeOf()).patients.some(patient => patient.code === "SYN-077")).toBe(false);
+    expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "SYN-077", day: 1, requestedBy: "example-requester" })).toMatchObject({ ok: true });
+  });
+});
+
 describe("study page", () => {
   it("links to Receive a tube and the Clinical workbook of the study's client; the old study address redirects", async () => {
     render(await StudyPage({ params: Promise.resolve({ code: "STD001" }) }));
@@ -174,14 +363,27 @@ describe("study page", () => {
     await expect(ReceiveTubeRedirect({ params: Promise.resolve({ code: "STD999" }) })).rejects.toThrow("not-found");
   });
 
-  it("filters to marked Atlas codes and reads only their movie counts", async () => {
-    vi.mocked(getAtlasMovieCounts).mockReturnValueOnce({ "SYN-001-D0": 2, "SYN-002-D7": 1 });
+  it("filters to marked Atlas codes with their visit's token and the Atlas's status of it (0051)", async () => {
+    const now = new Date().toISOString();
+    vi.mocked(readAtlasStatus).mockReturnValueOnce({ readable: true, writtenAt: now, registryReadAt: null, rows: {
+      "T-7K3QF": { movies: 3, positions: 9, ready: 2, pending: 1, excluded: 0, sentBack: 0, toReview: 0 },
+    } });
     render(await StudyPage({ params: Promise.resolve({ code: "STD001" }), searchParams: Promise.resolve({ atlas: "1" }) }));
     expect(screen.getByRole("link", { name: "Atlas" })).toHaveAttribute("aria-current", "page");
-    expect(getAtlasMovieCounts).toHaveBeenCalledWith(["SYN-001-D0", "SYN-002-D7"]);
+    expect(readAtlasStatus).toHaveBeenCalledWith([
+      { key: "SYN-001-D0", token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051" },
+      { key: "SYN-002-D7", token: "T-B2C4D", issue: "00000000-0000-4000-8000-000000000052" },
+    ]);
     const codes = screen.getByRole("list", { name: "Atlas codes" });
-    expect(within(codes).getAllByRole("listitem").map(item => item.textContent)).toEqual(["SYN-001-D0 · 2 movies", "SYN-002-D7 · 1 movie"]);
+    expect(within(codes).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+      "SYN-001-D0 · T-7K3QF · 3 movies (1 pending) · 9 positions", "SYN-002-D7 · T-B2C4D · Not seen by the Atlas yet"]);
+    expect(screen.getByRole("status")).toHaveTextContent("The Atlas has not read the registry since an unknown time");
     expect(screen.queryByRole("table", { name: "Coverage" })).toBeNull();
+  });
+
+  it("does not read the Atlas's status file without the Atlas filter", async () => {
+    render(await StudyPage({ params: Promise.resolve({ code: "STD001" }) }));
+    expect(readAtlasStatus).not.toHaveBeenCalled();
   });
 });
 
@@ -225,5 +427,90 @@ describe("Photo (optional)", () => {
     expect(await readLabelPhotoAction(form)).toEqual({ text: "SYN-001" });
     expect(fetch).not.toHaveBeenCalled();
     vi.unstubAllEnvs();
+  });
+});
+
+// Round 2 of the screens review (docs/integration/admin-atlas-bridge-review-screens.md, decisions FIX).
+describe("receive a tube: screens review round 2", () => {
+  const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "P-91", day: null, patientCreated: true, visitCreated: true, visitId: "v-1", receivedOn: "2099-03-01",
+    token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051", requestedFor: ["behaviour_atlas"], readBack: true, storedCode: "P-91", ...extra });
+  type Outcome = { ok: true; message: string; tube: TubeResult } | { ok: false; error: string };
+  const deferred = () => {
+    let settle: { resolve: (value: Outcome) => void; reject: (error: unknown) => void } = { resolve: () => {}, reject: () => {} };
+    const receive = vi.fn(() => new Promise<Outcome>((resolve, reject) => { settle = { resolve, reject }; }));
+    return { receive, settle: () => settle };
+  };
+  const confirmPending = (code: string) => {
+    readLabel(code);
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  };
+
+  // A3: a label of another patient that is only suggested ("SYN-002 extra") is the next tube too.
+  it("A3: never shows a receipt or file name of one tube next to a suggested label of another", async () => {
+    const { receive, settle } = deferred();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    confirmPending("P-91");
+    readLabel("SYN-002 extra");
+    expect(screen.getByRole("button", { name: "Use Patient SYN-002" })).toBeVisible();
+    await act(async () => { settle().resolve({ ok: true, message: "P-91 · day pending", tube: tube() }); });
+    expect(screen.queryByRole("region", { name: /^Recorded tube/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /^File name for/ })).toBeNull();
+    expect(screen.queryByText(/Last recorded: P-91/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Use Patient SYN-002" })).toBeVisible();
+  });
+
+  it("A3: a receipt already shown goes away when a label of another patient is suggested", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "P-91 · day pending", tube: tube() });
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    confirmPending("P-91");
+    await screen.findByRole("region", { name: "Recorded tube P-91 · Day pending" });
+    readLabel("SYN-002 extra");
+    expect(screen.queryByRole("region", { name: /^Recorded tube/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: /^File name for/ })).toBeNull();
+    expect(screen.queryByText(/Last recorded: P-91/)).toBeNull();
+  });
+
+  // A24: an error for one tube never shows next to another, and never repeats the code it was refused for.
+  it("A24: a late refusal of one tube never shows its code or its error next to another tube", async () => {
+    const { receive, settle } = deferred();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    // (A record-number-like label never reaches Confirm: the label field refuses it without showing it.)
+    confirmPending("SYN-091");
+    readLabel("SYN-002");
+    await act(async () => { settle().resolve({ ok: false, error: "The requester must be lab staff or a live client member" }); });
+    expect(screen.getByText("Patient SYN-002")).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/SYN-091/);
+    expect(document.body).not.toHaveTextContent("The requester must be lab staff or a live client member");
+    expect(screen.getByRole("alert")).toHaveTextContent("A tube confirmed earlier was not recorded. Look at the patients list before receiving it again.");
+  });
+
+  it("A24: the action refuses a record-number-like patient code before the store, without repeating it", async () => {
+    for (const patient of ["SYN-1234567", "SYN-123-4567"]) {
+      expect(await receiveTubeAction({ client: "example-cedar", order: null, patient, day: 1 })).toEqual({ ok: false, error: "Use a patient pseudonym without a medical record number" });
+    }
+    expect((await intakeOf()).patients.some(item => /123/.test(item.code))).toBe(false);
+  });
+
+  // A28: the answer lost: the save may have happened, so the page never says it did not.
+  it("A28: when the answer is lost, says the save could not be confirmed and to look at the patient's page", async () => {
+    const { receive, settle } = deferred();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    confirmPending("P-91");
+    await act(async () => { settle().reject(new TypeError("Failed to fetch")); });
+    expect(screen.getByRole("alert")).toHaveTextContent("The save could not be confirmed. Look at the patient's page before trying again.");
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/not recorded|Nothing was saved/);
+  });
+
+  // A4: the receipt names only the stored code; unreadable, it says the tube was saved and names no code.
+  it("A4: when the stored code could not be read, the receipt says the tube was saved and names no code", async () => {
+    const unread = tube({ patient: null, storedCode: null, readBack: false, requestedFor: null });
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: tubeMessage(unread), tube: unread });
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
+    confirmPending("P-91");
+    const receipt = await screen.findByRole("region", { name: "Recorded tube Day pending" });
+    expect(receipt).toHaveTextContent("The tube was saved. Its stored patient code could not be read back.");
+    expect(receipt).not.toHaveTextContent("P-91");
+    expect(screen.getByText("Last recorded: Tube saved · day pending")).toBeVisible();
   });
 });

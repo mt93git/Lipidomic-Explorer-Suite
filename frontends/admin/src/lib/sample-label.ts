@@ -5,6 +5,7 @@
 // The patient agrees with the Behaviour Atlas, ^([A-Za-z]+)-?(\d+) (+ optional -D(\d+)): every ID it reads gives the
 // same patient and day here (tests/sample-label.test.ts); typed spaces, dots or underscores are also accepted.
 
+import { looksLikeRecordNumber } from "./atlas-file-name";
 export type SampleLabel = { patient: string; day?: number; tube?: number; raw: string };
 export type LabelNearMiss = { message: string; suggestion?: SampleLabel };
 export type LabelReading = { label: SampleLabel | null; nearMisses: LabelNearMiss[] };
@@ -38,9 +39,12 @@ function toLabel(match: RegExpMatchArray, raw: string): SampleLabel {
   return { patient: patientPseudonym(prefix, number, true), ...(day === undefined ? {} : { day: Number(day) }), ...(tube === undefined ? {} : { tube: Number(tube) }), raw };
 }
 
+export const LABEL_RECORD_NUMBER = "The label looks like a medical record number, so it is not shown. Use the patient's pseudonym.";
 export function readSampleLabel(text: string): LabelReading {
   const clean = normalise(text);
   if (!clean) return { label: null, nearMisses: [{ message: "The label is empty." }] };
+  // The one record-number check of these screens (lib/atlas-file-name.ts): such a label is refused, never shown or quoted.
+  if (looksLikeRecordNumber(text)) return { label: null, nearMisses: [{ message: LABEL_RECORD_NUMBER }] };
   const full = clean.match(fullLabel);
   if (full) return { label: toLabel(full, text), nearMisses: [] };
 

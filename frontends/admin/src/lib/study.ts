@@ -2,13 +2,21 @@
 // pseudonym (never a name or a date), unique per client ignoring case; a visit is one blood tube (the mother sample, a
 // day); the samples derived from that tube (plasma, neutrophils, ...) point at their visit and belong to orders, so a
 // patient is in every study whose orders hold samples of their tubes. Pure functions here; data layer: data/studies.ts.
+import type { AtlasSkip } from "./atlas-matrix";
 import { dayLabel } from "./sample-checks";
 import { plural } from "./samples";
 
 export type Study = { id: string; clientId: string; code: string; title: string };
 export type Patient = { id: string; clientId: string; code: string; status: "pending_clinical" | "complete"; diseaseCategory: string | null } & Partial<PatientClinical>;
 // 0045: day null is "Day pending" (a tube received before its day is known); orderCode: the order it arrived with.
-export type Visit = { id: string; patientId: string; day: number | null; label: string | null; orderCode?: string | null; collectionTime?: string | null };
+export type Visit = { id: string; patientId: string; day: number | null; label: string | null; orderCode?: string | null; collectionTime?: string | null } & VisitRequest;
+// The visit's requests (0051, docs/integration/admin-atlas-bridge.md): who asked (requested_by), what for
+// (behaviour_atlas, partner_centre and its recipient), the reception date, and the Atlas token with its issue, set once
+// the visit is first requested for the Atlas and never changed. requestClearedAt: when the Atlas request was removed.
+export type VisitRequest = {
+  tubeToken?: string | null; tubeIssue?: string | null; requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null;
+  receivedOn?: string | null; atlasRequestedAt?: string | null; requestClearedAt?: string | null;
+};
 // 0045: the approved clinical fields besides disease_category (age 90 = 90 or older).
 export type PatientClinical = {
   diagnosis: string | null; age: number | null; sex: "female" | "male" | "other" | null; hospitalized: boolean | null;
@@ -18,6 +26,10 @@ export type PatientClinical = {
 export type VisitReport = {
   linked: number; visits: number; patientsCreated: number; visitsCreated: number;
   withoutDay: { sampleCode: string; timePointTerm: string | null }[]; withoutPatient: string[];
+  // 0051: the live neutrophil samples whose visit the automatic path could not request for the Atlas, and why.
+  atlasSkipped?: AtlasSkip[];
+  // The automatic path could not run (its call was refused or failed): the samples are saved and linked anyway.
+  atlasFailed?: boolean;
 };
 // The demo's records. orderStudy: order code → study id; sampleVisit: sample code → visit id; atlas: the sample codes
 // marked as going to the Behaviour Atlas (0044; absent in a state saved before it); sources: each client's clinical
@@ -147,6 +159,12 @@ export const demoStudyDrawsWithoutDay: DemoStudySample[] = [
 ];
 // Two plasma samples go to the Behaviour Atlas: SYN-001's baseline (SYN-001-D0) and SYN-002's day 7 (SYN-002-D7).
 export const demoAtlasSamples = ["ORD044-S001", "ORD044-S007"];
+// The synthetic tokens of the Atlas draws of the seed, and the synthetic reception date of a seeded draw.
+export const demoAtlasTokens: Record<string, { token: string; issue: string }> = {
+  "SYN-001-D0": { token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051" },
+  "SYN-002-D7": { token: "T-B2C4D", issue: "00000000-0000-4000-8000-000000000052" },
+};
+const demoReceivedOn = (day: number | null) => new Date(Date.UTC(2099, 2, 1 + (day ?? 0))).toISOString().slice(0, 10);
 // Example Cedar's clinical metadata source: the hospital workbook through the lab's browser (a synthetic site and GUID).
 export const demoClinicalSource = (): DemoClinicalSource => ({
   site: "https://example-cedar-my.sharepoint.com/personal/synthetic_clinician", fileId: "0a1b2c3d-0000-4000-8000-000000000047", enabled: true,
@@ -161,5 +179,13 @@ export function seedDemoStudies(): DemoStudyState {
   let n = 0;
   const nextId = () => `example-study-record-${++n}`;
   for (const samples of Object.values(demoStudySamples)) state = assignVisits(state, DEMO_CLIENT, samples, nextId).state;
-  return { ...state, atlas: [...demoAtlasSamples], sources: { [DEMO_CLIENT]: demoClinicalSource() } };
+  // Each synthetic draw was received on day 0 + its day of a synthetic 2099 calendar; the two draws of the Atlas
+  // samples are requested for the Atlas with fixed synthetic tokens (0051).
+  const codeOf = new Map(state.patients.map(patient => [patient.id, patient.code]));
+  const visits = state.visits.map(visit => {
+    const received = { ...visit, receivedOn: demoReceivedOn(visit.day), requestedFor: [] as string[] };
+    const token = demoAtlasTokens[`${codeOf.get(visit.patientId)}-D${visit.day}`];
+    return token ? { ...received, requestedFor: ["behaviour_atlas"], tubeToken: token.token, tubeIssue: token.issue, atlasRequestedAt: "2099-03-01T15:00:00.000Z" } : received;
+  });
+  return { ...state, visits, atlas: [...demoAtlasSamples], sources: { [DEMO_CLIENT]: demoClinicalSource() } };
 }

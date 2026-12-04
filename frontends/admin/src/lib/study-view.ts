@@ -3,6 +3,9 @@
 // each with its derived samples grouped by study and order. Pure functions over a StudyOverview or a PatientOverview;
 // the data layer (data/studies.ts) reads them from the database or the demo store. The Atlas mark is
 // admin.sample_destination (0044).
+import { isAtlasBridgeCode, looksLikeRecordNumber } from "./atlas-file-name";
+import { requestDemoAtlas, takenTokens } from "./atlas-request";
+import { DataError } from "./samples";
 import { demoStudyDrawsWithoutDay, demoStudySamples, visitDay, type DemoStudyState, type Patient, type Study, type Visit } from "./study";
 
 // One derived sample (plasma, neutrophils...) of an order, the visit (tube) it came from, and its order's study.
@@ -29,10 +32,15 @@ export function atlasCode(pseudonym: string | null | undefined, day: number | nu
   const name = (pseudonym ?? "").trim();
   if (!name) return { code: null, error: "No patient pseudonym: the sample is not linked to a visit." };
   if (day === null || day === undefined || !Number.isInteger(day)) return { code: null, error: "No study day: the sample is not linked to a visit." };
+  if (looksLikeRecordNumber(name)) return { code: null, error: "The patient code looks like a record number, so the draw has no Atlas code." };
   const code = `${name}-D${day}`;
-  if (ATLAS_PATTERN.test(code)) return { code, error: null };
   if (day < 0) return { code, error: `The Atlas has no days before 0 (${code}).` };
-  return { code, error: `The pseudonym ${name} is not letters then digits (as Yale-012), so ${code} is not an Atlas code.` };
+  if (!ATLAS_PATTERN.test(code)) return { code, error: `The pseudonym ${name} is not letters then digits (as Yale-012), so ${code} is not an Atlas code.` };
+  // 0051: only a BRIDGE CODE is ever sent to the Atlas (never the donor prefix D, a code without its hyphen or one that
+  // looks like a record number), with a day from 0 to 999; the database refuses the request otherwise.
+  if (!isAtlasBridgeCode(name)) return { code: null, error: `The patient code ${name} is not an Atlas bridge code (letters, a hyphen and digits; not the donor prefix D), so the draw has no Atlas code.` };
+  if (day > 999) return { code: null, error: "The Atlas visit day must be between 0 and 999." };
+  return { code, error: null };
 }
 
 // The Atlas code of a visit (draw) of the overview.
@@ -44,11 +52,13 @@ export function visitAtlasCode(overview: Pick<StudyOverview, "patients" | "visit
 
 // One line of "Copy Atlas codes": a sample of the order marked for the Atlas, with its visit's Atlas code and matrix.
 export type AtlasLine = { code: string; sample: string; matrix: string | null };
-// The order's samples marked for the Atlas (those whose visit gives an Atlas code), sorted by code then sample.
+// The order's samples marked for the Atlas whose visit gives a VALID Atlas code (a bridge code and a day from 0 to 999),
+// sorted by code then sample. A code with an error (P1_A-D0 for a patient renamed after the mark, a negative day) is
+// never copied as an Atlas code (review round 2, A35).
 function atlasLines(overview: StudyOverview, samples: DerivedSample[]): AtlasLine[] {
   const numeric = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
   return samples.filter(item => item.atlas)
-    .flatMap(item => { const code = visitAtlasCode(overview, item.visitId).code; return code ? [{ code, sample: item.code, matrix: item.matrix }] : []; })
+    .flatMap(item => { const atlas = visitAtlasCode(overview, item.visitId); return atlas.error === null ? [{ code: atlas.code, sample: item.code, matrix: item.matrix }] : []; })
     .sort((a, b) => numeric(a.code, b.code) || numeric(a.sample, b.sample));
 }
 export function orderAtlasLines(overview: StudyOverview, orderCode: string): AtlasLine[] {
@@ -57,6 +67,16 @@ export function orderAtlasLines(overview: StudyOverview, orderCode: string): Atl
 export function studyAtlasCodes(overview: StudyOverview): string[] {
   const codes = atlasLines(overview, overview.samples).map(line => line.code);
   return [...new Set(codes.filter(code => ATLAS_PATTERN.test(code)))];
+}
+// The study's Atlas codes with their visit's token and issue (0051; null for a visit marked before tokens existed and
+// not requested since).
+export type AtlasDrawLine = { code: string; token: string | null; issue: string | null };
+export function studyAtlasDraws(overview: StudyOverview): AtlasDrawLine[] {
+  const visitOf = new Map(atlasLines(overview, overview.samples).map(line => [line.code, overview.samples.find(item => item.code === line.sample)?.visitId ?? null]));
+  return studyAtlasCodes(overview).map(code => {
+    const visit = overview.visits.find(item => item.id === visitOf.get(code));
+    return { code, token: visit?.tubeToken ?? null, issue: visit?.tubeIssue ?? null };
+  });
 }
 // "<Atlas code>\t<sample ID>\t<matrix>", one line per sample, as the clipboard gets it (pastes into three columns).
 export const atlasClipboard = (lines: readonly AtlasLine[]): string => lines.map(line => `${line.code}\t${line.sample}\t${line.matrix ?? ""}`).join("\n");
@@ -180,14 +200,27 @@ export function demoPatientOverview(state: DemoStudyState, client: { id: string;
 }
 
 // admin.set_sample_destination over the demo's records: marking needs the sample's visit to give a valid Atlas code.
-export function markDemoAtlas(state: DemoStudyState, sampleCode: string, on: boolean): { state: DemoStudyState } | { error: string } {
+// 0051: marking also requests the sample's visit for the Atlas (its token the first time); unmarking never removes the
+// request. A pending day refuses the mark, as the database does.
+export function markDemoAtlas(state: DemoStudyState, sampleCode: string, on: boolean, nextId: () => string = () => crypto.randomUUID()): { state: DemoStudyState } | { error: string } {
   const marked = new Set(state.atlas ?? []);
   const unmarked = new Set(state.atlasUnmarked ?? []);
+  let visits = state.visits;
   if (on) {
+    const visit = state.visits.find(item => item.id === state.sampleVisit[sampleCode]);
+    if (visit && visit.day === null) return { error: `The visit day is pending for sample ${sampleCode}; set the day before marking it for the Atlas` };
     const atlas = visitAtlasCode(state, state.sampleVisit[sampleCode] ?? null);
     if (atlas.error !== null) return { error: atlas.error };
+    const patient = state.patients.find(item => item.id === visit!.patientId);
+    try {
+      const requested = requestDemoAtlas(visit!, patient?.code ?? "", { id: nextId, taken: takenTokens(state.visits.filter(item => item.id !== visit!.id)) });
+      visits = state.visits.map(item => item.id === requested.id ? requested : item);
+    } catch (error) {
+      if (error instanceof DataError) return { error: error.message };
+      throw error;
+    }
     marked.add(sampleCode);
     unmarked.delete(sampleCode);
   } else if (marked.delete(sampleCode)) unmarked.add(sampleCode);
-  return { state: { ...state, atlas: [...marked], atlasUnmarked: [...unmarked] } };
+  return { state: { ...state, visits, atlas: [...marked], atlasUnmarked: [...unmarked] } };
 }

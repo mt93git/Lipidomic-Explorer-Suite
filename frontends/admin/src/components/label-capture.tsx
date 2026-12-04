@@ -88,11 +88,13 @@ export function LabelCapture({ onConfirm, suggestDay, spell, readPhoto, last, on
     if (video.current) video.current.srcObject = null;
   }
 
+  // Every label read is the next tube, also one that is only suggested ("SYN-002 extra"): the caller drops what it shows
+  // of the previous tube (review round 2, A3).
   function read(value: string) {
     const reading = readSampleLabel(value);
     setReview(reading.label);
     setNearMisses(reading.nearMisses);
-    if (!reading.label) setText(value);
+    if (!reading.label) { setText(value); onRead?.(); }
   }
 
   async function scan() {

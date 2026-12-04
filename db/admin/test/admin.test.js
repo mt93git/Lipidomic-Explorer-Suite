@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY } from './helpers.js';
+import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY, UNAUDITED } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -7,13 +7,14 @@ afterEach(async () => { await db?.close(); });
 
 
 describe('installation', () => {
-  test('creates the 21 tables, RLS on every table, delete and audit triggers everywhere', async () => {
+  test('creates all admin tables with RLS, delete guards and audit triggers', async () => {
     const tables = (await db.query("SELECT relname, relrowsecurity FROM pg_class WHERE relnamespace = 'admin'::regnamespace AND relkind = 'r' ORDER BY relname")).rows;
     expect(tables.map((t) => t.relname).sort()).toEqual([...ALL_TABLES].sort());
     expect(tables.filter((t) => !t.relrowsecurity)).toEqual([]);
     for (const t of ALL_TABLES.filter((t) => !APPEND_ONLY.includes(t))) {
       const trg = (await db.query("SELECT tgname FROM pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal", [`admin."${t}"`])).rows.map((r) => r.tgname);
-      expect(trg, t).toEqual(expect.arrayContaining(['refuse_delete', 'refuse_truncate', 'zz_audit']));
+      expect(trg, t).toEqual(expect.arrayContaining(['refuse_delete', 'refuse_truncate']));
+      if (!UNAUDITED.includes(t)) expect(trg, t).toContain('zz_audit');
     }
   });
 
@@ -119,7 +120,7 @@ describe('audit', () => {
   test('inserts and updates in every audited table write audit rows with the actor', async () => {
     await as(db, null);
     const entities = (await db.query('SELECT DISTINCT entity FROM admin.audit_event')).rows.map((r) => r.entity);
-    expect(entities.sort()).toEqual(ALL_TABLES.filter((t) => !APPEND_ONLY.includes(t)).sort());
+    expect(entities.sort()).toEqual(ALL_TABLES.filter((t) => !UNAUDITED.includes(t)).sort());
 
     await as(db, U.operator);
     const o = (await db.query("INSERT INTO admin.\"order\"(client_id, title) VALUES ($1, 'New synthetic order') RETURNING id", [C.A])).rows[0].id;
