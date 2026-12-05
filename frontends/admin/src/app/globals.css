@@ -60,6 +60,9 @@ small { font-size: var(--text-sm); }
 .nav-link[aria-current="page"] .nav-icon { color: var(--blue); }
 /* The sweep of 2026-12-05: every disclosure toggle in a page at least 24 px tall (WCAG 2.2, 2.5.8). */
 main summary { min-height: 24px; }
+/* P5 of the sweep (2026-12-05): numbers that line up. Every table uses tabular figures; a count cell (num) is right-aligned. */
+main table { font-variant-numeric: tabular-nums; }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .nav-coming summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; border-radius: 4px; }
 .nav-coming summary::-webkit-details-marker { display: none; }
 .nav-coming summary::before { content: ""; width: 12px; height: 8px; background: currentColor; -webkit-mask: var(--chev-mask) no-repeat center / contain; mask: var(--chev-mask) no-repeat center / contain; transform: rotate(-90deg); transition: transform .12s; }
