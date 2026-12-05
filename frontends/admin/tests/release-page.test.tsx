@@ -23,12 +23,12 @@ describe("release list", () => {
     render(await ReleasePage());
     expect(rows().map(r => r.querySelector(".order-code")?.textContent)).toEqual(["ORD048", "ORD041", "ORD049", "ORD039", "ORD040"]);
   });
-  it("shows the primary button only where the next step is building; in-progress versions link to their page", async () => {
+  it("fills only the first order waiting for its first build (one filled button per screen); in-progress versions link to their page", async () => {
     render(await ReleasePage());
     const build = within(row("ORD041")).getByRole("button", { name: "Build dataset v1" });
     expect(build).toHaveClass("button");
     expect(build).not.toHaveClass("secondary");
-    expect(within(row("ORD049")).getByRole("button", { name: "Build dataset v1" })).not.toHaveClass("secondary");
+    expect(within(row("ORD049")).getByRole("button", { name: "Build dataset v1" })).toHaveClass("secondary");
     const open = within(row("ORD048")).getByRole("link", { name: "Open v1 →" });
     expect(open).toHaveAttribute("href", "/release/d-048");
     expect(open).toHaveClass("button", "secondary");

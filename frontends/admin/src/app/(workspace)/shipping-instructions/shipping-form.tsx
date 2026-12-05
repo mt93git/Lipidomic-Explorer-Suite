@@ -30,6 +30,6 @@ export function ContactForm({ text }: { text: string }) {
         placeholder="The lab's email address or phone, and when someone answers." />
       <small className="field-hint">Shown on Request access, on a request that is waiting or declined, and in Your access. Leave it empty to show nothing.</small>
     </div>
-    <div className="form-actions"><button className="button" disabled={pending}>{pending ? "Saving…" : "Save contact"}</button></div>
+    <div className="form-actions"><button className="button secondary" disabled={pending}>{pending ? "Saving…" : "Save contact"}</button></div>
   </form>;
 }

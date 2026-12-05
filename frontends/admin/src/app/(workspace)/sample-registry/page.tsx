@@ -63,7 +63,7 @@ export default async function SampleRegistryPage({ searchParams }: { searchParam
     </p>}
     {Number.isInteger(savedCount) && savedCount > 0 && <p className="notice success" role="status">
       <strong>{plural(savedCount, "sample")} registered.</strong> {detail.order.code} is now {stages[detail.order.stage]}{codeRange(detail.samples, savedCount)} · <Link href={`/pipeline?q=${detail.order.code}`}>see it in the pipeline</Link>.
-      <Link className="button" href={`/orders/${detail.order.code}`}>Order detail →</Link>
+      <Link className="button secondary" href={`/orders/${detail.order.code}`}>Order detail →</Link>
       {visitLine && <><br />Follow-up study: {visitLine}.</>}
       {atlasLine && <><br />Behaviour Atlas: {atlasLine}.</>}
       {atlasfail === "1" && <><br />Behaviour Atlas: the automatic path could not run for these samples; they are saved. Mark the live neutrophil samples by hand on their patient&apos;s page.</>}

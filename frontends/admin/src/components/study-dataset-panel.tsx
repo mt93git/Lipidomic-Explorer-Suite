@@ -28,7 +28,7 @@ export function StudyDatasetPanel({ view, nexoUrl = process.env.NEXT_PUBLIC_NEXO
             <td className="mono">{item.sources.map(sourceLabel).join(", ")}</td>
             <td>{item.samples ?? "–"}</td>
             <td className="form-row">
-              {nexo && <a className="button" href={nexo} target="_blank" rel="noreferrer">Open in Nexo</a>}
+              {nexo && <a className="button secondary" href={nexo} target="_blank" rel="noreferrer">Open in Nexo</a>}
               <a className="button secondary" href={withBasePath(`/studies/${encodeURIComponent(study.code)}/dataset/${item.version}`)} download>Download</a>
             </td>
           </tr>;
@@ -36,7 +36,7 @@ export function StudyDatasetPanel({ view, nexoUrl = process.env.NEXT_PUBLIC_NEXO
       </table></div><p className="grid-hint">↔ 4 more columns · Version stays pinned</p></div>
       : <p className="muted">No version published yet.</p>}
     {view.canPublish
-      ? <ActionForm action={publishStudyDatasetAction} submit={`Publish version ${plan.version}`} pendingLabel="Publishing…" disabled={!plan.enabled}>
+      ? <ActionForm action={publishStudyDatasetAction} submit={`Publish version ${plan.version}`} pendingLabel="Publishing…" secondary disabled={!plan.enabled}>
         <input type="hidden" name="code" value={study.code} />
         <p className={plan.enabled ? "notice" : "muted"} data-testid="study-dataset-plan">{plan.reason}</p>
       </ActionForm>

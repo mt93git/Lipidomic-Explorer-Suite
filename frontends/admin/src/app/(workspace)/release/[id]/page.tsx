@@ -22,7 +22,7 @@ type Query = { built?: string; signed?: string; released?: string; withdrawn?: s
 // The outcome of the last action, as a success banner with the next step; the dataset is what the page shows.
 function Banner({ query, view, met, missing }: { query: Query; view: ReleaseView; met: boolean; missing: number }) {
   const { dataset } = view;
-  const next = (href: string, label: string) => <Link className="button" href={href}>{label}</Link>;
+  const next = (href: string, label: string) => <Link className="button secondary" href={href}>{label}</Link>;
   if (query.built) return <p className="notice success" role="status"><strong>Dataset v{dataset.version} built for {dataset.orderCode}.</strong> Three files recorded with their digests. It can now be signed.{next("#signatures-title", "Signatures →")}</p>;
   if (query.signed) return <p className="notice success" role="status"><strong>Signature recorded on dataset v{dataset.version}.</strong> {met ? "The policy count is met; it can be released." : `${missing} more signature${missing === 1 ? "" : "s"} by a different eligible person before release.`}{met && next("#release-actions", "Release it →")}</p>;
   if (query.released) return <p className="notice success" role="status"><strong>Dataset v{dataset.version} released.</strong> {dataset.orderCode} is now Released; the client can open it in Nexo.{next(`/datasets?order=${dataset.orderCode}`, "Datasets →")}</p>;

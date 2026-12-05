@@ -203,6 +203,28 @@ describe("Client page and Clients", () => {
       (await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.map(patient => `/patients/${patient.code}?client=example-cedar`));
   });
 
+  it("a long list keeps its size: each client's table scrolls inside a box of fixed height and its column names stay in view", async () => {
+    // P2 of the visual proposal (2026-12-04): 45 patients made a table about 1,930 px tall with no inner scroll.
+    await addPatients("example-harbor", 45, "SYN-H");
+    await patientsPage({ client: "example-harbor" });
+    const section = screen.getByRole("region", { name: "Example Harbor" });
+    const table = within(section).getByRole("table", { name: "Patients of Example Harbor" });
+    expect(table.parentElement).toHaveClass(directory.rosterScroll);
+    expect(within(table).getAllByRole("row")).toHaveLength(46);
+    const css = readFileSync(resolve(process.cwd(), "src/components/directory.module.css"), "utf8");
+    expect(css).toMatch(/\n\.rosterScroll \{[^}]*max-height: min\(65vh, 620px\);[^}]*overflow: auto;/);
+    expect(css).toMatch(/\n\.rosterScroll thead th \{[^}]*position: sticky;[^}]*top: 0;/);
+  });
+
+  it("client page: one filled button, New order; the panels' own buttons are secondary", async () => {
+    // P3 of the visual proposal (2026-12-04): the sweep found New order, Turn Nexo access on, Save source and Save details
+    // all filled on this page.
+    const { container } = render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
+    const filled = [...container.querySelectorAll(".button")].filter(element => !element.classList.contains("secondary") && !element.classList.contains("subtle"));
+    expect(filled.map(element => element.textContent)).toEqual(["New order"]);
+    for (const name of [/Save source|Set source/, /Save details/]) expect(screen.getByRole("button", { name })).toHaveClass("secondary");
+  });
+
   it("client page: the codes wrap anywhere, so a long code cannot widen the page at 390 px", async () => {
     render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
     const codes = within(screen.getByRole("list", { name: "First patients" })).getAllByRole("listitem");

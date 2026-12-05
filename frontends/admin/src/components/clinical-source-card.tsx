@@ -22,7 +22,7 @@ export function ClinicalSourceCard({ clientId, clientName, state, canEdit, class
         {source.setAt && <div className="fact-row"><dt>Saved</dt><dd>on {formatLabInstant(source.setAt)}{source.setBy ? ` by ${source.setBy}` : ""}</dd></div>}
       </dl>}
       {canEdit
-        ? <ActionForm action={setClinicalSourceAction} submit={source ? "Save source" : "Set source"} pendingLabel="Saving…" keepValues className={formClassName}>
+        ? <ActionForm action={setClinicalSourceAction} submit={source ? "Save source" : "Set source"} pendingLabel="Saving…" secondary keepValues className={formClassName}>
           <input type="hidden" name="clientId" value={clientId} />
           <label className="field"><span className="field-label">Workbook site (SharePoint)</span>
             <input name="site" required defaultValue={source?.site ?? ""} placeholder="https://<tenant>.sharepoint.com/personal/<name>" inputMode="url" autoComplete="off" /></label>

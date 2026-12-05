@@ -111,7 +111,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
             <span className={`pill ${client.nexoAccess ? "ok" : "pending"}`} style={{ marginTop: 0 }} data-testid="nexo-state">{client.nexoAccess ? "On" : "Off"}</span>
           </div>
           {canEdit
-            ? <ActionForm action={setNexoAccessAction} submit={client.nexoAccess ? "Turn Nexo access off" : "Turn Nexo access on"} pendingLabel="Saving…" secondary={client.nexoAccess} className={styles.form}>
+            ? <ActionForm action={setNexoAccessAction} submit={client.nexoAccess ? "Turn Nexo access off" : "Turn Nexo access on"} pendingLabel="Saving…" secondary className={styles.form}>
               <input type="hidden" name="clientId" value={client.id} /><input type="hidden" name="enabled" value={String(!client.nexoAccess)} /><DemoActor actors={permissions.demoActors} id="nexo-actor" />
             </ActionForm>
             : active && <p className="notice">Only a lab Owner or Admin can change Nexo access.</p>}
@@ -149,7 +149,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
     <div className={directory.manage}>
       <section className="panel" aria-labelledby="edit-client"><h2 id="edit-client">{canEdit ? "Edit client" : "Client details"}</h2>
         {canEdit
-          ? <ActionForm action={updateClientAction} submit="Save details" pendingLabel="Saving…" className={styles.form}><ClientFields client={client} actors={permissions.demoActors} /></ActionForm>
+          ? <ActionForm action={updateClientAction} submit="Save details" pendingLabel="Saving…" secondary className={styles.form}><ClientFields client={client} actors={permissions.demoActors} /></ActionForm>
           : <><dl className="facts"><div className="fact-row"><dt>Name</dt><dd>{client.name}</dd></div><div className="fact-row"><dt>Kind</dt><dd>{kindLabels[client.kind]}</dd></div><div className="fact-row"><dt>Billing method</dt><dd>{billing ?? "Not set"}</dd></div><div className="fact-row"><dt>Notes</dt><dd>{client.notes ?? "None"}</dd></div></dl>{active && <p className="notice">Only a lab Owner or Admin can edit client details.</p>}</>}
       </section>
       {canEdit && <section className="panel" aria-labelledby="archive-client"><h2 id="archive-client">Archive client</h2><p className="muted">A client can be archived once every order is released or archived. The record and its history are kept.</p>

@@ -66,7 +66,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       <p>Lab staff and client users in one list. Invitations and activation emails are sent from {"“"}Lipidomics · Libreros Lab{"”"}.</p></div>
       <div className="heading-actions">
         <Link className="button secondary" href="/roles-permissions">Roles &amp; permissions</Link>
-        {view.canInviteClient && <a className="button" href="#invite">Invite person</a>}
+        {view.canInviteClient && <a className="button secondary" href="#invite">Invite person</a>}
       </div>
     </div>
     {query.done && banners[query.done] && <p className="notice success" role="status">{banners[query.done]}</p>}

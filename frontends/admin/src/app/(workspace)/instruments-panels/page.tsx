@@ -145,7 +145,7 @@ function RulesCard({ profile, canEdit, actors }: { profile: InstrumentProfile; c
   return <section className={`panel ${styles.card} ${styles.rules}`} aria-labelledby="rules-title">
     <div className={styles.cardHead}><h2 id="rules-title">Blank and QC rules</h2></div>
     <div className={styles.cardBody}>
-      {editable ? <ActionForm key={profile.id} action={saveRulesAction} submit="Save rules" pendingLabel="Saving…" keepValues className={styles.rulesForm}>
+      {editable ? <ActionForm key={profile.id} action={saveRulesAction} submit="Save rules" pendingLabel="Saving…" secondary keepValues className={styles.rulesForm}>
         <input type="hidden" name="id" value={profile.id} />
         <div className={styles.ruleGrid}>
           <fieldset className={styles.rule}><legend>Start of run</legend>
