@@ -61,8 +61,9 @@ export async function freshDb({ seed = true, before = null } = {}) {
   if (seed) await seedAll(db);
   return db;
 }
-export async function applyMigrations(db, from) {
-  for (const f of migrations().filter((f) => f >= from)) await db.exec(read('migrations/' + f));
+// until: stop before the migration whose file name starts with it, to test one migration alone.
+export async function applyMigrations(db, from, until = null) {
+  for (const f of migrations().filter((f) => f >= from && (!until || f < until))) await db.exec(read('migrations/' + f));
 }
 
 // Switch identity. `null` = migration owner (superuser, bypasses RLS, auth.uid() is null).

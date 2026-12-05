@@ -82,7 +82,8 @@ describe('0009: nexo_reader', () => {
     expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
     expect(f.acl).not.toMatch(/(^|[{,])=X/);
     expect({ nexo: f.nexo, app: f.app, anon: f.anon }).toEqual({ nexo: true, app: false, anon: false });
-    expect(f.result).toBe('TABLE(dataset_id uuid, order_code text, version integer, storage_path text, sha256 text)');
+    // 0057 adds client_id (test/nexo_dataset_client.test.js).
+    expect(f.result).toBe('TABLE(dataset_id uuid, order_code text, version integer, storage_path text, sha256 text, client_id uuid)');
   });
 
   test('nexo_reader has no privilege on any admin or Team table, executes no other admin function and only reads storage.objects', async () => {
@@ -116,7 +117,7 @@ describe('0009: admin.nexo_dataset', () => {
 
   test('returns the released, current dataset with its order code, version, path and digest', async () => {
     await asNexo();
-    expect(await nexoDataset(D.current)).toEqual([{ dataset_id: D.current, order_code: code, version: 2, storage_path: pathOf(code, sha('2')), sha256: sha('2') }]);
+    expect(await nexoDataset(D.current)).toEqual([{ dataset_id: D.current, order_code: code, version: 2, storage_path: pathOf(code, sha('2')), sha256: sha('2'), client_id: C.A }]);
   });
 
   test('built, withdrawn, superseded, unknown and null ids give no row', async () => {

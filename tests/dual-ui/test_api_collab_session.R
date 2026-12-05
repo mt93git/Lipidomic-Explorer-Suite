@@ -63,7 +63,8 @@ options(lipidomic.admin.http_fetcher = function(method, url, headers, payload = 
   }
   if (grepl("/rest/v1/rpc/nexo_dataset$", url)) {
     stopifnot(headers[["Authorization"]] == "Bearer synthetic-reader")
-    row <- dataset_row[setdiff(names(dataset_row), "client_id")]
+    # 0057 answers the dataset's client; `reader_before_0057` is a database without that migration.
+    row <- if (isTRUE(getOption("reader_before_0057"))) dataset_row[setdiff(names(dataset_row), "client_id")] else dataset_row
     return(list(status = 200L, body = charToRaw(jsonlite::toJSON(list(row), auto_unbox = TRUE))))
   }
   if (grepl("/rest/v1/rpc/nexo_dataset_for_caller$", url)) {
@@ -181,6 +182,25 @@ check("service opens released Admin dataset without person token", admin_open$st
   identical(admin_open$body$dataset$adminDatasetId, admin_id))
 check("lab collab open of a client dataset is in the client's workspace", admin_open$status == 200L &&
   identical(api_sessions[[admin_open$body$sessionId]]$workspace, workspace))
+for (id in ls(api_sessions)) api_session_close(api_sessions[[id]])
+# The reader answers whatever the dataset's client: a project of client B's workspace never gets client A's dataset,
+# with the same answer as a dataset that does not exist (0057's client_id).
+workspace_b <- api_client_workspace(client_b)
+cross <- route("POST", "/api/v1/datasets/sessions", "application/json", charToRaw(jsonlite::toJSON(list(adminDatasetId = admin_id,
+  settings = settings, collab = list(project = "project-b", workspace = workspace_b)), auto_unbox = TRUE)),
+  service_token = service_token(workspace_b, "project-b"))
+check("a project of another client's workspace is refused the dataset as not found", cross$status == 404L &&
+  identical(cross$body$error, "dataset_not_found") && !length(ls(api_sessions)))
+options(reader_before_0057 = TRUE)
+older <- send("/api/v1/datasets/sessions", list(adminDatasetId = admin_id, settings = settings,
+  collab = list(project = "project-a", workspace = workspace)))
+options(reader_before_0057 = NULL)
+check("a reader answer without the dataset's client opens nothing for a client's workspace", older$status == 503L &&
+  identical(older$body$error, "admin_datasets_unavailable") && !length(ls(api_sessions)))
+lab_project <- route("POST", "/api/v1/datasets/sessions", "application/json", charToRaw(jsonlite::toJSON(list(adminDatasetId = admin_id,
+  settings = settings, collab = list(project = "project-lab", workspace = api_workspace())), auto_unbox = TRUE)),
+  service_token = service_token(api_workspace(), "project-lab"))
+check("a lab workspace project opens a client's dataset", lab_project$status == 200L)
 for (id in ls(api_sessions)) api_session_close(api_sessions[[id]])
 # Gerardo, 2026-11-10 (plan D3): a shared project of a client's dataset lives in that client's workspace, also when lab
 # staff open it; a lab person's single-user session stays in the lab workspace.

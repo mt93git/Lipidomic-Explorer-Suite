@@ -32,7 +32,9 @@ the workbook are never copied into tables; the workbook the two people signed is
 - `admin.nexo_dataset(p_dataset_id uuid) RETURNS TABLE (dataset_id uuid, order_code text, version int,
   storage_path text, sha256 text)` — `SECURITY DEFINER`, pinned `search_path`; returns the row only when
   the dataset is `released` and not archived (withdrawn or superseded → no row, the API answers 404).
-  `EXECUTE` granted to `nexo_reader` only (not `authenticated`, not `anon`).
+  `EXECUTE` granted to `nexo_reader` only (not `authenticated`, not `anon`). Since 0057 (2026-12-05) a last
+  column `client_id` says whose dataset it is: a collaboration project of a client's workspace takes only
+  that client's datasets in the API.
 - Storage: `nexo_reader` may `SELECT` (download) an object in `admin-files` only when its name is the
   `storage_path` of a released, current dataset. Nothing else (no list of other objects, no write).
 - Prove it in `db/admin/test/staging.integration.mjs` with a minted `nexo_reader` JWT: RPC works for a

@@ -30,7 +30,8 @@ The request carries a person's Admin token, whatever `LIPIDOMIC_ADMIN_REQUIRE_US
 `admin_auth_required`): the API asks `/rest/v1/rpc/nexo_dataset_for_caller` with that token
 (`docs/integration/admin-identity.md`). Only the collab sidecar's service identity is served by the
 reader alone; the sidecar authorizes the dataset for its project's workspace first
-(`frontends/nexo-collab/src/auth.mjs`). For the sidecar,
+(`frontends/nexo-collab/src/auth.mjs`), and the API checks again that a project of a client's workspace
+gets only that client's dataset (`client_id`, migration 0057; another client's: 404 `dataset_not_found`). For the sidecar,
 the API posts `{p_dataset_id: ...}` to `/rest/v1/rpc/nexo_dataset` with both
 `Content-Profile: admin` and `Accept-Profile: admin`; either way it then downloads
 `/storage/v1/object/authenticated/admin-files/<storage_path>` and verifies the SHA256 of the raw
