@@ -247,7 +247,7 @@ test.describe("Browser: Nexo opens datasets with the Admin session", () => {
       await test.step(`${key} signs in to Admin as a client member`, async () => {
         await page.goto("/admin/sign-in");
         await page.getByLabel("Email").fill(who.email);
-        await page.getByLabel("Password").fill(who.password);
+        await page.getByLabel("Password", { exact: true }).fill(who.password);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
         await expect(page).not.toHaveURL(/sign-in/, slow);
       });

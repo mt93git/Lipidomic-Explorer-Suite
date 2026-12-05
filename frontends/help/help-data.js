@@ -1823,7 +1823,7 @@ window.HELP_DATA = {
             ],
             "notes": [
               "Forgot your password? Press **Forgot your password?**, enter your **Email** and press **Send reset link**. When password-reset email is configured, the app emails you a link that works once, for one hour.",
-              "**Use Yale SSO** is not set up yet. Use your email and password."
+              "Use your email and password. **Show** reveals the password you typed."
             ],
             "shots": [
               {

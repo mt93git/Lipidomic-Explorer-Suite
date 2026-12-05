@@ -62,7 +62,7 @@ async function signIn(page: Page, origin: string, persona: Persona) {
   try {
     await page.goto(`${origin}${admin}/sign-in`);
     await page.getByLabel("Email").fill(persona.email);
-    await page.getByLabel("Password").fill(persona.password);
+    await page.getByLabel("Password", { exact: true }).fill(persona.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page).toHaveURL(/\/admin-staging\/pipeline$/, slow);
   } catch {
