@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Moment } from "@/components/moment";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { PlateMap } from "@/components/plate-map";
@@ -66,7 +67,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
     {saved && <p className="notice success" role="status"><strong>Batch {batch.name} saved as planned.</strong> Its orders are In batch. Download the files below.</p>}
     {exported && <p className="notice success" role="status"><strong>Sequence exported.</strong> Version {batch.version} is frozen{batch.sequenceSha256 ? <> · SHA-256 <span className="mono">{batch.sequenceSha256.slice(0, 12)}…</span></> : null}. Its orders are at Sequence exported.</p>}
     {status !== undefined && <p className="notice success" role="status"><strong>Injection status recorded.</strong> {plural(Number(status) || 0, "injection")} changed{Number(unmatched) ? `; ${plural(Number(unmatched), "pasted line")} matched no injection of this batch and ${Number(unmatched) === 1 ? "was" : "were"} ignored` : ""}.</p>}
-    {acquired && <p className="notice success" role="status"><strong>Batch acquired.</strong> Its orders are at Acquired. <Link className="button" href="/ingest-results">Ingest results →</Link></p>}
+    {acquired && <Moment title="Batch acquired.">Its orders are at Acquired. <Link className="button" href="/ingest-results">Ingest results →</Link></Moment>}
 
     <section className="panel" aria-labelledby="run-title">
       <div className="panel-heading"><div><div className="eyebrow">Run</div><h2 id="run-title">Files and status</h2></div>
