@@ -97,7 +97,7 @@ describe("/patients", () => {
     const status = within(screen.getByRole("region", { name: "Clinical data" })).getByText("Status").nextElementSibling?.textContent;
     page.unmount();
     expect(first[5].querySelector(".status-pill")).toHaveTextContent(status!);
-    expect(screen.getByText(`4 of 4`)).toBeVisible();
+    expect(screen.getByText("4 of 4")).toBeVisible();
     // One client: no client chips.
     expect(screen.queryByRole("group", { name: "Filter by client" })).toBeNull();
   });
@@ -111,12 +111,11 @@ describe("/patients", () => {
     expect(within(bodyRows()[0]).getByText("Pending clinical")).toBeVisible();
     expect(within(bodyRows()[0]).getAllByRole("cell")[4]).toHaveTextContent("2099-01-08");
     const chips = screen.getByRole("group", { name: "Filter by client" });
-    expect(within(chips).getAllByRole("button").map(chip => chip.textContent)).toEqual(["All clients", "Example Atlas", "Example Cedar"]);
-    fireEvent.click(within(chips).getByRole("button", { name: "Example Atlas" }));
-    expect(within(chips).getByRole("button", { name: "Example Atlas" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(chips).getByRole("button", { name: /^Example Atlas/ }));
+    expect(within(chips).getByRole("button", { name: /^Example Atlas/ })).toHaveAttribute("aria-pressed", "true");
     expect(codes()).toEqual(["SYN-A-01", "SYN-A-02"]);
     expect(screen.getByText("2 of 6")).toBeVisible();
-    fireEvent.click(within(chips).getByRole("button", { name: "All clients" }));
+    fireEvent.click(within(chips).getByRole("button", { name: /^All clients/ }));
     expect(codes()).toHaveLength(6);
   });
 
@@ -157,13 +156,13 @@ describe("/patients", () => {
   it("empty: a client without patients, and no patient at all, say so and link to Receive a tube", async () => {
     const one = await patientsPage({ client: "example-meridian" });
     expect(screen.getByText("No patients yet. The first tube received creates one.")).toBeVisible();
-    expect(screen.getAllByRole("link", { name: "Receive a tube" }).at(-1)).toHaveAttribute("href", "/receive?client=example-meridian");
+    expect(screen.getByRole("link", { name: "Receive a tube" })).toHaveAttribute("href", "/receive?client=example-meridian");
     one.unmount();
 
     await writeDemoStudies({ ...seedDemoStudies(), patients: [], visits: [] });
     await patientsPage();
     expect(screen.getByText("No patients yet. The first tube received creates one.")).toBeVisible();
-    expect(screen.getAllByRole("link", { name: "Receive a tube" }).at(-1)).toHaveAttribute("href", "/receive");
+    expect(screen.getByRole("link", { name: "Receive a tube" })).toHaveAttribute("href", "/receive");
     expect(screen.queryByRole("table", { name: "Patients" })).toBeNull();
   });
 
@@ -198,6 +197,48 @@ describe("/patients", () => {
     const phone = css.slice(css.indexOf("/* Patients on a phone"));
     expect(phone).toMatch(/\.roster tbody tr \{[^}]*display: grid;[^}]*grid-template-areas: "code status" "code tubes";/);
     expect(phone).toMatch(/\.rowMeta \{ display: block;/);
+  });
+
+  // Short cross-review of PR 146 (2026-12-04).
+  it("the search ignores accents and finds the same person written another way (P-31 finds P-031)", async () => {
+    const state = (await readDemoStudies()) ?? seedDemoStudies();
+    await writeDemoStudies({ ...state, patients: [...state.patients, { id: "x-031", clientId: "example-harbor", code: "P-031", status: "pending_clinical", diseaseCategory: null }], visits: state.visits });
+    await patientsPage({ client: "example-harbor" });
+    fireEvent.change(search(), { target: { value: "P-31" } });
+    expect(codes()).toEqual(["P-031"]);
+    fireEvent.change(search(), { target: { value: "hárbor" } });
+    expect(codes()).toEqual(["P-031"]);
+  });
+
+  it("client chips show their counts, and the count of what is shown is announced", async () => {
+    await addPatients("example-atlas", 2, "SYN-A");
+    await patientsPage();
+    const chips = screen.getByRole("group", { name: "Filter by client" });
+    expect(within(chips).getAllByRole("button").map(chip => chip.textContent)).toEqual(["All clients 6", "Example Atlas 2", "Example Cedar 4"]);
+    expect(screen.getByText("6 of 6").closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("a long result is drawn a page at a time, with the full count and a way to show more", async () => {
+    await addPatients("example-harbor", 130, "SYN-H");
+    await patientsPage({ client: "example-harbor" });
+    expect(bodyRows()).toHaveLength(100);
+    expect(screen.getByText("100 of 130 shown")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show 30 more" }));
+    expect(bodyRows()).toHaveLength(130);
+  });
+
+  it("an empty list has one Receive a tube, the page's button", async () => {
+    await patientsPage({ client: "example-meridian" });
+    expect(screen.getAllByRole("link", { name: "Receive a tube" })).toHaveLength(1);
+  });
+
+  it("on a phone the column names stay for screen readers and the tube chips wrap within their column", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/components/directory.module.css"), "utf8");
+    const phone = css.slice(css.indexOf("/* Patients on a phone"));
+    expect(phone).not.toMatch(/\.roster table thead \{ display: none; \}/);
+    expect(phone).toMatch(/\.roster table thead \{[^}]*clip: rect\(0 0 0 0\);/);
+    expect(phone).toMatch(/\.roster tbody td:nth-child\(4\) \{[^}]*max-width: 55%;/);
+    expect(phone).not.toMatch(/flex-wrap: nowrap/);
   });
 
   it("a long list keeps its size: the table scrolls inside a box of fixed height and its column names stay in view", async () => {

@@ -42,6 +42,6 @@ export default async function PatientsPage({ searchParams }: { searchParams: Pro
       </div>
       <div className="heading-actions"><Link className="button" href={receive}>Receive a tube</Link></div>
     </div>
-    {rows.length ? <PatientRoster rows={rows} clients={roster.map(item => item.client)} /> : <PatientsEmpty clientId={only?.id} />}
+    {rows.length ? <PatientRoster rows={rows} clients={roster.map(item => item.client)} /> : <PatientsEmpty clientId={only?.id} action={false} />}
   </>;
 }
