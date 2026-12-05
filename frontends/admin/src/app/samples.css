@@ -2,7 +2,7 @@
 .field select, .field textarea { width: 100%; border: 1px solid var(--field-line); padding: 11px 14px; border-radius: 10px; background: var(--surface); color: var(--ink); }
 .field textarea { min-height: 84px; resize: vertical; }
 .field input[type="file"] { padding: 8px 10px; font-size: var(--text-sm); }
-.field input[type="file"]::file-selector-button { font: inherit; font-weight: 700; color: var(--blue); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 6px 10px; margin-right: 10px; cursor: pointer; }
+.field input[type="file"]::file-selector-button { font: inherit; font-weight: 700; color: var(--blue); background: var(--surface); border: 1px solid var(--field-line); border-radius: 5px; padding: 6px 10px; margin-right: 10px; cursor: pointer; }
 .field [aria-invalid="true"] { border-color: var(--danger); }
 /* .field .field-error outranks the generic .field small hint rule; the glyph keeps colour from being the only cue. */
 .field-error, .field .field-error { display: block; color: var(--danger); font-size: var(--text-sm); font-weight: 700; margin-top: 5px; }

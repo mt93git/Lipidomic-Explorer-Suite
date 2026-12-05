@@ -15,7 +15,8 @@ export default async function ShipmentLabelsPage({ searchParams }: { searchParam
   const { order: code, shipment } = await searchParams;
   const view = code ? await getShipmentCheckin(code, shipment) : null;
   const back = code ? `/receive-shipment?order=${encodeURIComponent(code)}${shipment ? `&shipment=${encodeURIComponent(shipment)}` : ""}` : "/receive-shipment";
-  return <>
+  // Paper in every state: a dark choice never reaches the labels or their page (cross-review of PR 144).
+  return <div className="paper">
     <div className={`page-heading ${styles.noPrint}`}>
       <div>
         <div className="eyebrow"><Link href="/receive-shipment">Receive shipment</Link> / Print labels</div>
@@ -35,5 +36,5 @@ export default async function ShipmentLabelsPage({ searchParams }: { searchParam
         </li>)}
       </ul>
       : <p className="notice">Nothing on the manifest yet: register the order&apos;s samples first.</p>)}
-  </>;
+  </div>;
 }
