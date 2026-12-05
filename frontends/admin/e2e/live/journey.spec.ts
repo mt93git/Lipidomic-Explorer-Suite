@@ -132,7 +132,7 @@ async function signIn(page: Page, persona: Persona, landing: Landing, options: {
   }
   if (!options.here) await page.goto(at("/sign-in"));
   await page.getByLabel("Email").fill(persona.email);
-  await page.getByLabel("Password").fill(persona.password);
+  await page.getByLabel("Password", { exact: true }).fill(persona.password);
   if (persona.totpSecret && await page.getByLabel("Two-step code").count()) {
     const used = usedStep.get(persona.email) ?? persona.totpStep ?? -1;
     while (totpStep() <= used) await page.waitForTimeout(1_000);

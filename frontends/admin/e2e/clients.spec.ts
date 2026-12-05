@@ -14,6 +14,8 @@ test("create a client, edit its billing method and find it in the list", async (
   await form.getByLabel("Act as (demo)").selectOption("example-owner");
   await form.getByRole("button", { name: "Create client", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Synthetic Wave 3 Lab", exact: true })).toBeVisible(slow);
+  // Step 5 of the prototype plan: editing is on the Settings tab.
+  await page.getByRole("navigation", { name: "Client sections" }).getByRole("link", { name: "Settings", exact: true }).click();
   const details = page.getByRole("region", { name: "Edit client", exact: true });
   await details.getByLabel("Billing method", { exact: true }).selectOption("po");
   await details.getByLabel("Act as (demo)").selectOption("example-reviewer-a");

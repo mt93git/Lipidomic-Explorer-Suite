@@ -180,7 +180,7 @@ describe("7 · client-facing words", () => {
   it("Sign in speaks to clients and the lab", async () => {
     const { default: SignInPage } = await import("@/app/sign-in/page");
     render(await SignInPage({ searchParams: Promise.resolve({}) }));
-    expect(screen.getByText("Lipidomics service")).toBeVisible();
+    expect(screen.getByText("Libreros Lab · Lipidomics service")).toBeVisible();
     expect(screen.getByText("Sign in to follow your orders or to work in the lab.")).toBeVisible();
     expect(screen.queryByText(/Lab administration|lab workspace/)).toBeNull();
   });

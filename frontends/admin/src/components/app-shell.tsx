@@ -38,11 +38,13 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
   if (shownPath !== pathname) { setShownPath(pathname); setMenuOpen(false); }
   useEffect(() => {
     if (!menuOpen) return;
-    // The first control that is shown (hidden form fields and collapsed menus skipped).
-    const items = [...tools.current?.querySelectorAll<HTMLElement>("button, a[href], summary, input:not([type=hidden]), select") ?? []];
-    (items.find(item => item.getClientRects().length > 0) ?? items[0])?.focus();
-    // Tab and Shift+Tab cycle inside the dialog: Menu, the tools, the screens (a modal never lets focus out).
-    const cycle = () => [menuButton.current, ...(document.querySelectorAll<HTMLElement>("#topbar-menu button, #topbar-menu a[href], #topbar-menu summary, #topbar-menu input:not([type=hidden]), #topbar-menu select, #admin-nav a[href]"))]
+    // Step 5 of the prototype plan (2026-12-05): the screens come first and the account band sits at the bottom, so focus
+    // goes to the current screen (else the first one) and Tab follows that order: Menu, the screens, the account band.
+    const screens = [...document.querySelectorAll<HTMLElement>("#admin-nav a[href]")];
+    (screens.find(item => item.getAttribute("aria-current") === "page") ?? screens[0])?.focus();
+    // Tab and Shift+Tab cycle inside the dialog (a modal never lets focus out).
+    const cycle = () => [menuButton.current, ...(document.querySelectorAll<HTMLElement>("#admin-nav a[href], #admin-nav summary")),
+      ...(document.querySelectorAll<HTMLElement>("#topbar-menu button, #topbar-menu a[href], #topbar-menu summary, #topbar-menu input:not([type=hidden]), #topbar-menu select"))]
       .filter((item): item is HTMLElement => !!item);
     const shown = () => { const all = cycle(); const visible = all.filter(item => item.getClientRects().length > 0); return visible.length ? visible : all; };
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -51,8 +53,10 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
       const items = shown();
       if (!items.length) return;
       const at = items.indexOf(document.activeElement as HTMLElement);
-      if (event.shiftKey && at <= 0) { event.preventDefault(); items[items.length - 1].focus(); }
-      else if (!event.shiftKey && (at === -1 || at === items.length - 1)) { event.preventDefault(); items[0].focus(); }
+      // Every move is made here: the screens come before the account band on screen but after it in the page's order.
+      event.preventDefault();
+      const next = event.shiftKey ? (at <= 0 ? items.length - 1 : at - 1) : (at === -1 || at === items.length - 1 ? 0 : at + 1);
+      items[next].focus();
     };
     document.addEventListener("keydown", onKey);
     // Widening past the phone layout hides Menu: close the dialog so the page is never left inert.

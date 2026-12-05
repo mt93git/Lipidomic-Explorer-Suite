@@ -67,7 +67,7 @@ const usedStep = new Map<string, number>();
 async function signIn(page: Page, persona: Persona) {
   await page.goto("/admin/sign-in");
   await page.getByLabel("Email").fill(persona.email);
-  await page.getByLabel("Password").fill(persona.password);
+  await page.getByLabel("Password", { exact: true }).fill(persona.password);
   if (persona.totpSecret) {
     // GoTrue may refuse a code already used: wait for the next 30-second step if needed.
     const used = usedStep.get(persona.email) ?? persona.totpStep ?? -1;

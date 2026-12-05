@@ -55,9 +55,10 @@ describe("a17 Clients", () => {
 });
 
 describe("a18 Client detail", () => {
+  // Step 5 of the prototype plan (2026-12-05): the page's sections are tabs; Invite user is on People.
   it("header: colour square, name, code · kind · billing, Invite user and New order for this client", async () => {
     state.session = staff("Owner");
-    render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({}) }));
+    render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({ tab: "people" }) }));
     const heading = screen.getByRole("heading", { level: 1, name: "Example Atlas" });
     expect(squareOf(heading)).toBe("atlas");
     expect(screen.getByText("CL-001 · PI lab · billing by charge code")).toBeInTheDocument();
@@ -68,19 +69,19 @@ describe("a18 Client detail", () => {
   it("Invite user is for a lab Owner or Admin only: an Operator sees no link (nor the hint to use it); New order stays", async () => {
     for (const role of ["Owner", "Admin"]) {
       state.session = staff(role);
-      const view = render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({}) }));
+      const view = render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({ tab: "people" }) }));
       expect(screen.getByRole("link", { name: "Invite user" })).toBeInTheDocument();
       view.unmount();
     }
     state.session = staff("Operator");
-    render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({}) }));
+    render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({ tab: "people" }) }));
     expect(screen.queryByRole("link", { name: "Invite user" })).toBeNull();
     expect(screen.queryByText(/Invite someone with Invite user/)).toBeNull();
     expect(screen.getByRole("link", { name: "New order" })).toBeInTheDocument();
   });
 
   it("Users: person by name, role, last active; no two-step column and no user id; Orders: order, panel, samples, stage pill", async () => {
-    render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({}) }));
+    const people = render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({ tab: "people" }) }));
     const users = screen.getByRole("table", { name: "Client members" });
     expect(headers(users)).toEqual(["Person", "Role", "Last active"]);
     const row = within(users).getAllByRole("row")[1];
@@ -88,6 +89,8 @@ describe("a18 Client detail", () => {
     expect(row).toHaveTextContent("Client admin");
     expect(within(row).getAllByRole("cell")[2].textContent).toMatch(/^(today|\d+ d|\d{1,2} [A-Z][a-z]{2} \d{4})$/);
     expect(document.body.textContent).not.toMatch(/example-client-member|user id|2-step|two-step/i);
+    people.unmount();
+    render(await ClientPage({ params: Promise.resolve({ id: "example-atlas" }), searchParams: Promise.resolve({}) }));
     const orders = screen.getByRole("table", { name: "Client orders" });
     expect(headers(orders)).toEqual(["Order", "Panel", "Samples", "Stage"]);
     const first = within(orders).getAllByRole("row")[1];
@@ -99,13 +102,16 @@ describe("a18 Client detail", () => {
   });
 
   it("cards: Nexo access (instead of a Team workspace), Documents and Billing; editing and archiving stay", async () => {
-    render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
+    const overview = render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
     const nexo = screen.getByRole("region", { name: "Nexo access" });
     expect(within(nexo).getByTestId("nexo-state")).toHaveTextContent("Off");
     expect(within(nexo).getByRole("button", { name: "Turn Nexo access on" })).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Documents" })).getByText(/No documents yet/)).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Billing" })).getByText("charge code")).toBeInTheDocument();
     expect(screen.queryByText(/Team workspace/)).toBeNull();
+    overview.unmount();
+    // Billing, editing and archiving are on Settings.
+    render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({ tab: "settings" }) }));
+    expect(within(screen.getByRole("region", { name: "Billing" })).getByText("charge code")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Edit client" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Archive client" })).toBeInTheDocument();
   });
@@ -127,7 +133,7 @@ describe("a18 Client detail", () => {
     const client = await getClient(id);
     expect(rpc).toHaveBeenCalledWith("client_people", { p_client_id: id });
     expect(client?.members.map(member => [member.name, member.email, member.role])).toEqual([["Ada Example", "ada@alpha.example.test", "client_admin"], [null, "kai@alpha.example.test", "viewer"]]);
-    render(await ClientPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({}) }));
+    render(await ClientPage({ params: Promise.resolve({ id }), searchParams: Promise.resolve({ tab: "people" }) }));
     const users = screen.getByRole("table", { name: "Client members" });
     expect(within(users).getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell").map(cell => cell.textContent))).toEqual([
       ["Ada Exampleada@alpha.example.test", "Client admin", "today"], ["kai@alpha.example.test", "Viewer", "never"]]);
@@ -170,5 +176,52 @@ describe("a16 Datasets", () => {
     const rows = within(screen.getByRole("table", { name: "Dataset versions" })).getAllByRole("row").slice(1);
     expect(rows.length).toBeGreaterThan(0);
     for (const row of rows) expect(within(row).getAllByRole("cell")[0]).toHaveTextContent("Example Harbor");
+  });
+});
+
+// Step 5 of the prototype plan (2026-12-05, the project owner's yes to the mock-up): four numbers, then tabs in the URL.
+describe("client page as in the mock-up", () => {
+  const page = (tab?: string, extra: Record<string, string> = {}) => ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({ ...(tab ? { tab } : {}), ...extra }) });
+  const tabs = () => within(screen.getByRole("navigation", { name: "Client sections" })).getAllByRole("link");
+  it("shows four numbers that open their list: open orders, patients, last tube received, clinical sync", async () => {
+    render(await page());
+    const numbers = within(screen.getByRole("list", { name: "Example Cedar in numbers" })).getAllByRole("link");
+    expect(numbers.map(link => link.querySelector("span")?.textContent)).toEqual([expect.stringMatching(/^open orders?$/), expect.stringMatching(/^patients?$/), "last tube received", expect.stringMatching(/clinical sync/)]);
+    expect(numbers[1]).toHaveAttribute("href", "/patients?client=example-cedar");
+    expect(numbers[3]).toHaveAttribute("href", "/clients/example-cedar?tab=clinical");
+  });
+  it("has four tabs, Overview first and current; each tab shows only its own sections", async () => {
+    const overview = render(await page());
+    expect(tabs().map(link => [link.textContent, link.getAttribute("href"), link.getAttribute("aria-current")])).toEqual([
+      ["Overview", "/clients/example-cedar", "page"], ["Clinical source", "/clients/example-cedar?tab=clinical", null],
+      ["People", "/clients/example-cedar?tab=people", null], ["Settings", "/clients/example-cedar?tab=settings", null]]);
+    expect(screen.getByRole("region", { name: "Orders" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Edit client" })).toBeNull();
+    overview.unmount();
+    for (const [tab, region, absent] of [["clinical", "Clinical metadata source", "Orders"], ["people", "Users", "Orders"], ["settings", "Archive client", "Nexo access"]]) {
+      const view = render(await page(tab));
+      expect(tabs().find(link => link.getAttribute("aria-current") === "page")?.getAttribute("href")).toBe(`/clients/example-cedar?tab=${tab}`);
+      expect(screen.getByRole("region", { name: region })).toBeVisible();
+      expect(screen.queryByRole("region", { name: absent })).toBeNull();
+      view.unmount();
+    }
+  });
+  it("a save returns to its tab: details to Settings, the clinical source to Clinical source", async () => {
+    const saved = render(await page(undefined, { saved: "1" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Client details saved.");
+    expect(screen.getByRole("region", { name: "Edit client" })).toBeVisible();
+    saved.unmount();
+    render(await page(undefined, { source: "on" }));
+    expect(screen.getByRole("region", { name: "Clinical metadata source" })).toBeVisible();
+  });
+  it("Archive is a quiet danger card at the end of Settings", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    render(await page("settings"));
+    const archive = screen.getByRole("region", { name: "Archive client" });
+    const css = readFileSync(resolve(process.cwd(), "src/app/(workspace)/clients/clients.module.css"), "utf8");
+    expect(css).toMatch(/\n\.danger \{ border-color: var\(--danger-line\); \}/);
+    expect(archive.className).toMatch(/danger/);
+    expect(archive.compareDocumentPosition(screen.getByRole("region", { name: "Edit client" })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 });

@@ -263,16 +263,19 @@ describe("Client page and Clients", () => {
 
   it("client page: one filled button, New order; the panels' own buttons are secondary", async () => {
     // P3 of the visual proposal (2026-12-04): the sweep found New order, Turn Nexo access on, Save source and Save details
-    // all filled on this page.
-    const { container } = render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
-    const filled = [...container.querySelectorAll(".button")].filter(element => !element.classList.contains("secondary") && !element.classList.contains("subtle"));
-    expect(filled.map(element => element.textContent)).toEqual(["New order"]);
-    for (const name of [/Save source|Set source/, /Save details/]) expect(screen.getByRole("button", { name })).toHaveClass("secondary");
+    // all filled on this page. Step 5: the same on each tab.
+    for (const [tab, name] of [[undefined, /Turn Nexo access/], ["clinical", /Save source|Set source/], ["people", null], ["settings", /Save details/]] as const) {
+      const { container, unmount } = render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve(tab ? { tab } : {}) }));
+      const filled = [...container.querySelectorAll(".button")].filter(element => !element.classList.contains("secondary") && !element.classList.contains("subtle"));
+      expect(filled.map(element => element.textContent), tab ?? "overview").toEqual(["New order"]);
+      if (name) expect(screen.getByRole("button", { name })).toHaveClass("secondary");
+      unmount();
+    }
   });
 
   it("client page: the codes wrap anywhere, so a long code cannot widen the page at 390 px", async () => {
     render(await ClientPage({ params: Promise.resolve({ id: "example-cedar" }), searchParams: Promise.resolve({}) }));
-    const codes = within(screen.getByRole("list", { name: "First patients" })).getAllByRole("listitem");
+    const codes = within(screen.getByRole("list", { name: "Latest patients" })).getAllByRole("listitem");
     for (const code of codes) expect(code).toHaveClass(directory.code);
     const css = readFileSync(resolve(process.cwd(), "src/components/directory.module.css"), "utf8");
     expect(css).toMatch(/\n\.code \{[^}]*overflow-wrap: anywhere;/);
@@ -286,7 +289,7 @@ describe("Client page and Clients", () => {
     const panel = screen.getByRole("region", { name: "Patients" });
     expect(within(panel).getByText("4 patients")).toBeVisible();
     const codes = (await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.map(patient => patient.code);
-    expect(within(within(panel).getByRole("list", { name: "First patients" })).getAllByRole("listitem").map(item => item.textContent)).toEqual(codes);
+    expect(within(within(panel).getByRole("list", { name: "Latest patients" })).getAllByRole("listitem").map(item => item.querySelector(".mono")?.textContent)).toEqual(codes);
     expect(within(panel).queryAllByRole("link")).toHaveLength(0);
     one.unmount();
 
@@ -298,13 +301,14 @@ describe("Client page and Clients", () => {
     expect(within(empty).queryAllByRole("link")).toHaveLength(0);
   });
 
-  it("client page: eight codes at most", async () => {
+  // Step 5 of the prototype plan: the latest five (by last tube received), then See all.
+  it("client page: five codes at most", async () => {
     await addPatients("example-harbor", 21, "SYN-H");
     render(await ClientPage({ params: Promise.resolve({ id: "example-harbor" }), searchParams: Promise.resolve({}) }));
     const panel = screen.getByRole("region", { name: "Patients" });
     expect(within(panel).getByText("21 patients")).toBeVisible();
     expect(within(panel).getAllByRole("link").map(link => link.textContent)).toEqual(
-      ["SYN-H-01", "SYN-H-02", "SYN-H-03", "SYN-H-04", "SYN-H-05", "SYN-H-06", "SYN-H-07", "SYN-H-08", "See all 21 patients"]);
+      ["SYN-H-01", "SYN-H-02", "SYN-H-03", "SYN-H-04", "SYN-H-05", "See all 21 patients"]);
   });
 
   it("client page: no patient gives the same empty state", async () => {

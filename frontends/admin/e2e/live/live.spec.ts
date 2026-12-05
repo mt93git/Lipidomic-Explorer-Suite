@@ -35,7 +35,7 @@ const metadataSheet = [
 async function signIn(page: Page, email: string, password: string, totpSecret?: string) {
   await page.goto("/admin/sign-in");
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   if (totpSecret) {
     // GoTrue may refuse a code already used at enrollment: wait for the next 30-second step if needed.
     const used = seed().totpStep;
