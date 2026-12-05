@@ -22,6 +22,6 @@ describe("sweep small fixes", () => {
     expect(read("src/app/globals.css")).toMatch(/\nmain summary \{ min-height: 24px; \}/);
     // Two toggles sit in a line (a table cell, a sentence): inline-flex, so the height applies there too.
     expect(read("src/app/(workspace)/ingest-results/results.module.css")).toMatch(/\.checkTable details summary \{[^}]*display: inline-flex;[^}]*min-height: 24px;/);
-    expect(read("src/app/(workspace)/notifications/notifications.module.css")).toMatch(/\.days \{ display: inline-flex; align-items: center; min-height: 24px; \}/);
+    expect(read("src/app/(workspace)/notifications/notifications.module.css")).toMatch(/\.days \{ display: inline-flex; align-items: center; justify-content: center; min-height: 24px; min-width: 24px; \}/);
   });
 });
