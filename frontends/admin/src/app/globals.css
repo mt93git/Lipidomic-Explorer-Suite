@@ -55,7 +55,9 @@ small { font-size: var(--text-sm); }
 .nav-link { position: relative; display: flex; align-items: center; gap: 9px; color: var(--ink); border-radius: 10px; padding: 6px 10px; min-height: 44px; font-size: var(--text-sm); }
 .nav-link:hover { background: var(--subtle); text-decoration: none; }
 .nav-link[aria-current="page"] { background: var(--tint); color: var(--blue); font-weight: 700; }
-.nav-mark { display: none; }
+/* One drawn line icon per screen (components/nav-icon.tsx), in the text colour, blue on the current screen. */
+.nav-icon { width: 20px; height: 20px; flex: none; color: var(--muted); }
+.nav-link[aria-current="page"] .nav-icon { color: var(--blue); }
 .nav-coming summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; border-radius: 4px; }
 .nav-coming summary::-webkit-details-marker { display: none; }
 .nav-coming summary::before { content: ""; width: 12px; height: 8px; background: currentColor; -webkit-mask: var(--chev-mask) no-repeat center / contain; mask: var(--chev-mask) no-repeat center / contain; transform: rotate(-90deg); transition: transform .12s; }

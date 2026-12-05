@@ -15,6 +15,7 @@ import { ScopeControl } from "./scope-control";
 import { Companion } from "./companion/Companion";
 import { clientScreen } from "./companion/model";
 import { LabLogo } from "@/components/lab-logo";
+import { NavIcon } from "./nav-icon";
 
 const countLabels: Record<string, string> = { "/people": "access requests waiting" };
 
@@ -99,14 +100,14 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
           {groups.map(group => <div className="nav-group" key={group.title}>
             <h2 className="nav-heading">{group.title}</h2>
             {group.items.map(item => <Link className="nav-link" href={item.href} key={item.href} aria-current={current(item.href)}>
-              <span className="nav-mark" aria-hidden="true">{item.label === "Pipeline" ? "▥" : "◇"}</span>{item.label}
+              <NavIcon href={item.href} />{item.label}
               {(counts[item.href] ?? 0) > 0 && <span className="nav-count">{counts[item.href]}<span className="sr-only"> {countLabels[item.href] ?? "waiting"}</span></span>}
             </Link>)}
           </div>)}
           {comingNext.length > 0 && <details className="nav-group nav-coming" open={comingNext.some(item => item.href === pathname) || undefined}>
             <summary className="nav-heading">Coming next · {comingNext.length} screens</summary>
             {comingNext.map(item => { const tag = waveTag(item.phase); return <Link className="nav-link" href={item.href} key={item.href} aria-current={current(item.href)}>
-              <span className="nav-mark" aria-hidden="true">◇</span>{item.label}{tag && <span className="nav-tag">{tag}</span>}
+              <NavIcon href={item.href} />{item.label}{tag && <span className="nav-tag">{tag}</span>}
             </Link>; })}
           </details>}
         </nav>
