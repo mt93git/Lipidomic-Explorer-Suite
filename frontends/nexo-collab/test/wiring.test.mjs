@@ -11,13 +11,14 @@ import { start } from '../src/server.mjs';
 const workspace = 'nexo-lab-synthetic';
 const checkpoint = { kind: 'checkpoint', id: 'synthetic-checkpoint' };
 const clientId = 'cccccccc-0000-4000-8000-00000000000c';
+const dataset = 'dddddddd-0000-4000-8000-00000000000d';
 const people = { 'token-ada': [{ caller: '44444444-0000-4000-8000-000000000004', caller_view: 'staff' }],
   'token-bo': [{ caller: '55555555-0000-4000-8000-000000000005', caller_view: 'staff' }],
   'token-cy': [{ caller: '66666666-0000-4000-8000-000000000006', caller_view: 'staff' }],
   'token-cliff': [{ caller: '77777777-0000-4000-8000-000000000007', caller_view: 'client', client_id: clientId }] };
 
 async function setup(t, { engine = true } = {}) {
-  const admin = await fakePostgrest(people);
+  const admin = await fakePostgrest(people, { datasets: [{ dataset_id: dataset, client_id: clientId }] });
   const r = await fakeR();
   const server = await start({ port: 0, dbPath: ':memory:', restUrl: admin.url, anonKey: 'anon-test',
     ...(engine ? { apiUrl: r.url, serviceSecret: 'synthetic-secret' } : {}) });
@@ -41,10 +42,10 @@ const leave = provider => new Promise(resolve => {
 test('a created project document carries its meta before anyone seeds it', { timeout: 10_000 }, async t => {
   const { create, connect } = await setup(t, { engine: false });
   const settings = { samples: ['sample'], normalization: 'none' };
-  const project = await create({ workspace, origin: { kind: 'dataset', id: 'synthetic-dataset' }, settings });
+  const project = await create({ workspace, origin: { kind: 'dataset', id: dataset }, settings });
   const a = await connect(project, 'token-ada');
   assert.deepEqual(a.document.getMap('meta').toJSON(),
-    { project, workspace, origin: { adminDatasetId: 'synthetic-dataset', settings } });
+    { project, workspace, origin: { adminDatasetId: dataset, settings } });
 });
 
 test('the first opener seeds a created project with card inputs', { timeout: 10_000 }, async t => {
@@ -97,10 +98,10 @@ test('after both leave, the next person is the only connection', { timeout: 10_0
 test('a created project opens R from its origin', { timeout: 10_000 }, async t => {
   const { r, create, connect } = await setup(t);
   const settings = { samples: ['sample'], normalization: 'none' };
-  const project = await create({ workspace, origin: { kind: 'dataset', id: 'synthetic-dataset' }, settings });
+  const project = await create({ workspace, origin: { kind: 'dataset', id: dataset }, settings });
   await connect(project, 'token-ada');
   const open = await r.seen(c => c.path === '/api/v1/datasets/sessions');
-  assert.deepEqual(open.body, { adminDatasetId: 'synthetic-dataset', settings, collab: { project, workspace } });
+  assert.deepEqual(open.body, { adminDatasetId: dataset, settings, collab: { project, workspace } });
 });
 
 test('without NEXO_API_URL a person connects and R is never called', { timeout: 10_000 }, async t => {

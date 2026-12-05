@@ -11,6 +11,9 @@ const refused = reason => Object.assign(new Error(reason), { reason });
 // caller without rows) only nexo-client-<client id> of its clients.
 const allows = (caller, workspace) => caller.staff || caller.clients.some(id => workspace === `nexo-client-${id}`);
 
+// An Excel workbook uploaded into Nexo (frontends/nexo-api/dataset_upload.R api_upload_id).
+const upload = /^upload-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
   const cache = new Map();
   let admin = 'unknown';
@@ -65,8 +68,33 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     return answer;
   }
 
+  // Whether the token's person may have Admin dataset `id` on a board of `workspace`. admin.nexo_dataset_for_caller
+  // (migration 0048) answers a row only for a released dataset that person may open (lab staff, or a member of its
+  // client), and a client's workspace holds only that client's datasets. R fetches a project's dataset with the lab's
+  // reader, so this is the check. An uploaded workbook is R's own: it resolves one only inside the workspace it was
+  // uploaded to (api_upload_resolve). Throws as caller() does when Admin cannot answer.
+  async function dataset(token, id, workspace) {
+    if (upload.test(id)) return true;
+    if (!uuid.test(id.toLowerCase())) return false;
+    let response;
+    try {
+      response = await fetch(`${restUrl.replace(/\/+$/, '')}/rpc/nexo_dataset_for_caller`, {
+        method: 'POST', body: JSON.stringify({ p_dataset_id: id }), signal: AbortSignal.timeout(10_000),
+        headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Profile': 'admin',
+          'Accept-Profile': 'admin', 'Content-Type': 'application/json' },
+      });
+    } catch { throw refused('admin_unavailable'); }
+    if (response.status === 401) throw refused('admin_auth_required');
+    const rows = response.ok ? await response.json().catch(() => null) : null;
+    if (!Array.isArray(rows)) throw refused('admin_unavailable');
+    const client = /^nexo-client-(.+)$/.exec(workspace)?.[1];
+    return rows.length === 1 && typeof rows[0]?.client_id === 'string' &&
+      (client ? rows[0].client_id.toLowerCase() === client : rows[0].caller_view === 'staff');
+  }
+
   return {
     caller,
+    dataset,
     allow(who, workspace) { if (!allows(who, workspace)) throw refused('forbidden_scope'); },
     /** Last nexo_caller result: 'reachable', 'unreachable', or 'unknown' before the first call. */
     admin: () => admin,

@@ -14,6 +14,8 @@ async function setup(t, origin = { checkpointId: 'synthetic' }) {
   t.after(() => engine.close());
   return { r, doc, engine };
 }
+// The person connecting may have the project's dataset (server.mjs asks auth.mjs dataset() with that person's token).
+const allowed = async () => true;
 test('service token has scoped claims, a 45 second expiry and a valid HS256 signature', () => {
   const token = serviceToken({ workspace: 'lab', project: 'project', actor: 'person', secret: 'synthetic-secret', now: 100 });
   const [header, payload, signature] = token.split('.');
@@ -73,15 +75,25 @@ test('session_lost reopens and recreates cards from document inputs after confir
 test('dataset origin reuses persisted preparation settings', async t => {
   const origin = { adminDatasetId: 'synthetic-dataset', settings: { samples: ['sample'], normalization: 'none' } };
   const { r, doc, engine } = await setup(t, origin);
-  await engine.connect(doc, 'a');
+  await engine.connect(doc, 'a', allowed);
   assert.equal(r.calls[0].path, '/api/v1/datasets/sessions');
   assert.deepEqual(r.calls[0].body, { ...origin, collab: { project: 'project', workspace: 'lab' } });
+});
+test('an Admin dataset is fetched only once a person connected is allowed it in the workspace', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'synthetic-dataset', settings: { samples: ['sample'] } });
+  const asked = [];
+  await assert.rejects(engine.connect(doc, 'a', async (...about) => { asked.push(about); return false; }), { code: 'dataset_not_found' });
+  await assert.rejects(engine.connect(doc, 'b'), { code: 'dataset_not_found' });
+  assert.deepEqual(r.calls, []);
+  await engine.connect(doc, 'c', allowed);
+  assert.equal(r.calls[0].path, '/api/v1/datasets/sessions');
+  assert.deepEqual(asked, [['synthetic-dataset', 'lab']]);
 });
 test('a dataset project confirms the study design its settings carry before any card', async t => {
   const origin = { adminDatasetId: 'synthetic-dataset', settings: { samples: ['sample'], design: { unit: 'Animal', type: 'paired', confirmed: true } } };
   const { r, doc, engine } = await setup(t, origin);
   doc.getMap('nodes').set('node', new Y.Map([['instance', new Y.Map([['id', 'card'], ['source', 'pca']])]]));
-  await engine.connect(doc, 'a');
+  await engine.connect(doc, 'a', allowed);
   const design = r.calls.findIndex(c => c.path === '/api/v1/sessions/generation.1/design');
   assert.deepEqual(r.calls[design]?.body, { unit: 'Animal', type: 'paired', confirm: true });
   assert.ok(design < r.calls.findIndex(c => c.path.endsWith('/cards')));
@@ -95,12 +107,12 @@ test('a collaborator opens the same confirmed follow-up and visit map after engi
   const origin = { adminDatasetId: 'synthetic-follow-up', settings: { samples: Object.keys(samples), design: ownerDesign } };
   const { r, doc, engine } = await setup(t, origin);
 
-  await engine.connect(doc, 'owner');
+  await engine.connect(doc, 'owner', allowed);
   engine.disconnect('project');
   const shared = new Y.Doc();
   Y.applyUpdate(shared, Y.encodeStateAsUpdate(doc));
   r.replies.push({ status: 409, body: { error: 'session_lost' } });
-  await engine.connect(shared, 'collaborator');
+  await engine.connect(shared, 'collaborator', allowed);
 
   const confirmations = r.calls.filter(call => call.path.endsWith('/design'));
   assert.equal(confirmations.length, 2);
@@ -114,7 +126,7 @@ test('a design confirmed later on the board wins over the one in the settings', 
   const origin = { adminDatasetId: 'synthetic-dataset', settings: { samples: ['sample'], design: { unit: 'Animal', type: 'paired', confirmed: true } } };
   const { r, doc, engine } = await setup(t, origin);
   doc.getMap('meta').set('design', { unit: 'Donor', type: 'independent', confirmed: true });
-  await engine.connect(doc, 'a');
+  await engine.connect(doc, 'a', allowed);
   assert.deepEqual(r.calls.find(c => c.path.endsWith('/design')).body, { unit: 'Donor', type: 'independent', confirm: true });
 });
 test('capacity publishes waiting and retries after Retry-After', async t => {

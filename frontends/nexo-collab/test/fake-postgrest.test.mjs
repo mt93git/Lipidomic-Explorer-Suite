@@ -28,3 +28,20 @@ test('a member of another client gets none', async t => {
 test('an unknown token is refused', async t => {
   assert.equal((await (await setup(t))('nobody')).status, 401);
 });
+// admin.nexo_dataset_for_caller (migration 0048): the row only to lab staff and to a member of the dataset's client.
+test('one dataset is answered to lab staff and its client only', async t => {
+  const admin = await fakePostgrest({ staff: [{ caller: 'staff-id', caller_view: 'staff', client_id: null }],
+    member: [{ caller: 'member-id', caller_view: 'client', client_id: client }],
+    stranger: [{ caller: 'stranger-id', caller_view: 'client', client_id: 'cccccccc-0000-4000-8000-00000000000c' }] }, { dataset });
+  t.after(() => admin.close());
+  const ask = async (token, id = released.dataset_id) => {
+    const response = await fetch(`${admin.url}/rpc/nexo_dataset_for_caller`, { method: 'POST', body: JSON.stringify({ p_dataset_id: id }),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } });
+    return response.ok ? response.json() : response.status;
+  };
+  assert.deepEqual(await ask('staff'), [{ ...dataset.row, caller: 'staff-id', caller_view: 'staff' }]);
+  assert.deepEqual(await ask('member'), [{ ...dataset.row, caller: 'member-id', caller_view: 'client' }]);
+  assert.deepEqual(await ask('stranger'), []);
+  assert.deepEqual(await ask('staff', 'eeeeeeee-0000-4000-8000-00000000000e'), []);
+  assert.equal(await ask('nobody'), 401);
+});

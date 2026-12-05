@@ -301,7 +301,9 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
   caller <- is.character(authorization) && length(authorization) == 1L && !is.na(authorization) &&
     grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)
   auth_required <- function() api_dataset_admin_fail(401L, "admin_auth_required")
-  if (!caller && is.null(service) && identical(Sys.getenv("LIPIDOMIC_ADMIN_REQUIRE_USER"), "1")) auth_required()
+  # The lab's reader serves the collab service alone, which authorizes the dataset for its project's workspace before
+  # it asks (frontends/nexo-collab/src/auth.mjs dataset()). A person brings a token, whatever LIPIDOMIC_ADMIN_REQUIRE_USER.
+  if (!caller && is.null(service)) auth_required()
   fail <- function() api_dataset_admin_fail(503L, "admin_datasets_unavailable")
   config <- Sys.getenv(c("LIPIDOMIC_ADMIN_SUPABASE_URL", "LIPIDOMIC_ADMIN_ANON_KEY", "LIPIDOMIC_ADMIN_NEXO_TOKEN"))
   if (any(!nzchar(trimws(config)))) fail()

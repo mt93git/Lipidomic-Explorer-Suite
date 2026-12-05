@@ -103,6 +103,9 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
             !['dataset', 'checkpoint'].includes(origin?.kind) || typeof origin.id !== 'string' || !origin.id || origin.id.length > 512 ||
             (settings !== undefined && (settings === null || typeof settings !== 'object' || Array.isArray(settings)))) fail(400, 'invalid_project');
         auth.allow(who, workspace);
+        // Before anything is said about the dataset, its project included: one answer for a dataset Admin does not
+        // know, one the caller may not open and one of another client than the workspace's.
+        if (origin.kind === 'dataset' && !await auth.dataset(token, origin.id, workspace)) fail(404, 'dataset_not_found');
         const existing = origin.kind === 'dataset' && dataset.get(workspace, origin.id);
         if (existing) {
           response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ projectId: existing.id }));

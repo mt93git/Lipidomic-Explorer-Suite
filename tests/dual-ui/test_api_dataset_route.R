@@ -83,14 +83,21 @@ row <- list(dataset_id = admin_id, order_code = "ORD041", version = 1L,
   storage_path = "released/order 041/v1.xlsx", sha256 = digest::digest(bytes, algo = "sha256", serialize = FALSE))
 mode <- "ok"; requests <- list()
 expected_key <- "released/order%20041/v1.xlsx"
+# The lab's reader (nexo_dataset) answers the collab service; a person's open asks nexo_dataset_for_caller with that
+# person's token. Storage keeps the reader's credential either way.
+person <- "Bearer synthetic-person"
 options(lipidomic.admin.http_fetcher = function(method, url, headers, body = NULL) {
   requests[[length(requests) + 1L]] <<- list(method = method, url = url, headers = headers, body = body)
-  stopifnot(headers[["apikey"]] == "synthetic-anon", headers[["Authorization"]] == "Bearer synthetic-token")
+  rpc <- sub("^.*/rest/v1/rpc/", "", url)
+  stopifnot(headers[["apikey"]] == "synthetic-anon",
+    headers[["Authorization"]] == if (identical(rpc, "nexo_dataset_for_caller")) person else "Bearer synthetic-token")
   if (mode == "unavailable") stop("synthetic-token must never escape")
-  if (grepl("/rest/v1/rpc/nexo_dataset$", url)) {
+  if (rpc %in% c("nexo_dataset", "nexo_dataset_for_caller")) {
     stopifnot(method == "POST", headers[["Content-Profile"]] == "admin", headers[["Accept-Profile"]] == "admin",
       jsonlite::fromJSON(body)$p_dataset_id == admin_id)
-    rows <- if (mode == "missing") list() else list(row)
+    found <- if (identical(rpc, "nexo_dataset")) row else c(row, list(client_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      caller = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", caller_view = "staff"))
+    rows <- if (mode == "missing") list() else list(found)
     return(list(status = 200L, body = charToRaw(jsonlite::toJSON(rows, auto_unbox = TRUE))))
   }
   stopifnot(method == "GET", url == paste0("https://admin.invalid/storage/v1/object/authenticated/admin-files/", expected_key))
@@ -108,12 +115,17 @@ for (case in list(c("order%2041", "order%252041"), c("%2e%2e", "%252e%252e"),
   row$storage_path <- paste0("released/", case[[1L]], "/v1.xlsx")
   expected_key <- paste0("released/", case[[2L]], "/v1.xlsx")
   target <- tempfile(fileext = ".xlsx")
-  api_dataset_admin(admin_id, target)
+  api_dataset_admin(admin_id, target, service = list(service = TRUE))
   stopifnot(identical(readBin(target, "raw", file.info(target)$size), bytes))
   unlink(target)
 }
 cat("PASS storage keys preserve literal percent, dots, slashes, fragments, queries and spaces\n")
-admin_open <- function(settings = NULL) json("/api/v1/datasets/sessions", list(adminDatasetId = admin_id, settings = settings))
+# Nobody without a token is served by the lab's reader, with the switch unset too.
+anonymous_open <- function() json("/api/v1/datasets/sessions", list(adminDatasetId = admin_id, settings = settings))
+requests <- list(); a <- anonymous_open()
+stopifnot(a$status == 401L, a$body$error == "admin_auth_required", length(requests) == 0L)
+cat("PASS Admin dataset without a token returns 401 before fetching, with the switch unset\n")
+admin_open <- function(settings = NULL) json("/api/v1/datasets/sessions", list(adminDatasetId = admin_id, settings = settings), person)
 a <- admin_open()
 stopifnot(a$status == 422L, a$body$reason == "preparation_choices_required", length(a$body$availableSamples) == 6L)
 cat("PASS Admin route asks for explicit preparation choices\n")
@@ -181,7 +193,7 @@ for (case in list(list("unauthorized", 401L, "admin_auth_required"),
   cat("PASS caller route", case[[1L]], case[[2L]], case[[3L]], "\n")
 }
 Sys.setenv(LIPIDOMIC_ADMIN_REQUIRE_USER = "1")
-requests <- list(); a <- admin_open(settings)
+requests <- list(); a <- anonymous_open()
 stopifnot(a$status == 401L, a$body$error == "admin_auth_required", length(requests) == 0L)
 cat("PASS required user without token returns 401 before fetching\n")
 mode <- "ok"; a <- caller_open()
