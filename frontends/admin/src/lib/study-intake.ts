@@ -74,11 +74,15 @@ export function intakePatients(patients: readonly Pick<Patient, "id" | "code">[]
 }
 
 // A patient of the Patients page (U1, 2026-12-04): the side panel's days and tubes, and the clinical status.
-export type RosterPatient = IntakePatient & { status: Patient["status"] };
+// lastReceived: the latest reception date of the patient's tubes (YYYY-MM-DD), or null (step 3 of the prototype plan).
+export type RosterPatient = IntakePatient & { status: Patient["status"]; lastReceived: string | null };
 export type ClientRoster = { client: { id: string; name: string }; patients: RosterPatient[] };
-export function rosterPatients(patients: readonly Pick<Patient, "id" | "code" | "status">[], visits: readonly Pick<Visit, "patientId" | "day">[]): RosterPatient[] {
+export function rosterPatients(patients: readonly Pick<Patient, "id" | "code" | "status">[], visits: readonly (Pick<Visit, "patientId" | "day"> & { receivedOn?: string | null })[]): RosterPatient[] {
   const status = new Map(patients.map(patient => [patient.code, patient.status]));
-  return intakePatients(patients, visits).map(patient => ({ ...patient, status: status.get(patient.code) ?? "pending_clinical" }));
+  const ids = new Map(patients.map(patient => [patient.code, patient.id]));
+  const last = new Map<string, string>();
+  for (const visit of visits) if (visit.receivedOn && (last.get(visit.patientId) ?? "") < visit.receivedOn) last.set(visit.patientId, visit.receivedOn);
+  return intakePatients(patients, visits).map(patient => ({ ...patient, status: status.get(patient.code) ?? "pending_clinical", lastReceived: last.get(ids.get(patient.code) ?? "") ?? null }));
 }
 
 // A patient's tubes as Receive a tube's side panel writes them: "Days 0, 14 · 3 tubes · 1 day pending", or "No tube yet".

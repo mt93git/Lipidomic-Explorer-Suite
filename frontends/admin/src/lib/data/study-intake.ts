@@ -98,10 +98,10 @@ export async function getPatientRoster(clients: readonly { id: string; name: str
       const [rows, visits] = await Promise.all([
         readPaged<{ id: string; code: string; status: RosterPatient["status"] }>(() =>
           db.from("patient").select("id, code, status").eq("client_id", client.id).is("archived_at", null).order("id")),
-        readPaged<{ patient_id: string; day: number | null }>(() =>
-          db.from("visit").select("patient_id, day").eq("client_id", client.id).is("archived_at", null).order("id")),
+        readPaged<{ patient_id: string; day: number | null; received_on: string | null }>(() =>
+          db.from("visit").select("patient_id, day, received_on").eq("client_id", client.id).is("archived_at", null).order("id")),
       ]);
-      const tubes = visits.map(row => ({ patientId: row.patient_id, day: row.day }));
+      const tubes = visits.map(row => ({ patientId: row.patient_id, day: row.day, receivedOn: row.received_on }));
       return { client: { id: client.id, name: client.name }, patients: rosterPatients(rows, tubes) };
     }));
   }
