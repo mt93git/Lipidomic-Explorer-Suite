@@ -14,12 +14,12 @@
 /* Ingest results after Parse file (prototype a12): five tiles, then File check | Detected lipids per sample. */
 .review { display: grid; gap: 20px; }
 .statTiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
-.statTile { background: white; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 16px 16px; box-shadow: var(--shadow); min-width: 0; }
-.statTile strong { display: block; font-family: var(--font-title), Georgia, serif; font-weight: 500; font-size: 38px; line-height: 1.05; color: #2c4a68; overflow-wrap: anywhere; }
+.statTile { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 16px 16px; box-shadow: var(--shadow); min-width: 0; }
+.statTile strong { display: block; font-family: var(--font-title), Georgia, serif; font-weight: 500; font-size: 38px; line-height: 1.05; color: var(--blue); overflow-wrap: anywhere; }
 .statTile span { display: block; margin-top: 8px; color: var(--muted); font-size: var(--text-sm); }
 .statTile.warn strong { color: var(--warning); }
 .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: stretch; }
-.card { border: 1px solid var(--line); border-radius: var(--radius); background: white; box-shadow: var(--shadow); min-width: 0; }
+.card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); min-width: 0; }
 .cardTitle { margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--subtle); font-family: var(--font-body), sans-serif; font-size: 14px; font-weight: 700; color: var(--ink); border-radius: var(--radius) var(--radius) 0 0; }
 .cardBody { padding: 16px 18px 18px; }
 .checkTable { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -31,9 +31,9 @@
 .note { display: block; color: var(--muted); font-size: var(--text-xs); margin-top: 3px; }
 .result { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .status { display: inline-block; padding: 2px 8px; border-radius: 10px; border: 1px solid; font-family: var(--font-mono), monospace; font-size: var(--text-xs); line-height: 1.5; }
-.status[data-status="ok"] { color: var(--ok); background: var(--ok-tint); border-color: #b9d8c5; }
-.status[data-status="stop"] { color: var(--danger); background: var(--danger-tint); border-color: #ebbcc1; }
-.status[data-status="warn"] { color: var(--warning); background: var(--warning-tint); border-color: #e6cf98; }
+.status[data-status="ok"] { color: var(--ok); background: var(--ok-tint); border-color: var(--ok-line); }
+.status[data-status="stop"] { color: var(--danger); background: var(--danger-tint); border-color: var(--danger-line); }
+.status[data-status="warn"] { color: var(--warning); background: var(--warning-tint); border-color: var(--warning-line); }
 .bars { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px; }
 .bar { display: grid; grid-template-columns: minmax(110px, 30%) 1fr 38px; align-items: center; gap: 12px; font-size: 13px; }
 .barLabel { overflow-wrap: anywhere; color: var(--ink); }

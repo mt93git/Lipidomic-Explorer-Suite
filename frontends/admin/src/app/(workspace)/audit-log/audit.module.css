@@ -1,6 +1,6 @@
 .filters { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin: 0 0 18px; }
 .filters label { display: grid; gap: 5px; font-size: var(--text-sm); font-weight: 700; }
-.filters input, .filters select { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid #bfcbd5; border-radius: 5px; background: white; color: var(--ink); min-width: 180px; }
+.filters input, .filters select { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--field-line); border-radius: 5px; background: var(--surface); color: var(--ink); min-width: 180px; }
 .events { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 /* a21: a framed table with a tinted, small-caps header; When in the mono face. */
 .events th { text-align: left; color: var(--muted); font-family: var(--font-mono), "IBM Plex Mono", monospace; font-size: var(--text-xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--subtle); }
@@ -20,5 +20,5 @@
   .events td:first-child { white-space: normal; }
   .changes { grid-template-columns: 1fr; }
 }
-.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: white; }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .change { display: contents; }

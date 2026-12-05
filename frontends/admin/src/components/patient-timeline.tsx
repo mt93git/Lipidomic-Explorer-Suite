@@ -30,15 +30,8 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment 
     ["Sex", patient.sex], ["Hospitalized", yesNo(patient.hospitalized)], ["Care level", patient.careLevel],
     ["Died in hospital", yesNo(patient.diedInHospital)], ["Days to discharge", patient.daysToDischarge],
   ];
-  return <>
-    <section className="panel" aria-labelledby="patient-facts">
-      <div className="eyebrow">{overview.clientName}</div><h2 id="patient-facts">Clinical data</h2>
-      <dl className="facts">
-        <div className="fact-row"><dt>Status</dt><dd>{statusLabel(patient.status)}</dd></div>
-        {facts.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
-      </dl>
-      <p className="field-hint">Filled by the client&apos;s clinical metadata source (<Link href={`/clients/${encodeURIComponent(overview.clientId)}/clinical`}>clinical workbook</Link>).</p>
-    </section>
+  // P6 of the visual proposal (2026-12-04): the tubes lead and the clinical data sit beside them (below on a phone).
+  return <div className={styles.patientGrid}>
     <section className="panel" aria-labelledby="visits-title">
       <div className="eyebrow">Follow-up</div><h2 id="visits-title">Tubes by day</h2>
       {atlas?.notice && <p className="notice warning" role="status">{atlas.notice}</p>}
@@ -62,8 +55,10 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment 
             <TubeCommentField client={overview.clientId} patient={patient.code} visit={visit.id} label="Comments" initial={tubeComment(visit)} names={names} save={saveComment} />
             {visit.tubeToken && <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null}
               status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />}
-            <VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
-              requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={isAtlasBridgeCode(patient.code)} />
+            <details className={styles.edit}><summary>Edit</summary>
+              <VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
+                requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={isAtlasBridgeCode(patient.code)} />
+            </details>
             {groups.length === 0
               ? <p className="muted"><small>Tube received{visit.orderCode ? ` with ${visit.orderCode}` : ""} · not split yet.</small></p>
               : groups.map(group => <div className={styles.group} key={`${group.study?.code ?? ""}-${group.orderCode}`}>
@@ -77,5 +72,13 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment 
           </li>;
         })}</ol>}
     </section>
-  </>;
+    <section className="panel" aria-labelledby="patient-facts">
+      <div className="eyebrow">{overview.clientName}</div><h2 id="patient-facts">Clinical data</h2>
+      <dl className="facts">
+        <div className="fact-row"><dt>Status</dt><dd>{statusLabel(patient.status)}</dd></div>
+        {facts.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
+      </dl>
+      <p className="field-hint">Filled by the client&apos;s clinical metadata source (<Link href={`/clients/${encodeURIComponent(overview.clientId)}/clinical`}>clinical workbook</Link>).</p>
+    </section>
+  </div>;
 }

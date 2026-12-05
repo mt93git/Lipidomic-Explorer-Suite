@@ -1,0 +1,85 @@
+// P5 of the 2026-12-04 visual proposal: Receive a tube's visual layer on top of U2. The order and the request fold into
+// one line above the label (what is set stays in view), the photo comes first and Confirm stays under the thumb on a
+// phone, and the finished state draws its tick. Behaviour is U2's and is tested there. Synthetic data only.
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { cookies } from "next/headers";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ReceiveTube } from "@/components/receive-tube";
+import styles from "@/components/study.module.css";
+import { demoSession } from "@/lib/demo";
+import { getEnvironment } from "@/lib/environment";
+import { getAppSession, requireWorkspace } from "@/lib/session";
+import type { TubeResult } from "@/lib/study-intake";
+
+vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
+vi.mock("@/lib/session", () => ({ getAppSession: vi.fn(), requireWorkspace: vi.fn() }));
+vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/action-redirect", () => ({ redirectAfterAction: async (url: string) => { throw new Error(`redirect:${url}`); } }));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getEnvironment).mockReturnValue({ mock: true, url: "", anonKey: "" });
+  vi.mocked(getAppSession).mockResolvedValue(demoSession);
+  vi.mocked(requireWorkspace).mockResolvedValue(demoSession);
+  vi.mocked(cookies).mockResolvedValue({ get: () => undefined, set: () => undefined } as never);
+});
+
+const CEDAR = { id: "example-cedar", name: "Example Cedar" };
+const ORDERS = [{ code: "ORD044", title: "Synthetic follow-up" }];
+const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "SYN-001", day: 21, patientCreated: false, visitCreated: true, visitId: "v-1",
+  receivedOn: "2099-03-22", token: null, issue: null, requestedFor: [], readBack: true, storedCode: "SYN-001", ...extra });
+const request = () => screen.getByText("Order and request").closest("details")!;
+
+describe("P5: Receive a tube's visual layer", () => {
+  it("folds the order and the request into one closed line above the label, naming what is set", () => {
+    render(<ReceiveTube client={CEDAR} orders={ORDERS} patients={[]} receive={vi.fn()} today="2099-03-22" />);
+    const details = request();
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toContainElement(screen.getByLabelText("Arrived with order"));
+    expect(details).toContainElement(screen.getByLabelText("Asked for by"));
+    expect(within(details.querySelector("summary")!).getByText("No order · For nothing yet · Received today")).toBeInTheDocument();
+    // The label area follows the line, in view.
+    expect(details.compareDocumentPosition(screen.getByLabelText("Label text")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText("Label text")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Arrived with order"), { target: { value: "ORD044" } });
+    fireEvent.click(within(details).getByRole("checkbox", { name: "Behaviour Atlas" }));
+    fireEvent.change(screen.getByLabelText("Reception date"), { target: { value: "2099-03-20" } });
+    expect(within(details.querySelector("summary")!).getByText("ORD044 · For Behaviour Atlas · Received 2099-03-20")).toBeInTheDocument();
+  });
+
+  it("opens the line when the request stops a Confirm, so the field to fix is in view", async () => {
+    const receive = vi.fn();
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
+    fireEvent.click(within(request()).getByRole("checkbox", { name: "Partner centre" }));
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(receive).not.toHaveBeenCalled();
+    expect(request()).toHaveAttribute("open");
+  });
+
+  it("draws a tick on the finished state", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "SYN-001 · day pending", tube: tube({ day: null }) });
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    fireEvent.click(screen.getByLabelText(/Day pending/));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    const heading = await screen.findByRole("heading", { name: "Tube recorded" });
+    expect(heading.closest("section")!.querySelector(`svg.${styles.doneCheck}`)).not.toBeNull();
+  });
+
+  it("on a phone puts the photo first and keeps Confirm in a bar at the bottom", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
+    const phone = css.slice(css.lastIndexOf("@media (max-width: 760px) {"));
+    expect(phone).toMatch(/\.photoButton \{ order: -1; \}/);
+    expect(phone).toMatch(/\.confirmRow \{ position: sticky; bottom: 0;/);
+    expect(css).toMatch(/\n\.doneCheck path \{[^}]*animation: draw-tick \.42s \.12s ease-out both;/);
+  });
+});

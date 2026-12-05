@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { PatientTimeline } from "@/components/patient-timeline";
+import styles from "@/components/study.module.css";
 import { seedDemoStudies } from "@/lib/study";
 import { demoPatientOverview, demoStudyPool } from "@/lib/study-view";
 
@@ -162,5 +165,30 @@ describe("patient page: screens review round 2", () => {
   it("A33: the reception date of every visit is required", () => {
     render(<PatientTimeline overview={overview("SYN-002")} />);
     for (const form of screen.getAllByRole("form", { name: /^Reception date of / })) expect(within(form).getByLabelText("Reception date")).toBeRequired();
+  });
+});
+
+// P6 of the visual proposal (2026-12-04): the tubes lead, the clinical data sit beside them, the Atlas mark is a quiet
+// badge, and the corrections (Atlas request, reception date) wait behind Edit.
+describe("patient page layout (P6)", () => {
+  it("puts the tubes first and the clinical data second, in one grid", () => {
+    const { container } = render(<PatientTimeline overview={overview("SYN-002")} />);
+    const regions = [...container.querySelectorAll("section")].map(section => section.querySelector("h2")?.textContent);
+    expect(regions).toEqual(["Tubes by day", "Clinical data"]);
+    expect(container.firstElementChild).toHaveClass(styles.patientGrid);
+  });
+  it("keeps each tube's Atlas request and reception date behind a closed Edit", () => {
+    render(<PatientTimeline overview={overview("SYN-002")} />);
+    const day7 = screen.getByRole("heading", { name: "D7" }).closest("li")!;
+    const edit = within(day7).getByText("Edit").closest("details")!;
+    expect(edit).not.toHaveAttribute("open");
+    expect(edit).toContainElement(within(day7).getByRole("button", { name: "Correct the date" }));
+    expect(within(day7).getByRole("button", { name: "Correct the date" })).not.toBeVisible();
+    fireEvent.click(within(edit).getByText("Edit"));
+    expect(edit).toHaveAttribute("open");
+  });
+  it("shows a marked sample as a quiet green badge, not a filled button", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
+    expect(css).toMatch(/\n\.toggle\[aria-pressed="true"\] \{ border-color: var\(--ok\); background: var\(--ok-tint\); color: var\(--ok\); \}/);
   });
 });

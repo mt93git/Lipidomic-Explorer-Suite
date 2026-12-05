@@ -1,6 +1,6 @@
 .layout { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 22px; align-items: start; }
 .section { margin-top: 22px; }
-.form select, .form textarea { width: 100%; border: 1px solid #bfcbd5; padding: 10px 12px; border-radius: 5px; background: white; color: var(--ink); font: inherit; }
+.form select, .form textarea { width: 100%; border: 1px solid var(--field-line); padding: 10px 12px; border-radius: 5px; background: var(--surface); color: var(--ink); font: inherit; }
 .notes { resize: vertical; }
 .scroll { max-width: 100%; overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }

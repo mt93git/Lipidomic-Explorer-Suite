@@ -77,6 +77,9 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
   const [receivedOn, setReceivedOn] = useState("");
   const [defaultDay, setDefaultDay] = useState(() => today ?? labToday());
   const [result, setResult] = useState<ReceiveResult | null>(null);
+  // P5 of the visual proposal (2026-12-04): the order and the request fold into one line; a request that stops a
+  // Confirm opens it, so the field to fix is in view.
+  const [requestOpen, setRequestOpen] = useState(false);
   // A failure of a tube whose answer came after the next label was read: one line that names neither that tube nor its
   // error, so nothing of one tube shows next to another (review round 2, A24).
   const [lateError, setLateError] = useState<string | null>(null);
@@ -94,7 +97,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     // One tube at a time: a second Confirm before the answer records nothing.
     if (inFlight.current) return;
     const problem = receptionProblem(requests);
-    if (problem) { setResult({ ok: false, error: problem }); return; }
+    if (problem) { setResult({ ok: false, error: problem }); setRequestOpen(true); return; }
     inFlight.current = true;
     const ticket = ++current.current;
     setSaving(count => count + 1);
@@ -147,6 +150,12 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       <div className="eyebrow">Step 2 of 2 · {client.name}</div>
       <h2 id="receive-tube-title">Tube label</h2>
       <div className="record-form">
+        <details className={styles.request} open={requestOpen} onToggle={event => setRequestOpen(event.currentTarget.open)}>
+        <summary>
+          <span className={styles.requestTitle}>Order and request</span>
+          <span className={styles.requestLine}>{`${order || "No order"} · For ${requestedFor.length ? requestedForLabel(requestedFor, requests.partnerRecipient) : "nothing yet"} · Received ${receivedOn || "today"}`}</span>
+          <span className={styles.requestChange} aria-hidden="true">Change</span>
+        </summary>
         {orders.length > 0 && <div className="field">
           <label className="field-label" htmlFor="receive-tube-order">Arrived with order</label>
           <select id="receive-tube-order" value={order} onChange={event => setOrder(event.target.value)}>
@@ -189,6 +198,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
             <small id="receive-tube-request-hint">Today in New York unless you change it. A second tube of the same draw keeps the date of the first.</small>
           </div>
         </fieldset>
+        </details>
         {done ? <TubeDone ref={doneHeading} client={client.id} result={done} names={names} saveComment={saveComment} onAnother={another} /> : <LabelCapture
           key={round} focusFirst={round > 0}
           kinds={{ initial: lastKind(draws), suggest: kind => suggestCode(kind, patients.map(patient => patient.code), [...archived, ...taken]) }}
@@ -242,7 +252,7 @@ function TubeDone({ client, result, names, saveComment, onAnother, ref }: DonePr
   const code = tube?.patient ?? null;
   const heading = tube ? (tube.patient ? `${tube.patient} · ${dayHeading(tube.day)}` : dayHeading(tube.day)) : result.message;
   return <section className={`${styles.receipt} ${styles.done} ${styles.wrap}`} aria-label={`Recorded tube ${heading}`}>
-    <h3 ref={ref} tabIndex={-1}>Tube recorded</h3>
+    <h3 ref={ref} tabIndex={-1}><svg className={styles.doneCheck} viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="16" cy="16" r="16" /><path d="M9 16.5l4.8 4.8L23 11.5" /></svg>Tube recorded</h3>
     {tube && !tube.patient && <p className="field-hint" role="status">The tube was saved. Its stored patient code could not be read back.</p>}
     {tube && !tube.visitCreated && <p className="notice warning" role="status">
       <strong>Second reception of this draw.</strong> One more reception of {heading} is recorded on the same visit{tube.receivedOn ? `: its reception date stays ${tube.receivedOn}` : ""}{tube.token ? <> and it keeps its token <span className="mono">{tube.token}</span></> : null}.

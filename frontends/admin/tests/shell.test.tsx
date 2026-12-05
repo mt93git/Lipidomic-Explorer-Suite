@@ -114,6 +114,38 @@ describe("phone top bar menu", () => {
     await waitFor(() => expect(actions.switchView).toHaveBeenCalledTimes(1));
     expect((vi.mocked(actions.switchView).mock.calls[0][0] as FormData).get("view")).toBe("client");
   });
+  // P7 of the visual proposal (2026-12-04): on a phone the screens live in the Menu sheet, not in a sideways strip that
+  // hid the current screen; a backdrop over the page closes it.
+  it("opens the screens' navigation with the tools, over a backdrop that closes it", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<AppShell session={demoSession}>Board</AppShell>);
+    const workspace = container.querySelector(".workspace") as HTMLElement;
+    expect(workspace).not.toHaveAttribute("data-menu-open");
+    expect(screen.queryByRole("button", { name: "Close menu" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    expect(workspace).toHaveAttribute("data-menu-open", "true");
+    await user.click(screen.getByRole("button", { name: "Close menu" }));
+    expect(workspace).not.toHaveAttribute("data-menu-open");
+    expect(screen.getByRole("button", { name: "Menu" })).toHaveFocus();
+  });
+  it("closes on Escape from inside the navigation too", async () => {
+    const user = userEvent.setup();
+    render(<AppShell session={demoSession}>Board</AppShell>);
+    const button = screen.getByRole("button", { name: "Menu" });
+    await user.click(button);
+    within(nav()).getByRole("link", { name: "Clients" }).focus();
+    await user.keyboard("{Escape}");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveFocus();
+  });
+  it("on a phone hides the sideways strip and shows the navigation only as the open sheet", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
+    const phone = css.slice(css.indexOf("@media (max-width: 760px) {"));
+    expect(phone).toMatch(/\n  \.sidebar \{ display: none; \}/);
+    expect(phone).toMatch(/\n  \.workspace\[data-menu-open\] > \.sidebar \{ display: block; position: absolute;/);
+    expect(phone).toMatch(/\n  \.workspace\[data-menu-open\] > \.menu-backdrop \{ display: block;/);
+    expect(phone).not.toMatch(/\.sidebar nav \{ display: flex; gap: 14px; width: max-content; \}/);
+  });
   it("offers the client chooser and no view switch in a live client session", () => {
     render(<AppShell session={{ ...demoSession, mock: false, view: "client", role: "Client admin", selectedClient: demoSession.clients[0] }}>Portal</AppShell>);
     expect(menu()).toContainElement(screen.getByRole("link", { name: /Example Atlas/ }));

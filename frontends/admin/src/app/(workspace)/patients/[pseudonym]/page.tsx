@@ -36,7 +36,7 @@ export default async function PatientPage({ params, searchParams }: Props) {
         <h1 className={`mono ${styles.wrap}`}>{overview.patient.code}</h1>
         <p>{overview.studies.length ? <>In {overview.studies.map((study, i) => <span key={study.id}>{i > 0 && ", "}<Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</span>)}</> : "In no study yet: no sample of its tubes is in an order of a study."}</p>
       </div>
-      <div className="heading-actions"><Link className="button secondary" href={`/receive?client=${encodeURIComponent(client.id)}`}>Receive a tube</Link></div>
+      <div className="heading-actions"><Link className="button" href={`/receive?client=${encodeURIComponent(client.id)}`}>Receive a tube</Link></div>
     </div>
     <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} />
   </>;

@@ -269,7 +269,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
         {dayError && <p className="field-error" role="alert">{dayError}</p>}
       </div>
       {again && <p className="notice warning" role="status">{again}</p>}
-      <div className="form-row">
+      <div className={`form-row ${styles.confirmRow}`}>
         <button type="button" className="button" disabled={saving || !person || (!pending && !dayText.trim())} onClick={() => confirm(review)}>{saving ? "Saving..." : "Confirm"}</button>
         <button type="button" className="button secondary" disabled={saving} onClick={() => { supersede(); setText(review.raw); setReview(null); }}>Change ID</button>
         {offer && !saving && <button type="button" className="button secondary" onClick={() => { supersede(); read(offer, true, true); }}>Use suggested: {offer}</button>}
@@ -299,13 +299,13 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
     </ul>}
     {cameraError && <p className="field-error" role="alert">{cameraError}</p>}
     <video ref={video} hidden={!scanning} muted playsInline aria-label="Camera preview" style={{ maxWidth: "100%" }} />
-    <div className="form-row">
+    <div className={`form-row ${styles.captureRow}`}>
       <button className="button">Use this ID</button>
       {formats.length > 0 && (scanning
         ? <button type="button" className="button secondary" onClick={() => { supersede(); stopCamera(); }}>Stop camera</button>
         : <button type="button" className="button secondary" onClick={scan}>Scan barcode</button>)}
       {readPhoto && <>
-        <button type="button" className="button secondary" disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Photo (optional)"}</button>
+        <button type="button" className={`button secondary ${styles.photoButton}`} disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Photo (optional)"}</button>
         <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} />
       </>}
     </div>
