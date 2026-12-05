@@ -58,10 +58,10 @@ function NameCell({ name, archivedAt, archivedReason, edit }: { name: string; ar
 function InstrumentTable({ instruments, hidden, edit }: { instruments: Instrument[]; hidden: number; edit: (id: string) => string | null }) {
   if (!instruments.length) return <p className="empty-state">{hidden ? `No active instruments. Show archived to see the ${hidden} archived.` : "No instruments yet."}</p>;
   return <div className={styles.scroll} role="region" aria-label="Instruments table" tabIndex={0}><table className={styles.table} aria-label="Instruments">
-    <thead><tr><th scope="col">Instrument</th><th scope="col">Model</th><th scope="col">Serial number</th><th scope="col">Active panels</th></tr></thead>
+    <thead><tr><th scope="col">Instrument</th><th scope="col">Model</th><th scope="col">Serial number</th><th scope="col" className="num">Active panels</th></tr></thead>
     <tbody>{instruments.map(instrument => <tr key={instrument.id} className={instrument.archivedAt ? styles.archived : undefined}>
       <NameCell {...instrument} edit={instrument.archivedAt ? null : edit(instrument.id)} />
-      <td>{instrument.model ?? "Not set"}</td><td>{instrument.serialNumber ?? "Not set"}</td><td>{instrument.activePanels}</td>
+      <td>{instrument.model ?? "Not set"}</td><td>{instrument.serialNumber ?? "Not set"}</td><td className="num">{instrument.activePanels}</td>
     </tr>)}</tbody>
   </table></div>;
 }

@@ -22,14 +22,14 @@ const resultLine = (order: QcOrder) => !order.resultFile ? "None accepted"
 
 function OrderTable({ orders }: { orders: QcOrder[] }) {
   return <div className={qc.scroll}><table className={styles.orders} aria-label="Orders at Processed or QC reviewed">
-    <thead><tr><th scope="col">Order</th><th scope="col">Client</th><th scope="col">Stage</th><th scope="col">Results file</th><th scope="col">Samples</th><th scope="col">Exclusions</th><th scope="col"><span className="sr-only">Open</span></th></tr></thead>
+    <thead><tr><th scope="col">Order</th><th scope="col">Client</th><th scope="col">Stage</th><th scope="col">Results file</th><th scope="col" className="num">Samples</th><th scope="col" className="num">Exclusions</th><th scope="col"><span className="sr-only">Open</span></th></tr></thead>
     <tbody>{orders.map(order => <tr key={order.id}>
       <td><Link className="order-code" href={`/qc-review?order=${order.code}`}>{order.code}</Link><br /><small>{order.title}</small></td>
       <td><span className="client-name"><span className="color-square" data-color={order.clientId.replace(/^example-/, "")} aria-hidden="true" />{order.clientName}</span></td>
       <td><StageTag stage={order.stage} /></td>
       <td><small className="mono">{resultLine(order)}</small></td>
-      <td>{order.sampleCount}</td>
-      <td>{order.exclusionCount || <span className="muted">None</span>}</td>
+      <td className="num">{order.sampleCount}</td>
+      <td className="num">{order.exclusionCount || <span className="muted">None</span>}</td>
       <td><Link className="button secondary" href={`/qc-review?order=${order.code}`} aria-label={`Open ${order.code}`}>Open →</Link></td>
     </tr>)}</tbody>
   </table></div>;
