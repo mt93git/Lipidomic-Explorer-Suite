@@ -62,3 +62,7 @@
 .inviteSubmit p { margin: 0; font-size: var(--text-sm); }
 .inviteSubmit :global(.button) { margin-left: 0; }
 @media (max-width: 760px) { .inviteFields { grid-template-columns: minmax(0, 1fr); } }
+
+/* The sweep of 2026-12-05: while an access request is reviewed, Send invitation takes the secondary look, so Approve and
+   create invitation link is the one filled button on the page. */
+:global(main:has(tr[data-reviewing])) .sendInvite { background: var(--surface); color: var(--blue); border-color: var(--field-line); }

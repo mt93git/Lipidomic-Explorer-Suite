@@ -58,6 +58,8 @@ small { font-size: var(--text-sm); }
 /* One drawn line icon per screen (components/nav-icon.tsx), in the text colour, blue on the current screen. */
 .nav-icon { width: 20px; height: 20px; flex: none; color: var(--muted); }
 .nav-link[aria-current="page"] .nav-icon { color: var(--blue); }
+/* The sweep of 2026-12-05: every disclosure toggle in a page at least 24 px tall (WCAG 2.2, 2.5.8). */
+main summary { min-height: 24px; }
 /* P5 of the sweep (2026-12-05): numbers that line up. Every table uses tabular figures; a count cell (num) is right-aligned. */
 main table { font-variant-numeric: tabular-nums; }
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }

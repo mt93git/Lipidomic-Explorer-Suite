@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
+import { Spot } from "@/components/spot";
 import styles from "@/components/directory.module.css";
 import { listClients, listOrders } from "@/lib/data/orders";
 import { getReleasePolicy, listDatasets, type DatasetRecord } from "@/lib/data/release";
@@ -86,6 +87,7 @@ export default async function DatasetsPage({ searchParams }: { searchParams: Pro
           </tr>;
         })}</tbody>
       </table></div></div>
-      : <p className="empty-state">{all.length || processing.length ? "No dataset matches this filter." : <>No dataset has been built yet. <Link href="/release">Build one from Release</Link>.</>}</p>}
+      // P1 of the sweep (2026-12-05): the empty rack when none is built, the plate and magnifier when nothing matches.
+      : <div className="empty-state"><Spot name={all.length || processing.length ? "nomatch" : "empty"} /><p>{all.length || processing.length ? "No dataset matches this filter." : <>No dataset has been built yet. <Link href="/release">Build one from Release</Link>.</>}</p></div>}
   </>;
 }
