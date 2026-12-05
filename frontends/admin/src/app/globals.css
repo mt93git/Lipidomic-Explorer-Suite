@@ -373,3 +373,14 @@ select { appearance: none; -webkit-appearance: none; padding-right: 40px; backgr
 input[type="search"] { background-image: var(--search-icon); background-repeat: no-repeat; background-position: 14px center; background-size: 16px 16px; padding-left: 40px; }
 input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
 .topbar .search input { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M7 12.5a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11Zm4-1.5 3.5 3.5' fill='none' stroke='%23bbc8d2' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: 12px center; background-size: 16px 16px; padding-left: 38px; }
+
+/* Status pills with an icon and a word, and a patient's tubes as one chip per day (step 3 of the prototype plan). */
+.status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: var(--text-sm); font-weight: 700; white-space: nowrap; }
+.status-pill[data-tone="ok"] { background: var(--ok-tint); color: var(--ok); }
+.status-pill[data-tone="wait"] { background: var(--warning-tint); color: var(--warning); }
+.day-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.day-chip { font-family: var(--font-mono), "IBM Plex Mono", monospace; font-size: 13px; font-weight: 500; padding: 3px 7px; border-radius: 6px; background: var(--tint); color: var(--blue); white-space: nowrap; }
+.day-chip.pending { background: var(--warning-tint); color: var(--warning); }
+.chips-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips-row .chip { min-height: 40px; padding: 0 14px; font-size: var(--text-sm); font-weight: 700; color: var(--ink); background: var(--surface); border: 1px solid var(--field-line); cursor: pointer; }
+.chips-row .chip[aria-pressed="true"] { background: var(--tint); border-color: var(--accent-line); color: var(--blue); }

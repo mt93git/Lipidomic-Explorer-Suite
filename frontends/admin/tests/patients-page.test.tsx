@@ -65,105 +65,106 @@ describe("Patients in the sidebar", () => {
   });
 });
 
+// Step 3 of the plan to close the distance with the prototype (approved 2026-12-04): one list for every client in scope,
+// a search over code, client, type and clinical status always in view, client filter chips, and the columns Code, Type,
+// Client, Tubes (one chip per day), Last received and Clinical (a pill with an icon and a word).
+const list = () => screen.getByRole("table", { name: "Patients" });
+const bodyRows = () => within(list()).queryAllByRole("row").slice(1);
+const codes = () => bodyRows().map(row => within(row).getByRole("link").textContent);
+const search = () => screen.getByRole("searchbox", { name: "Search patients" });
+
 describe("/patients", () => {
-  it("one client in scope: its patients with the patient page link, the side panel's days and tubes, and the patient page's status", async () => {
+  it("one client in scope: its patients with the patient page link, type, client, tubes as day chips, last received and clinical status", async () => {
     // What Receive a tube's side panel writes for each patient, in its order.
     const receive = render(await ReceivePage({ searchParams: Promise.resolve({ client: "example-cedar" }) }));
     const panel = within(screen.getByLabelText("Patients and their tubes"));
-    const sidePanel = panel.getAllByRole("term").map(term => [term.textContent, term.nextElementSibling?.textContent]);
+    const sidePanel = panel.getAllByRole("term").map(term => term.textContent);
     receive.unmount();
     expect(sidePanel.length).toBe(4);
 
     await patientsPage({ client: "example-cedar" });
     expect(screen.getByRole("heading", { level: 1, name: "Patients" })).toBeVisible();
-    const section = screen.getByRole("region", { name: "Example Cedar" });
-    expect(within(section).getByText("4 patients")).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Example Atlas" })).toBeNull();
-    const rows = within(section).getAllByRole("row").slice(1);
-    expect(rows.map(row => within(row).getAllByRole("cell")[0].textContent)).toEqual(sidePanel.map(([code]) => code));
-    for (const [index, [code, tubes]] of sidePanel.entries()) {
-      const cells = within(rows[index]).getAllByRole("cell");
-      expect(within(cells[0]).getByRole("link")).toHaveAttribute("href", `/patients/${code}?client=example-cedar`);
-      expect(cells[1].textContent).toBe(tubes);
-      // The patient page's own status line for that patient.
-      const page = render(await PatientPage({ params: Promise.resolve({ pseudonym: code! }), searchParams: Promise.resolve({ client: "example-cedar" }) }));
-      const status = within(screen.getByRole("region", { name: "Clinical data" })).getByText("Status").nextElementSibling?.textContent;
-      page.unmount();
-      expect(cells[2].textContent).toBe(status);
-    }
-    // Four patients: no filter field.
-    expect(screen.queryByLabelText("Filter by patient code")).toBeNull();
+    expect(within(list()).getAllByRole("columnheader").map(head => head.textContent)).toEqual(["Code", "Type", "Client", "Tubes", "Last received", "Clinical"]);
+    expect(codes()).toEqual(sidePanel);
+    const first = within(bodyRows()[0]).getAllByRole("cell");
+    expect(within(first[0]).getByRole("link")).toHaveAttribute("href", `/patients/${sidePanel[0]}?client=example-cedar`);
+    expect(first[1]).toHaveTextContent("Patient");
+    expect(first[2]).toHaveTextContent("Example Cedar");
+    expect(within(first[3]).getAllByText(/^D\d+$/).map(chip => chip.textContent)).toEqual(["D0", "D7", "D14"]);
+    expect(first[4].textContent).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    // The patient page's own status line, as a pill.
+    const page = render(await PatientPage({ params: Promise.resolve({ pseudonym: sidePanel[0]! }), searchParams: Promise.resolve({ client: "example-cedar" }) }));
+    const status = within(screen.getByRole("region", { name: "Clinical data" })).getByText("Status").nextElementSibling?.textContent;
+    page.unmount();
+    expect(first[5].querySelector(".status-pill")).toHaveTextContent(status!);
+    expect(screen.getByText(`4 of 4`)).toBeVisible();
+    // One client: no client chips.
+    expect(screen.queryByRole("group", { name: "Filter by client" })).toBeNull();
   });
 
-  it("All clients: one section per client with patients, in the Clients order, none for a client without", async () => {
+  it("All clients: one list, by client in the Clients order then by code, with client chips that narrow it", async () => {
     await addPatients("example-atlas", 2, "SYN-A");
     await patientsPage();
-    const sections = screen.getAllByRole("region").map(region => document.getElementById(region.getAttribute("aria-labelledby") ?? "")?.textContent);
-    expect(sections).toEqual(["Example Atlas", "Example Cedar"]);
-    const atlas = screen.getByRole("region", { name: "Example Atlas" });
-    expect(within(atlas).getByText("2 patients")).toBeVisible();
-    expect(rowsOf(atlas)).toEqual(["SYN-A-01", "SYN-A-02"]);
-    expect(within(atlas).getByRole("link", { name: "SYN-A-01" })).toHaveAttribute("href", "/patients/SYN-A-01?client=example-atlas");
-    expect(within(atlas).getAllByRole("row")[2]).toHaveTextContent("Complete");
-    expect(within(atlas).getAllByRole("row")[1]).toHaveTextContent("Pending clinical");
-    expect(within(atlas).getAllByRole("row")[1]).toHaveTextContent("Days 7 · 1 tube");
-    expect(screen.queryByRole("region", { name: "Example Meridian" })).toBeNull();
+    expect(codes()).toEqual(["SYN-A-01", "SYN-A-02", "SYN-001", "SYN-002", "SYN-003", "SYN-004"]);
+    expect(within(bodyRows()[0]).getAllByRole("cell")[2]).toHaveTextContent("Example Atlas");
+    expect(within(bodyRows()[1]).getByText("Complete")).toBeVisible();
+    expect(within(bodyRows()[0]).getByText("Pending clinical")).toBeVisible();
+    expect(within(bodyRows()[0]).getAllByRole("cell")[4]).toHaveTextContent("2099-01-08");
+    const chips = screen.getByRole("group", { name: "Filter by client" });
+    expect(within(chips).getAllByRole("button").map(chip => chip.textContent)).toEqual(["All clients", "Example Atlas", "Example Cedar"]);
+    fireEvent.click(within(chips).getByRole("button", { name: "Example Atlas" }));
+    expect(within(chips).getByRole("button", { name: "Example Atlas" })).toHaveAttribute("aria-pressed", "true");
+    expect(codes()).toEqual(["SYN-A-01", "SYN-A-02"]);
+    expect(screen.getByText("2 of 6")).toBeVisible();
+    fireEvent.click(within(chips).getByRole("button", { name: "All clients" }));
+    expect(codes()).toHaveLength(6);
   });
 
-  it("more than 20 patients in view: the filter narrows as you type, ignores case, and says when nothing is left", async () => {
-    await addPatients("example-harbor", 21, "SYN-H");
-    await patientsPage({ client: "example-harbor" });
-    const section = screen.getByRole("region", { name: "Example Harbor" });
-    expect(rowsOf(section)).toHaveLength(21);
-    const filter = screen.getByLabelText("Filter by patient code");
-    fireEvent.change(filter, { target: { value: "syn-h-1" } });
-    expect(rowsOf(section)).toEqual(["SYN-H-10", "SYN-H-11", "SYN-H-12", "SYN-H-13", "SYN-H-14", "SYN-H-15", "SYN-H-16", "SYN-H-17", "SYN-H-18", "SYN-H-19"]);
-    fireEvent.change(filter, { target: { value: "nothing-like-this" } });
-    expect(screen.getByText("No patient matches.")).toBeVisible();
-    expect(screen.queryAllByRole("row")).toHaveLength(0);
-    fireEvent.change(filter, { target: { value: "" } });
-    expect(screen.queryByText("No patient matches.")).toBeNull();
-    expect(rowsOf(screen.getByRole("region", { name: "Example Harbor" }))).toHaveLength(21);
-  });
-
-  it("the filter counts every patient in view: All clients with 4 + 21 shows it and hides a section with no match", async () => {
-    await addPatients("example-harbor", 21, "SYN-H");
+  it("the search is always in view and matches code, client, type and status, ignoring case; it says when nothing is left", async () => {
+    await addPatients("example-atlas", 2, "SYN-A");
     await patientsPage();
-    fireEvent.change(screen.getByLabelText("Filter by patient code"), { target: { value: "syn-h-21" } });
-    expect(screen.queryByRole("region", { name: "Example Cedar" })).toBeNull();
-    expect(rowsOf(screen.getByRole("region", { name: "Example Harbor" }))).toEqual(["SYN-H-21"]);
+    fireEvent.change(search(), { target: { value: "syn-a-0" } });
+    expect(codes()).toEqual(["SYN-A-01", "SYN-A-02"]);
+    fireEvent.change(search(), { target: { value: "cedar" } });
+    expect(codes()).toEqual(["SYN-001", "SYN-002", "SYN-003", "SYN-004"]);
+    fireEvent.change(search(), { target: { value: "complete" } });
+    expect(codes()).toEqual(["SYN-A-02"]);
+    fireEvent.change(search(), { target: { value: "nothing-like-this" } });
+    expect(screen.getByText("No patient matches.")).toBeVisible();
+    expect(bodyRows()).toHaveLength(0);
+    fireEvent.change(search(), { target: { value: "" } });
+    expect(codes()).toHaveLength(6);
+  });
+
+  it("a donor reads as a donor", async () => {
+    await addPatients("example-harbor", 1, "Donor");
+    await patientsPage({ client: "example-harbor" });
+    expect(within(bodyRows()[0]).getAllByRole("cell")[1]).toHaveTextContent("Donor");
+    fireEvent.change(search(), { target: { value: "donor" } });
+    expect(codes()).toEqual(["Donor-01"]);
+  });
+
+  it("the heading counts what is in view and offers Receive a tube as the page's one filled button", async () => {
+    await addPatients("example-atlas", 2, "SYN-A");
+    await patientsPage();
+    expect(screen.getByText("6 patients and donors · 2 clients")).toBeVisible();
+    const receive = screen.getByRole("link", { name: "Receive a tube" });
+    expect(receive).toHaveClass("button");
+    expect(receive).not.toHaveClass("secondary");
+    expect(receive).toHaveAttribute("href", "/receive");
   });
 
   it("empty: a client without patients, and no patient at all, say so and link to Receive a tube", async () => {
     const one = await patientsPage({ client: "example-meridian" });
     expect(screen.getByText("No patients yet. The first tube received creates one.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Receive a tube" })).toHaveAttribute("href", "/receive?client=example-meridian");
+    expect(screen.getAllByRole("link", { name: "Receive a tube" }).at(-1)).toHaveAttribute("href", "/receive?client=example-meridian");
     one.unmount();
 
     await writeDemoStudies({ ...seedDemoStudies(), patients: [], visits: [] });
     await patientsPage();
     expect(screen.getByText("No patients yet. The first tube received creates one.")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Receive a tube" })).toHaveAttribute("href", "/receive");
-    expect(screen.queryAllByRole("region")).toHaveLength(0);
-  });
-
-  it("exactly 20 patients in view, split across two clients: no filter; 21 split across two clients: the filter", async () => {
-    await addPatients("example-harbor", 16, "SYN-H"); // + Example Cedar's 4 = 20
-    const twenty = await patientsPage();
-    expect(rowsOf(screen.getByRole("region", { name: "Example Cedar" })).length + rowsOf(screen.getByRole("region", { name: "Example Harbor" })).length).toBe(20);
-    expect(screen.queryByLabelText("Filter by patient code")).toBeNull();
-    twenty.unmount();
-
-    await addPatients("example-atlas", 1, "SYN-A"); // 21: 4 + 16 + 1 over three clients, the filter counts them all
-    await patientsPage();
-    expect(screen.getByLabelText("Filter by patient code")).toBeVisible();
-  });
-
-  it("21 patients split across two clients: the filter", async () => {
-    await addPatients("example-harbor", 17, "SYN-H"); // + Example Cedar's 4 = 21
-    await patientsPage();
-    expect(screen.getAllByRole("region")).toHaveLength(2);
-    expect(screen.getByLabelText("Filter by patient code")).toBeVisible();
+    expect(screen.getAllByRole("link", { name: "Receive a tube" }).at(-1)).toHaveAttribute("href", "/receive");
+    expect(screen.queryByRole("table", { name: "Patients" })).toBeNull();
   });
 
   it("a client id that is not one of the session's clients is not found, alone or beside a known one", async () => {
@@ -182,7 +183,7 @@ describe("/patients", () => {
     }
   });
 
-  it("patient codes wrap anywhere in the table, and the roster has no inline style", async () => {
+  it("patient codes wrap anywhere in the table, and the list has no inline style", async () => {
     await addPatients("example-harbor", 1, "SYN-LONG-CODE-WITHOUT-ANY-SPACE-THAT-WOULD-WIDEN-THE-PAGE");
     const { container } = await patientsPage({ client: "example-harbor" });
     const cell = screen.getByRole("link", { name: /^SYN-LONG-CODE/ }).closest("td")!;
@@ -190,6 +191,24 @@ describe("/patients", () => {
     expect(container.querySelectorAll("[style]")).toHaveLength(0);
   });
 
+  it("on a phone each patient is a two-line row: code and status, then type, client, last received and tubes", async () => {
+    await patientsPage({ client: "example-cedar" });
+    expect(within(bodyRows()[0]).getAllByRole("cell")[0].querySelector(`.${directory.rowMeta}`)?.textContent).toMatch(/^Patient · Example Cedar · last \d{4}-\d{2}-\d{2}$/);
+    const css = readFileSync(resolve(process.cwd(), "src/components/directory.module.css"), "utf8");
+    const phone = css.slice(css.indexOf("/* Patients on a phone"));
+    expect(phone).toMatch(/\.roster tbody tr \{[^}]*display: grid;[^}]*grid-template-areas: "code status" "code tubes";/);
+    expect(phone).toMatch(/\.rowMeta \{ display: block;/);
+  });
+
+  it("a long list keeps its size: the table scrolls inside a box of fixed height and its column names stay in view", async () => {
+    await addPatients("example-harbor", 45, "SYN-H");
+    await patientsPage({ client: "example-harbor" });
+    expect(list().parentElement).toHaveClass(directory.rosterScroll);
+    expect(bodyRows()).toHaveLength(45);
+    const css = readFileSync(resolve(process.cwd(), "src/components/directory.module.css"), "utf8");
+    expect(css).toMatch(/\n\.rosterScroll \{[^}]*max-height: min\(65vh, 620px\);[^}]*overflow: auto;/);
+    expect(css).toMatch(/\n\.rosterScroll thead th \{[^}]*position: sticky;[^}]*top: 0;/);
+  });
 });
 
 describe("Client page and Clients", () => {
@@ -202,19 +221,6 @@ describe("Client page and Clients", () => {
     expect(links.at(-1)).toHaveAttribute("href", "/patients?client=example-cedar");
     expect(links.slice(0, -1).map(link => link.getAttribute("href"))).toEqual(
       (await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.map(patient => `/patients/${patient.code}?client=example-cedar`));
-  });
-
-  it("a long list keeps its size: each client's table scrolls inside a box of fixed height and its column names stay in view", async () => {
-    // P2 of the visual proposal (2026-12-04): 45 patients made a table about 1,930 px tall with no inner scroll.
-    await addPatients("example-harbor", 45, "SYN-H");
-    await patientsPage({ client: "example-harbor" });
-    const section = screen.getByRole("region", { name: "Example Harbor" });
-    const table = within(section).getByRole("table", { name: "Patients of Example Harbor" });
-    expect(table.parentElement).toHaveClass(directory.rosterScroll);
-    expect(within(table).getAllByRole("row")).toHaveLength(46);
-    const css = readFileSync(resolve(process.cwd(), "src/components/directory.module.css"), "utf8");
-    expect(css).toMatch(/\n\.rosterScroll \{[^}]*max-height: min\(65vh, 620px\);[^}]*overflow: auto;/);
-    expect(css).toMatch(/\n\.rosterScroll thead th \{[^}]*position: sticky;[^}]*top: 0;/);
   });
 
   it("client page: one filled button, New order; the panels' own buttons are secondary", async () => {
