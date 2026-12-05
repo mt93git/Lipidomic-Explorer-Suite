@@ -103,7 +103,7 @@ describe("the Label step's grid", () => {
   it("keeps 12 px between controls and 48 px for the field and the buttons", () => {
     const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
     expect(css).toMatch(/\n\.entryGrid \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); gap: 12px;/);
-    expect(css).toMatch(/\n\.entryInput \{ width: 100%; min-height: 48px;/);
+    expect(css).toMatch(/\n\.entryInput \{ width: 100%; height: 48px;/);
     expect(css).toMatch(/\n\.entryGrid :global\(\.button\) \{ min-height: 48px; margin: 0; \}/);
     const phone = css.slice(css.lastIndexOf("@media (max-width: 760px) {"));
     expect(phone).toMatch(/\.entryGrid\.entryGrid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
