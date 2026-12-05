@@ -494,7 +494,7 @@ async function readerSurface(conn) {
 }
 const onlyTheRegistry = { relations: [], functions: [{ name: 'admin.atlas_expectations()' }] };
 
-test('R1: a client member reads tokens only of the visits row-level security already gives it', async () => {
+test('R1: a client member reads no visit, so no token (0056: visits are read by lab staff only)', async () => {
   await as(db, U.operator);
   const own = await receive('P-140', 0);
   const other = (await one('SELECT admin.receive_tube($1, $2, 0, NULL, NULL, $3, NULL, $4) AS tube', [C.B, 'P-141', [atlas], date])).tube;
@@ -502,9 +502,9 @@ test('R1: a client member reads tokens only of the visits row-level security alr
   const byClient = async (client) => (await db.query('SELECT id, tube_token FROM admin.visit WHERE client_id = $1 ORDER BY id', [client])).rows;
   const visibleA = await byClient(C.A);
   const visibleB = await byClient(C.B);
-  for (const [user, expected] of [[U.aView, visibleA], [U.aReq, visibleA], [U.bReq, visibleB]]) {
+  for (const user of [U.aView, U.aReq, U.bReq]) {
     await as(db, user);
-    expect((await db.query('SELECT id, tube_token FROM admin.visit ORDER BY id')).rows).toEqual(expected);
+    expect((await db.query('SELECT id, tube_token FROM admin.visit ORDER BY id')).rows).toEqual([]);
     await expect(registry()).rejects.toThrow(/permission denied for function atlas_expectations/);
     for (const call of [() => request(own.visit_id), () => correctDate(own.visit_id, later), () => receive('P-140', 0)]) {
       await expect(call()).rejects.toThrow(/only lab staff/);
@@ -512,6 +512,7 @@ test('R1: a client member reads tokens only of the visits row-level security alr
   }
   expect(visibleA.map((row) => row.tube_token)).toContain(own.tube_token);
   expect(visibleA.map((row) => row.tube_token)).not.toContain(other.tube_token);
+  expect(visibleB.map((row) => row.tube_token)).toContain(other.tube_token);
   const header = readFileSync(new URL('../migrations/0051_atlas_bridge.sql', import.meta.url), 'utf8').split('\n\n')[0];
   expect(header).toMatch(/operational/i);
   expect(header).toMatch(/not (a )?secret/i);

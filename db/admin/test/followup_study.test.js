@@ -103,13 +103,14 @@ describe('0043: studies, patients, visits', () => {
     await expect(db.query('UPDATE admin."order" SET study_id = $1 WHERE id = $2', [id(215), id(101)])).rejects.toThrow(/foreign key/);
   });
 
-  test('a client\'s viewer reads its own study, patient and visit, and the order\'s study_id', async () => {
+  test('a client\'s viewer reads its own study and the order\'s study_id, but no patient or visit (0056: lab staff only)', async () => {
     db = await freshDb();
     await as(db, U.operator);
     await rpc('set_order_study', id(101), id(115));
     await as(db, U.aView);
     expect((await db.query('SELECT study_id FROM admin."order" WHERE id = $1', [id(101)])).rows).toEqual([{ study_id: id(115) }]);
     expect((await db.query('SELECT code FROM admin.study')).rows).toEqual([{ code: 'STD001' }]);
-    expect((await db.query('SELECT code FROM admin.patient')).rows).toEqual([{ code: 'SYN-001' }]);
+    expect((await db.query('SELECT code FROM admin.patient')).rows).toEqual([]);
+    expect((await db.query('SELECT id FROM admin.visit')).rows).toEqual([]);
   });
 });

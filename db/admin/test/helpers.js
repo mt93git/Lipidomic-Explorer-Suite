@@ -27,8 +27,9 @@ export const CLIENT_TABLES = {
   study: 'client_id', patient: 'client_id', visit: 'client_id', sample_destination: 'client_id', clinical_workbook: 'client_id',
 };
 // Lab-only tables: no client member reads a row of them, not even of its own client (0004 instrument, 0054
-// visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's).
-export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion'];
+// visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's; 0056 patient and
+// visit, which stay in CLIENT_TABLES for the per-client seed and staff checks).
+export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
