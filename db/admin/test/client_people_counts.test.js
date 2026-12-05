@@ -1,7 +1,7 @@
 // 0037_client_people_counts.sql: client codes, admin.client_people (lab staff read a client's members by name, email
 // and last sign-in) and the sample/lipid counts recorded once per dataset version. Synthetic data only.
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { as, C, count, freshDb, id, U } from './helpers.js';
+import { as, C, count, freshDb, id, markPrivacy, U } from './helpers.js';
 
 vi.setConfig({ testTimeout: 30_000 }); // a fresh PGlite per test is slow when the whole suite runs in parallel
 let db;
@@ -98,6 +98,7 @@ describe('0037: dataset sample and lipid counts', () => {
   test('refused: outside the lab writers, negative or missing numbers, an unknown, signed or released version; a direct update stays refused', async () => {
     db = await freshDb();
     const ds = await builtVersion();
+    await markPrivacy(db, { dataset: ds }); // 0059: only a version built with pseudonyms is signed
     for (const user of [U.member, U.aAdmin]) {
       await as(db, user);
       await expect(record(ds, 1, 1)).rejects.toThrow(/Only lab Owner, Admin or Operator/);

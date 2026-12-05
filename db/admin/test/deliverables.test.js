@@ -190,6 +190,10 @@ describe('who reads which deliverable', () => {
     await as(db, U.operator);
     const hidden = await add();
     const shown = await add({ sha: sha('d'), visible: true });
+    // 0059: attached to the release (id 109), it reaches the client once a lab writer confirmed it carries no patient codes.
+    for (const u of [U.aAdmin, U.aReq, U.aView]) expect(await visibleIds(u), u).toEqual([id(113)]);
+    await as(db, U.operator);
+    await db.query('SELECT admin.confirm_deliverable($1)', [shown]);
     const retired = await add({ sha: sha('e'), visible: true });
     await retire(retired, 'Wrong file');
     for (const u of [U.aAdmin, U.aReq, U.aView]) expect(await visibleIds(u), u).toEqual([id(113), shown].sort());

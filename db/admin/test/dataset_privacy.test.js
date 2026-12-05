@@ -16,7 +16,8 @@ let db;
 afterEach(async () => { await db?.close(); db = undefined; });
 
 const sha = (c) => c.repeat(64);
-const RECORD = 'SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7) AS id';
+// 0059: one more argument, the pseudonyms the workbook carries (none here).
+const RECORD = "SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, '{}'::text[]) AS id";
 async function asService() {
   await db.exec('RESET ROLE');
   await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");
@@ -245,8 +246,9 @@ describe('0058: a version without pseudonyms is closed to clients on every read 
     await as(db, null);
     const add = async (n, dataset) => {
       const name = `${C.A}/ORD001/deliverables/${sha256Of(Buffer.from(`deliverable ${n}`))}/report-${n}.pdf`;
-      await db.query(`INSERT INTO admin.deliverable(id, client_id, order_id, dataset_id, title, kind, file_name, content_type, size_bytes, sha256, storage_path, visible_to_client, added_by)
-        VALUES ($1, $2, $3, $4, 'Synthetic report', 'report', $5, 'application/pdf', 10, $6, $7, true, $8)`, [id(n), C.A, id(101), dataset, `report-${n}.pdf`, sha256Of(Buffer.from(`deliverable ${n}`)), name, U.operator]);
+      // 0059: a file on a version is confirmed by a lab writer (no patient codes) before the client reads it.
+      await db.query(`INSERT INTO admin.deliverable(id, client_id, order_id, dataset_id, title, kind, file_name, content_type, size_bytes, sha256, storage_path, visible_to_client, added_by, confirmed_by, confirmed_at)
+        VALUES ($1, $2, $3, $4, 'Synthetic report', 'report', $5, 'application/pdf', 10, $6, $7, true, $8, CASE WHEN $4::uuid IS NULL THEN NULL ELSE $8::uuid END, CASE WHEN $4::uuid IS NULL THEN NULL ELSE now() END)`, [id(n), C.A, id(101), dataset, `report-${n}.pdf`, sha256Of(Buffer.from(`deliverable ${n}`)), name, U.operator]);
       await storeObject(db, name, Buffer.from(`deliverable ${n}`));
       return name;
     };

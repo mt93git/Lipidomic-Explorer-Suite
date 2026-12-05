@@ -212,6 +212,11 @@ export async function seedAll(db) {
       await q('INSERT INTO admin.dataset_privacy(id, client_id, dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 27), c, id(b + 9)]);
       await q('INSERT INTO admin.dataset_privacy(id, client_id, study_dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 28), c, id(b + 21)]);
     }
+    // 0059: the report attached to that version was confirmed by a lab writer to carry no patient codes (a file on a
+    // version reaches the client only then). A database stopped before 0059 has no such column.
+    if ((await q("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'deliverable' AND column_name = 'confirmed_at') AS present")).rows[0].present) {
+      await q('UPDATE admin.deliverable SET confirmed_by = $2, confirmed_at = now() WHERE id = $1', [id(b + 13), U.operator]);
+    }
   }
 }
 
@@ -219,12 +224,13 @@ export async function seedAll(db) {
 // before admin.build_dataset (order: its three digests) or admin.publish_study_dataset (study: one digest) accept it.
 // user: the lab writer it is for (default: the current JWT subject). Restores the current role and subject. A refusal
 // is left to the build or publish that follows (the tests of those refusals).
-export async function recordChecked(db, { user = null, order = null, study = null, version, sha256, analysis = null, companion = null }) {
+// pseudonyms: the ones the workbook carries (0059: rechecked against the client's codes and terms; none by default).
+export async function recordChecked(db, { user = null, order = null, study = null, version, sha256, analysis = null, companion = null, pseudonyms = [] }) {
   const now = (await db.query("SELECT current_user AS role, current_setting('request.jwt.claim.sub', true) AS sub")).rows[0];
   await db.exec('RESET ROLE');
   await db.exec('SET ROLE service_role');
   try {
-    await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7)', [user ?? (now.sub || null), order, study, version, sha256, analysis, companion]);
+    await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[])', [user ?? (now.sub || null), order, study, version, sha256, analysis, companion, pseudonyms]);
   } catch { /* the build or publish refuses by itself */ }
   await db.exec('RESET ROLE');
   if (now.role === 'authenticated') await db.exec('SET ROLE authenticated');
