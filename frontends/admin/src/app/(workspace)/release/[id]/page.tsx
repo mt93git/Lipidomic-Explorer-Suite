@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { Digest } from "@/components/digest";
+import { Moment } from "@/components/moment";
 import { notFound } from "next/navigation";
 import { DataError, getDataset, readDatasetWorkbook, type DatasetFile, type DatasetRecord, type ReleaseView } from "@/lib/data/release";
 import { withBasePath } from "@/lib/base-path";
@@ -24,6 +25,8 @@ function Banner({ query, view, met, missing }: { query: Query; view: ReleaseView
   const { dataset } = view;
   const next = (href: string, label: string) => <Link className="button secondary" href={href}>{label}</Link>;
   if (query.built) return <p className="notice success" role="status"><strong>Dataset v{dataset.version} built for {dataset.orderCode}.</strong> Three files recorded with their digests. It can now be signed.{next("#signatures-title", "Signatures →")}</p>;
+  // P2 of the sweep (2026-12-05): the last signature the policy needs ends the signing, a moment beside the saved drawing.
+  if (query.signed && met) return <Moment title={`Signature recorded on dataset v${dataset.version}.`}>The policy count is met; it can be released.{next("#release-actions", "Release it →")}</Moment>;
   if (query.signed) return <p className="notice success" role="status"><strong>Signature recorded on dataset v{dataset.version}.</strong> {met ? "The policy count is met; it can be released." : `${missing} more signature${missing === 1 ? "" : "s"} by a different eligible person before release.`}{met && next("#release-actions", "Release it →")}</p>;
   if (query.released) return <p className="notice success" role="status"><strong>Dataset v{dataset.version} released.</strong> {dataset.orderCode} is now Released; the client can open it in Nexo.{next(`/datasets?order=${dataset.orderCode}`, "Datasets →")}</p>;
   if (query.withdrawn) return <p className="notice error" role="status"><strong>Dataset v{dataset.version} withdrawn.</strong></p>;

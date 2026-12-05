@@ -230,6 +230,15 @@ progress::-webkit-progress-value { background: var(--blue); }
 .notice .button { padding: 5px 10px; margin-left: 8px; vertical-align: middle; }
 .notice.success { border-left-color: var(--ok); background: var(--ok-tint); color: var(--ink); }
 .notice.success::before { content: "✓ "; color: var(--ok); font-weight: 700; }
+/* P2 of the sweep (2026-12-05): the end of a daily task, beside the saved drawing. */
+.notice.moment { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; align-items: center; padding: 12px 16px; font-size: 15px; }
+.notice.moment p { margin: 0; }
+.notice.moment .moment-spot { width: 96px; margin: 0; }
+.notice.success.moment::before { content: none; }
+@media (max-width: 760px) {
+  .notice.moment { grid-template-columns: 72px minmax(0, 1fr); gap: 12px; }
+  .notice.moment .moment-spot { width: 72px; }
+}
 .notice.error { border-left-color: var(--danger); background: var(--danger-tint); color: var(--ink); }
 .notice.error::before { content: "⚠ "; color: var(--danger); font-weight: 700; }
 .notice.error strong { color: var(--danger); }
