@@ -5,6 +5,7 @@ import { getEnvironment } from "@/lib/environment";
 import { RESET_SENT } from "@/lib/password-reset";
 import { nexoReturnPath } from "@/lib/return-path";
 import { ForgotForm } from "./forgot-form";
+import { LabLogo } from "@/components/lab-logo";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Forgot password" };
@@ -15,7 +16,7 @@ export default async function ForgotPasswordPage({ searchParams }: { searchParam
   const { mock } = getEnvironment();
   const next = nexoReturnPath((await searchParams).next);
   return <>
-    <header className="topbar"><Link className="brand" href="/"><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
+    <header className="topbar"><Link className="brand" href="/"><LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
     <main className="auth-page"><Companion screen="forgot-password" /><section className="auth-card" aria-labelledby="forgot-title">
       <div className="eyebrow">Lipidomics service</div>{mock && <span className="example-label">Example data</span>}
       <ForgotForm sentMessage={RESET_SENT} next={next} />

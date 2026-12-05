@@ -5,6 +5,7 @@ import { getEnvironment } from "@/lib/environment";
 import { SignInForm } from "@/components/sign-in-form";
 import { ACTIVATE_DONE, RESET_DONE } from "@/lib/password-reset";
 import { nexoReturnPath, signInNext } from "@/lib/return-path";
+import { LabLogo } from "@/components/lab-logo";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Sign in" };
@@ -15,7 +16,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const returnTo = signInNext(next);
   const nexo = nexoReturnPath(returnTo);
   return <>
-    <header className="topbar"><Link className="brand" href="/"><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
+    <header className="topbar"><Link className="brand" href="/"><LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
     <main className="auth-page"><Companion screen="sign-in" /><section className="auth-card" aria-labelledby="sign-in-title">
       <div className="eyebrow">Lipidomics service</div>{mock && <span className="example-label">Example data</span>}
       <h1 id="sign-in-title">Welcome back.</h1><p className="muted">Sign in to follow your orders or to work in the lab.</p>

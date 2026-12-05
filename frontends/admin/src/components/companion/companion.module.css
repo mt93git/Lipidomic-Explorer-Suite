@@ -42,7 +42,7 @@
 .tipActions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:8px -16px 0 0;color:var(--muted)}
 .tipActions label{display:inline-flex;align-items:center;gap:4px}
 .tipButtons{display:inline-flex;gap:6px}
-.tipActions .ghost{background:none;color:var(--blue,#2d5f8a);border:1px solid var(--line);font-weight:600;padding:4px 9px}
+.tipActions .ghost{background:none;color:var(--blue,#2d5f8a);border:1px solid var(--field-line);font-weight:600;padding:4px 9px}
 .tipActions button,.foot button{background:var(--blue,#2d5f8a);color:var(--on-accent);border:0;border-radius:5px;padding:5px 12px;font-weight:700;cursor:pointer}
 .foot button:disabled{opacity:.55;cursor:default}
 .panel{width:330px;max-width:calc(100vw - 24px);max-height:min(600px,calc(100vh - 70px));display:flex;flex-direction:column;overflow:hidden}
@@ -63,3 +63,5 @@
 /* A narrow phone has no room for the brand's badge next to the dock and Menu (the sidebar strip below names the portal). */
 @media (max-width:480px){:global(.topbar):has(> .slot) :global(.badge){display:none}}
 .said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Never on paper (short cross-review of PR 145): the guide printed over Choose a client. */
+@media print{.dock,.fly,.pop,.ring,.tip{display:none!important}}

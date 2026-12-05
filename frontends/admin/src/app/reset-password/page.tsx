@@ -5,6 +5,7 @@ import { getEnvironment } from "@/lib/environment";
 import { isTokenHash } from "@/lib/password-reset";
 import { MIN_PASSWORD } from "@/lib/people";
 import { ExpiredLink, ResetForm } from "./reset-form";
+import { LabLogo } from "@/components/lab-logo";
 
 export const dynamic = "force-dynamic";
 // The token is in the URL: keep it out of search indexes and out of Referer headers.
@@ -16,7 +17,7 @@ export default async function ResetPasswordPage({ searchParams }: { searchParams
   const { mock } = getEnvironment();
   const { token_hash: tokenHash, type } = await searchParams;
   return <>
-    <header className="topbar"><Link className="brand" href="/"><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
+    <header className="topbar"><Link className="brand" href="/"><LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
     <main className="auth-page"><Companion screen="reset-password" /><section className="auth-card" aria-labelledby="reset-title">
       <div className="eyebrow">Lipidomics service</div>{mock && <span className="example-label">Example data</span>}
       {type === "recovery" && isTokenHash(tokenHash) ? <ResetForm tokenHash={tokenHash} minPassword={MIN_PASSWORD} /> : <ExpiredLink />}

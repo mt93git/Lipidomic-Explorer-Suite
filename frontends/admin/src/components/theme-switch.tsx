@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useState, useTransition, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { setTheme } from "@/app/actions";
 import { THEMES, themeLabels, type Theme } from "@/lib/theme";
 
@@ -21,8 +21,18 @@ export function ThemeSwitch({ initial }: { initial: Theme }) {
     document.documentElement.dataset.theme = next;
     startTransition(() => { void setTheme(next); });
   };
+  // One tab stop; the arrow keys move between the three and choose (radio group keyboard, cross-review of PR 144).
+  const onKey = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = THEMES[(THEMES.indexOf(theme) + step + THEMES.length) % THEMES.length];
+    choose(next);
+    (event.currentTarget.parentElement?.querySelector(`[data-theme-option="${next}"]`) as HTMLElement | null)?.focus();
+  };
   return <div className="theme-switch" role="radiogroup" aria-label="Theme">
-    {THEMES.map(item => <button key={item} type="button" role="radio" aria-checked={theme === item} title={themeLabels[item]} onClick={() => choose(item)}>
+    {THEMES.map(item => <button key={item} type="button" role="radio" aria-checked={theme === item} tabIndex={theme === item ? 0 : -1} data-theme-option={item}
+      title={themeLabels[item]} onClick={() => choose(item)} onKeyDown={onKey}>
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">{icons[item]}</svg>
       <span className="sr-only">{themeLabels[item]}</span>
     </button>)}

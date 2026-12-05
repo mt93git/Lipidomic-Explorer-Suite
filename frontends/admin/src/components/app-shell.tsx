@@ -14,6 +14,7 @@ import { ThemeSwitch } from "./theme-switch";
 import { ScopeControl } from "./scope-control";
 import { Companion } from "./companion/Companion";
 import { clientScreen } from "./companion/model";
+import { LabLogo } from "@/components/lab-logo";
 
 const countLabels: Record<string, string> = { "/people": "access requests waiting" };
 
@@ -39,33 +40,49 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
     // The first control that is shown (hidden form fields and collapsed menus skipped).
     const items = [...tools.current?.querySelectorAll<HTMLElement>("button, a[href], summary, input:not([type=hidden]), select") ?? []];
     (items.find(item => item.getClientRects().length > 0) ?? items[0])?.focus();
-    const onKey = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") { setMenuOpen(false); menuButton.current?.focus(); } };
+    // Tab and Shift+Tab cycle inside the dialog: Menu, the tools, the screens (a modal never lets focus out).
+    const cycle = () => [menuButton.current, ...(document.querySelectorAll<HTMLElement>("#topbar-menu button, #topbar-menu a[href], #topbar-menu summary, #topbar-menu input:not([type=hidden]), #topbar-menu select, #admin-nav a[href]"))]
+      .filter((item): item is HTMLElement => !!item);
+    const shown = () => { const all = cycle(); const visible = all.filter(item => item.getClientRects().length > 0); return visible.length ? visible : all; };
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") { setMenuOpen(false); menuButton.current?.focus(); return; }
+      if (event.key !== "Tab") return;
+      const items = shown();
+      if (!items.length) return;
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey && at <= 0) { event.preventDefault(); items[items.length - 1].focus(); }
+      else if (!event.shiftKey && (at === -1 || at === items.length - 1)) { event.preventDefault(); items[0].focus(); }
+    };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    // Widening past the phone layout hides Menu: close the dialog so the page is never left inert.
+    const wide = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 761px)") : null;
+    const onWide = (event: { matches: boolean }) => { if (event.matches) setMenuOpen(false); };
+    wide?.addEventListener("change", onWide);
+    return () => { document.removeEventListener("keydown", onKey); wide?.removeEventListener("change", onWide); };
   }, [menuOpen]);
   const { groups, comingNext } = sidebarNavigation(session.view, session.role);
   // Order pages are reached from cards and tables; the sidebar marks their home.
   const current = (href: string) => pathname === href || (href === (staff ? "/pipeline" : "/client/home") && pathname.startsWith("/orders/")) ? "page" as const : undefined;
   return <>
-    <a className="skip-link" href="#main-content">Skip to content</a>
+    <a className="skip-link" href="#main-content" inert={menuOpen || undefined}>Skip to content</a>
     <header className="topbar">
-      <Link className="brand" href={staff ? "/pipeline" : "/client/home"}>
-        <span className="brand-name">Lipidomic Explorer</span><span className="badge">{staff ? "ADMIN" : "CLIENT PORTAL"}</span>
+      <Link className="brand" href={staff ? "/pipeline" : "/client/home"} inert={menuOpen || undefined}>
+        <LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">{staff ? "ADMIN" : "CLIENT PORTAL"}</span>
       </Link>
       {/* A client has few orders, all on Client home: no search box until client search exists. */}
-      {staff && <GlobalSearch staff clients={session.clients} />}
+      {staff && <GlobalSearch staff clients={session.clients} inert={menuOpen} />}
       {/* The neutrophil companion: the client view only, never lab staff; it stays in the bar on a phone (not in Menu). */}
       {!staff && <Companion screen={clientScreen(pathname)} user={session.userId} apiBase={nexoApiBase} />}
       <button type="button" className="menu-button" ref={menuButton} aria-expanded={menuOpen} aria-controls="topbar-menu admin-nav" onClick={() => setMenuOpen(!menuOpen)}>
-        Menu <span aria-hidden="true">{menuOpen ? "▴" : "▾"}</span>
+        Menu <span className="chev" aria-hidden="true" />
       </button>
-      <div className="topbar-tools" id="topbar-menu" ref={tools} data-open={menuOpen || undefined} onClick={event => { if ((event.target as HTMLElement).closest("a")) setMenuOpen(false); }}>
+      <div className="topbar-tools" id="topbar-menu" ref={tools} data-open={menuOpen || undefined} onClick={event => { if (menuOpen && (event.target as HTMLElement).closest("a")) closeMenu(); }}>
         {session.mock && <form action={switchView} className="view-switch" aria-label="Example view">
           <button name="view" value="staff" aria-pressed={staff}>Lab staff</button>
           <button name="view" value="client" aria-pressed={!staff}>Client</button>
         </form>}
         {staff ? <ScopeControl clients={session.clients} />
-          : session.clients.length > 1 ? <Link className="client-context" href="/choose-client" title="Change selected client">{session.selectedClient?.name ?? "Choose client"} <span aria-hidden="true">⌄</span></Link>
+          : session.clients.length > 1 ? <Link className="client-context" href="/choose-client" title="Change selected client">{session.selectedClient?.name ?? "Choose client"} <span className="chev" aria-hidden="true" /></Link>
           : <span className="client-context">{session.selectedClient?.name ?? "No client"}</span>}
         <ThemeSwitch initial={theme} />
         <div className="user-chip">
@@ -76,8 +93,8 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
       </div>
     </header>
     <div className="workspace" data-menu-open={menuOpen || undefined}>
-      {menuOpen && <button type="button" className="menu-backdrop" aria-label="Close menu" onClick={closeMenu} />}
-      <aside className="sidebar" onClick={event => { if ((event.target as HTMLElement).closest("a")) setMenuOpen(false); }}>
+      {menuOpen && <button type="button" className="menu-backdrop" aria-label="Close menu" tabIndex={-1} onClick={closeMenu} />}
+      <aside className="sidebar" onClick={event => { if (menuOpen && (event.target as HTMLElement).closest("a")) closeMenu(); }}>
         <nav aria-label="Admin navigation" id="admin-nav">
           {groups.map(group => <div className="nav-group" key={group.title}>
             <h2 className="nav-heading">{group.title}</h2>

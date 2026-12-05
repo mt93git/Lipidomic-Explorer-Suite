@@ -36,7 +36,7 @@ function FilterMenu({ label, selected, children }: { label: string; selected: nu
     setAlign(element.getBoundingClientRect().left + MENU_WIDTH > window.innerWidth - 16 ? "end" : "start");
   };
   return <details className="menu" ref={ref} onToggle={onToggle} data-align={align}>
-    <summary>{label}{selected ? ` · ${selected}` : ""} <span aria-hidden="true">▾</span></summary>
+    <summary>{label}{selected ? ` · ${selected}` : ""} <span className="chev" aria-hidden="true" /></summary>
     <div className="menu-list">{children}</div>
   </details>;
 }

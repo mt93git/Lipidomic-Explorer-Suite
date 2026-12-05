@@ -28,12 +28,12 @@ export default async function PrintBoxPage({ searchParams }: { searchParams: Pro
     <Link className="button secondary" href={back}>{box ? `← Back to box ${box}` : "← Back to storage"}</Link>
     {box && <PrintButton />}
   </div>;
-  if (!box) return <div className={styles.sheet}>{toolbar}<p className="empty-state">Choose a box in Storage first.</p></div>;
+  if (!box) return <div className={`${styles.sheet} paper`}>{toolbar}<p className="empty-state">Choose a box in Storage first.</p></div>;
 
   const [slots, catalog] = await Promise.all([listBox(box), freezerCatalog()]);
   const place = placeOf(catalog, box);
   const printed = formatLabInstant(new Date().toISOString());
-  if (!slots.length) return <div className={styles.sheet}>{toolbar}<h1 className={styles.title}>Box <span className="mono">{box}</span></h1><p className="empty-state">Box {box} holds no aliquot.</p></div>;
+  if (!slots.length) return <div className={`${styles.sheet} paper`}>{toolbar}<h1 className={styles.title}>Box <span className="mono">{box}</span></h1><p className="empty-state">Box {box} holds no aliquot.</p></div>;
 
   const grid = boxGrid(slots, item => item.location?.position);
   const clients = colourSlots(slots.map(item => item.clientName));
