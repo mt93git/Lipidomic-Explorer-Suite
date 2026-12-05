@@ -199,10 +199,10 @@ test('the exclusion is lab-only: lab staff read it, no member of the owning clie
     await as(db, user);
     expect((await db.query('SELECT reason FROM admin.visit_atlas_exclusion WHERE visit_id = $1', [tube.visit_id])).rows, user).toEqual([{ reason: 'protocol_not_followed' }]);
   }
-  // Client A owns the tube: its members still read the visit itself, never a row of its exclusion (nor the seeded ones).
+  // Client A owns the tube: since 0056 its members read neither the visit nor a row of its exclusion (nor the seeded ones).
   for (const user of [U.aAdmin, U.aReq, U.aView, U.both, U.bReq, U.member]) {
     await as(db, user);
-    if ([U.aAdmin, U.aReq, U.aView, U.both].includes(user)) expect((await db.query('SELECT id FROM admin.visit WHERE id = $1', [tube.visit_id])).rows, user).toHaveLength(1);
+    expect((await db.query('SELECT id FROM admin.visit WHERE id = $1', [tube.visit_id])).rows, user).toHaveLength(0);
     expect((await db.query('SELECT * FROM admin.visit_atlas_exclusion')).rows, user).toEqual([]);
   }
   await as(db, null);

@@ -51,7 +51,7 @@ describe('client isolation', () => {
       await as(db, user);
       for (const [t, col] of Object.entries(CLIENT_TABLES)) {
         expect(await count(db, `SELECT 1 FROM admin."${t}" WHERE ${col} IS DISTINCT FROM $1`, [mine]), `${t} as ${user}`).toBe(0);
-        if (t !== 'audit_event') {
+        if (t !== 'audit_event' && !LAB_ONLY_TABLES.includes(t)) {
           expect(await count(db, `SELECT 1 FROM admin."${t}" WHERE ${col} = $1`, [mine]), `${t} own rows as ${user}`).toBeGreaterThan(0);
         }
       }

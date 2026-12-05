@@ -105,8 +105,8 @@ test('the comment is lab-only: lab staff read it, no member of the owning client
   }
   for (const user of [U.aAdmin, U.aReq, U.aView, U.both, U.bReq, U.member]) {
     await as(db, user);
-    // The member of client A still reads the visit itself, never its comment.
-    if ([U.aAdmin, U.aReq, U.aView, U.both].includes(user)) expect((await db.query('SELECT id FROM admin.visit WHERE id = $1', [VISIT_A])).rows, user).toHaveLength(1);
+    // Since 0056 the member of client A reads neither the visit nor its comment.
+    expect((await db.query('SELECT id FROM admin.visit WHERE id = $1', [VISIT_A])).rows, user).toHaveLength(0);
     expect((await db.query('SELECT * FROM admin.visit_comment')).rows, user).toEqual([]);
   }
   await as(db, null);
