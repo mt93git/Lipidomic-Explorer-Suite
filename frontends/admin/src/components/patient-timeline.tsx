@@ -33,7 +33,7 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
   const { patient } = overview;
   const tubes = patientTubes(overview);
   const names = new Map(requesters.map(person => [person.userId, person.name]));
-  // Step 3 of the prototype plan: the status and five fields in view, the other three behind "All 9 fields".
+  // Step 3 of the prototype plan: the status and five fields in view, the other three behind "3 more fields" (the cross-review of PR 151: it opens only those).
   const facts: [string, string | number | null | undefined][] = [
     ["Disease category", patient.diseaseCategory], ["Age", patient.age === 90 ? "90 or older" : patient.age], ["Sex", patient.sex],
     ["Hospitalized", yesNo(patient.hospitalized)], ["Care level", patient.careLevel],
@@ -115,7 +115,7 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
         {facts.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
       </dl>
       <details className={styles.moreFacts}>
-        <summary>All {facts.length + more.length + 1} fields</summary>
+        <summary>{more.length} more fields</summary>
         <dl className={styles.clinical}>
           {more.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
         </dl>

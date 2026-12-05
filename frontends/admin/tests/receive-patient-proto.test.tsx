@@ -159,16 +159,16 @@ describe("the patient page as in the mock-up", () => {
     expect(within(day0.closest("li")!).getByText(/^Received \d{1,2} [A-Z][a-z]{2} \d{4}/)).toHaveClass(styles.tubeTitle);
   });
 
-  it("the clinical card shows the status as a pill and five fields; the other three wait behind All 9 fields", () => {
+  it("the clinical card shows the status as a pill and five fields; the other three wait behind 3 more fields", () => {
     render(<PatientTimeline overview={overview()} />);
     const card = screen.getByRole("region", { name: "Clinical data" });
     expect(within(card).getByText("Status").nextSibling!.firstChild).toHaveClass("status-pill");
     expect(within(card).getAllByRole("term").filter(term => term.checkVisibility?.() ?? !term.closest("details:not([open])")).map(term => term.textContent))
       .toEqual(["Status", "Disease category", "Age", "Sex", "Hospitalized", "Care level"]);
-    const more = within(card).getByText("All 9 fields").closest("details")!;
+    const more = within(card).getByText("3 more fields").closest("details")!;
     expect(more).not.toHaveAttribute("open");
     expect(within(more).getByText("Diagnosis")).not.toBeVisible();
-    fireEvent.click(within(more).getByText("All 9 fields"));
+    fireEvent.click(within(more).getByText("3 more fields"));
     expect(within(more).getByText("Days to discharge")).toBeVisible();
   });
 
