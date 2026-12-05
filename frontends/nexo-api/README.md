@@ -26,8 +26,13 @@ Tests (from the repository root; on the RTX use `<home>/miniforge3/envs/nexo-api
 JSON also accepts `{ "adminDatasetId": "<uuid>", "settings": {...} }` for a released,
 current Admin dataset. Configure `LIPIDOMIC_ADMIN_SUPABASE_URL` (gateway base URL),
 `LIPIDOMIC_ADMIN_ANON_KEY`, and `LIPIDOMIC_ADMIN_NEXO_TOKEN` (restricted `nexo_reader` JWT).
-The API posts `{p_dataset_id: ...}` to `/rest/v1/rpc/nexo_dataset` with both
-`Content-Profile: admin` and `Accept-Profile: admin`, then downloads
+The request carries a person's Admin token, whatever `LIPIDOMIC_ADMIN_REQUIRE_USER` (without one: 401
+`admin_auth_required`): the API asks `/rest/v1/rpc/nexo_dataset_for_caller` with that token
+(`docs/integration/admin-identity.md`). Only the collab sidecar's service identity is served by the
+reader alone; the sidecar authorizes the dataset for its project's workspace first
+(`frontends/nexo-collab/src/auth.mjs`). For the sidecar,
+the API posts `{p_dataset_id: ...}` to `/rest/v1/rpc/nexo_dataset` with both
+`Content-Profile: admin` and `Accept-Profile: admin`; either way it then downloads
 `/storage/v1/object/authenticated/admin-files/<storage_path>` and verifies the SHA256 of the raw
 bytes before reading the workbook. Downloads stream to a temporary file with a hard 90 MiB
 limit; RPC responses have a separate 64 KiB limit. libcurl rejects oversized Content-Length

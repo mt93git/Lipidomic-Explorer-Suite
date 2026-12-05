@@ -2,8 +2,10 @@
 // at /rest/v1/rpc/nexo_caller, where R asks (frontends/nexo-api/datasets.R api_admin_caller, Supabase URL = `url`).
 // A value is the rows to return (200) or an HTTP status (e.g. 401 for an expired token); an unknown token answers 401.
 // POST /rpc/nexo_people answers `people[p_client_id]` (or []) to a known token. `calls` records each request's headers
-// and body. `dataset = { row, bytes }`, for R's Admin dataset open: nexo_dataset_for_caller answers the row with the
-// caller's columns to a known token, nexo_dataset the row, and Storage's admin-files/<row.storage_path> the bytes.
+// and body. `dataset = { row, bytes }`, for R's Admin dataset open: nexo_dataset the row, and Storage's
+// admin-files/<row.storage_path> the bytes. nexo_dataset_for_caller answers as migration 0048 does: the row named by
+// p_dataset_id (`dataset.row` or one of `datasets`) with the caller's columns to lab staff and to a member of the row's
+// client, else no row.
 // nexo_datasets_for_caller (C2) answers the row's C2 columns to lab staff and to a member of the row's client, else [].
 // Synthetic tokens only.
 import { createServer } from 'node:http';
@@ -11,8 +13,13 @@ import { createServer } from 'node:http';
 const released = ({ dataset_id, order_code, version, client_id, client_name, released_at, members_prepare }) =>
   ({ dataset_id, order_code, version, client_id, client_name, released_at, members_prepare });
 
-export async function fakePostgrest(table, { people = {}, dataset = null } = {}) {
+export async function fakePostgrest(table, { people = {}, dataset = null, datasets = [] } = {}) {
   const calls = [];
+  const forCaller = (rows, id) => {
+    const row = [...(dataset ? [dataset.row] : []), ...datasets].find(d => d.dataset_id === id);
+    const who = row && (rows.find(r => r.caller_view === 'staff') ?? rows.find(r => r.client_id === row.client_id));
+    return who ? [{ ...row, caller: who.caller, caller_view: who.caller_view }] : [];
+  };
   const server = createServer(async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk;
     const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
@@ -25,7 +32,7 @@ export async function fakePostgrest(table, { people = {}, dataset = null } = {})
     const answer = req.method !== 'POST' ? 404
       : url === '/rpc/nexo_caller' ? table[token] ?? 401
       : dataset && url === '/rpc/nexo_dataset' ? [dataset.row]
-      : dataset && url === '/rpc/nexo_dataset_for_caller' ? (table[token] ? [{ ...dataset.row, caller: table[token][0].caller, caller_view: table[token][0].caller_view }] : 401)
+      : url === '/rpc/nexo_dataset_for_caller' ? (table[token] ? forCaller(table[token], JSON.parse(body).p_dataset_id) : 401)
       : url === '/rpc/nexo_datasets_for_caller' ? (table[token] ? (dataset && table[token].some(r => r.caller_view === 'staff' || r.client_id === dataset.row.client_id) ? [released(dataset.row)] : []) : 401)
       : url === '/rpc/nexo_people' ? (table[token] ? people[JSON.parse(body).p_client_id] ?? [] : 401) : 404;
     if (typeof answer === 'number') { res.writeHead(answer).end(); return; }

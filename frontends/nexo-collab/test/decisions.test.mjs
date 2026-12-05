@@ -46,7 +46,7 @@ async function setup(t, origin = settings) {
   const http = createServer((request, response) => handler(request, response, request.url.replace(/^\/collab\/projects\/?/, '')));
   await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
   t.after(async () => { engine.close(); await new Promise(resolve => http.close(resolve)); await r.close(); await admin.close(); db.close(); });
-  await engine.connect(doc, 'ana-id');
+  await engine.connect(doc, 'ana-id', async () => true);
   const decide = async (body, token = ana) => {
     const response = await fetch(`http://127.0.0.1:${http.address().port}/collab/projects/project/decisions`, { method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'X-Nexo-Admin-Token': token }, body: JSON.stringify(body) });
@@ -165,13 +165,14 @@ test('an unknown choice or sample is refused', async t => {
 });
 
 test('a board decision reaches every connected person', { timeout: 10_000 }, async t => {
-  const admin = await fakePostgrest(tokens);
+  const dataset = 'dddddddd-0000-4000-8000-00000000000d';
+  const admin = await fakePostgrest(tokens, { datasets: [{ dataset_id: dataset, client_id: client }] });
   const r = await fakeR();
   const server = await start({ port: 0, dbPath: ':memory:', restUrl: admin.url, anonKey: 'test', apiUrl: r.url, serviceSecret: 'synthetic-secret' });
   t.after(async () => { await server.close(); await r.close(); await admin.close(); });
   const request = (method, suffix, body) => fetch(`${server.httpUrl}/collab/projects${suffix}`, { method,
     headers: { 'Content-Type': 'application/json', 'X-Nexo-Admin-Token': ana }, body: JSON.stringify(body) });
-  const { projectId } = await (await request('POST', '', { workspace, origin: { kind: 'dataset', id: 'synthetic-dataset' }, settings })).json();
+  const { projectId } = await (await request('POST', '', { workspace, origin: { kind: 'dataset', id: dataset }, settings })).json();
   const provider = await new Promise((resolve, reject) => {
     const p = new HocuspocusProvider({ url: `${server.wsUrl}/collab`, name: projectId, token: ana,
       onSynced: () => resolve(p), onAuthenticationFailed: ({ reason }) => reject(new Error(reason)) });

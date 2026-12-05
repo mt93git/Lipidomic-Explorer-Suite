@@ -1,0 +1,122 @@
+// A project's dataset is authorized against the caller and the workspace (admin.nexo_dataset_for_caller, migration
+// 0048): a client's workspace holds only that client's released datasets, and R (which fetches a project's dataset with
+// the lab's reader) is never asked for another one. Fake Admin and fake R at the HTTP edge; synthetic ids only.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as Y from 'yjs';
+import { HocuspocusProvider } from '@hocuspocus/provider';
+import { fakePostgrest } from './fake-postgrest.mjs';
+import { fakeR } from './fake-r.mjs';
+import { openDatabase } from '../src/db.mjs';
+import { start } from '../src/server.mjs';
+
+const clientA = 'aaaaaaaa-0000-4000-8000-00000000000a', clientB = 'bbbbbbbb-0000-4000-8000-00000000000b';
+const workspaceA = `nexo-client-${clientA}`, lab = 'nexo-lab-synthetic';
+const ofA = 'da000000-0000-4000-8000-0000000000a1', ofB = 'db000000-0000-4000-8000-0000000000b1';
+const unknown = 'dc000000-0000-4000-8000-0000000000c1';
+const released = (dataset_id, client_id) => ({ dataset_id, order_code: 'SYN001', version: 1, client_id,
+  storage_path: `released/${dataset_id}.xlsx`, sha256: '0'.repeat(64), members_prepare: true });
+const callers = { staff: [{ caller: 'staff-id', caller_view: 'staff', members_prepare: null }],
+  'a-prepares': [{ caller: 'a-id', caller_view: 'client', client_id: clientA, members_prepare: true }],
+  'a-viewer': [{ caller: 'a-viewer-id', caller_view: 'client', client_id: clientA, members_prepare: false }] };
+const settings = { samples: ['sample'], normalizationMethod: 'none' };
+const opened = r => r.calls.filter(c => c.path === '/api/v1/datasets/sessions').map(c => c.body.adminDatasetId);
+const asked = admin => admin.calls.filter(c => c.url === '/rpc/nexo_dataset_for_caller').map(c => JSON.parse(c.body).p_dataset_id);
+
+// `before(db)`: rows written as an earlier version of the sidecar would have left them.
+async function setup(t, before) {
+  const admin = await fakePostgrest(callers, { datasets: [released(ofA, clientA), released(ofB, clientB)] });
+  const r = await fakeR();
+  const dir = mkdtempSync(join(tmpdir(), 'nexo-collab-scope-')), dbPath = join(dir, 'collab.db');
+  if (before) { const { db } = openDatabase(dbPath); before(db); db.close(); }
+  const server = await start({ port: 0, dbPath, restUrl: admin.url, anonKey: 'test', apiUrl: r.url, serviceSecret: randomBytes(32).toString('hex') });
+  t.after(async () => { await server.close(); await r.close(); await admin.close(); rmSync(dir, { recursive: true, force: true }); });
+  const create = (token, workspace, id) => fetch(`${server.httpUrl}/collab/projects`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Nexo-Admin-Token': token },
+    body: JSON.stringify({ workspace, origin: { kind: 'dataset', id }, settings }) });
+  const connect = (project, token) => new Promise((resolve, reject) => {
+    const provider = new HocuspocusProvider({ url: `${server.wsUrl}/collab`, name: project, token,
+      onSynced: () => resolve(provider), onAuthenticationFailed: ({ reason }) => reject(new Error(reason)) });
+    t.after(() => provider.destroy());
+  });
+  return { admin, r, create, connect };
+}
+// A project as POST /collab/projects wrote it before the dataset was authorized: the row and the document's meta.
+const legacy = (project, workspace, id) => db => {
+  db.prepare("INSERT INTO projects (id, workspace, origin_kind, origin_id, created_by) VALUES (?, ?, 'dataset', ?, 'a-id')").run(project, workspace, id);
+  const doc = new Y.Doc(), meta = doc.getMap('meta');
+  meta.set('project', project); meta.set('workspace', workspace); meta.set('origin', { adminDatasetId: id, settings });
+  db.prepare("INSERT INTO documents (name, data, updated_at) VALUES (?, ?, '2026-01-01T00:00:00.000Z')").run(project, Y.encodeStateAsUpdate(doc));
+};
+// Until R was asked for a dataset or Admin was asked about one, then a moment for whatever follows.
+async function settled({ admin, r }) {
+  for (let i = 0; i < 100 && !opened(r).length && !asked(admin).length; i++) await new Promise(resolve => setTimeout(resolve, 50));
+  await new Promise(resolve => setTimeout(resolve, 200));
+}
+
+test('a member who prepares cannot start a project in its workspace from another client\'s dataset', { timeout: 15_000 }, async t => {
+  const s = await setup(t);
+  const response = await s.create('a-prepares', workspaceA, ofB);
+  const body = await response.json();
+  // Where a project was created, the person opens its board: R is then asked for the dataset.
+  if (body.projectId) { await s.connect(body.projectId, 'a-prepares'); await settled(s); }
+  assert.deepEqual({ status: response.status, body, opened: opened(s.r) }, { status: 404, body: { error: 'dataset_not_found' }, opened: [] });
+});
+
+test('a dataset of another client and one Admin does not know answer the same', async t => {
+  const s = await setup(t);
+  const other = await s.create('a-prepares', workspaceA, ofB), none = await s.create('a-prepares', workspaceA, unknown);
+  assert.deepEqual([other.status, await other.json()], [404, { error: 'dataset_not_found' }]);
+  assert.deepEqual([none.status, await none.json()], [404, { error: 'dataset_not_found' }]);
+  assert.equal((await s.create('a-prepares', workspaceA, 'not-a-dataset-id')).status, 404);
+});
+
+test('a member who prepares starts a project from its own client\'s dataset and R opens it', { timeout: 15_000 }, async t => {
+  const s = await setup(t);
+  const response = await s.create('a-prepares', workspaceA, ofA);
+  assert.equal(response.status, 201);
+  await s.connect((await response.json()).projectId, 'a-prepares'); await settled(s);
+  assert.deepEqual(opened(s.r), [ofA]);
+});
+
+test('lab staff cannot put one client\'s dataset in another client\'s workspace', async t => {
+  const s = await setup(t);
+  const response = await s.create('staff', workspaceA, ofB);
+  assert.deepEqual([response.status, await response.json()], [404, { error: 'dataset_not_found' }]);
+  assert.equal((await s.create('staff', workspaceA, ofA)).status, 201);
+  assert.equal((await s.create('staff', lab, ofB)).status, 201);
+});
+
+test('an uploaded workbook is left to R, which resolves it only inside its workspace', async t => {
+  const s = await setup(t);
+  assert.equal((await s.create('a-prepares', workspaceA, 'upload-00000000-0000-4000-8000-000000000001')).status, 201);
+  assert.deepEqual(asked(s.admin), []);
+});
+
+test('an earlier project of another client\'s dataset is not handed out for that dataset', async t => {
+  const s = await setup(t, legacy('00000000-0000-4000-8000-00000000000f', workspaceA, ofB));
+  for (const token of ['a-prepares', 'a-viewer']) {
+    const response = await s.create(token, workspaceA, ofB);
+    assert.deepEqual([response.status, await response.json()], [404, { error: 'dataset_not_found' }]);
+  }
+});
+
+test('an earlier project of another client\'s dataset never has R fetch it', { timeout: 15_000 }, async t => {
+  const project = '00000000-0000-4000-8000-00000000000f';
+  const s = await setup(t, legacy(project, workspaceA, ofB));
+  await s.connect(project, 'a-prepares'); await settled(s);
+  assert.deepEqual(opened(s.r), []);
+});
+
+test('an earlier project of the workspace\'s own dataset opens, asking Admin once', { timeout: 15_000 }, async t => {
+  const project = '00000000-0000-4000-8000-00000000000e';
+  const s = await setup(t, legacy(project, workspaceA, ofA));
+  await s.connect(project, 'a-viewer'); await settled(s);
+  await s.connect(project, 'a-prepares'); await new Promise(resolve => setTimeout(resolve, 200));
+  assert.deepEqual(opened(s.r), [ofA]);
+  assert.deepEqual(asked(s.admin), [ofA]);
+});

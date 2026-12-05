@@ -38,8 +38,11 @@ member of another client no; built/withdrawn no; anon no).
 
 ## Switch
 
-`LIPIDOMIC_ADMIN_REQUIRE_USER=1` on the Nexo API makes the Bearer token mandatory for `adminDatasetId`. Unset, the
-staff-only path of `admin-nexo-open.md` keeps working (no token needed), so rollout is: deploy, test, then switch on.
+The Bearer token is mandatory for `adminDatasetId`, whatever `LIPIDOMIC_ADMIN_REQUIRE_USER` (since 2026-12-04; before,
+the token was mandatory only with the switch on, and unset the staff-only path of `admin-nexo-open.md` needed none).
+The one caller served by the `nexo_reader` path alone is the collab sidecar's service identity, and the sidecar first
+asks `nexo_dataset_for_caller` with the person's token: a client's workspace holds only that client's datasets
+(`frontends/nexo-collab/src/auth.mjs` `dataset()`, on creating a project and before R first fetches a project's dataset).
 Admin shows **Open in Nexo** to client members only when `NEXT_PUBLIC_NEXO_CLIENT_ACCESS=1`.
 
 ## Not in this step (written down on purpose)
