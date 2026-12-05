@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY, UNAUDITED } from './helpers.js';
+import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY, UNAUDITED, LAB_ONLY_TABLES } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -56,7 +56,7 @@ describe('client isolation', () => {
         }
       }
       // staff-only tables
-      for (const t of ['lab_staff', 'instrument', 'result_file']) {
+      for (const t of LAB_ONLY_TABLES) {
         expect(await count(db, `SELECT 1 FROM admin."${t}"`), `${t} as ${user}`).toBe(0);
       }
     }

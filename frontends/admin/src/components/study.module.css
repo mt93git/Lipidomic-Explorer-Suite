@@ -29,9 +29,9 @@
 .group h4 { margin: 0 0 2px; font-size: var(--text-sm); color: var(--muted); font-weight: 600; }
 /* 0051: a visit's requests, its Atlas token and status, and the movie's file name. */
 .requests { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 8px; font-size: var(--text-sm); }
-.requests div { display: flex; gap: 5px; }
+.requests div { display: flex; gap: 5px; min-width: 0; }
 .requests dt { color: var(--muted); }
-.requests dd { margin: 0; }
+.requests dd { margin: 0; min-width: 0; }
 .token { margin: 6px 0; font-size: var(--text-sm); }
 .atlasStatus { color: var(--muted); }
 .fileName { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--tint); }
@@ -92,3 +92,26 @@
   .photoButton { order: -1; }
   .confirmRow { position: sticky; bottom: 0; z-index: 5; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--surface); border-top: 1px solid var(--line); }
 }
+
+/* U3 (2026-12-04): a tube's exclusion from the Atlas (an Admin-only mark) and its earlier marks; same field rules as the
+   comment. P6: the mark sits in the notice panel (said in words, a warning while excluded) and stays in view; its
+   actions are behind the tube's Edit. Colours only through tokens (dark theme). */
+.exclusion { margin: 8px 0; max-width: 560px; font-size: var(--text-sm); }
+.exclusion .exclusionState { margin: 0 0 8px; }
+.exclusionState strong { display: block; }
+.exclusionState p { margin: 4px 0; overflow-wrap: anywhere; }
+.exclusionState small, .exclusionHistory { color: var(--muted); font-size: var(--text-xs); }
+.exclusionActions { margin: 4px 0 0; }
+.exclusionForm textarea { display: block; width: 100%; resize: vertical; border: 1px solid var(--field-line); padding: 10px 12px; border-radius: 5px; background: var(--surface); color: var(--ink); }
+.exclusionForm small { display: block; color: var(--muted); font-size: var(--text-xs); margin-top: 5px; }
+.exclusionForm p { margin: 0 0 6px; }
+.exclusionHistory { margin-top: 6px; }
+.exclusionHistory > summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--blue); font-weight: 700; }
+/* The store answered with another state ("already excluded", "not excluded"): said under the stored mark. */
+.exclusionNotice { margin: 0 0 6px; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.exclusionHistory ol { margin: 4px 0 0; padding-left: 18px; }
+.exclusionHistory li { overflow-wrap: anywhere; }
+/* "Remove the Atlas request": a quiet text button under "Exclude from the Atlas", its one line of help under it. */
+.quietAction { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin-top: 4px; }
+.quietAction :global(.link-button) { padding-left: 0; }
+.quietAction small { flex-basis: 100%; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }

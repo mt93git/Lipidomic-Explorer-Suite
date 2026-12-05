@@ -26,6 +26,9 @@ export const CLIENT_TABLES = {
   job: 'client_id', audit_event: 'client_id', deliverable: 'client_id', shipment_tube: 'client_id',
   study: 'client_id', patient: 'client_id', visit: 'client_id', sample_destination: 'client_id', clinical_workbook: 'client_id',
 };
+// Lab-only tables: no client member reads a row of them, not even of its own client (0004 instrument, 0054
+// visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's).
+export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -33,7 +36,7 @@ export const ALL_TABLES = [
   'name_map', 'dataset', 'signature', 'audit_event', 'job', 'release_policy', 'invitation', 'shipping_instructions', 'access_request', 'deliverable',
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
-  'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment',
+  'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -112,6 +115,9 @@ export async function seedAll(db) {
     // 0044: the first sample (k03) was drawn at that visit and goes to the Behaviour Atlas (id k18, code SYN-00k-D0).
     await q('UPDATE admin.sample SET visit_id = $1 WHERE id = $2', [id(b + 17), id(b + 3)]);
     await q("INSERT INTO admin.sample_destination(id, client_id, sample_id, destination, marked_by) VALUES ($1, $2, $3, 'behaviour_atlas', $4)", [id(b + 18), c, id(b + 3), U.operator]);
+    // 0055: that visit's exclusion from the Atlas (id k22, lab-only), written directly by the owner (the function needs a
+    // request). Skipped on a database seeded before 0055 (atlas_bridge.test.js seeds one stopped before 0051).
+    if ((await q("SELECT to_regclass('admin.visit_atlas_exclusion') IS NOT NULL AS ok")).rows[0].ok) await q("INSERT INTO admin.visit_atlas_exclusion(id, client_id, visit_id, seq, excluded, reason, note, created_by) VALUES ($1, $2, $3, 1, true, 'other', 'Synthetic seeded exclusion', $4)", [id(b + 22), c, id(b + 17), U.operator]);
     // 0045: the study's clinical workbook applied once (id k19; only its hash is ever kept).
     await q("INSERT INTO admin.clinical_workbook(id, client_id, study_id, sha256, applied_at, applied_by) VALUES ($1, $2, $3, $4, now(), $5)", [id(b + 19), c, id(b + 15), String(k).repeat(64), U.operator]);
     // 0046: the automatic sync read it (timestamps only).

@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { redirectAfterAction } from "@/lib/action-redirect";
+import { ALREADY_EXCLUDED, exclusionProblem, NOT_EXCLUDED, type AtlasExclusion } from "@/lib/atlas-exclusion";
 import { CORRECTION_NEEDS_DATE } from "@/lib/atlas-request";
-import { setAtlasMark, setTubeComment, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
+import { getAtlasExclusionHistory, requestLipidomics, setAtlasExclusion, setAtlasMark, setTubeComment, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
 import { DataError } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
 import { commentProblem, type TubeComment } from "@/lib/study-intake";
@@ -46,7 +47,7 @@ const VISIT = /^[A-Za-z0-9-]{1,64}$/;
 // (admin.set_visit_atlas_request; the token stays), and correct its reception date (admin.set_visit_received_on).
 // Lab writers; the database checks the role again and says why it refuses.
 // The store writes only a visit of this patient of this client (review A1, S5), and says nothing raw (review A12).
-async function visitAction(form: FormData, write: (client: string, patient: string, visit: string) => Promise<void>): Promise<VisitState> {
+async function visitAction(form: FormData, write: (client: string, patient: string, visit: string, userId: string) => Promise<void>): Promise<VisitState> {
   const session = await getAppSession();
   if (!session) return redirectAfterAction("/sign-in");
   if (session.view !== "staff") return redirectAfterAction("/client/home");
@@ -55,7 +56,7 @@ async function visitAction(form: FormData, write: (client: string, patient: stri
   const visit = String(form.get("visit") ?? "");
   if (!VISIT.test(visit) || !session.clients.some(item => item.id === client) || !patient) return { error: "That visit is not valid." };
   try {
-    await write(client, patient, visit);
+    await write(client, patient, visit, session.userId);
   } catch (error) {
     if (error instanceof DataError) return { error: error.message };
     throw error;
@@ -80,6 +81,12 @@ export async function setVisitReceivedOnAction(_previous: VisitState, form: Form
   return visitAction(form, (client, patient, visit) => setVisitReceivedOn(client, patient, visit, value.trim()));
 }
 
+// "Request for Lipidomics" (0055, admin.request_visit_lipidomics): who and when are stamped once; it only records the
+// request. The signed-in user is the requester in the demo, as auth.uid() is in the database.
+export async function requestLipidomicsAction(_previous: VisitState, form: FormData): Promise<VisitState> {
+  return visitAction(form, (client, patient, visit, userId) => requestLipidomics(client, patient, visit, userId));
+}
+
 // A tube's comment (0054), saved from the patient page and from Receive a tube's finished state: the same stored text.
 // Called directly (not a form), so the field keeps what was typed when it is refused; a refusal never repeats it.
 export type CommentInput = { client: string; patient: string; visit: string; comment: string };
@@ -102,5 +109,37 @@ export async function saveTubeCommentAction(input: CommentInput): Promise<Commen
   } catch (error) {
     if (error instanceof DataError) return { ok: false, error: error.message };
     throw error;
+  }
+}
+
+// Exclude a tube from the Atlas or include it again (0055, admin.set_visit_atlas_exclusion): a reason from the list when
+// excluding and a note either way, checked here and again by the database. A mark in the Admin only. Called directly
+// (not a form): the panel keeps what was typed when it is refused; a refusal never repeats the note.
+export type ExclusionActionInput = { client: string; patient: string; visit: string; excluded: boolean; reason: string | null; note: string };
+// history: with "already excluded" or "not excluded" only (someone wrote first): the stored marks, read again, for the
+// panel to show with its editor closed.
+export type ExclusionState = ({ ok: true } & AtlasExclusion) | { ok: false; error: string; history?: AtlasExclusion[] };
+export async function saveAtlasExclusionAction(input: ExclusionActionInput): Promise<ExclusionState> {
+  const session = await getAppSession();
+  if (!session) return redirectAfterAction("/sign-in");
+  if (session.view !== "staff") return redirectAfterAction("/client/home");
+  const client = String(input.client ?? "");
+  const patient = String(input.patient ?? "").trim();
+  const visit = String(input.visit ?? "");
+  if (!VISIT.test(visit) || !session.clients.some(item => item.id === client) || !patient) return { ok: false, error: "That visit is not valid." };
+  if (typeof input.excluded !== "boolean") return { ok: false, error: "Say whether the tube is excluded from the Atlas." };
+  const request = { excluded: input.excluded, reason: typeof input.reason === "string" ? input.reason : null, note: typeof input.note === "string" ? input.note : "" };
+  const problem = exclusionProblem(request);
+  if (problem) return { ok: false, error: problem };
+  try {
+    const saved = await setAtlasExclusion(client, patient, visit, request, session.userId);
+    revalidatePath(`/patients/${encodeURIComponent(patient)}`);
+    return { ok: true, ...saved };
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error;
+    if (error.message !== ALREADY_EXCLUDED && error.message !== NOT_EXCLUDED) return { ok: false, error: error.message };
+    // The tube's state changed under the page: the stored marks as they are now (the refusal alone if they cannot be read).
+    const history = await getAtlasExclusionHistory(client, patient, visit).catch(() => null);
+    return history ? { ok: false, error: error.message, history } : { ok: false, error: error.message };
   }
 }
