@@ -7,7 +7,6 @@ import { resolve } from "node:path";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReceiveTube } from "@/components/receive-tube";
-import styles from "@/components/study.module.css";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { getAppSession, requireWorkspace } from "@/lib/session";
@@ -65,7 +64,8 @@ describe("P5: Receive a tube's visual layer", () => {
     expect(request()).toHaveAttribute("open");
   });
 
-  it("draws a tick on the finished state", async () => {
+  // Step 4 of the prototype plan: the "saved" illustration (with its own tick) takes the drawn tick's place.
+  it("shows the saved illustration on the finished state", async () => {
     const receive = vi.fn().mockResolvedValue({ ok: true, message: "SYN-001 · day pending", tube: tube({ day: null }) });
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
@@ -73,7 +73,7 @@ describe("P5: Receive a tube's visual layer", () => {
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const heading = await screen.findByRole("heading", { name: "Tube saved" });
-    expect(heading.closest("section")!.querySelector(`svg.${styles.doneCheck}`)).not.toBeNull();
+    expect(heading.closest("section")!.querySelector('[data-spot="saved"]')).not.toBeNull();
   });
 
   it("on a phone puts the photo first and keeps Confirm in a bar at the bottom", () => {
@@ -81,6 +81,5 @@ describe("P5: Receive a tube's visual layer", () => {
     const phone = css.slice(css.lastIndexOf("@media (max-width: 760px) {"));
     expect(phone).toMatch(/\.photoButton \{ order: -1; \}/);
     expect(phone).toMatch(/\.confirmRow \{ position: sticky; bottom: 0;/);
-    expect(css).toMatch(/\n\.doneCheck path \{[^}]*animation: draw-tick \.42s \.12s ease-out both;/);
   });
 });

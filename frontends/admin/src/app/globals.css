@@ -411,3 +411,22 @@ input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
   .brand { gap: 7px; }
 }
 .chips-row .chip .chip-count { font-weight: 600; color: var(--muted); }
+
+/* Step 4 of the prototype plan (2026-12-04): the three small illustrations (components/spot.tsx), 200 px on a desktop
+   and 150 px on a phone, centred over the text of an empty state; the theme shows the light or the dark drawing. */
+.spot { display: block; width: 200px; max-width: 100%; margin: 0 auto 14px; }
+.spot svg { display: block; width: 100%; height: auto; }
+.spot-light { display: block; }
+.spot-dark { display: none; }
+@media screen {
+  :root[data-theme="dark"] .spot-light { display: none; }
+  :root[data-theme="dark"] .spot-dark { display: block; }
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .spot-light { display: none; }
+  :root[data-theme="system"] .spot-dark { display: block; }
+}
+.empty-state:has(> .spot) { text-align: center; }
+@media (max-width: 760px) {
+  .spot { width: 150px; }
+}

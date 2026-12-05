@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { printLabelName } from "@/app/(workspace)/receive/label/label-layout";
 import Link from "@/components/app-link";
 import { AtlasFileName } from "@/components/atlas-file-name";
+import { Spot } from "@/components/spot";
 import { LabelCapture, type ConfirmedLabel } from "@/components/label-capture";
 import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { destinationLabels, fileNameWithheld, REQUEST_DESTINATIONS, receptionProblem, requestedForLabel, SAVE_NOT_CONFIRMED, type RequestDestination, type Requester } from "@/lib/atlas-request";
@@ -297,7 +298,6 @@ function TubeDone({ client, result, names, saveComment, onAnother, ref, request 
   const heading = tube ? (tube.patient ? `${tube.patient} · ${dayHeading(tube.day)}` : dayHeading(tube.day)) : result.message;
   return <section className={`${styles.receipt} ${styles.done} ${styles.wrap}`} aria-label={`Recorded tube ${heading}`}>
     <div className={styles.receiptBanner}>
-      <svg className={styles.doneCheck} viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="16" cy="16" r="16" /><path d="M9 16.5l4.8 4.8L23 11.5" /></svg>
       <div className={styles.wrap}>
         <h3 ref={ref} tabIndex={-1}>Tube saved</h3>
         {tube ? <dl className={styles.requests}>
@@ -307,6 +307,7 @@ function TubeDone({ client, result, names, saveComment, onAnother, ref, request 
           <div><dt>Requested for</dt><dd>{tube.requestedFor ? requestedForLabel(tube.requestedFor, null) : "Could not be read back"}</dd></div>
         </dl> : <p>{result.message}</p>}
       </div>
+      <Spot name="saved" className={styles.receiptSpot} />
     </div>
     {tube && !tube.patient && <p className="field-hint" role="status">The tube was saved. Its stored patient code could not be read back.</p>}
     {tube && !tube.visitCreated && <p className="notice warning" role="status">

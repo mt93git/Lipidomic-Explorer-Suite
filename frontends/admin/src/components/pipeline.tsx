@@ -10,6 +10,7 @@ import {
 } from "@/lib/pipeline-filters";
 import { requestNotice } from "@/lib/order-request";
 import { OrderCard } from "./order-card";
+import { Spot } from "./spot";
 import { PipelineBoard } from "./pipeline-board";
 
 type Props = {
@@ -146,7 +147,7 @@ export function Pipeline({ data, filters, onChange, now = new Date(), declined =
       <li><button type="button" className="link-button" onClick={clearAll}>Clear all</button></li>
     </ul>}
 
-    {scoped.length === 0 && <div className="empty-state" role="status"><strong>No orders match these filters.</strong><p>{emptyHint}</p>{chips.length > 0 && <button type="button" className="button secondary" onClick={clearAll}>Clear all filters</button>}</div>}
+    {scoped.length === 0 && <div className="empty-state" role="status"><Spot name="nomatch" /><strong>No orders match these filters.</strong><p>{emptyHint}</p>{chips.length > 0 && <button type="button" className="button secondary" onClick={clearAll}>Clear all filters</button>}</div>}
 
     {showBoard && filters.group === "stage" && <PipelineBoard orders={scoped} renderOrder={card} />}
 
