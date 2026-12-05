@@ -137,7 +137,7 @@
 .step[data-quiet="true"] { opacity: .62; }
 .stepNum { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 15px; background: var(--subtle); color: var(--muted); transition: background .2s ease, color .2s ease; }
 .stepNum[data-done="true"] { background: var(--ok); color: var(--surface); }
-.stepBody { min-width: 0; }
+.stepBody { min-width: 0; container-type: inline-size; }
 .stepTitle { margin: 0 0 4px; font-size: 20px; font-weight: 800; line-height: 1.3; }
 .stepTitle label { cursor: pointer; }
 .stepHint { margin: 0 0 14px; font-size: 15px; color: var(--muted); }
@@ -173,6 +173,14 @@
 .entryGrid > * { grid-column: 1 / -1; min-width: 0; }
 .entryGrid[data-suggested="true"] > .entryInput, .entryGrid > .suggestButton, .entryGrid > .captureRow > :global(.button), .entryGrid > .photoHint { grid-column: auto; }
 .entryGrid > .photoHint { align-self: center; margin: 0; }
+/* The six widths of the sweep (2026-12-05): at 768 and 1024 px the form is narrower (the side card moves under it) and
+   two columns would wrap "Use suggested: SYN-005" onto two lines; under 440 px of form, one column as on a phone. */
+@container (max-width: 440px) {
+  .entryGrid.entryGrid { grid-template-columns: minmax(0, 1fr); }
+  .entryGrid.entryGrid > * { grid-column: 1; }
+  .entryGrid > .entryInput, .entryGrid > .suggestButton { order: -2; }
+  .entryGrid .photoButton, .entryGrid > .photoHint { order: -1; }
+}
 .captureRow { display: contents; }
 .entryInput { width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 16px; }
 .entryGrid :global(.button) { min-height: 48px; margin: 0; }

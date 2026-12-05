@@ -107,5 +107,8 @@ describe("the Label step's grid", () => {
     expect(css).toMatch(/\n\.entryGrid :global\(\.button\) \{ min-height: 48px; margin: 0; \}/);
     const phone = css.slice(css.lastIndexOf("@media (max-width: 760px) {"));
     expect(phone).toMatch(/\.entryGrid\.entryGrid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    // Under 440 px of form (768 and 1024 px windows, where the side card moves under the form): one column too.
+    expect(css).toMatch(/\n\.stepBody \{ min-width: 0; container-type: inline-size; \}/);
+    expect(css).toMatch(/@container \(max-width: 440px\) \{\n {2}\.entryGrid\.entryGrid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   });
 });
