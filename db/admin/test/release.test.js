@@ -1,7 +1,7 @@
 // Wave 2b, release side (0007_release.sql): build_dataset, withdraw_dataset, supersede_dataset and the
 // pre-release upload of the analysis file to Team's bucket. Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C } from './helpers.js';
+import { freshDb, as, count, id, U, C, recordChecked } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); orders.clear(); });
@@ -16,10 +16,10 @@ const accept = (oid) => db.query("SELECT admin.accept_result_file($1, 'results/s
 // <client_id>/<order_code>/datasets/<sha256>/dataset-v1.xlsx. orderKey(oid) looks the order up as the migration owner.
 const orders = new Map();
 const pathFor = (oid, m = MANIFEST) => { const o = orders.get(oid); return o ? `${o.client}/${o.code}/datasets/${m.sha256}/dataset-v1.xlsx` : 'unknown-order.xlsx'; };
-const build = (oid, rf, m = MANIFEST, path = pathFor(oid, m), expected = orders.get(oid)?.next ?? 1) =>
-  db.query('SELECT admin.build_dataset($1, $2, $3, $4, $5, $6, $7, $8, $9) AS id',
+const build = async (oid, rf, m = MANIFEST, path = pathFor(oid, m), expected = orders.get(oid)?.next ?? 1) =>
+  (await recordChecked(db, { order: oid, version: expected, sha256: m.sha256, analysis: m.analysis_sha256, companion: m.companion_sha256 }), db.query('SELECT admin.build_dataset($1, $2, $3, $4, $5, $6, $7, $8, $9) AS id',
     [oid, rf, expected, path, m.sha256, m.analysis_sha256, m.analysis_size_bytes, m.companion_sha256, m.companion_size_bytes])
-    .then((r) => { const o = orders.get(oid); if (o) o.next += 1; return r.rows[0].id; });
+    .then((r) => { const o = orders.get(oid); if (o) o.next += 1; return r.rows[0].id; }));
 const sign = (ds, role = 'reviewed') => db.query("SELECT admin.sign_dataset($1, $2, 'synthetic') AS id", [ds, role]).then((r) => r.rows[0].id);
 const release = (ds, project, m = MANIFEST) => db.query("SELECT admin.release_dataset($1, $2, $3, $4, 'analysis.xlsx', 'companion.xlsx') AS id",
   [ds, `${project}/${m.analysis_sha256}`, m.analysis_sha256, m.analysis_size_bytes]).then((r) => r.rows[0].id);

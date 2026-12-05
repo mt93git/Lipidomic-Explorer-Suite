@@ -71,7 +71,7 @@ describe('0057: admin.nexo_dataset answers the dataset\'s client', () => {
   });
 
   test('still SECURITY DEFINER with a pinned search_path, executable by nexo_reader only, also when run twice', async () => {
-    await applyMigrations(db, '0057');
+    await applyMigrations(db, '0057', '0058'); // 0057 again, alone (0058 creates a table)
     const f = (await db.query(`SELECT prosecdef, proconfig, proacl::text AS acl, pg_get_function_result(oid) AS result,
         has_function_privilege('nexo_reader', oid, 'EXECUTE') AS nexo, has_function_privilege('authenticated', oid, 'EXECUTE') AS app,
         has_function_privilege('anon', oid, 'EXECUTE') AS anon, has_function_privilege('service_role', oid, 'EXECUTE') AS service

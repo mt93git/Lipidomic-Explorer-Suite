@@ -72,6 +72,21 @@ async function rpc(token, fn, args) {
   return { ok: res.ok, status: res.status, body };
 }
 
+// 0058: admin.build_dataset accepts only files the Admin server recorded as built with pseudonyms and checked
+// (admin.record_checked_workbook, EXECUTE to service_role only) for that order, version, digests and person. The run
+// records them the same way the server does (data/checked-workbook.ts), with the stack's service key, then builds with
+// the person's own token. A refusal to record fails the run here, not as a confusing build refusal later.
+async function recordChecked(user, args) {
+  const res = await fetch(`${rest}/rpc/record_checked_workbook`, {
+    method: 'POST',
+    headers: { apikey: env.SERVICE_KEY, Authorization: `Bearer ${env.SERVICE_KEY}`, 'Content-Profile': 'admin', 'Accept-Profile': 'admin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_user: user.id, p_order_id: args.p_order_id ?? null, p_study_id: null, p_version: args.p_expected_version,
+      p_sha256: args.p_sha256, p_analysis_sha256: args.p_analysis_sha256, p_companion_sha256: args.p_companion_sha256 }),
+  });
+  if (!res.ok) throw new Error(`record_checked_workbook: ${res.status} ${await res.text()}`);
+}
+const checkedBuild = async (token, user, args) => { await recordChecked(user, args); return rpc(token, 'build_dataset', args); };
+
 // The run's release signers (set below), whose tokens withdraw what the run released when it ends.
 const signers = [];
 const clientA = randomUUID(); const clientB = randomUUID();
@@ -237,7 +252,7 @@ const buildFor = (order, file, version, sha) => ({ p_order_id: order?.id, p_resu
   p_storage_path: `${clientA}/${order?.code}/datasets/${sha}/dataset-v1.xlsx`, p_sha256: sha, ...manifest });
 const directInsert = await api(operatorToken, 'dataset', { method: 'POST', body: JSON.stringify({ client_id: clientA, order_id: w2Order?.id, result_file_id: rf.body, version: 1, storage_path: `${run}/dataset.xlsx`, sha256: hex('b'),
   analysis_sha256: hex('9'), analysis_size_bytes: 1234, companion_sha256: hex('7'), companion_size_bytes: 99 }) });
-const dsBuilt = await rpc(operatorToken, 'build_dataset', buildFor(w2Order, rf.body, 1, hex('b')));
+const dsBuilt = await checkedBuild(operatorToken, operator, buildFor(w2Order, rf.body, 1, hex('b')));
 const dataset = dsBuilt.ok ? { id: dsBuilt.body } : null;
 const contentSwap = await api(operatorToken, `dataset?id=eq.${dataset?.id}`, { method: 'PATCH', body: JSON.stringify({ storage_path: `${run}/elsewhere.xlsx`, analysis_sha256: hex('c') }) });
 const stale = await rpc(operatorToken, 'build_dataset', buildFor(w2Order, rf.body, 1, hex('d'))); // built for version 1, but 2 is next
@@ -287,7 +302,7 @@ const leaverToken = await signIn(leaver);
 const fx = await (await api(operatorToken, 'order', { method: 'POST', body: JSON.stringify({ client_id: clientA, title: `${run} fixes` }) })).json();
 const fxOrder = Array.isArray(fx) ? fx[0] : null;
 const fxFile = await rpc(operatorToken, 'accept_result_file', { p_order_id: fxOrder?.id, p_storage_path: `${clientA}/${fxOrder?.code}/${run}/fixes.txt`, p_sha256: hex('a'), p_sciex_os_version: '3.4.5', p_processing_method: 'synthetic', p_summary: { analytes: 3 } });
-const fxDs = await rpc(operatorToken, 'build_dataset', buildFor(fxOrder, fxFile.body, 1, hex('b')));
+const fxDs = await checkedBuild(operatorToken, operator, buildFor(fxOrder, fxFile.body, 1, hex('b')));
 const fxDataset = fxDs.ok ? { id: fxDs.body } : null;
 const fxState = () => sql(`select status || ',' || coalesce(project_id::text, '-') from admin.dataset where id = '${fxDataset?.id}'`);
 const fxSign = (role) => ({ p_dataset_id: fxDataset?.id, p_role: role, p_note: 'synthetic' });
@@ -353,7 +368,7 @@ const buildArgs = (sha, analysis, version = 1) => ({ p_order_id: rbOrder?.id, p_
   p_analysis_sha256: analysis, p_analysis_size_bytes: 2048, p_companion_sha256: hex('2'), p_companion_size_bytes: 512 });
 const notBuilder = await rpc(requesterToken, 'build_dataset', buildArgs(hex('3'), hex('1')));
 const foreignFile = await rpc(operatorToken, 'build_dataset', { ...buildArgs(hex('3'), hex('1')), p_result_file_id: rf.body }); // accepted for the wave 2 order, not this one
-const built = await rpc(operatorToken, 'build_dataset', buildArgs(hex('3'), hex('1')));
+const built = await checkedBuild(operatorToken, operator, buildArgs(hex('3'), hex('1')));
 const builtRow = sql(`select version || ',' || status || ',' || analysis_sha256 || ',' || analysis_size_bytes from admin.dataset where id = '${built.body}'`);
 check('build_dataset is staff-only, refuses another order\'s results file, records the manifest as version 1 and moves the order to excel_built',
   rbFile.ok && !notBuilder.ok && !foreignFile.ok && built.ok && builtRow === `1,built,${hex('1')},2048` && rbStage() === 'excel_built',
@@ -380,7 +395,7 @@ check('a dataset built by build_dataset is released through release_dataset with
   rbFirst.ok && rbSecond.ok && rbReleased.ok && rbReleased.body === rbProject && rbFiles === `${hex('1')},2048` && rbStage() === 'released' && !stagedAfterRelease.ok,
   `statuses ${rbFirst.status}/${rbSecond.status}/${rbReleased.status}/${stagedAfterRelease.status}, files ${rbFiles}, stage ${rbStage()}`);
 
-const v2 = await rpc(operatorToken, 'build_dataset', buildArgs(hex('5'), hex('6'), 2));
+const v2 = await checkedBuild(operatorToken, operator, buildArgs(hex('5'), hex('6'), 2));
 const v2Row = sql(`select version || ',' || status from admin.dataset where id = '${v2.body}'`);
 const earlySupersede = await rpc(adminToken, 'supersede_dataset', { p_dataset_id: built.body, p_new_dataset_id: v2.body }); // v2 is only built
 const v2Signed = [await rpc(ownerToken, 'sign_dataset', rbSign('prepared', v2.body)), await rpc(adminToken, 'sign_dataset', rbSign('approved', v2.body))];
@@ -438,7 +453,7 @@ const workbook = (n) => Buffer.from(`${run} synthetic dataset workbook v${n}`);
 const nxPath = (n) => `${clientA}/${nxOrder?.code}/datasets/${digest(workbook(n))}/dataset-v1.xlsx`;
 const nxAnalysis = (n) => digest(Buffer.from(`${run} nexo analysis v${n}`));
 const nxUpload = (n) => objectApi(operatorToken, `admin-files/${nxPath(n)}`, { method: 'POST', body: workbook(n), headers: { 'Content-Type': 'application/octet-stream' } });
-const nxBuild = (n) => rpc(operatorToken, 'build_dataset', { p_order_id: nxOrder?.id, p_result_file_id: nxFile.body, p_expected_version: n, p_storage_path: nxPath(n), p_sha256: digest(workbook(n)),
+const nxBuild = (n) => checkedBuild(operatorToken, operator, { p_order_id: nxOrder?.id, p_result_file_id: nxFile.body, p_expected_version: n, p_storage_path: nxPath(n), p_sha256: digest(workbook(n)),
   p_analysis_sha256: nxAnalysis(n), p_analysis_size_bytes: 2048, p_companion_sha256: hex('2'), p_companion_size_bytes: 512 });
 
 const nxUp1 = await nxUpload(1);
@@ -663,7 +678,7 @@ check('0012: an Operator removes an admin-files object it just uploaded that no 
   orphanPut.ok && recordedPut.ok && orphanAfterClient === '1' && orphanRemoved.ok && objectCount('admin-files', orphanKey) === '0' && objectCount('admin-files', recordedKey) === '1',
   `statuses ${orphanPut.status}/${recordedPut.status}/${orphanByClient.status}/${orphanRemoved.status}/${recordedRemoved.status}, removed ${orphanRemoved.removed}/${recordedRemoved.removed}`);
 
-const v3 = await rpc(operatorToken, 'build_dataset', buildArgs(hex('8'), hex('0'), 3)); // built, never released: its digest stays pending
+const v3 = await checkedBuild(operatorToken, operator, buildArgs(hex('8'), hex('0'), 3)); // built, never released: its digest stays pending
 const pendingKey = `${randomUUID()}/${hex('0')}`;
 const pendingStaged = await stage(ownerToken, pendingKey);
 const pendingByOperator = await removeObjects(operatorToken, 'case-files', [pendingKey]);
@@ -1447,7 +1462,7 @@ try {
     pgRefused(qcMarkByRequester) && qcMark.ok && qcMarked === 'qc_checked' && qcMarkTwice.body?.code === '55000',
     [qcMarkByRequester, qcMark, qcMarkTwice].map(show).join(' | '));
 
-  const qcBuilt = await rpc(operatorToken, 'build_dataset', buildFor(qcOrder, qcFile.body, 1, uniqueHex()));
+  const qcBuilt = await checkedBuild(operatorToken, operator, buildFor(qcOrder, qcFile.body, 1, uniqueHex()));
   const qcKept = sql(`select (select count(*) from admin.sample where order_id = '${qcOrder?.id}' and archived_at is null) || ',' ||
     (select count(*) from admin.exclusion where sample_id = '${qcSample?.id}' and archived_at is null)`);
   const qcLate = await qcAdd(operatorToken, `${run} too late`);

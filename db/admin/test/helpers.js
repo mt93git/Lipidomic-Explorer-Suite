@@ -1,6 +1,7 @@
 // Shared test harness: fresh in-memory PGlite, auth stub, migrations, synthetic seed.
 // All data here is synthetic. No lab data.
 import { PGlite } from '@electric-sql/pglite';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -25,11 +26,14 @@ export const CLIENT_TABLES = {
   injection: 'client_id', name_map: 'client_id', dataset: 'client_id', signature: 'client_id',
   job: 'client_id', audit_event: 'client_id', deliverable: 'client_id', shipment_tube: 'client_id',
   study: 'client_id', patient: 'client_id', visit: 'client_id', sample_destination: 'client_id', clinical_workbook: 'client_id',
+  client_pseudonym: 'client_id', checked_workbook: 'client_id', dataset_privacy: 'client_id',
 };
 // Lab-only tables: no client member reads a row of them, not even of its own client (0004 instrument, 0054
 // visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's; 0056 patient and
-// visit, which stay in CLIENT_TABLES for the per-client seed and staff checks).
-export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit'];
+// visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
+// and dataset_privacy, likewise).
+export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
+  'checked_workbook', 'dataset_privacy'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -38,6 +42,7 @@ export const ALL_TABLES = [
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
+  'client_pseudonym', 'checked_workbook', 'dataset_privacy',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -135,6 +140,15 @@ export async function seedAll(db) {
   if ((await q("SELECT to_regclass('admin.visit_comment') IS NOT NULL AS present")).rows[0].present) {
     await q("INSERT INTO admin.visit_comment(visit_id, comment, comment_by, comment_at) VALUES ($1, 'Synthetic lab comment', $2, now())", [id(217), U.operator]);
   }
+  // 0058: each client's patient (k16) carries PX-01 and the client's own term "patient:7" (a sample without a visit) PX-02
+  // (ids k23, k24; lab-only; as the migration owner, the app goes through admin.assign_client_pseudonyms). A database
+  // stopped before 0058 has no such table.
+  if ((await q("SELECT to_regclass('admin.client_pseudonym') IS NOT NULL AS present")).rows[0].present) {
+    for (const [k, c] of [[1, C.A], [2, C.B]]) {
+      await q('INSERT INTO admin.client_pseudonym(id, client_id, patient_id, number) VALUES ($1, $2, $3, 1)', [id(k * 100 + 23), c, id(k * 100 + 16)]);
+      await q("INSERT INTO admin.client_pseudonym(id, client_id, term_key, number) VALUES ($1, $2, 'patient:7', 2)", [id(k * 100 + 24), c]);
+    }
+  }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);
   // Same meaning as having no policy: any lab owner or admin may sign, two signatures.
@@ -189,7 +203,45 @@ export async function seedAll(db) {
     // A report the lab shared with the client for that release (0021). The object itself is not seeded.
     await q("INSERT INTO admin.deliverable(id, client_id, order_id, dataset_id, title, kind, file_name, content_type, size_bytes, sha256, storage_path, visible_to_client, added_by) VALUES ($1, $2, $3, $4, 'Study report', 'report', 'report.pdf', 'application/pdf', 1000, $5, $6, true, $7)",
       [id(b + 13), c, id(b + 1), id(b + 9), String(k).repeat(64), `${c}/ORD00${k}/deliverables/${String(k).repeat(64)}/report.pdf`, U.operator]);
+    // 0058: that dataset and that study version as the server would have built them now: checked (ids k25, k26) and
+    // marked as built with pseudonyms (k27, k28). A database stopped before 0058 has neither table.
+    if ((await q("SELECT to_regclass('admin.dataset_privacy') IS NOT NULL AS present")).rows[0].present) {
+      await q('INSERT INTO admin.checked_workbook(id, client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for) VALUES ($1, $2, $3, 1, $4, $5, $6, $7)',
+        [id(b + 25), c, id(b + 1), 'b'.repeat(64), '9'.repeat(64), '7'.repeat(64), U.operator]);
+      await q('INSERT INTO admin.checked_workbook(id, client_id, study_id, version, sha256, checked_for) VALUES ($1, $2, $3, 1, $4, $5)', [id(b + 26), c, id(b + 15), String(k + 2).repeat(64), U.operator]);
+      await q('INSERT INTO admin.dataset_privacy(id, client_id, dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 27), c, id(b + 9)]);
+      await q('INSERT INTO admin.dataset_privacy(id, client_id, study_dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 28), c, id(b + 21)]);
+    }
   }
+}
+
+// 0058: what the Admin server records with the service role after it built a workbook with pseudonyms and checked it,
+// before admin.build_dataset (order: its three digests) or admin.publish_study_dataset (study: one digest) accept it.
+// user: the lab writer it is for (default: the current JWT subject). Restores the current role and subject. A refusal
+// is left to the build or publish that follows (the tests of those refusals).
+export async function recordChecked(db, { user = null, order = null, study = null, version, sha256, analysis = null, companion = null }) {
+  const now = (await db.query("SELECT current_user AS role, current_setting('request.jwt.claim.sub', true) AS sub")).rows[0];
+  await db.exec('RESET ROLE');
+  await db.exec('SET ROLE service_role');
+  try {
+    await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7)', [user ?? (now.sub || null), order, study, version, sha256, analysis, companion]);
+  } catch { /* the build or publish refuses by itself */ }
+  await db.exec('RESET ROLE');
+  if (now.role === 'authenticated') await db.exec('SET ROLE authenticated');
+}
+// 0058: a dataset or study version written directly by a test (as the migration owner), marked as built with
+// pseudonyms (pseudonymised true) or not, as admin.build_dataset / publish_study_dataset or the 0058 backfill do.
+// Nothing on a database stopped before 0058.
+export async function markPrivacy(db, { dataset = null, studyDataset = null, pseudonymised = true }) {
+  const now = (await db.query('SELECT current_user AS role')).rows[0];
+  await db.exec('RESET ROLE');
+  if (!(await db.query("SELECT to_regclass('admin.dataset_privacy') IS NOT NULL AS present")).rows[0].present) {
+    if (now.role === 'authenticated') await db.exec('SET ROLE authenticated');
+    return;
+  }
+  await db.query(`INSERT INTO admin.dataset_privacy(client_id, dataset_id, study_dataset_id, pseudonymised)
+    SELECT coalesce((SELECT client_id FROM admin.dataset WHERE id = $1), (SELECT client_id FROM admin.study_dataset WHERE id = $2)), $1, $2, $3`, [dataset, studyDataset, pseudonymised]);
+  if (now.role === 'authenticated') await db.exec('SET ROLE authenticated');
 }
 
 // 0021/0022: a client's people reach Nexo only while its switch is on. Set it as the lab's Admin, through the function.
@@ -197,4 +249,15 @@ export async function setNexoAccess(db, client, on) {
   await as(db, U.admin);
   await db.query('SELECT admin.set_client_nexo_access($1, $2)', [client, on]);
   await as(db, null);
+}
+
+// 0058: real bytes for digests. sha256Of(bytes) is the lowercase hex SHA-256 the app records; storeObject plants the
+// object in the Storage stub (bucket admin-files) with Storage's size metadata, as the migration owner (the stub keeps
+// no content: the app's server reads the bytes back and compares their digest, frontends/admin release.ts).
+export const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex');
+export async function storeObject(db, name, bytes) {
+  const now = (await db.query("SELECT current_user AS role")).rows[0];
+  await db.exec('RESET ROLE');
+  await db.query("INSERT INTO storage.objects(bucket_id, name, metadata) VALUES ('admin-files', $1, jsonb_build_object('size', $2::bigint)) ON CONFLICT DO NOTHING", [name, bytes.length]);
+  if (now.role === 'authenticated') await db.exec('SET ROLE authenticated');
 }
