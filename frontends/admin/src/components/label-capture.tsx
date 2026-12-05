@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
@@ -71,6 +71,8 @@ type Props = {
   ready?: { request: string; received: string; onChange: () => void };
 };
 const PATTERN: Record<PatientKind, string> = { patient: "e.g. Yale-012", donor: "e.g. Donor-1" };
+// The time a day key was typed (P4): two digits within 0.8 s are one day.
+const clock = () => Date.now();
 const DAY_TEXT = /^-?\d{1,5}$/;
 
 type DetectedBarcode = { rawValue: string };
@@ -263,6 +265,16 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   // The day as picked right now (null: Day pending; undefined: none yet), for the notice of a draw already received.
   const dayPicked = pending ? null : DAY_TEXT.test(dayText.trim()) ? Number(dayText.trim()) : undefined;
   const pickChip = (day: number) => { setChip(day); setOtherText(""); setDayError(null); };
+  // P4 of the sweep (2026-12-05): Receive a tube without the mouse. After a label is read, focus goes to the day (the
+  // one picked, else the suggested one, else the first); digits typed there pick a day button (1 then 4 within 0.8 s
+  // is 14) or, without one, go to Other; Enter confirms once a day is picked. Scan, day, Enter: three actions a tube.
+  const dayGroup = useRef<HTMLFieldSetElement>(null);
+  const typedDay = useRef({ text: "", at: 0 });
+  useEffect(() => {
+    if (!review) return;
+    const radios = [...(dayGroup.current?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])];
+    (radios.find(radio => radio.checked) ?? radios.find(radio => radio.dataset.suggested) ?? radios[0])?.focus();
+  }, [review]);
 
   // The photo goes through the same input in both states ("Photo (optional)", then "Retake").
   const photoField = readPhoto ? <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} /> : null;
@@ -289,6 +301,26 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       ...(review.day !== undefined ? [review.day] : [])])].sort((a, b) => a - b);
     const dayLabel = pending ? "Day pending" : dayPicked !== undefined ? `D${dayPicked}` : "Choose a day";
     const confirmText = saving ? "Saving..." : `Confirm${person ? ` ${person}` : ""}${pending ? " · day pending" : dayPicked !== undefined ? ` · D${dayPicked}` : ""}`;
+    const canConfirm = !saving && !!person && (pending || !!dayText.trim());
+    const onDayKey = (event: KeyboardEvent<HTMLFieldSetElement>) => {
+      if (!/^\d$/.test(event.key) || (event.target as HTMLElement).matches('input:not([type="radio"])') || pending || saving) return;
+      event.preventDefault();
+      const now = clock();
+      const text = now - typedDay.current.at < 800 ? (typedDay.current.text + event.key).slice(-5) : event.key;
+      typedDay.current = { text, at: now };
+      const day = Number(text);
+      if (days.includes(day)) {
+        pickChip(day);
+        dayGroup.current?.querySelector<HTMLInputElement>(`input[value="${day}"]`)?.focus();
+      } else { setOtherText(text); setChip(null); setDayError(null); }
+    };
+    const onReviewKey = (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== "Enter" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement;
+      if (target.closest("button, a, textarea, select, summary, details")) return;
+      event.preventDefault();
+      if (canConfirm) confirm(review);
+    };
     const confirmRow = <div className={`form-row ${styles.confirmRow}`}>
       <button type="button" className="button" disabled={saving || !person || (!pending && !dayText.trim())} onClick={() => confirm(review)}>{confirmText}</button>
       {offer && !saving && <button type="button" className="button secondary" onClick={() => { supersede(); read(offer, true, true); }}>Use suggested: {offer}</button>}
@@ -305,7 +337,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       {ready && <button type="button" className="link-button" onClick={ready.onChange}>Change the request</button>}
       {confirmRow}
     </section>;
-    return <div className={styles.steps} aria-live="polite">
+    return <div className={styles.steps} aria-live="polite" onKeyDown={onReviewKey}>
       {kindStep}
       <Step n={first} done title="Label" hint={preview ? "Read from your photo. Check it against the tube." : "Check it against the tube."}>
         <div className={styles.labelCard} data-photo={preview ? "true" : undefined}>
@@ -346,9 +378,10 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       </Step>
       <Step n={first + 1} done={dayPicked !== undefined} title="Day of the draw"
         hint={<span id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.note ?? "Enter the day of this visit."}</span>}>
-        <fieldset className={styles.dayChips} role="radiogroup" aria-label="Day of the draw" aria-describedby="label-capture-day-hint">
+        <fieldset ref={dayGroup} className={styles.dayChips} role="radiogroup" aria-label="Day of the draw" aria-describedby="label-capture-day-hint" onKeyDown={onDayKey}>
           {days.map(day => <label key={day} className={styles.dayChip}>
-            <input type="radio" name="label-capture-day-chip" checked={!pending && chip === day} disabled={pending || saving} onChange={() => pickChip(day)} />
+            <input type="radio" name="label-capture-day-chip" value={day} data-suggested={suggestion?.day === day && review.day === undefined ? "true" : undefined}
+              checked={!pending && chip === day} disabled={pending || saving} onChange={() => pickChip(day)} />
             <span>D{day}{suggestion?.day === day && review.day === undefined && <small> suggested</small>}</span>
           </label>)}
           <input className={styles.dayOther} type="number" inputMode="numeric" step={1} placeholder="Other" aria-label="Day of the visit"
