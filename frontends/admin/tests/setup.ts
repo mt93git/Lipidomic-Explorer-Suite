@@ -6,4 +6,10 @@ import { afterEach, vi } from "vitest";
 // a first render with mocked server actions can take longer than a second, and the tests failed on time, not on behaviour.
 configure({ asyncUtilTimeout: 5000 });
 afterEach(cleanup);
+// Receive a tube's remembered Patient or Donor (per client, in localStorage) never leaks from one test to the next.
+afterEach(() => {
+  const store = globalThis.localStorage;
+  if (!store) return;
+  for (const key of Object.keys(store)) if (key.startsWith("le-receive-kind:")) store.removeItem(key);
+});
 vi.mock("server-only", () => ({}));
