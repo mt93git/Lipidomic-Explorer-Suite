@@ -1,7 +1,7 @@
 // Step 2 of the plan to close the distance with the prototype (2026-12-04): the prototype's components once, for every
 // screen, read from the stylesheets and components. And one drawn chevron everywhere (the project owner: "Ojo con los
 // chevron, se ven mal"): native select arrows and the ▾ ▴ ⌄ characters were each drawn differently.
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -73,5 +73,25 @@ describe("the prototype's components", () => {
   it("search fields carry a magnifier", () => {
     expect(rule(globals(), 'input[type="search"]')).toMatch(/background-image: var\(--search-icon\);/);
     expect(read("app/tokens.css").match(/--search-icon: url\("data:image\/svg\+xml/g)?.length).toBe(3);
+  });
+});
+
+// The project owner (2026-12-04): "el logo no debería ser subrayable, el logout se ve feo así... falta el logo de la web
+// de steph de libreros-lab.com".
+describe("brand and sign out", () => {
+  const globals = () => read("app/globals.css");
+  it("the brand never underlines; Sign out is a quiet button on one line", () => {
+    expect(rule(globals(), ".brand:hover, .brand:focus-visible")).toMatch(/text-decoration: none;/);
+    const signOut = rule(globals(), ".sign-out");
+    expect(signOut).toMatch(/white-space: nowrap;/);
+    expect(signOut).toMatch(/text-decoration: none;/);
+    expect(signOut).toMatch(/border: 1px solid #7d90a3;/);
+  });
+  it("the Libreros Lab logo (from libreros-lab.com) leads the brand in the app and on every signed-out page", () => {
+    for (const file of ["components/app-shell.tsx", "app/sign-in/page.tsx", "app/forgot-password/page.tsx", "app/reset-password/page.tsx", "app/activate/page.tsx", "app/invite/[token]/page.tsx", "app/request-access/page.tsx"])
+      expect(read(file), file).toMatch(/<LabLogo \/><span className="brand-name">/);
+    const logo = read("components/lab-logo.tsx");
+    expect(logo).toMatch(/alt="Libreros Lab"/);
+    for (const asset of ["libreros-lab.webp", "libreros-lab-mark.webp"]) expect(existsSync(resolve(process.cwd(), "public/brand", asset)), asset).toBe(true);
   });
 });

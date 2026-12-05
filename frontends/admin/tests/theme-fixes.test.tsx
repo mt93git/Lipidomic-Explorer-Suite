@@ -84,6 +84,15 @@ describe("print is always light (Sol 1)", () => {
   });
 });
 
+describe("cross-review of PR 144 (2026-12-04)", () => {
+  it("the new-version notice never prints, so it cannot cover a sample code on the labels (high)", () => {
+    expect(read("components/update-notice.module.css")).toMatch(/@media print \{\s*\.bar \{ display: none !important; \}\s*\}/);
+  });
+  it("offline builds keep their system fonts", () => {
+    expect(read("app/tokens.css")).toMatch(/html\.system-fonts \{[^}]*--font-body: system-ui,/);
+  });
+});
+
 describe("contrast in both themes (Sol 8 and 9)", () => {
   const css = read("app/tokens.css");
   const light = tokens(block(css, ":root, .paper {"));

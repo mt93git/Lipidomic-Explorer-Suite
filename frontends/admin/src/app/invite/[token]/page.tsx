@@ -7,6 +7,7 @@ import { formatLabInstant } from "@/lib/lab-time";
 import { invitePath, MIN_PASSWORD } from "@/lib/people";
 import { invitationReturn, nexoReturnPath, signInHref } from "@/lib/return-path";
 import { AcceptForm, AcceptMineForm } from "./accept-form";
+import { LabLogo } from "@/components/lab-logo";
 
 export const dynamic = "force-dynamic";
 // The token is in the URL: keep it out of search indexes and out of Referer headers.
@@ -27,7 +28,7 @@ export default async function InvitePage({ params, searchParams }: { params: Pro
   }
   const signedIn = invitation?.hasAccount ? await signedInEmail() : null;
   return <>
-    <header className="topbar"><Link className="brand" href="/"><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
+    <header className="topbar"><Link className="brand" href="/"><LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
     <main className="auth-page"><Companion screen="invite" /><section className="auth-card" aria-labelledby="invite-title">
       <div className="eyebrow">Invitation</div>{mock && <span className="example-label">Example data</span>}
       {invitation ? <>

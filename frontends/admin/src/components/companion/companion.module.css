@@ -42,7 +42,7 @@
 .tipActions{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:8px -16px 0 0;color:var(--muted)}
 .tipActions label{display:inline-flex;align-items:center;gap:4px}
 .tipButtons{display:inline-flex;gap:6px}
-.tipActions .ghost{background:none;color:var(--blue,#2d5f8a);border:1px solid var(--line);font-weight:600;padding:4px 9px}
+.tipActions .ghost{background:none;color:var(--blue,#2d5f8a);border:1px solid var(--field-line);font-weight:600;padding:4px 9px}
 .tipActions button,.foot button{background:var(--blue,#2d5f8a);color:var(--on-accent);border:0;border-radius:5px;padding:5px 12px;font-weight:700;cursor:pointer}
 .foot button:disabled{opacity:.55;cursor:default}
 .panel{width:330px;max-width:calc(100vw - 24px);max-height:min(600px,calc(100vh - 70px));display:flex;flex-direction:column;overflow:hidden}

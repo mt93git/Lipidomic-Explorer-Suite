@@ -33,7 +33,7 @@
 .pill[data-tone="withdrawn"] { background: var(--danger-tint); color: var(--danger); border-color: var(--danger-line); }
 
 .filter { position: relative; }
-.filter summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; padding: 10px 16px; border: 1px solid var(--line); border-radius: 5px;
+.filter summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; padding: 10px 16px; border: 1px solid var(--field-line); border-radius: 5px;
   background: var(--surface); color: var(--ink); font-weight: 700; font-size: 14px; white-space: nowrap; }
 .filter summary::-webkit-details-marker { display: none; }
 .filter[open] summary { border-color: var(--accent-line); color: var(--blue); }
