@@ -1,5 +1,5 @@
 /* Receive shipment and sample registry (phase 1, wave 2). Same tokens as the rest of the app. */
-.field select, .field textarea { width: 100%; border: 1px solid var(--field-line); padding: 10px 12px; border-radius: 5px; background: var(--surface); color: var(--ink); }
+.field select, .field textarea { width: 100%; border: 1px solid var(--field-line); padding: 11px 14px; border-radius: 10px; background: var(--surface); color: var(--ink); }
 .field textarea { min-height: 84px; resize: vertical; }
 .field input[type="file"] { padding: 8px 10px; font-size: var(--text-sm); }
 .field input[type="file"]::file-selector-button { font: inherit; font-weight: 700; color: var(--blue); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 6px 10px; margin-right: 10px; cursor: pointer; }
@@ -34,7 +34,7 @@
 .grid-hint { display: none; }
 .registry-table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: var(--text-sm); }
 .registry-table th, .registry-table td { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.registry-table thead th { font-family: var(--font-mono), "IBM Plex Mono", monospace; font-size: var(--text-xs); font-weight: 500; color: var(--muted); letter-spacing: .04em; white-space: nowrap; background: var(--subtle); }
+.registry-table thead th { font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; background: var(--subtle); font-weight: 700; }
 .registry-table th[scope="row"] { font-family: var(--font-mono), monospace; font-size: var(--text-xs); font-weight: 400; color: var(--muted); padding-top: 12px; }
 .required-mark { color: var(--danger); }
 .registry-table .cell input { border: 1px solid var(--field-line); border-radius: 4px; padding: 6px 8px; background: var(--surface); color: var(--ink); font-size: var(--text-sm); }

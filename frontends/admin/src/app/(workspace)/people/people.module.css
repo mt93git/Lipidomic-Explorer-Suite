@@ -39,7 +39,7 @@
 .activateButton { position: relative; margin-left: 0; white-space: nowrap; }
 /* a19: one framed table of people (avatar, role pill, project roles, last active, Remind) and the Invite form below it. */
 .tablePanel { padding: 0; overflow: hidden; }
-.tablePanel .table th { font-family: var(--font-mono), "IBM Plex Mono", monospace; font-size: var(--text-xs); font-weight: 500; letter-spacing: .08em; text-transform: uppercase; background: var(--subtle); padding: 10px 14px; }
+.tablePanel .table th { font-size: 14px; font-weight: 500; background: var(--subtle); padding: 10px 14px; font-weight: 700; }
 .tablePanel .table td { padding: 12px 14px; vertical-align: middle; }
 .tablePanel .table tbody tr:last-child td { border-bottom: 0; }
 /* min-width: on a phone the table scrolls sideways (.scroll) instead of squeezing the name to one letter per line. */

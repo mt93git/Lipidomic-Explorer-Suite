@@ -52,7 +52,7 @@ export default async function SampleRegistryPage({ searchParams }: { searchParam
   // No sample yet: offer the list pasted in the New order wizard, to review and register (never saved by itself).
   const prefill = open && detail.samples.length === 0 ? await getPlacedSampleList(detail.order) : null;
   const changeOrder = detail && candidates.length > 1 && <details className="menu" data-align="end">
-    <summary>Change order <span aria-hidden="true">▾</span></summary>
+    <summary>Change order <span className="chev" aria-hidden="true" /></summary>
     <div className="menu-list">{candidates.map(order => <Link key={order.id} className="menu-option" href={`/sample-registry?order=${order.code}`} aria-current={order.code === detail.order.code ? "true" : undefined}>
       <span className="mono">{order.code}</span> {order.clientName}<span className="menu-count">{stages[order.stage]}</span>
     </Link>)}</div>
