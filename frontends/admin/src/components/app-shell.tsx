@@ -57,7 +57,7 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
       {/* The neutrophil companion: the client view only, never lab staff; it stays in the bar on a phone (not in Menu). */}
       {!staff && <Companion screen={clientScreen(pathname)} user={session.userId} apiBase={nexoApiBase} />}
       <button type="button" className="menu-button" ref={menuButton} aria-expanded={menuOpen} aria-controls="topbar-menu admin-nav" onClick={() => setMenuOpen(!menuOpen)}>
-        Menu <span aria-hidden="true">{menuOpen ? "▴" : "▾"}</span>
+        Menu <span className="chev" aria-hidden="true" />
       </button>
       <div className="topbar-tools" id="topbar-menu" ref={tools} data-open={menuOpen || undefined} onClick={event => { if ((event.target as HTMLElement).closest("a")) setMenuOpen(false); }}>
         {session.mock && <form action={switchView} className="view-switch" aria-label="Example view">
@@ -65,7 +65,7 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
           <button name="view" value="client" aria-pressed={!staff}>Client</button>
         </form>}
         {staff ? <ScopeControl clients={session.clients} />
-          : session.clients.length > 1 ? <Link className="client-context" href="/choose-client" title="Change selected client">{session.selectedClient?.name ?? "Choose client"} <span aria-hidden="true">⌄</span></Link>
+          : session.clients.length > 1 ? <Link className="client-context" href="/choose-client" title="Change selected client">{session.selectedClient?.name ?? "Choose client"} <span className="chev" aria-hidden="true" /></Link>
           : <span className="client-context">{session.selectedClient?.name ?? "No client"}</span>}
         <ThemeSwitch initial={theme} />
         <div className="user-chip">

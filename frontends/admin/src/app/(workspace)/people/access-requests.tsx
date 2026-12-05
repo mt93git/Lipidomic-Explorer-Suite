@@ -59,7 +59,7 @@ export function AccessRequests({ requests, clients, actors }: { requests: Access
             <td>{request.message ?? <span className="muted">Nothing written</span>}</td>
             <td>{formatLabInstant(request.createdAt)}<span className={styles.email}>{request.reference}</span></td>
             <td><button type="button" className={styles.toggle} aria-expanded={expanded} aria-controls={`review-${request.id}`} onClick={() => { setOpen(expanded ? null : request.id); setCopied(false); }}>
-              {expanded ? "Reviewing" : "Review"}<span className="sr-only"> {request.fullName}</span> <span aria-hidden="true">{expanded ? "▴" : "▾"}</span>
+              {expanded ? "Reviewing" : "Review"}<span className="sr-only"> {request.fullName}</span> <span className="chev" data-open={expanded || undefined} aria-hidden="true" />
             </button></td>
           </tr>,
           expanded && <tr key={`${request.id}-review`} className={styles.reviewing}><td colSpan={5} id={`review-${request.id}`}>

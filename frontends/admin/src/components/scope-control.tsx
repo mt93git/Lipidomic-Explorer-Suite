@@ -14,7 +14,7 @@ export function ScopeControl({ clients }: { clients: Client[] }) {
   const current = pathname === "/pipeline" ? parseFilters(params ?? new URLSearchParams(), clients) : emptyFilters;
   const href = (ids: string[]) => { const search = serializeFilters({ ...current, clients: ids }); return `/pipeline${search ? `?${search}` : ""}`; };
   return <details className="scope">
-    <summary aria-label={`Client scope: ${scopeLabel(current.clients, clients)}`}>{scopeLabel(current.clients, clients)} <span aria-hidden="true">▾</span></summary>
+    <summary aria-label={`Client scope: ${scopeLabel(current.clients, clients)}`}>{scopeLabel(current.clients, clients)} <span className="chev" aria-hidden="true" /></summary>
     <div className="scope-menu" role="group" aria-label="Client scope">
       <Link href={href([])} aria-current={!current.clients.length ? "true" : undefined}>All clients</Link>
       {clients.map(client => <Link key={client.id} href={href(toggleValue(current.clients, client.id))} aria-current={current.clients.includes(client.id) ? "true" : undefined}>
