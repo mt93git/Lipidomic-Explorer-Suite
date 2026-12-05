@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReceiveShipmentForm } from "@/components/receive-shipment-form";
 import { receiveShipmentAction } from "@/app/(workspace)/receive-shipment/actions";
@@ -60,7 +60,9 @@ describe("receive shipment form", () => {
     expect(summary).toHaveTextContent("3 fields need attention");
     expect(within(summary).getAllByRole("link").map(link => [link.textContent, link.getAttribute("href")])).toEqual([["Carrier", "#ship-carrier"], ["Condition on arrival", "#ship-condition"], ["Boxes", "#ship-boxCount"]]);
     expect(screen.getByRole("group", { name: "Condition on arrival" })).toHaveAttribute("id", "ship-condition");
-    expect(screen.getByLabelText("Carrier")).toHaveFocus();
+    // The summary moves the focus in an effect after it renders (error-summary.tsx), so wait for it: under load the
+    // effect can run after findByRole resolves (staging refused 6239f662 on this line, 2026-12-05).
+    await waitFor(() => expect(screen.getByLabelText("Carrier")).toHaveFocus());
     expect(screen.getByText("Enter the number of boxes, 0 or more")).toHaveClass("field-error");
   });
 });
