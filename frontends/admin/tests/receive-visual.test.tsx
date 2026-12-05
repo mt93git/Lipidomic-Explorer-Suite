@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { cookies } from "next/headers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReceiveTube } from "@/components/receive-tube";
+import styles from "@/components/study.module.css";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { getAppSession, requireWorkspace } from "@/lib/session";
@@ -79,7 +80,32 @@ describe("P5: Receive a tube's visual layer", () => {
   it("on a phone puts the photo first and keeps Confirm in a bar at the bottom", () => {
     const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
     const phone = css.slice(css.lastIndexOf("@media (max-width: 760px) {"));
-    expect(phone).toMatch(/\.photoButton \{ order: -1; \}/);
+    expect(phone).toMatch(/\.photoButton[^{]*\{ order: -1; \}/);
     expect(phone).toMatch(/\.confirmRow \{ position: sticky; bottom: 0;/);
+  });
+});
+
+// The project owner (2026-12-05), on the Label step in production: "no se ve un buen padding". One grid of two equal
+// columns, 12 px between every control, the field and the buttons 48 px tall, one column on a phone.
+describe("the Label step's grid", () => {
+  it("puts the field, its suggestion and the three ways to read the label in one grid", () => {
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={[{ code: "SYN-001", days: [0], pending: 0 }]} receive={vi.fn()} today="2099-03-22"
+      readPhoto={vi.fn()} draws={[{ code: "SYN-001", day: 0, receivedOn: "2099-03-01" }]} />);
+    const field = screen.getByLabelText("Label text");
+    const grid = field.parentElement!;
+    expect(grid).toHaveClass(styles.entryGrid);
+    expect(grid).toHaveAttribute("data-suggested", "true");
+    expect(within(grid).getByRole("button", { name: "Use suggested: SYN-002" })).toHaveClass(styles.suggestButton);
+    for (const name of ["Use this ID", "Photo (optional)"]) expect(grid).toContainElement(screen.getByRole("button", { name }));
+    fireEvent.change(field, { target: { value: "SYN-003" } });
+    expect(grid).not.toHaveAttribute("data-suggested");
+  });
+  it("keeps 12 px between controls and 48 px for the field and the buttons", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
+    expect(css).toMatch(/\n\.entryGrid \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); gap: 12px;/);
+    expect(css).toMatch(/\n\.entryInput \{ width: 100%; min-height: 48px;/);
+    expect(css).toMatch(/\n\.entryGrid :global\(\.button\) \{ min-height: 48px; margin: 0; \}/);
+    const phone = css.slice(css.lastIndexOf("@media (max-width: 760px) {"));
+    expect(phone).toMatch(/\.entryGrid\.entryGrid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   });
 });
