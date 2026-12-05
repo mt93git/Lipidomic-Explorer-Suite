@@ -9,6 +9,7 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
 import { commentProblem, type TubeComment } from "../study-intake";
+import { getClient } from "./clients";
 import { readPaged } from "./study-intake";
 import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
@@ -357,6 +358,32 @@ export async function getPatientOverview(client: { id: string; name: string }, p
     clientId: client.id, clientName: client.name, patient: toPatient(row), visits,
     samples: rows.map(item => toSample(item, orders, marked, visitIds)), studies: ((studyRows.data ?? []) as StudyRow[]).map(toStudy),
   };
+}
+
+// Print label (2026-12-04): what one tube's label shows, only for a tube the patient page shows: a live visit of a live
+// patient of a client in `clients` (the session's). Null for an unknown or archived visit, an archived patient's visit
+// or another client's. clientCode: the client's code as Clients shows it (CL-001), never its name.
+// Review of the label: ONE projected read by visit id (the visit, its patient's code and its client's short code, live
+// rows only), then the session check, so PostgREST's row cap can never hide the tube (no roster of the client is read)
+// and every answer, found or not, costs the same read.
+export type TubeLabel = { patient: string; day: number | null; receivedOn: string | null; clientCode: string | null };
+type TubeLabelRow = { client_id: string; day: number | null; received_on: string | null; patient: { code: string } | null; client: { code: string | null } | null };
+export async function getTubeLabel(clients: readonly { id: string; name: string }[], visitId: string): Promise<TubeLabel | null> {
+  const inSession = (clientId: string) => clients.some(item => item.id === clientId);
+  if (!live()) {
+    const state = await demoState();
+    const visit = state.visits.find(item => item.id === visitId);
+    const patient = visit ? state.patients.find(item => item.id === visit.patientId) : undefined;
+    if (!visit || !patient || !inSession(patient.clientId)) return null;
+    return { patient: patient.code, day: visit.day, receivedOn: visit.receivedOn ?? null, clientCode: (await getClient(patient.clientId))?.code ?? null };
+  }
+  if (!isUuid(visitId)) return null;
+  const found = await (await admin()).from("visit").select("client_id, day, received_on, patient!inner(code, archived_at), client(code)")
+    .eq("id", visitId).is("archived_at", null).is("patient.archived_at", null).maybeSingle();
+  if (found.error) throw refusal(found.error);
+  const row = found.data as TubeLabelRow | null;
+  if (!row?.patient || !inSession(row.client_id)) return null;
+  return { patient: row.patient.code, day: row.day, receivedOn: row.received_on ?? null, clientCode: row.client?.code ?? null };
 }
 
 // Mark a sample as going to the Behaviour Atlas, or unmark it (admin.set_sample_destination; lab writers). The

@@ -115,10 +115,18 @@ export function storedSpellings(text: string, stored: readonly string[], chosen:
   return stored.filter(code => personKey(code) === key);
 }
 
+// A day before baseline (review of the printed label, 2026-12-04): the database and Receive a tube accept days down to
+// -99999, and a printed label writes day -5 as "<patient>-D-5". So a D followed by a minus and the digits at the very
+// end of a label is a negative day; anywhere else the hyphen stays a separator ("P-31-D5" is day 5, "P-31-D-5-T2" is
+// day 5 of tube 2, as before), and a label without a day is not touched.
+const NEGATIVE_DAY_AT_END = /(?:^|[^a-z])d-\d{1,5}$/i;
+
 function toLabel(match: RegExpMatchArray, raw: string): SampleLabel {
-  const [, prefix, number, day, tube] = match;
+  const [text, prefix, number, day, tube] = match;
   const patient = standardName(`${prefix}-${number}`)?.code ?? patientPseudonym(prefix, number, true);
-  return { patient, ...(day === undefined ? {} : { day: Number(day) }), ...(tube === undefined ? {} : { tube: Number(tube) }), raw };
+  // "D-0" is day 0, never -0.
+  const negative = day !== undefined && tube === undefined && Number(day) !== 0 && NEGATIVE_DAY_AT_END.test(text);
+  return { patient, ...(day === undefined ? {} : { day: negative ? -Number(day) : Number(day) }), ...(tube === undefined ? {} : { tube: Number(tube) }), raw };
 }
 
 export const LABEL_RECORD_NUMBER = "The label looks like a medical record number, so it is not shown. Use the patient's pseudonym.";

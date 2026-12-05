@@ -1,4 +1,5 @@
 import Link from "@/components/app-link";
+import { printLabelName } from "@/app/(workspace)/receive/label/label-layout";
 import { AtlasExclusionPanel, type SaveExclusion } from "@/components/atlas-exclusion";
 import { AtlasFileName } from "@/components/atlas-file-name";
 import { AtlasToggle } from "@/components/atlas-toggle";
@@ -58,6 +59,8 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
               {visit.requestedBy && <div><dt>Asked by</dt><dd className={styles.wrap}>{names.get(visit.requestedBy) ?? "Someone no longer listed"}</dd></div>}
               {lipidomics && <div><dt>Lipidomics requested</dt><dd className={styles.wrap}>{`${visit.lipidomicsRequestedBy ? names.get(visit.lipidomicsRequestedBy) ?? "Someone no longer listed" : "Someone no longer listed"} · ${visit.lipidomicsRequestedAt ? formatLabInstant(visit.lipidomicsRequestedAt) : "time not recorded"}`}</dd></div>}
             </dl>
+            {/* Print label (2026-12-04): on the tube, not behind Edit; the label page opens in a new tab. */}
+            <Link className="button subtle" href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer" aria-label={printLabelName(patient.code, visit.day, visit.receivedOn)}>Print label</Link>
             <TubeCommentField client={overview.clientId} patient={patient.code} visit={visit.id} label="Comments" initial={tubeComment(visit)} names={names} save={saveComment} />
             {visit.tubeToken && <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null}
               status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />}
