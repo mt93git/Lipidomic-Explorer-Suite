@@ -163,9 +163,14 @@
 .dayChip:has(input:disabled) { opacity: .55; cursor: not-allowed; }
 .dayChips .dayOther { width: 104px; min-height: 44px; padding: 0 16px; border: 1px solid var(--field-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 800; font-size: 16px; }
 .dayOther::placeholder { color: var(--muted); font-weight: 700; }
-/* Receive a tube's first step (the sweep of 2026-12-05): the clients as equal buttons in a grid, 12 px apart. */
-.clientPicker { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 0; padding: 0; }
-.clientPicker :global(.button) { width: 100%; min-height: 48px; justify-content: flex-start; }
+/* Receive a tube's first step (2026-12-05): a select with a search; the matches under the field, eight at most. */
+.picker { max-width: 560px; }
+.pickerInput { width: 100%; height: 48px; padding: 0 14px 0 44px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface) var(--search-icon) 14px center / 18px no-repeat; color: var(--ink); font-size: 16px; }
+.pickerList { list-style: none; margin: 8px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pickerOption { display: flex; align-items: center; min-height: 48px; padding: 0 12px; border-radius: 8px; color: var(--ink); font-weight: 700; text-decoration: none; }
+.pickerOption:hover, .pickerOption[aria-selected="true"] { background: var(--tint); color: var(--blue); text-decoration: none; }
+.pickerEmpty { padding: 12px; color: var(--muted); }
+.picker :global(.field-hint) { margin: 8px 0 0; }
 .pendingChoice { display: inline-flex; gap: 10px; align-items: center; min-height: 44px; margin-top: 10px; color: var(--blue); font-weight: 700; font-size: 15px; cursor: pointer; }
 .pendingChoice input { width: 20px; height: 20px; margin: 0; }
 .steps > .request { margin: 18px 0 0; }

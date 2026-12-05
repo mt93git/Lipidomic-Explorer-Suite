@@ -36,7 +36,7 @@ describe("Receive a tube from the sidebar", () => {
   it("client → tube label → day → Confirm records the client's patient and tube; no study is chosen", async () => {
     const step1 = await page({});
     expect(screen.getByRole("heading", { name: "Client" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Example Cedar" })).toHaveAttribute("href", "/receive?client=example-cedar");
+    expect(screen.getByRole("option", { name: "Example Cedar" })).toHaveAttribute("href", "/receive?client=example-cedar");
     step1.unmount();
 
     await page({ client: "example-cedar" });
