@@ -62,7 +62,8 @@ describe("the prototype's components", () => {
   it("the sidebar groups read in sentence case without the diamond marks, and the top bar is slimmer", () => {
     expect(rule(globals(), ".nav-heading")).toMatch(/text-transform: lowercase;/);
     expect(rule(globals(), ".nav-heading::first-letter")).toMatch(/text-transform: uppercase;/);
-    expect(rule(globals(), ".nav-mark")).toMatch(/display: none;/);
+    // The diamonds are gone; drawn icons replace them (tests/nav-icons.test.tsx).
+    expect(read("components/app-shell.tsx")).not.toMatch(/nav-mark/);
     expect(rule(globals(), ".topbar")).toMatch(/padding: 10px 24px;/);
   });
   it("directory cards carry their title inside a white card, not on a grey band", () => {
