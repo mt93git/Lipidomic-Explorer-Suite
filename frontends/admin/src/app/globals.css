@@ -44,7 +44,8 @@ small { font-size: var(--text-sm); }
 .avatar { border-radius: 50%; width: 32px; height: 32px; display: grid; place-items: center; background: #35516a; color: #e8f0f8; font-size: var(--text-xs); }
 .user-name { font-size: var(--text-sm); display: block; }
 .user-role { font-size: var(--text-xs); display: block; color: #b9c9d7; }
-.sign-out { border: 0; padding: 4px 0; background: transparent; color: #cad9e7; text-decoration: underline; font-size: var(--text-xs); }
+.sign-out { border: 1px solid #7d90a3; border-radius: 10px; padding: 6px 14px; background: transparent; color: #e8eef3; text-decoration: none; white-space: nowrap; font-size: var(--text-sm); font-weight: 700; }
+.sign-out:hover { background: #243442; }
 .workspace { display: grid; grid-template-columns: 214px minmax(0, 1fr); min-height: calc(100vh - 74px); }
 .sidebar { background: var(--surface); border-right: 1px solid var(--line); padding: 24px 14px; min-width: 0; }
 .nav-group + .nav-group { margin-top: 22px; }
@@ -379,4 +380,18 @@ input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
   .topbar, .sidebar, .skip-link, .example-banner, .menu-backdrop { display: none !important; }
   .workspace { display: block; }
   .main { padding: 0; }
+}
+
+/* The brand never underlines, and leads with the Libreros Lab logo (the whole logo; the cell alone on a phone), with a
+   thin rule between the lab and the app's name. */
+.brand:hover, .brand:focus-visible { text-decoration: none; }
+.lab-logo { display: inline-flex; align-items: center; padding-right: 12px; margin-right: 2px; border-right: 1px solid #3d5266; }
+.lab-logo img { display: block; width: auto; }
+.lab-logo-full { height: 38px; }
+.lab-logo-mark { display: none !important; height: 30px; }
+@media (max-width: 760px) {
+  .lab-logo { padding-right: 8px; }
+  .lab-logo-full { display: none !important; }
+  .lab-logo-mark { display: block !important; }
+  .brand-name { font-size: 20px; }
 }

@@ -14,6 +14,7 @@ import { ThemeSwitch } from "./theme-switch";
 import { ScopeControl } from "./scope-control";
 import { Companion } from "./companion/Companion";
 import { clientScreen } from "./companion/model";
+import { LabLogo } from "@/components/lab-logo";
 
 const countLabels: Record<string, string> = { "/people": "access requests waiting" };
 
@@ -66,7 +67,7 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
     <a className="skip-link" href="#main-content" inert={menuOpen || undefined}>Skip to content</a>
     <header className="topbar">
       <Link className="brand" href={staff ? "/pipeline" : "/client/home"} inert={menuOpen || undefined}>
-        <span className="brand-name">Lipidomic Explorer</span><span className="badge">{staff ? "ADMIN" : "CLIENT PORTAL"}</span>
+        <LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">{staff ? "ADMIN" : "CLIENT PORTAL"}</span>
       </Link>
       {/* A client has few orders, all on Client home: no search box until client search exists. */}
       {staff && <GlobalSearch staff clients={session.clients} inert={menuOpen} />}
