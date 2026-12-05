@@ -5,6 +5,12 @@
 // The patient agrees with the Behaviour Atlas, ^([A-Za-z]+)-?(\d+) (+ optional -D(\d+)): every ID it reads gives the
 // same patient and day here (tests/sample-label.test.ts); typed spaces, dots or underscores are also accepted.
 
+// The standard name (project owner, 2026-12-04): the prefixes P and Patient name a patient, D and Donor a donor, in any
+// case and with any separator; such a person is read as P-<number> or Donor-<number>, without leading zeros
+// (standardName). Never D-<number>: the Atlas bridge refuses the single letter D on purpose (0051). Any other prefix is a
+// study's patient code and is read as before. A bare number of one to four digits is read by the kind chosen, as the
+// clinical workbook reads its numbered cohort (clinical-sheet.ts, NUMBER_ONLY_PREFIX).
+
 import { looksLikeRecordNumber } from "./atlas-file-name";
 export type SampleLabel = { patient: string; day?: number; tube?: number; raw: string };
 export type LabelNearMiss = { message: string; suggestion?: SampleLabel };
@@ -34,17 +40,99 @@ export function patientPseudonym(prefix: string, number: string, keepCase = fals
   return `${keepCase ? prefix : `${prefix[0].toUpperCase()}${prefix.slice(1).toLowerCase()}`}-${number}`;
 }
 
+// ---------------------------------------------------------------- the standard name (2026-12-04)
+
+export type PatientKind = "patient" | "donor";
+export const STANDARD_PREFIX: Record<PatientKind, string> = { patient: "P", donor: "Donor" };
+const PREFIX_KIND = new Map<string, PatientKind>([["p", "patient"], ["patient", "patient"], ["d", "donor"], ["donor", "donor"]]);
+// The kind a prefix names (P, Patient, D, Donor in any case), or null for a study's own prefix (Yale, SYN, Pa...).
+export const prefixKind = (prefix: string): PatientKind | null => PREFIX_KIND.get(prefix.toLowerCase()) ?? null;
+const unpadded = (number: string) => number.replace(/^0+(?=\d)/, "");
+const NUMBER_ONLY = /^\d{1,4}$/;
+const PERSON = new RegExp(`^${PATIENT}$`, "i");
+
+// THE one parser of a person's code (second review, 2026-12-04): the prefix and the number as written, and the kind the
+// prefix names (null for a study's own prefix); any separator, any case. standardName, personKey and the suggested code
+// (study-intake.ts suggestCode, patientKind) all read codes with it, so what is suggested and what is found taken agree.
+// Null when the text is not letters and a number.
+export function personParts(text: string): { prefix: string; number: string; kind: PatientKind | null } | null {
+  const match = normalise(text).match(PERSON);
+  return match ? { prefix: match[1], number: match[2], kind: prefixKind(match[1]) } : null;
+}
+
+// THE one rule of a person's name, used by typing, scan, photo, the suggestion and the server (receive/actions.ts and
+// data/study-intake.ts apply it again before recording). A text with the prefix P/Patient or D/Donor gives P-<n> or
+// Donor-<n> (its kind wins over the kind chosen); a bare number of one to four digits gives the chosen kind's name
+// (none chosen: null; a longer number could be a record number: null); any other prefix gives the code as the app
+// stored it before (the letters as typed, a hyphen, the number as written) with kind null. Null when not a person's ID.
+export function standardName(text: string, chosen: PatientKind | null = null): { code: string; kind: PatientKind | null } | null {
+  const clean = normalise(text);
+  if (looksLikeRecordNumber(clean)) return null;
+  if (NUMBER_ONLY.test(clean)) return chosen ? { code: `${STANDARD_PREFIX[chosen]}-${unpadded(clean)}`, kind: chosen } : null;
+  const parts = personParts(clean);
+  if (!parts) return null;
+  const { prefix, number, kind } = parts;
+  return kind ? { code: `${STANDARD_PREFIX[kind]}-${unpadded(number)}`, kind } : { code: patientPseudonym(prefix, number, true), kind: null };
+}
+
+// One person under the standard: "patient:31" / "donor:24" for the two kinds (any spelling, any padding), else the code
+// ignoring case (as admin.receive_tube matches a study's code).
+export function personKey(code: string): string {
+  const read = standardName(code);
+  return read?.kind ? `${read.kind}:${read.code.split("-")[1]}` : (read?.code ?? code.trim()).toLowerCase();
+}
+
+// The client's stored person a text names, never renaming one (existing records keep their spelling):
+// - the stored people the text names: a stored code that is the whole text (P31D5 is that person, before any day is
+//   read off it), and for a patient or a donor every stored one of the same kind and number in any spelling
+//   (Patient-31, P-031 for "p31");
+// - one of them: that person, with its stored spelling; two or more: { choices }, never guessed between, also when the
+//   text is exactly one stored spelling (second review: a text is not a choice). person: the stored person picked in
+//   "Which person is this tube?" (only that step sends it): it is that person when it is one of them;
+// - none stored: the standard name, for a new person; a study's code goes on as read (the database matches it
+//   ignoring case). Null when the text is not a person's ID. stored: every code of the client, archived ones included.
+export type StoredPerson = { code: string } | { choices: string[] };
+export function findStoredPerson(text: string, stored: readonly string[], chosen: PatientKind | null = null, person: string | null = null): StoredPerson | null {
+  const read = standardName(text, chosen);
+  const named = [...new Set([...stored.filter(code => code === text.trim()), ...(read ? storedSpellings(read.code, stored) : [])])];
+  if (person !== null && named.includes(person)) return { code: person };
+  if (named.length > 1) return { choices: named };
+  if (named.length === 1) return { code: named[0] };
+  return read ? { code: read.code } : null;
+}
+// The client's stored code that is the whole label (ignoring case and spacing), looked up before the label is split into
+// a person and a day: a stored P31D5 is that person, not P-31 on day 5 (second review). Null when there is none.
+export function wholeStoredCode(text: string, stored: readonly string[]): string | null {
+  const clean = normalise(text).toLowerCase();
+  return clean ? stored.find(code => normalise(code).toLowerCase() === clean) ?? null : null;
+}
+// The stored people a patient's or a donor's text names, in any spelling (none for a study's code). The confirm step asks
+// which one whenever there are two or more, also when one of them is spelled exactly as read.
+export function storedSpellings(text: string, stored: readonly string[], chosen: PatientKind | null = null): string[] {
+  const read = standardName(text, chosen);
+  if (!read?.kind) return [];
+  const key = personKey(read.code);
+  return stored.filter(code => personKey(code) === key);
+}
+
 function toLabel(match: RegExpMatchArray, raw: string): SampleLabel {
   const [, prefix, number, day, tube] = match;
-  return { patient: patientPseudonym(prefix, number, true), ...(day === undefined ? {} : { day: Number(day) }), ...(tube === undefined ? {} : { tube: Number(tube) }), raw };
+  const patient = standardName(`${prefix}-${number}`)?.code ?? patientPseudonym(prefix, number, true);
+  return { patient, ...(day === undefined ? {} : { day: Number(day) }), ...(tube === undefined ? {} : { tube: Number(tube) }), raw };
 }
 
 export const LABEL_RECORD_NUMBER = "The label looks like a medical record number, so it is not shown. Use the patient's pseudonym.";
-export function readSampleLabel(text: string): LabelReading {
+// kind: the kind chosen (Patient or Donor), for a label that is a bare number; a prefix always wins over it.
+export const NUMBER_NEEDS_KIND = "A number alone: choose Patient or Donor first, then read the label again.";
+export function readSampleLabel(text: string, options: { kind?: PatientKind | null } = {}): LabelReading {
   const clean = normalise(text);
   if (!clean) return { label: null, nearMisses: [{ message: "The label is empty." }] };
   // The one record-number check of these screens (lib/atlas-file-name.ts): such a label is refused, never shown or quoted.
   if (looksLikeRecordNumber(text)) return { label: null, nearMisses: [{ message: LABEL_RECORD_NUMBER }] };
+  if (NUMBER_ONLY.test(clean)) {
+    const read = standardName(clean, options.kind ?? null);
+    return read ? { label: { patient: read.code, raw: text }, nearMisses: [] } : { label: null, nearMisses: [{ message: NUMBER_NEEDS_KIND }] };
+  }
   const full = clean.match(fullLabel);
   if (full) return { label: toLabel(full, text), nearMisses: [] };
 

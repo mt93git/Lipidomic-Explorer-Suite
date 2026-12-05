@@ -119,9 +119,11 @@ describe("Receive a tube in the demo (0051)", () => {
   });
 
   it("refuses an Atlas request for a code that is not a bridge code, recording nothing", () => {
-    const seed = seedDemoStudies();
+    // A donor stored the old way, D-92 (the standard name of 2026-12-04 keeps its spelling): not a bridge code.
+    const base = seedDemoStudies();
+    const seed = { ...base, patients: [...base.patients, { id: "old-d92", clientId: CEDAR, code: "D-92", status: "pending_clinical" as const, diseaseCategory: null }] };
     expect(() => receiveTubeInDemo(seed, CEDAR, { patient: "D-92", day: 1, orderCode: null, requestedFor: ["behaviour_atlas"] }, ids(), { today: "2099-03-01" }))
       .toThrow(/not an Atlas bridge code/);
-    expect(receiveTubeInDemo(seed, CEDAR, { patient: "D-92", day: 1, orderCode: null }, ids(), { today: "2099-03-01" }).result).toMatchObject({ token: null, visitCreated: true });
+    expect(receiveTubeInDemo(seed, CEDAR, { patient: "D-92", day: 1, orderCode: null }, ids(), { today: "2099-03-01" }).result).toMatchObject({ patient: "D-92", token: null, visitCreated: true });
   });
 });
