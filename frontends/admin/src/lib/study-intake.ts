@@ -58,8 +58,10 @@ export function usualGap(patients: readonly IntakePatient[]): number | null {
 // the usual gap; none for a new patient, a patient without a dated visit, or a client without a usual gap yet.
 export function suggestDay(code: string, patients: readonly IntakePatient[], gap: number | null): { day: number | null; note: string } {
   const patient = patients.find(item => item.code.toLowerCase() === code.toLowerCase());
-  if (!patient) return { day: null, note: "New patient for this client: enter the day of this visit." };
-  if (!patient.days.length) return { day: null, note: "This patient has no visit with a day yet: enter the day of this visit." };
+  // A donor is named as a donor (the project owner, 2026-12-05); the kind comes from the code, as everywhere.
+  const who = patientKind(code) === "donor" ? "donor" : "patient";
+  if (!patient) return { day: null, note: `New ${who} for this client: enter the day of this visit.` };
+  if (!patient.days.length) return { day: null, note: `This ${who} has no visit with a day yet: enter the day of this visit.` };
   const last = Math.max(...patient.days);
   if (gap === null) return { day: null, note: `Last visit: day ${last}. No usual gap yet: enter the day.` };
   return { day: last + gap, note: `(last visit ${last} + usual gap ${gap})` };

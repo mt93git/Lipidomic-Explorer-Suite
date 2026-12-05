@@ -366,7 +366,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
 
   return <form className={styles.steps} onSubmit={submit}>
     {kindStep}
-    <Step n={first} done={false} title={<label htmlFor="label-capture-text">Label</label>} hint="Type or paste the patient ID on the tube, or scan its barcode.">
+    <Step n={first} done={false} title={<label htmlFor="label-capture-text">Label</label>} hint={`Type or paste the ${kind === "donor" ? "donor" : "patient"} ID on the tube, or scan its barcode.`}>
       {/* One grid of two equal columns (the project owner, 2026-12-05: "no se ve un buen padding"): the field and its
           suggestion, Use this ID and Scan barcode, Photo and its note; 12 px apart and 48 px tall; one column on a phone. */}
       <div className={styles.entryGrid} data-suggested={suggested && !text.trim() ? "true" : undefined}>
