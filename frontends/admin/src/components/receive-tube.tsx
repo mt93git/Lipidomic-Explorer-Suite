@@ -243,8 +243,8 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
 
 // The step's end (U2): "Tube recorded" and what was recorded (patient or donor, day, reception date, requested for),
 // a second reception's notice, the Atlas token and the movie's file name (or why it is not offered), the tube's comment,
-// then "Receive another tube" (the one filled button) and "Open <code>". A pending day is "Pending", and the file name
-// never carries a day. The patient is named only by its stored code; when that could not be read back the receipt says
+// then "Receive another tube" (the one filled button), "Open <code>" and "Print label" (a new tab). A pending day is
+// "Pending", and the file name never carries a day. The patient is named only by its stored code; when that could not be read back the receipt says
 // the tube was saved and names no code (review round 2, A4), and offers no link and no comment.
 type DoneProps = { client: string; result: { message: string; tube?: TubeResult }; names: ReadonlyMap<string, string>; saveComment?: SaveComment; onAnother: () => void; ref: React.Ref<HTMLHeadingElement> };
 function TubeDone({ client, result, names, saveComment, onAnother, ref }: DoneProps) {
@@ -272,6 +272,8 @@ function TubeDone({ client, result, names, saveComment, onAnother, ref }: DonePr
     <div className={styles.doneActions}>
       <button type="button" className="button" onClick={onAnother}>Receive another tube</button>
       {code && <Link className={`button secondary ${styles.wrap}`} href={patientHref(client, code)}>Open {code}</Link>}
+      {/* Print label (2026-12-04): the tube's label page in a new tab, for the browser's print dialog. */}
+      {tube?.visitId && <Link className="button secondary" href={`/receive/label?visit=${encodeURIComponent(tube.visitId)}`} target="_blank" rel="noopener noreferrer">Print label</Link>}
     </div>
   </section>;
 }

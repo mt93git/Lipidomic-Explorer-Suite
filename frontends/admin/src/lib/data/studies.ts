@@ -9,6 +9,7 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
 import { commentProblem, type TubeComment } from "../study-intake";
+import { getClient } from "./clients";
 import { readPaged } from "./study-intake";
 import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
@@ -357,6 +358,45 @@ export async function getPatientOverview(client: { id: string; name: string }, p
     clientId: client.id, clientName: client.name, patient: toPatient(row), visits,
     samples: rows.map(item => toSample(item, orders, marked, visitIds)), studies: ((studyRows.data ?? []) as StudyRow[]).map(toStudy),
   };
+}
+
+// Print label (2026-12-04): what one tube's label shows, only for a tube the patient page shows. The visit names its
+// patient and client; the client must be one of `clients` (the session's), and the tube is then read through
+// getPatientOverview, the patient page's own read. Null for an unknown or archived visit, an archived patient's visit
+// or another client's. clientCode: the client's code as Clients shows it (CL-001), never its name.
+export type TubeLabel = { patient: string; day: number | null; receivedOn: string | null; clientCode: string | null };
+export async function getTubeLabel(clients: readonly { id: string; name: string }[], visitId: string): Promise<TubeLabel | null> {
+  const owner = await visitOwner(visitId);
+  const client = owner ? clients.find(item => item.id === owner.clientId) : undefined;
+  if (!owner || !client) return null;
+  const overview = await getPatientOverview(client, owner.patient);
+  const visit = overview?.visits.find(item => item.id === visitId);
+  if (!overview || !visit) return null;
+  return { patient: overview.patient.code, day: visit.day, receivedOn: visit.receivedOn ?? null, clientCode: await clientCode(client.id) };
+}
+async function visitOwner(visitId: string): Promise<{ clientId: string; patient: string } | null> {
+  if (!live()) {
+    const state = await demoState();
+    const visit = state.visits.find(item => item.id === visitId);
+    const patient = visit ? state.patients.find(item => item.id === visit.patientId) : undefined;
+    return patient ? { clientId: patient.clientId, patient: patient.code } : null;
+  }
+  if (!isUuid(visitId)) return null;
+  const db = await admin();
+  const visit = await db.from("visit").select("patient_id, client_id").eq("id", visitId).is("archived_at", null).maybeSingle();
+  if (visit.error) throw refusal(visit.error);
+  const row = visit.data as { patient_id: string; client_id: string } | null;
+  if (!row) return null;
+  const patient = await db.from("patient").select("code").eq("id", row.patient_id).eq("client_id", row.client_id).is("archived_at", null).maybeSingle();
+  if (patient.error) throw refusal(patient.error);
+  const code = (patient.data as { code: string } | null)?.code;
+  return code ? { clientId: row.client_id, patient: code } : null;
+}
+async function clientCode(clientId: string): Promise<string | null> {
+  if (!live()) return (await getClient(clientId))?.code ?? null;
+  const found = await (await admin()).from("client").select("code").eq("id", clientId).maybeSingle();
+  if (found.error) throw refusal(found.error);
+  return (found.data as { code: string | null } | null)?.code ?? null;
 }
 
 // Mark a sample as going to the Behaviour Atlas, or unmark it (admin.set_sample_destination; lab writers). The

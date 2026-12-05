@@ -1,0 +1,31 @@
+/* Print label: one tube's label per page and nothing else on paper. On screen the tools sit above the label, shown at
+   its real size; printed, the tools and the app's chrome are hidden and the page is the label (its @page is injected by
+   label-sheet.tsx for the size chosen). Colours only through tokens, inside .paper, so the sheet is light in both themes. */
+.sheet { display: grid; gap: 18px; justify-items: start; padding: 4px 0; }
+.tools { display: grid; gap: 10px; max-width: 560px; }
+.title { margin: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+.row :global(.field) { margin: 0; }
+.help { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.preview { padding: 16px; background: var(--subtle); border-radius: var(--radius); }
+.label { box-sizing: border-box; margin: 0; padding: 2mm; display: flex; flex-direction: column; justify-content: center; gap: 1mm; overflow: hidden;
+  background: var(--surface); color: var(--ink); border: 1px dashed var(--field-line); font-family: var(--font-mono), "IBM Plex Mono", monospace; }
+.code { font-weight: 700; line-height: 1.1; }
+/* One block per line of the fit (label-layout.ts): a line never wraps inside a token. */
+.line { display: block; white-space: nowrap; }
+.meta { line-height: 1.25; }
+@media print {
+  /* Only on the label page; each selector names a local class, as CSS Modules (webpack) require. */
+  :global(body):has(.label) :global(.topbar),
+  :global(body):has(.label) :global(.sidebar),
+  :global(body):has(.label) :global(.skip-link),
+  :global(body):has(.label) :global(.example-banner),
+  :global(body):has(.label) :global(.update-notice),
+  .tools { display: none !important; }
+  :global(body):has(.label) :global(.workspace) { display: block !important; }
+  :global(body):has(.label) :global(main) { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  :global(body):has(.label) { margin: 0; padding: 0; background: var(--surface); }
+  .sheet { display: block; padding: 0; }
+  .preview { padding: 0; background: none; border-radius: 0; }
+  .label { border: 0; break-inside: avoid; }
+}
