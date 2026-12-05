@@ -52,6 +52,15 @@ describe("publish rule", () => {
     // A withdrawn version is not the base: the next one is compared with the latest released one.
     expect(planNextVersion([ref("ORD044")], [v1, published(2, [ref("ORD044"), ref("ORD057")], "withdrawn")])).toMatchObject({ version: 3, enabled: false });
   });
+  // 0058: a version published before pseudonyms is not opened for the client; the lab republishes its same sources.
+  it("a latest version built without pseudonyms may be published again from the same sources, and says why", () => {
+    const old = { ...published(1, [ref("ORD044")]), pseudonymised: false };
+    expect(planNextVersion([ref("ORD044")], [old])).toMatchObject({
+      version: 2, enabled: true, reason: "v2 publishes the order datasets of v1 again with client pseudonyms (PX-01, PX-02 ...): v1 was built before them, so the client does not open it.",
+    });
+    const fresh = { ...published(2, [ref("ORD044")]), pseudonymised: true };
+    expect(planNextVersion([ref("ORD044")], [old, fresh])).toMatchObject({ version: 3, enabled: false, reason: "Nothing new since v2: every released order dataset of this study is in it." });
+  });
 });
 
 async function workbookRows(bytes: Buffer) {
@@ -65,6 +74,17 @@ async function workbookRows(bytes: Buffer) {
     return out;
   };
   return { names: book.worksheets.map(sheet => sheet.name), rows };
+}
+
+// Every cell of every sheet carrying a patient code of the demo client (SYN-001..004), any case, as Sheet!A1.
+async function cellsWithCodes(bytes: Buffer) {
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(bytes as unknown as Parameters<typeof book.xlsx.load>[0]);
+  const found: string[] = [];
+  book.eachSheet(sheet => sheet.eachRow(row => row.eachCell(cell => {
+    if (/syn-00\d/i.test(JSON.stringify(cell.value ?? ""))) found.push(`${sheet.name}!${cell.address}`);
+  })));
+  return found;
 }
 
 describe("Study dataset panel (demo STD001)", () => {
@@ -95,7 +115,7 @@ describe("Study dataset panel (demo STD001)", () => {
     expect(region.parentElement!.querySelector(".grid-hint")).toHaveTextContent("↔ 4 more columns · Version stays pinned");
   });
 
-  it("publishing v2 records it with who published it; the workbook holds both orders with PatientTerm/TimePointTerm; then nothing is new", async () => {
+  it("publishing v2 records it with who published it; the workbook holds both orders with PatientTerm (pseudonym)/TimePointTerm; then nothing is new", async () => {
     const form = new FormData();
     form.set("code", "STD001");
     await expect(publishStudyDatasetAction({}, form)).rejects.toThrow("redirect:/studies/STD001?published=2#study-dataset-title");
@@ -117,10 +137,16 @@ describe("Study dataset panel (demo STD001)", () => {
     const metadata = rows("Metadata");
     expect(metadata[0]).toEqual(["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm"]);
     expect(metadata).toHaveLength(25);
+    // 0058: PatientTerm is the patient's pseudonym in STD001 (SYN-001 → PX-01 ... SYN-004 → PX-04), the day as it is.
     const byName = Object.fromEntries(metadata.slice(1).map(row => [row[0], [row[4], row[5]]]));
-    expect(byName["SYN-001_BL_plasma"]).toEqual(["SYN-001", "D0"]);
-    expect(byName["SYN-004_D7_neutrophils"]).toEqual(["SYN-004", "D7"]);
-    expect(byName["SYN-002_D14_plasma"]).toEqual(["SYN-002", "D14"]);
+    expect(byName["ORD044-S001_plasma"]).toEqual(["PX-01", "D0"]);
+    expect(byName["ORD044-S016_neutrophils"]).toEqual(["PX-04", "D7"]);
+    expect(byName["ORD057-S003_plasma"]).toEqual(["PX-02", "D14"]);
+    // No cell of any sheet carries a patient code of the client.
+    expect(await cellsWithCodes(file.bytes)).toEqual([]);
+    // v1 (rebuilt from its sources) names the same people the same way: SYN-001 is PX-01 in both versions.
+    const v1 = await workbookRows((await readStudyDatasetWorkbook("STD001", 1))!.bytes);
+    expect(v1.rows("Metadata").slice(1).find(row => row[0] === "ORD044-S001_plasma")?.slice(4)).toEqual(["PX-01", "D0"]);
     const provenance = Object.fromEntries(rows("Provenance").slice(1).map(([key, value]) => [key, value]));
     expect(JSON.parse(String(provenance.study_sources)).map((item: { orderCode: string }) => item.orderCode)).toEqual(["ORD044", "ORD057"]);
     // Batch: Admin's batch when the order has one (ORD057 ran in B2026-032), else the order code.

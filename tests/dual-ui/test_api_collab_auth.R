@@ -132,6 +132,19 @@ check("person can verify violin statistics on collab session",
     list(mode = "verify", dataFingerprint = strrep("0", 64),
       settings = list(test = "welch", correction = "BH", scope = "displayed",
         comparisons = list(list("Control", "Treated")), effect = "hedges_g")), "token-b"), 200)
+# Admin 0058 (second review of 2026-12-05, finding 3): a person reads a collab session only while Admin lets that
+# person open the session's source dataset (admin.nexo_dataset_for_caller answers a client nothing for a version without
+# pseudonyms); the workspace alone is not enough. The fake answers admin_id for token-a and token-staff only.
+session_b$dataset <- list(adminDatasetId = admin_id)
+check("member B cannot read a collab session of a source Admin does not open for B", route("GET", base_b, token = "token-b"), 404, "not_found")
+check("member B cannot read its cards either", route("GET", paste0(base_b, "/cards/", violin, "/schema"), token = "token-b"), 404, "not_found")
+check("lab staff read it", route("GET", base_b, token = "token-staff"), 200)
+check("the project's service reads it", route("GET", base_b, service_token = valid), 200)
+session_b$dataset <- NULL
+session_b$collabSource <- admin_id # a session the sidecar opened from a checkpoint of that dataset's project
+check("member B cannot read a checkpoint session of that source", route("GET", base_b, token = "token-b"), 404, "not_found")
+session_b$collabSource <- NULL
+check("without a known source the workspace decides, as before", route("GET", base_b, token = "token-b"), 200)
 api_session_close(session_b)
 open_folder <- function(workspace = NULL, token = NULL) {
   collab <- if (!is.null(workspace)) list(project = "synthetic-project", workspace = workspace)

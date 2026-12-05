@@ -37,7 +37,8 @@ async function setup(t, { timers = false } = {}) {
   for (const [key, value] of Object.entries({ project: 'project', workspace: 'lab', origin: { checkpointId: 'synthetic' } })) doc.getMap('meta').set(key, value);
   replaceBoard(doc, boardA, nexo);
   const engine = createEngine({ apiUrl: r.url, secret: 'synthetic-secret' }); t.after(() => engine.close());
-  await engine.connect(doc, 'person-a');
+  // The person connecting may have the board's source dataset (server.mjs asks auth.mjs; checked at every open, 0058).
+  await engine.connect(doc, 'person-a', async () => true);
   const connected = new Set(['project']);
   const versions = createVersions({ db, engine, connected: () => connected }); t.after(() => versions.close());
   const onStateless = createCommits({ engine });
@@ -263,7 +264,8 @@ test('a restore in a dataset project keeps the dataset and its preparation setti
   r.replies.push({ status: 409, body: { error: 'session_lost' } });
   const from = r.calls.length;
   await engine.renew('project');
-  assert.deepEqual(r.calls.slice(from + 1)[0].body, { checkpointId: 'checkpoint.1', collab: { workspace: 'lab', project: 'project' } });
+  // The board's source dataset goes with the checkpoint session (Admin 0058: R checks a person's reads against it).
+  assert.deepEqual(r.calls.slice(from + 1)[0].body, { checkpointId: 'checkpoint.1', collab: { workspace: 'lab', project: 'project', source: 'synthetic-dataset' } });
 });
 
 // Astra review #12: the checkpoint answer advances R's revision; rows and meta.engineRevision follow it.

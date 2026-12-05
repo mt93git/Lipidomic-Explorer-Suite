@@ -18,6 +18,11 @@ const clientA = 'aaaaaaaa-0000-4000-8000-00000000000a', clientB = 'bbbbbbbb-0000
 const workspaceA = `nexo-client-${clientA}`, lab = 'nexo-lab-synthetic';
 const ofA = 'da000000-0000-4000-8000-0000000000a1', ofB = 'db000000-0000-4000-8000-0000000000b1';
 const unknown = 'dc000000-0000-4000-8000-0000000000c1';
+// Admin 0058: a version of client A built before pseudonyms (nexo_dataset_for_caller answers a client nothing for it,
+// lab staff still get it).
+const legacyOfA = 'dd000000-0000-4000-8000-0000000000d1';
+// A version of client A superseded since (no RPC answers anyone for it; lab staff keep their boards of it).
+const supersededOfA = 'df000000-0000-4000-8000-0000000000f1';
 const released = (dataset_id, client_id) => ({ dataset_id, order_code: 'SYN001', version: 1, client_id,
   storage_path: `released/${dataset_id}.xlsx`, sha256: '0'.repeat(64), members_prepare: true });
 const callers = { staff: [{ caller: 'staff-id', caller_view: 'staff', members_prepare: null }],
@@ -29,7 +34,8 @@ const asked = admin => admin.calls.filter(c => c.url === '/rpc/nexo_dataset_for_
 
 // `before(db)`: rows written as an earlier version of the sidecar would have left them.
 async function setup(t, before) {
-  const admin = await fakePostgrest(callers, { datasets: [released(ofA, clientA), released(ofB, clientB)] });
+  const admin = await fakePostgrest(callers, { datasets: [released(ofA, clientA), released(ofB, clientB), { ...released(legacyOfA, clientA), pseudonymised: false },
+    { ...released(supersededOfA, clientA), status: 'superseded' }] });
   const r = await fakeR();
   const dir = mkdtempSync(join(tmpdir(), 'nexo-collab-scope-')), dbPath = join(dir, 'collab.db');
   if (before) { const { db } = openDatabase(dbPath); before(db); db.close(); }
@@ -43,7 +49,11 @@ async function setup(t, before) {
       onSynced: () => resolve(provider), onAuthenticationFailed: ({ reason }) => reject(new Error(reason)) });
     t.after(() => provider.destroy());
   });
-  return { admin, r, create, connect };
+  const get = (token, path) => fetch(`${server.httpUrl}/collab/projects${path}`, { headers: { 'X-Nexo-Admin-Token': token } });
+  const createFrom = (token, workspace, checkpoint) => fetch(`${server.httpUrl}/collab/projects`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Nexo-Admin-Token': token },
+    body: JSON.stringify({ workspace, origin: { kind: 'checkpoint', id: checkpoint } }) });
+  return { admin, r, create, connect, get, createFrom, server };
 }
 // A project as POST /collab/projects wrote it before the dataset was authorized: the row and the document's meta.
 const legacy = (project, workspace, id) => db => {
@@ -105,18 +115,80 @@ test('an earlier project of another client\'s dataset is not handed out for that
   }
 });
 
-test('an earlier project of another client\'s dataset never has R fetch it', { timeout: 15_000 }, async t => {
+test('an earlier project of another client\'s dataset never has R fetch it: its admission is refused', { timeout: 15_000 }, async t => {
   const project = '00000000-0000-4000-8000-00000000000f';
   const s = await setup(t, legacy(project, workspaceA, ofB));
-  await s.connect(project, 'a-prepares'); await settled(s);
+  await assert.rejects(s.connect(project, 'a-prepares'), /dataset_not_found|permission-denied|Unauthorized/); await settled(s);
   assert.deepEqual(opened(s.r), []);
 });
 
-test('an earlier project of the workspace\'s own dataset opens, asking Admin once', { timeout: 15_000 }, async t => {
+// Admin 0058: Admin is asked once per person (each admission and each engine connect of that person share one answer
+// for 60 s), no longer once per project; R still opens the dataset once.
+test('an earlier project of the workspace\'s own dataset opens, asking Admin once per person', { timeout: 15_000 }, async t => {
   const project = '00000000-0000-4000-8000-00000000000e';
   const s = await setup(t, legacy(project, workspaceA, ofA));
   await s.connect(project, 'a-viewer'); await settled(s);
   await s.connect(project, 'a-prepares'); await new Promise(resolve => setTimeout(resolve, 200));
   assert.deepEqual(opened(s.r), [ofA]);
-  assert.deepEqual(asked(s.admin), [ofA]);
+  assert.deepEqual(asked(s.admin), [ofA, ofA]);
+});
+
+// Admin 0058 and the second review of 2026-12-05, finding 3: the source version's privacy is checked on every open, not
+// only the first. A project of a version without pseudonyms, and every project made from its checkpoints, is lab
+// staff's only: on each lookup, at each WebSocket admission (also after a staff member opened its R session), and R is
+// never asked for it on a client's behalf.
+const legacyProject = '00000000-0000-4000-8000-0000000000d0';
+const withVersion = (project, checkpoint) => db => db.prepare("INSERT INTO versions (id, project, kind, name, checkpoint_id, actor) VALUES ('v-legacy', ?, 'named', 'Synthetic', ?, 'staff-id')").run(project, checkpoint);
+const both = (...fns) => db => { for (const fn of fns) fn(db); };
+
+test('a project of a version without pseudonyms is not found for a client on any lookup; lab staff find it', async t => {
+  const s = await setup(t, legacy(legacyProject, workspaceA, legacyOfA));
+  for (const token of ['a-prepares', 'a-viewer']) {
+    for (const path of [`?dataset=${legacyOfA}`, `/${legacyProject}`, `/${legacyProject}/members`, `/${legacyProject}/versions`]) {
+      const response = await s.get(token, path);
+      assert.equal(response.status, 404, `${token} ${path}`);
+    }
+    const list = await (await s.get(token, '')).json();
+    assert.deepEqual(list.projects.map(p => p.projectId), [], token);
+    const again = await s.create(token, workspaceA, legacyOfA);
+    assert.deepEqual([again.status, await again.json()], [404, { error: 'dataset_not_found' }]);
+  }
+  assert.deepEqual(await (await s.get('staff', `?dataset=${legacyOfA}`)).json().then(b => b.projectId), legacyProject);
+  assert.equal((await s.get('staff', `/${legacyProject}`)).status, 200);
+  assert.deepEqual((await (await s.get('staff', '')).json()).projects.map(p => p.projectId), [legacyProject]);
+});
+
+test('WebSocket admission refuses a client on such a project, also once lab staff opened its R session; R opens it for staff only', { timeout: 20_000 }, async t => {
+  const s = await setup(t, legacy(legacyProject, workspaceA, legacyOfA));
+  await s.connect(legacyProject, 'staff'); await settled(s);
+  assert.deepEqual(opened(s.r), [legacyOfA]);
+  for (const token of ['a-prepares', 'a-viewer']) await assert.rejects(s.connect(legacyProject, token), /dataset_not_found|permission-denied|Unauthorized/);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.deepEqual(opened(s.r), [legacyOfA]);
+});
+
+test('a project made from a checkpoint of such a project is lab staff\'s too: a client cannot create or open it', { timeout: 20_000 }, async t => {
+  const s = await setup(t, both(legacy(legacyProject, workspaceA, legacyOfA), withVersion(legacyProject, 'chk-legacy')));
+  const refused = await s.createFrom('a-prepares', workspaceA, 'chk-legacy');
+  assert.deepEqual([refused.status, await refused.json()], [404, { error: 'dataset_not_found' }]);
+  const made = await s.createFrom('staff', workspaceA, 'chk-legacy');
+  assert.equal(made.status, 201);
+  const { projectId } = await made.json();
+  assert.equal((await s.get('a-prepares', `/${projectId}`)).status, 404);
+  await assert.rejects(s.connect(projectId, 'a-prepares'), /dataset_not_found|permission-denied|Unauthorized/);
+  assert.equal((await s.get('staff', `/${projectId}`)).status, 200);
+});
+
+// Third review of 2026-12-05, finding 8: a board whose source version was superseded stays listed and openable for lab
+// staff (its saved versions too); a client member no longer sees it.
+test('lab staff keep listing and opening a board whose source version was superseded', { timeout: 15_000 }, async t => {
+  const board = 'ee000000-0000-4000-8000-0000000000e1';
+  const s = await setup(t, legacy(board, workspaceA, supersededOfA));
+  const listed = async token => (await (await s.get(token, '')).json()).projects?.map(p => p.projectId ?? p.id) ?? [];
+  assert.ok((await listed('staff')).includes(board));
+  assert.equal((await s.get('staff', `/${board}`)).status, 200);
+  assert.equal((await s.get('staff', `/${board}/versions`)).status, 200);
+  await s.connect(board, 'staff');
+  assert.ok(!(await listed('a-prepares')).includes(board));
+  assert.equal((await s.get('a-prepares', `/${board}`)).status, 404);
 });

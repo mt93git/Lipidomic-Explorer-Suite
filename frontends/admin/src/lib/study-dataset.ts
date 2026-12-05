@@ -9,6 +9,9 @@ export type StudyDatasetStatus = "released" | "withdrawn";
 export type StudyDatasetVersion = {
   id: string; version: number; status: StudyDatasetStatus; releasedAt: string; releasedBy: string | null; sha256: string;
   sources: OrderDatasetRef[]; samples: number | null; lipids: number | null;
+  // 0058: built with client pseudonyms (admin.dataset_privacy). false: published before them, so Nexo does not open it
+  // for the client; absent (the demo's versions): built with them.
+  pseudonymised?: boolean;
 };
 // What "Publish version N+1" would do: the sources it combines, the orders it adds, the orders whose newer dataset
 // replaces the one in the latest version, and whether it may be published now (with the reason when not).
@@ -42,6 +45,9 @@ export function planNextVersion(current: OrderDatasetRef[], versions: StudyDatas
   if (!sources.length) return { ...base, enabled: false, reason: "No order of this study has a released dataset yet." };
   if (dropped.length) {
     return { ...base, enabled: false, reason: `v${latest!.version} holds ${list(dropped)}, which ${dropped.length === 1 ? "has" : "have"} no released dataset now; a version only adds orders. Release ${dropped.length === 1 ? "it" : "them"} again first.` };
+  }
+  if (!fresh.length && latest?.pseudonymised === false) {
+    return { ...base, enabled: true, reason: `v${version} publishes the order datasets of v${latest.version} again with client pseudonyms (PX-01, PX-02 ...): v${latest.version} was built before them, so the client does not open it.` };
   }
   if (!fresh.length) return { ...base, enabled: false, reason: `Nothing new since v${latest!.version}: every released order dataset of this study is in it.` };
   const parts = [

@@ -101,3 +101,24 @@ describe("a visit received with Day pending (0045)", () => {
     expect(timeline.map(item => dayHeading(item.visit.day))).toEqual(["D0", "D7", "D14", "Day pending"]);
   });
 });
+
+describe("client pseudonyms (0058, lab staff only)", () => {
+  it("each patient's client pseudonym shows next to its code once a build gave one, the same in every study of the client; none before", () => {
+    const state = seedDemoStudies();
+    const ids = Object.fromEntries(state.patients.map(patient => [patient.code, patient.id]));
+    const client = state.studies.find(study => study.code === "STD001")!.clientId;
+    // The client's builds gave SYN-001..003 their pseudonyms (SYN-004 has none yet); a term key (an order sample
+    // without a visit) is not a patient of the matrix; another client's numbers are not this one's.
+    const pseudonyms = { [client]: { [`patient:${ids["SYN-001"]}`]: 1, [`patient:${ids["SYN-002"]}`]: 2, "term:patient:3": 3, [`patient:${ids["SYN-003"]}`]: 10 }, "other-client": { [`patient:${ids["SYN-004"]}`]: 4 } };
+    const view = render(<StudyMatrix overview={demoOverview({ ...state, pseudonyms }, "STD001", demoStudyPool())!} />);
+    const rows = within(screen.getByRole("table", { name: "Coverage" })).getAllByRole("row").slice(1);
+    expect(rows.map(row => within(row).getByRole("rowheader").textContent)).toEqual([
+      "SYN-001Pseudonym PX-01Pending clinical", "SYN-002Pseudonym PX-02Pending clinical", "SYN-003Pseudonym PX-10Pending clinical", "SYN-004Pending clinical",
+    ]);
+    expect(within(rows[0]).getByText("PX-01")).toHaveAttribute("title", "Pseudonym in this client's published datasets (what the client sees in Nexo)");
+    view.unmount();
+    // STD002, same client: the same pseudonym.
+    render(<StudyMatrix overview={demoOverview({ ...state, pseudonyms }, "STD002", demoStudyPool())!} />);
+    expect(within(screen.getByRole("table", { name: "Coverage" })).getAllByRole("rowheader").map(cell => cell.textContent)[0]).toBe("SYN-001Pseudonym PX-01Pending clinical");
+  });
+});

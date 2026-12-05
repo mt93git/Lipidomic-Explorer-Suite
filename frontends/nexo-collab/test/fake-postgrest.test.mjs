@@ -45,3 +45,17 @@ test('one dataset is answered to lab staff and its client only', async t => {
   assert.deepEqual(await ask('staff', 'eeeeeeee-0000-4000-8000-00000000000e'), []);
   assert.equal(await ask('nobody'), 401);
 });
+// Admin 0058: a version built before pseudonyms (`pseudonymised: false`) answers a client caller nothing, in both RPCs,
+// as the database does; lab staff keep it.
+test('a version without pseudonyms: nothing for a client member, every row for lab staff', async t => {
+  const legacy = { dataset: { row: { ...dataset.row, pseudonymised: false }, bytes: Buffer.from('') } };
+  const admin = await fakePostgrest({ staff: [{ caller: 'staff-id', caller_view: 'staff', client_id: null }],
+    member: [{ caller: 'member-id', caller_view: 'client', client_id: client }] }, legacy);
+  t.after(() => admin.close());
+  const ask = (token, fn, body = {}) => fetch(`${admin.url}/rpc/${fn}`, { method: 'POST', body: JSON.stringify(body),
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }).then(r => r.json());
+  assert.deepEqual(await ask('member', 'nexo_datasets_for_caller'), []);
+  assert.deepEqual(await ask('member', 'nexo_dataset_for_caller', { p_dataset_id: released.dataset_id }), []);
+  assert.deepEqual(await ask('staff', 'nexo_datasets_for_caller'), [released]);
+  assert.equal((await ask('staff', 'nexo_dataset_for_caller', { p_dataset_id: released.dataset_id }))[0]?.caller_view, 'staff');
+});

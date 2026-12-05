@@ -593,6 +593,8 @@ api_session_make_room <- function() {
 api_session_bind <- function(s, collab = NULL) {
   s$kind <- if (is.null(collab)) "legacy" else "collab"
   if (!is.null(collab)) { s$project <- collab$project; s$workspace <- collab$workspace }
+  # The board's source dataset the sidecar names for a session it opens from a checkpoint (Admin 0058).
+  if (!is.null(collab) && is.character(collab$source) && length(collab$source) == 1L && !is.na(collab$source)) s$collabSource <- collab$source
   s
 }
 api_session_join <- function(s) {
@@ -668,6 +670,13 @@ api_session_get <- function(id, caller = NULL, touch = TRUE) {
     if (isTRUE(caller$service)) {
       if (!identical(caller$project, s$project)) api_abort("api_forbidden_scope", "Project does not match this session.")
     } else if (!isTRUE(caller$sessionRead)) api_abort("api_forbidden_scope", "Collab mutations require the project's service identity.")
+    # Admin 0058 (second review of 2026-12-05, finding 3): a person other than lab staff reads a collab session only
+    # while Admin lets that person open the session's source dataset (the one it was prepared from, or the one the
+    # sidecar named for a checkpoint of it); the workspace alone is not enough. Refused as a session that does not exist.
+    source <- s$dataset$adminDatasetId %||% s$collabSource
+    if (!isTRUE(caller$service) && !isTRUE(caller$staff) && is.character(source) && length(source) == 1L && !is.na(source) &&
+        !api_upload_id(source) && !(is.function(caller$sourceAllowed) && isTRUE(caller$sourceAllowed(source))))
+      api_abort("api_not_found", "Unknown session.")
   } else if (identical(Sys.getenv("LIPIDOMIC_ADMIN_REQUIRE_USER"), "1")) {
     if (is.null(caller) || isTRUE(caller$anonymous)) api_dataset_admin_fail(401L, "admin_auth_required")
     if (isTRUE(caller$service) && !isTRUE(caller$sessionRead))

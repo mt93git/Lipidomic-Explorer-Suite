@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import { buildDatasetV1, classify, parseSciexTxt, type SampleMetadata } from "@lipidomic/admin-ingest";
-import type { HeaderMode } from "./release";
+import type { HeaderMode, SampleCodeRecord } from "./release";
 
 // The server-side build step. From the accepted SCIEX OS results TXT, @lipidomic/admin-ingest builds the
 // dataset v1 workbook; it is then split into the analysis file (what Team's library receives: Abundance +
@@ -19,6 +19,8 @@ export type BuildInput = {
   sciexOsVersion?: string | null; processingMethod?: string | null;
   // The digest of the accepted TXT bytes. When given, Provenance's source_txt_sha256 must equal it, or nothing is built.
   sourceSha256?: string;
+  // The sample code each matched injection was paired with (matchSamples), written as Provenance sample_codes.
+  sampleCodes?: SampleCodeRecord[];
 };
 export type BuildCounts = { samples: number; lipids: number; internalStandards: number; qcInjections: number; dropped: number };
 export type BuildOutput = { full: BuiltFile; analysis: BuiltFile; companion: BuiltFile; counts: BuildCounts; sampleNames: string[] };
@@ -68,6 +70,7 @@ export async function buildDatasetFiles(input: BuildInput): Promise<BuildOutput>
     sourceText: input.sourceText, datasetVersion: input.datasetVersion,
     ...(input.sciexOsVersion ? { sciexOsVersion: input.sciexOsVersion } : {}),
     ...(input.processingMethod ? { processingMethod: input.processingMethod } : {}),
+    ...(input.sampleCodes ? { extra: [["sample_codes", JSON.stringify(input.sampleCodes)] as const] } : {}),
   };
   const full = await buildDatasetV1(classified, { headerMode: input.headerMode, metadata: input.metadata, provenance });
   const { analysis, companion } = await splitDatasetV1(full);

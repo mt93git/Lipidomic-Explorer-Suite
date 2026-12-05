@@ -12,6 +12,8 @@ import { createAdminClient } from "../supabase/server";
 import { demoEvents, liveContext } from "./audit";
 import { readDemoState, writeDemoState } from "./demo-store";
 import { notifyShipment } from "./notifications";
+import { demoPseudonyms, readLivePseudonyms, samplePseudonyms, visitPatients } from "./pseudonyms";
+import { demoStudyState } from "./study-intake";
 
 export { DataError };
 
@@ -28,6 +30,7 @@ type ShipmentRow = { id: string; carrier: string | null; tracking_number: string
 type SampleRow = {
   id: string; sample_code: string; sample_number: number; full_name: string; client_sample_id: string | null; group1_term: string | null; group2_term: string | null;
   replicate_term: string | null; patient_term: string | null; time_point_term: string | null; matrix: string | null; volume_ul: number | string | null;
+  visit_id?: string | null;
 };
 const orderSelect = "id, code, title, stage, matrix, expected_samples, client_id, client:client(name)";
 const shipmentSelect = "id, carrier, tracking_number, condition, box_count, notes, received_at, received_by";
@@ -83,10 +86,11 @@ async function liveDetail(code: string): Promise<RegistryDetail | null> {
     // are not arrivals, and Postgres would sort them first in a descending order. Newest arrival, stable ties.
     db.from("shipment").select(shipmentSelect).eq("order_id", row.id).is("archived_at", null).not("received_at", "is", null)
       .order("received_at", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
-    db.from("sample").select(sampleSelect).eq("order_id", row.id).is("archived_at", null).order("sample_number"),
+    db.from("sample").select(`${sampleSelect}, visit_id`).eq("order_id", row.id).is("archived_at", null).order("sample_number"),
   ]);
   if (shipment.error) throw refusal(shipment.error);
   if (samples.error) throw refusal(samples.error);
+  const sampleRows = (samples.data ?? []) as unknown as SampleRow[];
   const record = shipment.data ? toShipment(shipment.data as unknown as ShipmentRow) : null;
   // received_by is a user uuid: the banner shows the person's lab_staff name, as the sample page does.
   if (record?.receivedBy) {
@@ -96,8 +100,19 @@ async function liveDetail(code: string): Promise<RegistryDetail | null> {
   return {
     order: toSummary(row),
     shipment: record,
-    samples: ((samples.data ?? []) as unknown as SampleRow[]).map(toSample),
+    samples: sampleRows.map(toSample),
+    // Informative only: the registry opens without the column when the pseudonyms cannot be read.
+    pseudonyms: await livePseudonyms(db, row.client_id, sampleRows).catch(() => ({})),
   };
+}
+
+// 0058: each sample's client pseudonym, once a dataset build gave its person one (a sample with a visit: its patient's,
+// read through admin.visit; else its own term's). Lab staff read both tables; anyone else reads no row, so none shows.
+async function livePseudonyms(db: Awaited<ReturnType<typeof admin>>, clientId: string, rows: SampleRow[]): Promise<Record<string, string>> {
+  if (!rows.some(item => item.visit_id || item.patient_term?.trim())) return {};
+  const patientOf = await visitPatients(db, rows.flatMap(item => item.visit_id ? [item.visit_id] : []));
+  const named = await readLivePseudonyms(db, clientId);
+  return samplePseudonyms(rows.map(item => ({ id: item.id, patient_term: item.patient_term, patient_id: patientOf.get(item.visit_id ?? "") ?? null })), named);
 }
 
 // ---------------------------------------------------------------- sample detail (live)
@@ -204,7 +219,12 @@ export async function getRegistryOrder(code: string): Promise<RegistryDetail | n
   const order = applyDemoState(demoOrders, state).find(item => item.code === code);
   if (!order) return null;
   const shipment = state.shipments.filter(item => item.orderCode === code).at(-1);
-  return { order: demoSummary(order), shipment: shipment ? demoShipment(shipment) : null, samples: state.samples.filter(item => item.orderCode === code).map(demoSample) };
+  const samples = state.samples.filter(item => item.orderCode === code);
+  // 0058: the demo client's pseudonyms (data/pseudonyms.ts), each sample's visit from the demo studies.
+  const studies = await demoStudyState();
+  const patientOf = (sampleCode: string) => studies.visits.find(visit => visit.id === studies.sampleVisit[sampleCode])?.patientId ?? null;
+  const pseudonyms = samplePseudonyms(samples.map(item => ({ id: item.id, patient_term: item.patient_term, patient_id: patientOf(item.code) })), demoPseudonyms(studies, order.clientId));
+  return { order: demoSummary(order), shipment: shipment ? demoShipment(shipment) : null, samples: samples.map(demoSample), pseudonyms };
 }
 
 // One sample by its code (ORD041-S001) with its order, shipment, aliquots, injections and audit history, or null when

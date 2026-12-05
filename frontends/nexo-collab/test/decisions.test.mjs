@@ -25,19 +25,22 @@ const tokens = { [ana]: [{ caller: 'ana-id', caller_view: 'staff', members_prepa
 const samples = ['Control_1', 'Control_2', 'Treated_1', 'Treated_3'];
 const settings = { samples, normalizationMethod: 'median', outlierDecisions: [{ sample: 'Treated_3', choice: 'undecided' }] };
 const opens = r => r.calls.filter(c => c.path === '/api/v1/datasets/sessions');
+// The project's released dataset of the workspace's client (every project route asks Admin about it, 0058).
+const dataset = 'da000000-0000-4000-8000-0000000000e1';
+const row = { dataset_id: dataset, order_code: 'SYN001', version: 1, client_id: client, storage_path: 'released/syn001.xlsx', sha256: '0'.repeat(64), members_prepare: true };
 
 async function setup(t, origin = settings) {
-  const admin = await fakePostgrest(tokens);
+  const admin = await fakePostgrest(tokens, { datasets: [row] });
   const r = await fakeR();
   const { db } = openDatabase(':memory:');
   const auth = createAuth({ restUrl: admin.url, anonKey: 'test', db });
   const roles = createRoles(db);
   const engine = createEngine({ apiUrl: r.url, secret: 'synthetic-secret' });
   db.prepare('INSERT INTO projects (id, workspace, origin_kind, origin_id, created_by) VALUES (?, ?, ?, ?, ?)')
-    .run('project', workspace, 'dataset', 'synthetic-dataset', 'ana-id');
+    .run('project', workspace, 'dataset', dataset, 'ana-id');
   const doc = new Y.Doc();
   doc.transact(() => {
-    for (const [key, value] of Object.entries({ project: 'project', workspace, origin: { adminDatasetId: 'synthetic-dataset', settings: origin } })) doc.getMap('meta').set(key, value);
+    for (const [key, value] of Object.entries({ project: 'project', workspace, origin: { adminDatasetId: dataset, settings: origin } })) doc.getMap('meta').set(key, value);
     doc.getMap('nodes').set('n1', new Y.Map([['statistics', { version: '1', applied: { test: 't' }, result: { p: 0.1 } }]]));
   }, 'server');
   const origins = [];
@@ -225,7 +228,7 @@ test('after a restore an exclusion re-prepares the dataset and drops the checkpo
   assert.equal(opens(r).length, before + 1);
   assert.deepEqual(opens(r).at(-1).body.settings.outlierTreatments, { Treated_3: 'remove' });
   assert.equal(meta.get('origin').checkpointId, undefined);
-  assert.equal(meta.get('origin').adminDatasetId, 'synthetic-dataset');
+  assert.equal(meta.get('origin').adminDatasetId, dataset);
 });
 
 // A project whose settings a restore lost (before PR #76) takes the ones Prepare chose on its link; existing ones stay.
@@ -234,7 +237,7 @@ test('PUT settings fills a dataset project that has none and never replaces exis
   const meta = doc.getMap('meta');
   meta.set('origin', { checkpointId: 'restored-checkpoint' });
   assert.equal((await fill({ settings }, editor)).status, 200);
-  assert.deepEqual(meta.get('origin'), { checkpointId: 'restored-checkpoint', adminDatasetId: 'synthetic-dataset', settings });
+  assert.deepEqual(meta.get('origin'), { checkpointId: 'restored-checkpoint', adminDatasetId: dataset, settings });
   const other = { ...settings, normalizationMethod: 'sum' };
   assert.deepEqual(await fill({ settings: other }), { status: 200, value: { settings, filled: false } });
   assert.deepEqual(current(), settings);

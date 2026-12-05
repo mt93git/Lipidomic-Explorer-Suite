@@ -12,11 +12,13 @@ import {
 } from "@/lib/data/release";
 import { demoDefaultPolicy } from "@/lib/release-demo";
 import { fakePostgrest } from "./helpers/fake-postgrest";
+import { recordCheckedWorkbook } from "@/lib/data/checked-workbook";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn(async () => session) }));
+vi.mock("@/lib/data/checked-workbook", () => ({ recordCheckedWorkbook: vi.fn(async () => undefined) }));
 
 let session = { userId: "example-staff", displayName: "Demo Operator", role: "Operator", view: "staff", mock: true };
 const live = { mock: false, url: "https://example.supabase.co", anonKey: "public-example" };
@@ -129,6 +131,8 @@ describe("live seam: the release contract through rpc and storage", () => {
   // An object the bucket already holds at a path the next upload targets (the review's 46 wrong bytes, say).
   let preexisting: (path: string, bytes: Buffer) => Buffer | undefined = () => undefined;
   let unreadable: (path: string) => boolean = () => false;
+  // Bytes Storage ends up holding at a path instead of the uploaded ones (a swap between the upload and the check).
+  let tamper: (path: string) => Buffer | undefined = () => undefined;
   // Every remove() call, and how the next ones fail (a thrown error, or an error in the result like supabase-js).
   const removes: { bucket: string; paths: string[] }[] = [];
   let removeFails: "throw" | "error" | null = null;
@@ -145,7 +149,7 @@ describe("live seam: the release contract through rpc and storage", () => {
         if (planted) store.set(path, planted);
         if (store.has(path)) return { data: null, error: { statusCode: "409", message: "The resource already exists" } };
         uploads.push({ bucket, path, bytes: Buffer.from(bytes), options });
-        store.set(path, Buffer.from(bytes));
+        store.set(path, tamper(path) ?? Buffer.from(bytes));
         return { data: { path }, error: null };
       },
       remove: async (paths: string[]) => {
@@ -188,13 +192,13 @@ describe("live seam: the release contract through rpc and storage", () => {
   function accepted(bytes: Buffer, samples?: { code: string; full_name: string }[]) {
     tables.result_file[0].sha256 = sha(bytes);
     buckets["admin-files"].set("client-uuid/ORD048/review-1/results.txt", bytes);
-    if (samples) tables.sample = samples.map((sample, i) => ({ id: `s-${i}`, order_id: "order-uuid", sample_code: sample.code, sample_number: i + 1, full_name: sample.full_name, group1_term: "G", group2_term: null, replicate_term: String(i + 1), patient_term: null, time_point_term: null, archived_at: null }));
+    if (samples) tables.sample = samples.map((sample, i) => ({ id: `s-${i}`, client_id: "client-uuid", order_id: "order-uuid", sample_code: sample.code, sample_number: i + 1, full_name: sample.full_name, group1_term: "G", group2_term: null, replicate_term: String(i + 1), patient_term: null, time_point_term: null, archived_at: null }));
   }
   const rows = () => ({
     order: [{ id: "order-uuid", code: "ORD048", title: "Example processing review", stage: "processed", client_id: "client-uuid", archived_at: null, order_number: 48 }],
     client: [{ id: "client-uuid", name: "Example Atlas", archived_at: null }],
     result_file: [{ id: "rf-uuid", order_id: "order-uuid", status: "accepted", sha256: sha(sourceText), storage_path: "client-uuid/ORD048/review-1/results.txt", sciex_os_version: "3.4.5", processing_method: "Global v1", accepted_at: "2026-11-07T15:00:00Z", archived_at: null, created_at: "2026-11-07T15:00:00Z" }],
-    sample: ["S1", "S2", "S3"].map((code, i) => ({ id: `s-${i}`, order_id: "order-uuid", sample_code: code, sample_number: i + 1, full_name: `Group_${i + 1}`, group1_term: "G", group2_term: null, replicate_term: String(i + 1), patient_term: null, time_point_term: null, archived_at: null })),
+    sample: ["S1", "S2", "S3"].map((code, i) => ({ id: `s-${i}`, client_id: "client-uuid", order_id: "order-uuid", sample_code: code, sample_number: i + 1, full_name: `Group_${i + 1}`, group1_term: "G", group2_term: null, replicate_term: String(i + 1), patient_term: null, time_point_term: null, archived_at: null })),
     dataset: [] as Record<string, unknown>[],
     signature: [] as Record<string, unknown>[],
     lab_staff: [
@@ -212,6 +216,7 @@ describe("live seam: the release contract through rpc and storage", () => {
     removeFails = null;
     preexisting = () => undefined;
     unreadable = () => false;
+    tamper = () => undefined;
     for (const key of Object.keys(buckets)) delete buckets[key];
     tables = rows();
     const db = fakePostgrest(tables);
@@ -313,6 +318,88 @@ describe("live seam: the release contract through rpc and storage", () => {
     expect((await sheetRows(analysis.bytes, "Metadata")).map(row => row[0])).toEqual(["FullName", "Ctrl_1", "Trt_1"]);
     expect((await sheetRows(companion.bytes, "QC_Injections"))[0]).toEqual(["Lipid", "B2026-031_004_Blank", "B2026-031_005_PQC"]);
     expect((await sheetRows(companion.bytes, "Internal_Standards"))[0]).toEqual(["Lipid", "Ctrl_1", "Trt_1"]);
+  });
+  // 0058 (project owner's decision 2026-12-05, "Sí, también pedidos"): PatientTerm is the person's client pseudonym.
+  it("writes each person's client pseudonym as PatientTerm (a visit's patient, else the client's term normalised); FullName and TimePointTerm as registered", async () => {
+    const given: unknown[] = [];
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name !== "assign_client_pseudonyms") return databaseBuild(name, args);
+      given.push(args);
+      // One JSON value, the whole map (0058): never cut at PostgREST's max-rows.
+      return { data: { "patient:pat-1": "PX-04", "term:patient:31": "PX-07" }, error: null };
+    });
+    accepted(shared([["B2026-031_001_ORD048-S001", "Unknown", "111"], ["B2026-031_002_ORD048-S002", "Unknown", "112"], ["B2026-031_003_ORD048-S003", "Unknown", "113"], ["B2026-031_004_ORD048-S004", "Unknown", "114"]]),
+      [{ code: "ORD048-S001", full_name: "P-31_D0" }, { code: "ORD048-S002", full_name: "P-31_D7" }, { code: "ORD048-S003", full_name: "SYN_baseline" }, { code: "ORD048-S004", full_name: "Pool" }]);
+    Object.assign(tables.sample[0], { patient_term: "P-31", time_point_term: "D0" });
+    Object.assign(tables.sample[1], { patient_term: "p031", time_point_term: "D7" });
+    Object.assign(tables.sample[2], { patient_term: "Subject one", time_point_term: "Baseline", visit_id: "visit-1" }); // a visit: its patient's pseudonym
+    (tables as Record<string, unknown[]>).visit = [{ id: "visit-1", patient_id: "pat-1", client_id: "client-uuid", day: 0, archived_at: null }];
+    (tables as Record<string, unknown[]>).patient = [{ id: "pat-1", client_id: "client-uuid", code: "SYN-777" }]; // its person key goes with it (0058)
+    expect(await buildDataset({ orderId: "order-uuid" })).toEqual({ datasetId: "ds-v1", version: 1 });
+    expect(given).toEqual([{ p_client_id: "client-uuid", p_patient_ids: ["pat-1"], p_patient_keys: ["syn-777"], p_term_keys: ["patient:31"] }]);
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(["assign_client_pseudonyms", "build_dataset", "record_dataset_counts"]);
+    const [full, analysis, companion] = uploads;
+    // The server's record of the three files it built, stored and read back, made before build_dataset (which requires it).
+    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-admin", orderId: "order-uuid", version: 1, sha256: sha(full.bytes), analysisSha256: sha(analysis.bytes), companionSha256: sha(companion.bytes) });
+    expect(vi.mocked(recordCheckedWorkbook).mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[1]);
+    for (const file of [full, analysis]) {
+      expect(await sheetRows(file.bytes, "Metadata")).toEqual([
+        ["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm"],
+        ["P-31_D0", "G", undefined, "1", "PX-07", "D0"], ["P-31_D7", "G", undefined, "2", "PX-07", "D7"], ["SYN_baseline", "G", undefined, "3", "PX-04", "Baseline"], ["Pool", "G", undefined, "4"],
+      ]);
+    }
+    // Third review of 2026-12-05, finding 4: each matched column's immutable sample code is recorded (the study builder pairs by it).
+    const provenance = Object.fromEntries((await sheetRows(companion.bytes, "Provenance")).slice(1).map(([key, value]) => [key, value]));
+    expect(JSON.parse(String(provenance.sample_codes))).toEqual([1, 2, 3, 4].map(n => ({ sampleName: `B2026-031_00${n}_ORD048-S00${n}`, sampleCode: `ORD048-S00${n}` })));
+    // Finding 6: a code or term of the client that spells a pseudonym this build gives (intake accepts it) stops the build
+    // before anything is uploaded or recorded, with what to change.
+    uploads.length = 0;
+    (tables as Record<string, unknown[]>).patient.push({ id: "pat-9", client_id: "client-uuid", code: "px-4" });
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow("Not built: PX-04 is how this client also writes a patient code or patient term of its own (px-4): the client could take one person for another. Change that code or term in Admin (Patients or the order's sample registry) and build again.");
+    expect(uploads).toEqual([]);
+    (tables as Record<string, unknown[]>).patient.pop();
+    (tables.sample as Record<string, unknown>[]).push({ ...tables.sample[3], id: "s-other", order_id: "order-other", sample_code: "ORD049-S001", patient_term: "P.X 07" });
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/^Not built: PX-07 is how this client also writes .* \(P\.X 07\)/);
+    tables.sample.pop();
+    // A person the database did not name stops the build before anything is uploaded.
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "assign_client_pseudonyms" ? { data: { "patient:pat-1": "PX-04" }, error: null } : databaseBuild(name, args));
+    uploads.length = 0;
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/have no pseudonym \(ORD048-S001, ORD048-S002\)/);
+    expect(uploads).toEqual([]);
+    // A refusal of the function (not lab staff) is worded like the others.
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "assign_client_pseudonyms" ? { data: null, error: { code: "42501", message: "permission denied for function assign_client_pseudonyms" } } : databaseBuild(name, args));
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow("You do not have permission to do this.");
+  });
+  // Review of 2026-12-05, finding 5: the order's samples and their visits are read page by page by a stable key, so an
+  // order larger than PostgREST's max-rows (here 2) loses no sample.
+  it("pages the order's samples and visits past the row cap: every sample carries its pseudonym", async () => {
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "assign_client_pseudonyms"
+      ? { data: Object.fromEntries((args.p_patient_ids as string[]).map(id => [`patient:${id}`, `PX-0${id.slice(-1)}`])), error: null }
+      : databaseBuild(name, args));
+    accepted(shared([1, 2, 3, 4].map(n => [`B2026-031_00${n}_ORD048-S00${n}`, "Unknown", String(110 + n)])), [1, 2, 3, 4].map(n => ({ code: `ORD048-S00${n}`, full_name: `Syn_${n}` })));
+    tables.sample.forEach((sample, i) => Object.assign(sample, { patient_term: "as typed", time_point_term: `D${i}`, visit_id: `visit-${i + 1}` }));
+    (tables as Record<string, unknown[]>).visit = [1, 2, 3, 4].map(n => ({ id: `visit-${n}`, patient_id: `pat-${n}`, client_id: "client-uuid", day: n, archived_at: null }));
+    const capped = fakePostgrest(tables, {}, { maxRows: 2 });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: capped.from }), storage } as never);
+    expect(await buildDataset({ orderId: "order-uuid" })).toEqual({ datasetId: "ds-v1", version: 1 });
+    expect((await sheetRows(uploads[0].bytes, "Metadata")).slice(1).map(row => [row[0], row[4]])).toEqual([["Syn_1", "PX-01"], ["Syn_2", "PX-02"], ["Syn_3", "PX-03"], ["Syn_4", "PX-04"]]);
+  });
+  // Second review of 2026-12-05, finding 6: the check is recorded only for the bytes Storage holds at the canonical
+  // paths, read back after the upload; other bytes there stop the build before anything is recorded.
+  it("reads each stored file back before recording its check: other bytes at a path stop the build, nothing recorded or built", async () => {
+    rpc.mockImplementation(databaseBuild);
+    const seen: number[] = [];
+    vi.mocked(recordCheckedWorkbook).mockImplementation(async () => { seen.push(uploads.length); });
+    expect(await buildDataset({ orderId: "order-uuid" })).toEqual({ datasetId: "ds-v1", version: 1 });
+    expect(seen).toEqual([3]); // after the three uploads
+    tables.dataset.length = 0;
+    for (const path of [...buckets["admin-files"].keys()]) if (path.includes("/datasets/")) buckets["admin-files"].delete(path);
+    uploads.length = 0; seen.length = 0; rpc.mockClear(); vi.mocked(recordCheckedWorkbook).mockClear();
+    tamper = path => path.endsWith("/analysis.xlsx") ? Buffer.from("other synthetic bytes") : undefined;
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/analysis\.xlsx does not hold the bytes the server built.*nothing was recorded/);
+    expect(recordCheckedWorkbook).not.toHaveBeenCalled();
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("build_dataset");
+    expect(removes.at(-1)?.paths).toEqual(uploads.map(upload => upload.path)); // this attempt's uploads removed again
   });
   // Finding 6: an object already at a path is accepted only when it holds exactly the intended bytes.
   it("fails closed when a path already holds other bytes, and accepts an identical existing object", async () => {

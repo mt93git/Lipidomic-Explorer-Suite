@@ -9,6 +9,7 @@ import { fakePostgrest } from './fake-postgrest.mjs';
 import { fakeR } from './fake-r.mjs';
 import { openDatabase } from '../src/db.mjs';
 import { createRoles } from '../src/roles.mjs';
+import { admission } from "../src/admission.mjs";
 import { register } from '../src/commits.mjs';
 import { start } from '../src/server.mjs';
 
@@ -237,4 +238,26 @@ test('staff demoted to a client member can no longer write the board after reval
   assert.deepEqual(await person.next('role'), { type: 'role', role: 'commenter', canShare: false });
   person.doc.getMap('canvas').set('libraryHidden', true);
   assert.deepEqual(await person.next('refused'), { type: 'refused', reason: 'commenter', paths: ['canvas.libraryHidden'] });
+});
+
+// Quick check of 2026-12-05, finding 1: a connection held while Admin cannot answer stays read-only after a role change.
+test('tell keeps a held (suspended) connection read-only', () => {
+  const { db } = openDatabase(":memory:");
+  const roles = createRoles(db);
+  const sent = [];
+  const connection = { document: { name: 'p-held' }, readOnly: true, sendStateless: m => sent.push(m),
+    context: { identity: { role: 'commenter' }, userId: ids.staff, staff: true, suspended: true } };
+  roles.tell(connection);
+  assert.equal(connection.context.identity.role, 'editor');
+  assert.equal(connection.readOnly, true);
+  connection.context.suspended = false;
+  roles.tell(connection);
+  assert.equal(connection.readOnly, false);
+});
+
+// Quick check of 2026-12-05, finding 1: a held (suspended) connection's update is refused before admission.
+test('beforeSync refuses an update from a held connection and queues no stamps', async () => {
+  const connection = { readOnly: false, sendStateless() {}, context: { suspended: true, identity: { role: 'editor', userId: 'u' } } };
+  await admission.beforeSync({ connection, document: null, type: 2, payload: new Uint8Array() });
+  assert.equal(connection.readOnly, true);
 });

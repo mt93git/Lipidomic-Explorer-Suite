@@ -10,7 +10,7 @@ import { Database } from '@hocuspocus/extension-database';
 import { openDatabase } from './db.mjs';
 import { createAuth } from './auth.mjs';
 import { admission, identity } from './admission.mjs';
-import { watchExpiry } from './expiry.mjs';
+import { watchExpiry, holdConnection } from './expiry.mjs';
 import { createProjects } from './projects.mjs';
 import { createEngine } from './engine.mjs';
 import { createCommits } from './commits.mjs';
@@ -60,24 +60,32 @@ export async function start({ port, dbPath, restUrl, anonKey, path = '/collab', 
         const before = connection.context.identity;
         const member = identity(caller, context.token, roles.effectiveRole(documentName, caller));
         Object.assign(connection.context, caller, { identity: member });
-        connection.readOnly = member.role === 'viewer';
+        connection.readOnly = member.role === 'viewer' || !!connection.context.suspended;
         if (member.role !== before.role || member.kind !== before.kind) roles.tell(connection);
       };
+      // A definitive refusal (lost scope, a source version no longer allowed: dataset_not_found) closes the socket;
+      // while Admin cannot answer, the connection is held (no sync, no writes) until a revalidation succeeds.
+      const hold = holdConnection(connection);
       const stop = watchExpiry({ token: context.token, close: event => connection.webSocket.close(event.code, event.reason),
-        revalidate, every: revalidateEvery });
+        revalidate, suspend: hold.suspend, resume: hold.resume, every: revalidateEvery });
       roles.tell(connection);
       // Only a document with an origin (written by POST /collab/projects) has an R session to open.
       const meta = connection.document.getMap('meta');
       const project = engine && meta.has('origin') ? meta.get('project') : null;
-      if (project) engine.connect(connection.document, context.userId, (id, workspace) => auth.dataset(context.token, id, workspace))
-        .catch(e => console.warn(JSON.stringify({ engine: e.code ?? e.message, project })));
+      // An existing board: lab staff keep it whatever its source became; a client member while Admin allows the version.
+      if (project) engine.connect(connection.document, context.userId, (id, workspace) => auth.boardAllowed(context.token, id, workspace), `${socketId}:${documentName}`)
+        .catch(e => {
+          console.warn(JSON.stringify({ engine: e.code ?? e.message, project }));
+          // Admin 0058: a person not allowed the board's source version does not stay on it (admission refuses it first).
+          if (e.code === 'dataset_not_found') connection.webSocket?.close(4403, 'dataset_not_found');
+        });
       connections.set(`${socketId}:${documentName}`, { stop, project, connection });
     },
     async onDisconnect({ socketId, documentName }) {
       const key = `${socketId}:${documentName}`, entry = connections.get(key);
       if (!entry) return;
       entry.stop(); connections.delete(key);
-      if (entry.project) engine.disconnect(entry.project);
+      if (entry.project) engine.disconnect(entry.project, key);
     },
     // A science intent (src/commits.mjs) answers the sender when R has; never hold Hocuspocus while it runs. Phase 6 as
     // cut: a {type: 'summon', from} from someone who may edit the board goes to the project's other connections.
@@ -85,6 +93,7 @@ export async function start({ port, dbPath, restUrl, anonKey, path = '/collab', 
       const { connection, document, payload } = data;
       let message;
       try { message = JSON.parse(payload); } catch { return; }
+      if (connection.context.suspended) return; // held while Admin cannot answer (expiry.mjs)
       if (message?.type === 'summon') {
         if (can(connection.context.identity.role, 'board')) {
           document.broadcastStateless(JSON.stringify({ type: 'summon', from: message.from }), other => other !== connection);

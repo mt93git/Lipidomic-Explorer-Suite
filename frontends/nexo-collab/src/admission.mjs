@@ -180,6 +180,7 @@ const pending = new WeakMap(); // connection → comment stamps of the update be
 export const admission = {
   async beforeSync({ connection, document, type, payload }) {
     if (type === 0) return; // sync step 1 is a state vector, not an update
+    if (connection.context.suspended) { connection.readOnly = true; return; } // held (expiry.mjs): applies nothing, stamps nothing
     const { role, userId } = connection.context.identity, stamps = [];
     const refused = refusal(document, payload, role, userId, stamps, connection.context.serverSeeds);
     if (!refused) { if (stamps.length) pending.set(connection, stamps); return; }
@@ -187,7 +188,8 @@ export const admission = {
     connection.readOnly = true; // for this message only: Hocuspocus answers SyncStatus false and applies nothing
   },
   async afterHandleMessage({ connection, document }) {
-    connection.readOnly = connection.context.identity.role === 'viewer';
+    // A connection held while Admin cannot answer (expiry.mjs holdConnection) stays read-only until it is resumed.
+    connection.readOnly = connection.context.identity.role === 'viewer' || !!connection.context.suspended;
     const stamps = pending.get(connection);
     if (stamps) { pending.delete(connection); stamp(document, stamps, connection.context.identity); }
   },

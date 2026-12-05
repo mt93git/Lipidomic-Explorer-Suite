@@ -6,9 +6,10 @@ import { describe, expect, it } from "vitest";
 import { checks, parseSciexTxt } from "@lipidomic/admin-ingest";
 import { toSequenceCsv } from "../src/lib/batch/csv";
 import { datasetPaths as appDatasetPaths, matchSamples as appMatchSamples } from "../src/lib/release";
+import { orderPseudonymRequest, termKeyOf, withPseudonyms } from "../src/lib/pseudonym";
 import {
   BOX_COLUMNS, BOX_ROWS, CLIENTS, ORDERS, POINTS, STAFF, archivedClientName, batchInjections, datasetPaths, deliverablePath, demoDeliverable,
-  demoSamples, formatPlan, isDemoName, runningStatuses, sharedBatchInjections, matchSamples, matchesOrder, nextSteps, orderRequest, policyChange, sequenceCsv, slotName, slotOffsets,
+  demoPseudonymTerms, demoSamples, demoTermKey, formatPlan, isDemoName, withDemoPseudonyms, runningStatuses, sharedBatchInjections, matchSamples, matchesOrder, nextSteps, orderRequest, policyChange, sequenceCsv, slotName, slotOffsets,
   stepsFor, syntheticResults,
 } from "../e2e/live/demo-plan.mjs";
 
@@ -173,6 +174,29 @@ describe("batch and results", () => {
     expect(matchSamples(names, registry)).toEqual(appMatchSamples(names, registry));
     const digests = { full: "a".repeat(64), analysis: "b".repeat(64), companion: "c".repeat(64) };
     expect(datasetPaths(uuid(7), "ORD042", digests)).toEqual(appDatasetPaths(uuid(7), "ORD042", digests));
+  });
+
+  // 0058 and the second review of 2026-12-05 (finding 7): the seed builds as the server does, so its builds still pass
+  // build_dataset: the matcher pairs by code first and by a FullName only when unique, and PatientTerm is the client
+  // pseudonym admin.assign_client_pseudonyms gives each term (keyed as the app keys it).
+  it("pairs as the app does when a FullName is shared or spells another sample's code", () => {
+    const entry = (code: string, full_name: string) => ({ code, full_name, group1_term: null, group2_term: null, replicate_term: null, patient_term: null, time_point_term: null });
+    const registry = [entry("ORD042-S001", "ORD042-S002"), entry("ORD042-S002", "Twin"), entry("ORD042-S003", "Twin")];
+    const names = ["ORD042-S002", "Twin", "B_1_ORD042-S003"];
+    expect(matchSamples(names, registry)).toEqual(appMatchSamples(names, registry));
+    expect(matchSamples(names, registry).unmatched).toEqual(["Twin"]);
+  });
+  it("keys every demo patient term and names it by its pseudonym exactly as the app's order build does", () => {
+    for (const order of ORDERS) {
+      const registry = demoSamples(order).map((sample, i) => ({ code: `ORD042-S${String(i + 1).padStart(3, "0")}`, full_name: sample.full_name, group1_term: sample.group1_term,
+        group2_term: sample.group2_term, replicate_term: sample.replicate_term, patient_term: sample.patient_term, time_point_term: sample.time_point_term }));
+      for (const entry of registry) expect(demoTermKey(entry.patient_term), entry.patient_term).toBe(termKeyOf(entry.patient_term));
+      const names = registry.map(entry => `B2026-042_00${entry.code.slice(-1)}_${entry.code}`);
+      expect(demoPseudonymTerms(names, registry)).toEqual(orderPseudonymRequest(names, registry).termKeys);
+      const pseudonyms = new Map(demoPseudonymTerms(names, registry).map((key: string, i: number) => [`term:${key}`, `PX-${String(i + 1).padStart(2, "0")}`]));
+      expect(withDemoPseudonyms(names, registry, pseudonyms)).toEqual(withPseudonyms(names, registry, pseudonyms));
+      expect(() => withDemoPseudonyms(names, registry, new Map())).toThrow(/no pseudonym/);
+    }
   });
 
   it("gives the released order a small CSV deliverable at the path add_deliverable computes", () => {

@@ -90,3 +90,35 @@ test('admin is reachable after an answer and unreachable when it fails', async (
   await assert.rejects(down.onAuthenticate({ token: 'token-staff', documentName: projectA }));
   assert.equal(down.admin(), 'unreachable');
 });
+
+// Third review of 2026-12-05, finding 3: an allow is cached only when Admin's row names the dataset asked about and the
+// caller the token belongs to; anything else is no answer (admin_unavailable), never cached.
+test('an Admin answer naming another dataset or another caller is not an allow and is not cached', async t => {
+  const dataset = 'da000000-0000-4000-8000-0000000000a1', other = 'db000000-0000-4000-8000-0000000000b1';
+  const row = { dataset_id: dataset, order_code: 'SYN001', version: 1, client_id: clientA, storage_path: 'x.xlsx', sha256: '0'.repeat(64), members_prepare: true };
+  let tamper = rows => rows.map(r => ({ ...r, dataset_id: other }));
+  const fake = await fakePostgrest(callers, { datasets: [row], tamper: rows => tamper(rows) });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {} });
+  const workspace = `nexo-client-${clientA}`;
+  await assert.rejects(checker.dataset('token-a', dataset, workspace), { reason: 'admin_unavailable' });
+  tamper = rows => rows.map(r => ({ ...r, caller: '99999999-0000-4000-8000-000000000009' }));
+  await assert.rejects(checker.dataset('token-a', dataset, workspace), { reason: 'admin_unavailable' });
+  tamper = rows => rows;
+  assert.equal(await checker.dataset('token-a', dataset, workspace), true);
+  assert.equal(fake.calls.filter(c => c.url === '/rpc/nexo_dataset_for_caller').length, 3);
+});
+
+// Third review of 2026-12-05, finding 8: lab staff keep the boards and saved versions they have, whatever happened to
+// the source version since; the released-and-pseudonymised rule is for client members and for fresh dataset loads.
+test('lab staff keep a board whose source was superseded; a client member and a fresh load do not', async t => {
+  const superseded = 'de000000-0000-4000-8000-0000000000e1';
+  const fake = await fakePostgrest(callers, { datasets: [{ dataset_id: superseded, order_code: 'SYN001', version: 1, client_id: clientA,
+    storage_path: 'x.xlsx', sha256: '0'.repeat(64), members_prepare: true, status: 'superseded' }] });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {} });
+  const workspace = `nexo-client-${clientA}`, origin = { adminDatasetId: superseded };
+  assert.equal(await checker.sourceAllowed('token-staff', { project: projectA, workspace, origin }), true);
+  assert.equal(await checker.sourceAllowed('token-a', { project: projectA, workspace, origin }), false);
+  assert.equal(await checker.dataset('token-staff', superseded, workspace), false); // a fresh load: released only
+});

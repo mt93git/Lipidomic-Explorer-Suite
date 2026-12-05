@@ -9,6 +9,7 @@ import styles from "./study.module.css";
 // "Tube received · not split yet" (a link to its order's registry); an empty cell is no visit. Under it, the visits
 // received with day pending (no column until the clinical workbook gives their day), the samples whose time point
 // has no day (they are on no visit), and the client's other patients' tubes received without an order and not split yet.
+// Next to a patient's code, its client pseudonym (every published workbook of the client) once a build gave one (0058).
 export function StudyMatrix({ overview }: { overview: StudyOverview }) {
   const { days, rows, withoutDay, pending } = coverage(overview);
   const pendingVisits = pending.reduce((sum, item) => sum + item.visits, 0);
@@ -29,7 +30,9 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
         <table className={`registry-table ${styles.matrix}`} aria-label="Coverage">
         <thead><tr><th scope="col" className="pinned">Patient</th>{days.map(day => <th scope="col" key={day}>{dayHeading(day)}</th>)}</tr></thead>
         <tbody>{rows.map(({ patient, cells }) => <tr key={patient.id}>
-          <th scope="row" className="pinned"><Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link><span className={styles.status}>{statusLabel(patient.status)}</span></th>
+          <th scope="row" className="pinned"><Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link>
+            {overview.pseudonyms?.[patient.id] && <span className={styles.pseudonym}><span className="sr-only">Pseudonym </span><span className="mono" title="Pseudonym in this client's published datasets (what the client sees in Nexo)">{overview.pseudonyms[patient.id]}</span></span>}
+            <span className={styles.status}>{statusLabel(patient.status)}</span></th>
           {cells.map(cell => <td key={cell.day}>
             {!cell.visit
               ? <span className={styles.noDraw} aria-label="No visit">·</span>

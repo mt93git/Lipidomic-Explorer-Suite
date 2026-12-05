@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { watchExpiry } from '../src/expiry.mjs';
+import { watchExpiry, holdConnection } from '../src/expiry.mjs';
+import * as Y from 'yjs';
 const token = exp => `test.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.signature`;
 
 test('expired token closes 4401 and a fresh token reconnects', t => {
@@ -60,4 +61,55 @@ test('the socket closes 4401 and the provider reconnects with a fresh token', { 
   });
   assert.equal(closed, 4401);
   assert.equal(calls, 2);
+});
+
+// Third review of 2026-12-05, finding 3: a definitive source denial closes the socket; while Admin cannot answer, sync
+// and writes are suspended, and they resume once a revalidation succeeds.
+const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+for (const reason of ['dataset_not_found', 'source_withdrawn']) {
+  test(`a definitive source denial (${reason}) closes the socket 4403`, async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 100000 });
+    const codes = [];
+    const stop = watchExpiry({ token: token(300), close: ({ code }) => codes.push(code),
+      revalidate: async () => { throw Object.assign(new Error(), { reason }); } });
+    t.mock.timers.tick(60000); await settle();
+    assert.deepEqual(codes, [4403]); stop();
+  });
+}
+test('Admin outage suspends sync and writes until a revalidation succeeds', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 100000 });
+  const codes = [], events = [];
+  let down = true;
+  const stop = watchExpiry({ token: token(1000), close: ({ code }) => codes.push(code),
+    suspend: () => events.push('suspend'), resume: () => events.push('resume'),
+    revalidate: async () => { if (down) throw Object.assign(new Error(), { reason: 'admin_unavailable' }); } });
+  t.mock.timers.tick(60000); await settle();
+  assert.deepEqual(events, ['suspend']);
+  t.mock.timers.tick(60000); await settle();
+  assert.deepEqual(events, ['suspend']); // still down: suspended once
+  down = false;
+  t.mock.timers.tick(60000); await settle();
+  assert.deepEqual(events, ['suspend', 'resume']);
+  t.mock.timers.tick(60000); await settle();
+  assert.deepEqual({ events, codes }, { events: ['suspend', 'resume'], codes: [] }); stop();
+});
+
+test('a held connection receives nothing and writes nothing until resumed, then gets the whole document', () => {
+  const document = new Y.Doc(); document.name = 'project';
+  const sent = [];
+  const connection = { document, messageAddress: 'project', readOnly: false, context: { identity: { role: 'editor' } },
+    send(message) { sent.push(message); }, sendCurrentAwareness() { sent.push('awareness'); } };
+  const hold = holdConnection(connection);
+  hold.suspend();
+  connection.send(new Uint8Array([1]));
+  document.getMap('canvas').set('version', 2);
+  assert.deepEqual({ sent, readOnly: connection.readOnly, suspended: connection.context.suspended }, { sent: [], readOnly: true, suspended: true });
+  hold.resume();
+  assert.equal(connection.readOnly, false);
+  assert.equal(sent.length, 2); // the whole document as one update, then the awareness
+  connection.send(new Uint8Array([2]));
+  assert.equal(sent.length, 3);
+  // A viewer stays read-only after resuming.
+  connection.context.identity.role = 'viewer'; hold.suspend(); hold.resume();
+  assert.equal(connection.readOnly, true);
 });

@@ -99,7 +99,7 @@ describe("matching SCIEX sample names to the registry", () => {
     const partial = matchSamples(["ORD048-S001", "S9"], registry);
     expect(partial).toMatchObject({ matched: 1, headerMode: "sampleName" });
     expect(partial.metadata.map(m => m.sampleName)).toEqual(["ORD048-S001"]);
-    expect(matchSamples(["S1", "S2"], [])).toEqual({ matched: 0, headerMode: "sampleName", metadata: [], unmatched: ["S1", "S2"] });
+    expect(matchSamples(["S1", "S2"], [])).toEqual({ matched: 0, headerMode: "sampleName", metadata: [], unmatched: ["S1", "S2"], sampleCodes: [] });
   });
   it("refuses a build whose Unknown injections are not all registered samples of the order (a shared batch, finding 4)", () => {
     const shared = matchSamples(["B2026-031_001_ORD048-S001", "B2026-031_002_ORD049-S001", "B2026-031_003_ORD048-S002"], registry);

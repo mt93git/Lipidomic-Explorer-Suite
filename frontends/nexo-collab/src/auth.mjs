@@ -3,6 +3,7 @@
 // PostgREST exactly as frontends/nexo-api/datasets.R api_admin_caller does, cached 60 s (never past the token's exp) by the token's sha256.
 // The token itself is never kept or logged.
 import { createHash } from 'node:crypto';
+import * as Y from 'yjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const refused = reason => Object.assign(new Error(reason), { reason });
@@ -14,10 +15,38 @@ const allows = (caller, workspace) => caller.staff || caller.clients.some(id => 
 // An Excel workbook uploaded into Nexo (frontends/nexo-api/dataset_upload.R api_upload_id).
 const upload = /^upload-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+// The Admin dataset a board's data comes from (Admin 0058; second review of 2026-12-05, finding 3), from the document's
+// meta.origin: adminDatasetId (a dataset project, restored checkpoints included) or sourceDatasetId (a project made
+// from a checkpoint of one).
+export const originSource = origin => origin?.adminDatasetId ?? origin?.sourceDatasetId ?? null;
+
 export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
   const cache = new Map();
+  const answers = new Map(); // dataset() per token, dataset and workspace, 60 s at most, as caller()
   let admin = 'unknown';
-  const project = db.prepare('SELECT workspace FROM projects WHERE id = ?');
+  const project = db.prepare('SELECT * FROM projects WHERE id = ?');
+  const stored = db.prepare('SELECT data FROM documents WHERE name = ?');
+  const checkpointProject = db.prepare('SELECT project FROM versions WHERE checkpoint_id = ? ORDER BY rowid DESC LIMIT 1');
+  // The source dataset of a project (null: none known, e.g. a checkpoint saved outside Collab): a dataset project's
+  // origin_id; else its document's meta.origin; else, for a project made from a checkpoint, the source of the project
+  // that saved that checkpoint (Collab's versions rows).
+  function sourceOf(id, seen = new Set()) {
+    const row = project.get(id);
+    if (!row || seen.has(id)) return null;
+    seen.add(id);
+    if (row.origin_kind === 'dataset') return row.origin_id;
+    const data = stored.get(id)?.data;
+    if (data) {
+      const doc = new Y.Doc(); Y.applyUpdate(doc, data);
+      const source = originSource(doc.getMap('meta').get('origin')); doc.destroy();
+      if (source) return source;
+    }
+    return row.origin_kind === 'checkpoint' ? checkpointSource(row.origin_id, seen) : null;
+  }
+  function checkpointSource(checkpoint, seen = new Set()) {
+    const saved = checkpointProject.get(checkpoint);
+    return saved ? sourceOf(saved.project, seen) : null;
+  }
 
   // The caller's own display name from admin.nexo_people (lab staff are listed whatever the client, a member under its
   // client), or null: production tokens carry no name (FIX-PROD-E). Never an e-mail; a failure only loses the name.
@@ -76,6 +105,20 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
   async function dataset(token, id, workspace) {
     if (upload.test(id)) return true;
     if (!uuid.test(id.toLowerCase())) return false;
+    const now = Date.now();
+    for (const [k, entry] of answers) if (now >= entry.until) answers.delete(k);
+    const key = createHash('sha256').update(`${token}\n${id}\n${workspace}`).digest('hex');
+    if (answers.has(key)) return answers.get(key).allowed;
+    let exp = Infinity;
+    try { const { exp: s } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); if (Number.isFinite(s)) exp = s * 1000; } catch { /* not a JWT */ }
+    const allowed = await ask(token, id, workspace);
+    answers.set(key, { until: Math.min(now + 60_000, exp), allowed });
+    return allowed;
+  }
+  // An allow names the dataset asked about and the person the token belongs to (third review of 2026-12-05, finding
+  // 3); a row naming anything else is no answer (admin_unavailable), never cached.
+  async function ask(token, id, workspace) {
+    const who = await caller(token);
     let response;
     try {
       response = await fetch(`${restUrl.replace(/\/+$/, '')}/rpc/nexo_dataset_for_caller`, {
@@ -88,13 +131,34 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     const rows = response.ok ? await response.json().catch(() => null) : null;
     if (!Array.isArray(rows)) throw refused('admin_unavailable');
     const client = /^nexo-client-(.+)$/.exec(workspace)?.[1];
+    if (rows.length && (rows.length !== 1 || typeof rows[0]?.dataset_id !== 'string' || rows[0].dataset_id.toLowerCase() !== id.toLowerCase() ||
+        !who.userId || rows[0].caller !== who.userId || !['staff', 'client'].includes(rows[0].caller_view))) throw refused('admin_unavailable');
     return rows.length === 1 && typeof rows[0]?.client_id === 'string' &&
       (client ? rows[0].client_id.toLowerCase() === client : rows[0].caller_view === 'staff');
+  }
+
+  // Whether the token's person may keep an EXISTING board (or saved version) of this source dataset in its workspace.
+  // Lab staff (admin.nexo_caller's staff row: admin.is_lab_staff) keep every board they have, whatever happened to the
+  // source version since (superseded, withdrawn, built before pseudonyms; third review of 2026-12-05, finding 8); a
+  // client member only while admin.nexo_dataset_for_caller answers the version (released, with pseudonyms, Admin 0058).
+  // A fresh dataset load asks dataset() itself. Throws as caller() does when Admin cannot answer.
+  async function boardAllowed(token, id, workspace) {
+    if (upload.test(id)) return true;
+    return (await caller(token)).staff || dataset(token, id, workspace);
+  }
+  // boardAllowed for the board's source. `board`: { project, workspace, origin? } (origin: the live document's
+  // meta.origin, else the stored one). No known source: allowed (as before 0058).
+  async function sourceAllowed(token, { project: id, workspace, origin }) {
+    const source = originSource(origin) ?? sourceOf(id);
+    return !source || boardAllowed(token, source, workspace);
   }
 
   return {
     caller,
     dataset,
+    boardAllowed,
+    sourceAllowed,
+    checkpointSource,
     allow(who, workspace) { if (!allows(who, workspace)) throw refused('forbidden_scope'); },
     /** Last nexo_caller result: 'reachable', 'unreachable', or 'unknown' before the first call. */
     admin: () => admin,
@@ -107,6 +171,8 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
         const row = project.get(documentName);
         if (!row) throw refused('unknown_project');
         if (!allows(who, row.workspace)) throw refused('forbidden_scope');
+        // Every admission (and every revalidation, server.mjs): the board's source version for this person (0058).
+        if (!await sourceAllowed(token, { project: row.id, workspace: row.workspace })) throw refused('dataset_not_found');
         return { userId: who.userId, staff: who.staff, displayName: who.displayName, workspace: row.workspace };
       } catch (e) {
         log(JSON.stringify({ refused: e.reason ?? 'error', project: documentName, user: who?.userId ?? null }));

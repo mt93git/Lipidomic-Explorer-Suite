@@ -46,6 +46,9 @@ export type DemoStudyState = {
   sources?: Record<string, DemoClinicalSource>;
   // 0048: the study datasets this browser published (absent: only the synthetic STD001 v1).
   studyDatasets?: DemoStudyDataset[];
+  // 0058: each client's pseudonym numbers (client id → person → n, shown as PX-01 ...; a person is "patient:<id>" or
+  // "term:<key>", lib/pseudonym.ts), given by its order and study builds.
+  pseudonyms?: Record<string, Record<string, number>>;
 };
 export type DemoStudyDataset = {
   id: string; studyCode: string; version: number; status: "released" | "withdrawn"; releasedAt: string; releasedBy: string;
