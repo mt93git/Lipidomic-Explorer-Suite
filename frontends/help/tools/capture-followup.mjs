@@ -149,7 +149,7 @@ try {
     await page.getByRole('region', { name: 'Recorded tube SYN-003 · Day pending' }).waitFor();
     await shot(page, 'receive-tube-recorded', lab('Receive a tube: a second tube recorded with Day pending'));
 
-    await page.goto(`${admin}/clients/example-cedar`);
+    await page.goto(`${admin}/clients/example-cedar?tab=clinical`);
     await page.locator('#clinical-source').waitFor();
     await shot(page, 'clinical-source', lab('Client page: Clinical metadata source'), { clip: around('section[aria-labelledby="clinical-source"]') });
 
