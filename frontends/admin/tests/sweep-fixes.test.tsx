@@ -20,9 +20,8 @@ describe("sweep fixes", () => {
 // The project owner (2026-12-05), on Receive a tube's first step: "deberia ser un select... que pasa cuando hay miles?"
 describe("Receive a tube's client picker", () => {
   const many = Array.from({ length: 1200 }, (_, index) => ({ id: `synthetic-${index + 1}`, name: `Synthetic Lab ${String(index + 1).padStart(4, "0")}` }));
-  const href = (id: string) => `/receive?client=${id}`;
   it("is a search field over a list of at most eight matches, however many clients there are", () => {
-    render(<ClientPicker clients={[...many, { id: "example-cedar", name: "Example Cédar" }]} href={href} />);
+    render(<ClientPicker clients={[...many, { id: "example-cedar", name: "Example Cédar" }]} hrefPrefix="/receive?client=" />);
     const field = screen.getByRole("combobox", { name: "Client" });
     expect(field).toHaveFocus();
     expect(within(screen.getByRole("listbox", { name: "Clients" })).getAllByRole("option")).toHaveLength(8);
@@ -34,7 +33,7 @@ describe("Receive a tube's client picker", () => {
     expect(screen.getByText(/No client matches/)).toBeVisible();
   });
   it("moves with the arrow keys and marks the match Enter opens", () => {
-    render(<ClientPicker clients={many.slice(0, 3)} href={href} />);
+    render(<ClientPicker clients={many.slice(0, 3)} hrefPrefix="/receive?client=" />);
     const field = screen.getByRole("combobox", { name: "Client" });
     const options = screen.getAllByRole("option");
     expect(options[0]).toHaveAttribute("aria-selected", "true");
@@ -45,4 +44,12 @@ describe("Receive a tube's client picker", () => {
     fireEvent.keyDown(field, { key: "ArrowUp" });
     expect(options[2]).toHaveAttribute("aria-selected", "true");
   });
+});
+
+// The page passes the picker only plain values: a function from a server page to a client component fails the page in
+// the browser (it did, in the demo, before this check).
+it("Receive a tube passes the picker no function", () => {
+  const page = readFileSync(resolve(process.cwd(), "src/app/(workspace)/receive/page.tsx"), "utf8");
+  expect(page).toMatch(/<ClientPicker clients=\{[^}]*\}\)\)\} hrefPrefix="\/receive\?client=" \/>/);
+  expect(page).not.toMatch(/<ClientPicker[^>]*=\{\s*\(?\w*\)?\s*=>/);
 });

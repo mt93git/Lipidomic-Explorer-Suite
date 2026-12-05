@@ -8,10 +8,11 @@ import styles from "./study.module.css";
 // pasa cuando hay miles?"). The field takes focus; typing narrows the clients by name (accents and case ignored); the
 // list under it shows at most SHOWN matches and says how many there are, so a thousand clients never make a long page.
 // Arrow keys move through the matches and Enter opens the one marked; each match is a link to that client.
+// hrefPrefix: the link of a client is hrefPrefix followed by its id (a string: a server page cannot pass a function).
 const SHOWN = 8;
 const fold = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-export function ClientPicker({ clients, href }: { clients: readonly { id: string; name: string }[]; href: (id: string) => string }) {
+export function ClientPicker({ clients, hrefPrefix }: { clients: readonly { id: string; name: string }[]; hrefPrefix: string }) {
   const id = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -38,7 +39,7 @@ export function ClientPicker({ clients, href }: { clients: readonly { id: string
     <ul id={`${id}-list`} className={styles.pickerList} role="listbox" aria-label="Clients">
       {shown.map((client, index) => <li key={client.id} role="presentation">
         <Link id={`${id}-option-${index}`} ref={element => { links.current[index] = element; }} role="option" aria-selected={index === at}
-          className={styles.pickerOption} href={href(client.id)} onMouseEnter={() => setActive(index)}>{client.name}</Link>
+          className={styles.pickerOption} href={`${hrefPrefix}${encodeURIComponent(client.id)}`} onMouseEnter={() => setActive(index)}>{client.name}</Link>
       </li>)}
       {!shown.length && <li role="presentation" className={styles.pickerEmpty}>No client matches \u201c{query.trim()}\u201d.</li>}
     </ul>
