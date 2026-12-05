@@ -31,7 +31,7 @@ export function ClientPicker({ clients, hrefPrefix }: { clients: readonly { id: 
     }
   }
   return <div className={styles.picker}>
-    <label className="field-label" htmlFor={`${id}-search`}>Client</label>
+    <label className="sr-only" htmlFor={`${id}-search`}>Client</label>
     <input id={`${id}-search`} className={styles.pickerInput} role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
       aria-activedescendant={shown.length ? `${id}-option-${at}` : undefined} autoComplete="off" spellCheck={false} autoFocus
       placeholder={`Type a client name (${clients.length} ${clients.length === 1 ? "client" : "clients"})`} value={query}
