@@ -7,7 +7,9 @@ import { atlasStatuses } from "@/lib/atlas-status";
 import { readAtlasStatus } from "@/lib/data/atlas-status";
 import { getRequesters } from "@/lib/data/study-intake";
 import { getPatientOverview } from "@/lib/data/studies";
+import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
+import { kindLabel, patientKind } from "@/lib/study-intake";
 
 type Props = { params: Promise<{ pseudonym: string }>; searchParams: Promise<{ client?: string | string[] }> };
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
@@ -34,9 +36,10 @@ export default async function PatientPage({ params, searchParams }: Props) {
       <div>
         <div className="eyebrow"><Link href={`/clients/${encodeURIComponent(client.id)}`}>{client.name}</Link> / Patient</div>
         <h1 className={`mono ${styles.wrap}`}>{overview.patient.code}</h1>
-        <p>{overview.studies.length ? <>In {overview.studies.map((study, i) => <span key={study.id}>{i > 0 && ", "}<Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</span>)}</> : "In no study yet: no sample of its tubes is in an order of a study."}</p>
+        <p>{kindLabel(patientKind(overview.patient.code))} · {plural(overview.visits.filter(visit => visit.patientId === overview.patient.id).length, "tube")} · {overview.studies.length ? <>In {overview.studies.map((study, i) => <span key={study.id}>{i > 0 && ", "}<Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</span>)}</> : "In no study yet: no sample of its tubes is in an order of a study."}</p>
       </div>
-      <div className="heading-actions"><Link className="button" href={`/receive?client=${encodeURIComponent(client.id)}`}>Receive a tube</Link></div>
+      {/* Step 3 of the prototype plan: Receive a tube with this patient already read. */}
+      <div className="heading-actions"><Link className={`button ${styles.wrap}`} href={`/receive?client=${encodeURIComponent(client.id)}&patient=${encodeURIComponent(overview.patient.code)}`}>Receive a tube for {overview.patient.code}</Link></div>
     </div>
     <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} />
   </>;

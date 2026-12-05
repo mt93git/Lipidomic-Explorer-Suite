@@ -75,11 +75,8 @@ const search = () => screen.getByRole("searchbox", { name: "Search patients" });
 
 describe("/patients", () => {
   it("one client in scope: its patients with the patient page link, type, client, tubes as day chips, last received and clinical status", async () => {
-    // What Receive a tube's side panel writes for each patient, in its order.
-    const receive = render(await ReceivePage({ searchParams: Promise.resolve({ client: "example-cedar" }) }));
-    const panel = within(screen.getByLabelText("Patients and their tubes"));
-    const sidePanel = panel.getAllByRole("term").map(term => term.textContent);
-    receive.unmount();
+    // The client's patients in the order Receive a tube knows them.
+    const sidePanel = (await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.map(patient => patient.code);
     expect(sidePanel.length).toBe(4);
 
     await patientsPage({ client: "example-cedar" });

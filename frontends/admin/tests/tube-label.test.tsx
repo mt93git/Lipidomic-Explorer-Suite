@@ -335,15 +335,15 @@ describe("print: one label per page, always light, no app chrome", () => {
 });
 
 describe("Print label buttons", () => {
-  it("Receive a tube's finished state: a secondary link to that tube's label in a new tab; Receive another tube stays the only filled button", async () => {
+  it("Receive a tube's finished state: a secondary link to that tube's label in a new tab; Receive the next tube stays the only filled button", async () => {
     const receive = vi.fn().mockResolvedValue({ ok: true, message: "SYN-001 · day 21", tube: { patient: "SYN-001", day: 21, patientCreated: false, visitCreated: true, visitId: "v-1",
       receivedOn: "2099-03-22", token: null, issue: null, requestedFor: [], readBack: true, storedCode: "SYN-001" } });
     render(<ReceiveTube client={{ id: "example-cedar", name: "Example Cedar" }} orders={[]} patients={[{ code: "SYN-001", days: [0], pending: 0 }]} receive={receive} today="2099-03-22" />);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    const done = (await screen.findByRole("heading", { name: "Tube recorded" })).closest("section")!;
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    const done = (await screen.findByRole("heading", { name: "Tube saved" })).closest("section")!;
     const print = within(done).getByRole("link", { name: "Print label of SYN-001 day 21" });
     expect(print).toHaveTextContent(/^Print label$/);
     expect(print).toHaveAttribute("href", "/receive/label?visit=v-1");
@@ -361,8 +361,8 @@ describe("Print label buttons", () => {
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    const done = (await screen.findByRole("heading", { name: "Tube recorded" })).closest("section")!;
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    const done = (await screen.findByRole("heading", { name: "Tube saved" })).closest("section")!;
     const print = within(done).getByRole("link", { name: "Print label of SYN-001, received 2099-03-01" });
     expect(print).toHaveTextContent(/^Print label$/);
     expect(print).toHaveAttribute("href", "/receive/label?visit=v-2");
@@ -383,7 +383,8 @@ describe("Print label buttons", () => {
       expect(print[0]).toHaveAttribute("href", `/receive/label?visit=${encodeURIComponent(visit.id)}`);
       expect(print[0]).toHaveAttribute("target", "_blank");
       expect(print[0].getAttribute("rel")?.split(" ")).toContain("noopener");
-      expect(print[0]).toHaveClass("button", "subtle");
+      // Step 3 of the prototype plan: a quiet link on the tube's row of actions, not a button.
+      expect(print[0]).not.toHaveClass("button");
       expect(print[0].closest("details")).toBeNull();
       expect(print[0]).toBeVisible();
     }

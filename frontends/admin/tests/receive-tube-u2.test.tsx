@@ -1,4 +1,4 @@
-// Admin UX sweep 2026-12-04, brief U2: Receive a tube ends in its own finished state (Tube recorded, Receive another
+// Admin UX sweep 2026-12-04, brief U2: Receive a tube ends in its own finished state (Tube saved, Receive another
 // tube, Open <code>), says before Confirm that a draw was already received today, asks Patient or Donor first with a
 // suggested next code, and each tube gets a comment (Receive a tube and the patient page, the same stored text).
 // Synthetic data only.
@@ -47,21 +47,21 @@ function readLabel(text: string) {
 function confirmPending(code: string) {
   readLabel(code);
   fireEvent.click(screen.getByLabelText(/Day pending/));
-  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
 }
-const finished = () => screen.findByRole("heading", { name: "Tube recorded" });
+const finished = () => screen.findByRole("heading", { name: "Tube saved" });
 // The comment's live region: always on the page, empty until "Saved".
 const liveRegion = (scope: HTMLElement) => scope.querySelector<HTMLElement>("[data-comment-status]")!;
 const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "SYN-001", day: 21, patientCreated: false, visitCreated: true, visitId: "v-1",
   receivedOn: "2099-03-22", token: null, issue: null, requestedFor: [], readBack: true, storedCode: "SYN-001", ...extra });
 
 describe("1. a clear end after recording", () => {
-  it("shows Tube recorded with what was recorded, hides the label field, and offers Receive another tube and Open <code>", async () => {
+  it("shows Tube saved with what was recorded, hides the label field, and offers Receive the next tube and Open <code>", async () => {
     const receive = vi.fn().mockResolvedValue({ ok: true, message: "SYN-001 · day 21", tube: tube({ requestedFor: ["partner_centre"] }) });
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[{ code: "SYN-001", days: [0, 7, 14], pending: 0 }]} receive={receive} today="2099-03-22" />);
     readLabel("SYN-001");
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const heading = await finished();
     await waitFor(() => expect(heading).toHaveFocus());
     const done = heading.closest("section")!;
@@ -73,7 +73,7 @@ describe("1. a clear end after recording", () => {
     expect(screen.queryByLabelText("Label text")).toBeNull();
     expect(screen.queryByRole("button", { name: "Use this ID" })).toBeNull();
     expect(screen.queryByText(/Last recorded/)).toBeNull();
-    const again = within(done).getByRole("button", { name: "Receive another tube" });
+    const again = within(done).getByRole("button", { name: "Receive the next tube" });
     expect(again).toHaveClass("button");
     expect(again).not.toHaveClass("secondary");
     const open = within(done).getByRole("link", { name: "Open SYN-001" });
@@ -82,7 +82,7 @@ describe("1. a clear end after recording", () => {
     expect(done.querySelectorAll(".button:not(.secondary)")).toHaveLength(1);
 
     fireEvent.click(again);
-    expect(screen.queryByRole("heading", { name: "Tube recorded" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Tube saved" })).toBeNull();
     expect(screen.getByLabelText("Label text")).toHaveValue("");
     // The first field of the label area: Patient or Donor (Patient, the kind of this client's last reception).
     expect(screen.getByRole("radio", { name: "Patient" })).toHaveFocus();
@@ -98,7 +98,7 @@ describe("1. a clear end after recording", () => {
     expect(within(done).getByText("Donor").nextSibling).toHaveTextContent("Donor-07");
     expect(within(done).getByText("Day").nextSibling).toHaveTextContent("Pending");
     expect(within(done).getByRole("link", { name: "Open Donor-07" })).toBeVisible();
-    fireEvent.click(within(done).getByRole("button", { name: "Receive another tube" }));
+    fireEvent.click(within(done).getByRole("button", { name: "Receive the next tube" }));
     confirmPending("P-91");
     const unread = (await finished()).closest("section")!;
     expect(unread).toHaveTextContent("The tube was saved. Its stored patient code could not be read back.");
@@ -110,9 +110,9 @@ describe("1. a clear end after recording", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
     confirmPending("SYN-001");
     expect(await screen.findByRole("alert")).toHaveTextContent("The patient code is not an Atlas bridge code");
-    expect(screen.queryByRole("heading", { name: "Tube recorded" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Tube saved" })).toBeNull();
     expect(screen.getByText("Patient SYN-001")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     expect(screen.getByLabelText("Label text")).toHaveValue("SYN-001");
   });
 
@@ -125,19 +125,19 @@ describe("1. a clear end after recording", () => {
     expect(screen.queryByText(/Already received/)).toBeNull();
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
     expect(screen.getByText("Already received today: this records a second tube of the same draw.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled(); // possible, on purpose
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeEnabled(); // possible, on purpose
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     readLabel("P-91");
     expect(screen.queryByText(/Already received/)).toBeNull();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     expect(screen.getByText("Already received today: this records a second tube of the same draw.")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     // Another reception date typed: the pending draw of today is not the same draw.
     fireEvent.change(screen.getByLabelText("Reception date"), { target: { value: "2099-03-21" } });
     readLabel("P-91");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     expect(screen.queryByText(/Already received/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     readLabel("SYN-002");
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "14" } });
     expect(screen.getByText("Already received on 2099-03-15: this records a second tube of the same draw.")).toBeVisible();
@@ -148,7 +148,7 @@ describe("1. a clear end after recording", () => {
     const intake = await getClientIntake(CEDAR);
     render(<ReceiveTube client={CEDAR} orders={[]} patients={intake.patients} draws={intake.draws} receive={receiveTubeAction} />);
     confirmPending("P-93");
-    fireEvent.click((await screen.findByRole("button", { name: "Receive another tube" })));
+    fireEvent.click((await screen.findByRole("button", { name: "Receive the next tube" })));
     readLabel("P-93");
     fireEvent.click(screen.getByLabelText(/Day pending/));
     expect(screen.getByText("Already received today: this records a second tube of the same draw.")).toBeVisible();
@@ -195,10 +195,10 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: Donor-25" }));
     expect(screen.getByText("Donor Donor-25")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await finished();
     expect(receive).toHaveBeenCalledWith(expect.objectContaining({ patient: "Donor-25", day: null }));
-    fireEvent.click(screen.getByRole("button", { name: "Receive another tube" }));
+    fireEvent.click(screen.getByRole("button", { name: "Receive the next tube" }));
     fireEvent.click(screen.getByRole("radio", { name: "Patient" }));
     expect(screen.getByRole("button", { name: "Use suggested: SYN-002" })).toBeVisible();
   });
@@ -214,7 +214,7 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     expect(screen.getByText("Patient SYN-005")).toBeVisible();
     expect(screen.getByText("Read as a patient")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeEnabled();
   });
 
   it("the panel passes the client's draws: the demo client's last reception is a patient", async () => {
@@ -244,6 +244,7 @@ describe("3. comments, on the patient page and once on Receive a tube", () => {
     const overview = (await getPatientOverview(CEDAR, "SYN-002"))!;
     const view = render(<PatientTimeline overview={overview} requesters={STAFF} />);
     const day7 = screen.getByRole("heading", { name: "D7" }).closest("li")!;
+    fireEvent.click(within(day7).getByText("Add a comment"));
     fireEvent.change(within(day7).getByLabelText("Comments"), { target: { value: "  Cap loose on arrival  " } });
     fireEvent.click(within(day7).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(liveRegion(day7)).toHaveTextContent("Saved"));
@@ -256,6 +257,9 @@ describe("3. comments, on the patient page and once on Receive a tube", () => {
     expect(stored).toMatchObject({ comment: "Cap loose on arrival", commentBy: "example-staff", commentAt: expect.any(String) });
     render(<PatientTimeline overview={again} requesters={STAFF} />);
     const shown = screen.getByRole("heading", { name: "D7" }).closest("li")!;
+    // The stored comment is a note on the tube; who wrote it and when is with its editor.
+    expect(within(shown).getByText("Cap loose on arrival", { selector: "p" })).toBeVisible();
+    fireEvent.click(within(shown).getByText("Edit the comment"));
     expect(within(shown).getByLabelText("Comments")).toHaveValue("Cap loose on arrival");
     expect(within(shown).getByText(/^Demo Operator · /)).toBeVisible();
   });
@@ -316,15 +320,15 @@ describe("4. review fixes", () => {
     // Another tab records SYN-005 first.
     expect(await receiveTubeAction({ client: CEDAR.id, order: null, patient: "SYN-005", day: 3 })).toMatchObject({ ok: true });
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("SYN-005 was just used for this client: nothing was recorded. The next free code is SYN-006.");
-    expect(screen.queryByRole("heading", { name: "Tube recorded" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Tube saved" })).toBeNull();
     const after = await getClientIntake(CEDAR);
     expect(after.patients.find(patient => patient.code === "SYN-005")).toEqual({ code: "SYN-005", days: [3], pending: 0 });
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: SYN-006" }));
     expect(screen.getByText("Patient SYN-006")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(within((await finished()).closest("section")!).getByText("Patient").nextSibling).toHaveTextContent("SYN-006");
   });
 
@@ -334,10 +338,10 @@ describe("4. review fixes", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={patients} draws={[{ code: "SYN-001", day: 0, receivedOn: "2099-03-01" }]} receive={receive} today="2099-03-22" />);
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: SYN-002" }));
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await finished();
     expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ patient: "SYN-002", createOnly: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Receive another tube" }));
+    fireEvent.click(screen.getByRole("button", { name: "Receive the next tube" }));
     confirmPending("SYN-001");
     await finished();
     expect(receive.mock.lastCall![0]).not.toHaveProperty("createOnly");
@@ -354,7 +358,7 @@ describe("4. review fixes", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
     readLabel("P-91");
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    const confirm = screen.getByRole("button", { name: "Confirm" });
+    const confirm = screen.getByRole("button", { name: /^Confirm( |$)/ });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
     const saving = screen.getByRole("button", { name: "Saving..." });
@@ -363,7 +367,7 @@ describe("4. review fixes", () => {
     fireEvent.click(saving);
     expect(receive).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Patient P-91")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Change ID" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Type it" })).toBeDisabled();
     expect(screen.getByLabelText(/Day pending/)).toBeDisabled();
     expect(screen.queryByLabelText("Label text")).toBeNull();
     expect(screen.queryByRole("button", { name: "Use this ID" })).toBeNull();
@@ -372,7 +376,7 @@ describe("4. review fixes", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("The requester must be lab staff or a live client member");
     expect(screen.getByText("Patient P-91")).toBeVisible();
     expect(screen.getByLabelText(/Day pending/)).toBeChecked();
-    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeEnabled();
   });
 
   it("a late photo answer never replaces the label under review, nor reopens a review after Change ID", async () => {
@@ -389,7 +393,7 @@ describe("4. review fixes", () => {
     expect(screen.getByText("Patient SYN-002")).toBeVisible();
     expect(screen.queryByText("Patient P-77")).toBeNull();
     // 2. Change ID while a second photo is read: its answer does not reopen a review.
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     fireEvent.change(screen.getByLabelText("Label photo"), { target: { files: [photo()] } });
     await waitFor(() => expect(readPhoto).toHaveBeenCalledTimes(2));
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-00" } });
@@ -450,6 +454,7 @@ describe("4. review fixes", () => {
     const overview = (await getPatientOverview(CEDAR, "SYN-002"))!;
     render(<PatientTimeline overview={overview} requesters={STAFF} saveComment={save} />);
     const day7 = screen.getByRole("heading", { name: "D7" }).closest("li")!;
+    fireEvent.click(within(day7).getByText("Add a comment"));
     const status = liveRegion(day7);
     expect(status).toHaveAttribute("aria-live", "polite");
     expect(status).toHaveTextContent("");
@@ -485,7 +490,7 @@ describe("4. review fixes", () => {
     expect(screen.getByText(`Patient ${long}`)).toHaveClass(styles.wrap);
     expect(screen.getByText(long.replace("-", "_"), { selector: "span" })).toHaveClass(styles.wrap);
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const done = (await finished()).closest("section")!;
     expect(done).toHaveClass(styles.wrap);
     expect(within(done).getByRole("link", { name: `Open ${long}` })).toHaveClass(styles.wrap);

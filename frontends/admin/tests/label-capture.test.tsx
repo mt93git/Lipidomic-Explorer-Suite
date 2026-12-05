@@ -35,19 +35,19 @@ describe("label capture", () => {
     typeLabel("YALE 003 D5");
     expect(screen.getByText("Patient YALE-003 · Day 5")).toBeVisible();
     expect(onConfirm).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(onConfirm).toHaveBeenCalledWith({ patient: "YALE-003", day: 5, raw: "YALE 003 D5" });
   });
 
   it("Change ID goes back to the text with what was read; a near-miss offers its suggestion", () => {
     render(<LabelCapture onConfirm={vi.fn()} />);
     typeLabel("Yale-003-D5");
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     expect(screen.getByLabelText("Label text")).toHaveValue("Yale-003-D5");
     typeLabel("Sample: Yale-003-D5");
     expect(screen.getByText(/inside other text/)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Use Patient Yale-003 · Day 5" }));
-    expect(screen.getByRole("button", { name: "Confirm" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeVisible();
   });
 
   it("scans a camera frame with BarcodeDetector, stops the camera and shows the confirm step, with no upload", async () => {
@@ -60,7 +60,7 @@ describe("label capture", () => {
     render(<LabelCapture onConfirm={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Scan barcode" }));
     expect(await screen.findByText("Patient Yale-003 · Day 5")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Confirm" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeVisible();
     expect(stop).toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(xhrOpen).not.toHaveBeenCalled();
@@ -73,7 +73,7 @@ describe("label capture", () => {
     expect(await screen.findByText(/looks like a medical record number/)).toBeVisible();
     expect(screen.getByLabelText("Label text")).toHaveValue("");
     expect(document.body.textContent).not.toContain("1234567");
-    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Confirm( |$)/ })).not.toBeInTheDocument();
     typeLabel("MR 1234567");
     expect(screen.getByLabelText("Label text")).toHaveValue("MR 1234567");
     expect(screen.getByText(/looks like a medical record number/)).toBeVisible();
@@ -91,7 +91,7 @@ describe("label capture", () => {
     expect(await screen.findByText("Patient Yale-012")).toBeVisible();
     expect(screen.getByAltText("The photo of the label")).toHaveAttribute("src", "blob:label-photo");
     expect(create).toHaveBeenCalledWith(photo);
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     expect(revoke).toHaveBeenCalledWith("blob:label-photo");
     // The same ID typed again has no photo beside it: the photo belonged to the reading that was changed.
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));

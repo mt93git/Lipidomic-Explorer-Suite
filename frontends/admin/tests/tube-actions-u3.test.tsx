@@ -469,8 +469,8 @@ describe("B. Request for Lipidomics", () => {
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "P-95" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    const done = (await screen.findByRole("heading", { name: "Tube recorded" })).closest("section")!;
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    const done = (await screen.findByRole("heading", { name: "Tube saved" })).closest("section")!;
     expect(done).toHaveTextContent("Requested forLipidomics");
     expect((await getPatientOverview(CEDAR, "P-95"))!.visits[0]).toMatchObject({ requestedFor: ["lipidomics"], lipidomicsRequestedBy: "example-staff" });
   });
@@ -492,11 +492,11 @@ describe("B. Request for Lipidomics", () => {
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "P-96" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await waitFor(() => expect(receive).toHaveBeenCalledTimes(1));
     expect(receive.mock.calls[0][0]).toMatchObject({ client: CEDAR.id, patient: "P-96", day: null, requestedFor: ["lipidomics"], partnerRecipient: null });
     expect(fold).not.toHaveAttribute("open");
-    expect(await screen.findByRole("heading", { name: "Tube recorded" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Tube saved" })).toBeInTheDocument();
   });
 
   it("is named Lipidomics after the others in Requested for", () => {

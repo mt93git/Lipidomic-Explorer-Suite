@@ -35,15 +35,16 @@ const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "SYN-0
 const request = () => screen.getByText("Order and request").closest("details")!;
 
 describe("P5: Receive a tube's visual layer", () => {
-  it("folds the order and the request into one closed line above the label, naming what is set", () => {
+  // Step 3 of the prototype plan: the line sits under the steps (on desktop "Ready to save" lists it beside them).
+  it("folds the order and the request into one closed line under the steps, naming what is set", () => {
     render(<ReceiveTube client={CEDAR} orders={ORDERS} patients={[]} receive={vi.fn()} today="2099-03-22" />);
     const details = request();
     expect(details).not.toHaveAttribute("open");
     expect(details).toContainElement(screen.getByLabelText("Arrived with order"));
     expect(details).toContainElement(screen.getByLabelText("Asked for by"));
     expect(within(details.querySelector("summary")!).getByText("No order · For nothing yet · Received today")).toBeInTheDocument();
-    // The label area follows the line, in view.
-    expect(details.compareDocumentPosition(screen.getByLabelText("Label text")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The label area comes first, in view.
+    expect(details.compareDocumentPosition(screen.getByLabelText("Label text")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(screen.getByLabelText("Label text")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Arrived with order"), { target: { value: "ORD044" } });
     fireEvent.click(within(details).getByRole("checkbox", { name: "Behaviour Atlas" }));
@@ -58,7 +59,7 @@ describe("P5: Receive a tube's visual layer", () => {
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(receive).not.toHaveBeenCalled();
     expect(request()).toHaveAttribute("open");
@@ -70,8 +71,8 @@ describe("P5: Receive a tube's visual layer", () => {
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    const heading = await screen.findByRole("heading", { name: "Tube recorded" });
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    const heading = await screen.findByRole("heading", { name: "Tube saved" });
     expect(heading.closest("section")!.querySelector(`svg.${styles.doneCheck}`)).not.toBeNull();
   });
 

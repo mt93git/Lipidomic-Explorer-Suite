@@ -9,8 +9,10 @@ import type { ClientIntake } from "@/lib/study-intake";
 // vision model (lib/label-vision.ts); the demo shows it anyway, with an example reader (receive/actions.ts). 0051: who
 // asked for the tube, what it is for and its reception date (today in New York by default). U2: the client's draws, for
 // the kind preselected and the notice of a draw already received, and its archived codes (never suggested).
-export function ReceiveTubePanel({ intake }: { intake: ClientIntake }) {
+// preset: Receive a tube for one patient (?patient= from the patient page), only a code of this client's live patients.
+export function ReceiveTubePanel({ intake, patient }: { intake: ClientIntake; patient?: string }) {
+  const preset = patient ? intake.patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code : undefined;
   return <ReceiveTube client={intake.client} orders={intake.orders} patients={intake.patients} receive={receiveTubeAction}
     requesters={intake.requesters} today={labToday()} draws={intake.draws} archived={intake.archived}
-    readPhoto={labelPhotoOffered() ? readLabelPhotoAction : undefined} />;
+    readPhoto={labelPhotoOffered() ? readLabelPhotoAction : undefined} preset={preset} />;
 }
