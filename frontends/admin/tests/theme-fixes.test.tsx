@@ -50,6 +50,13 @@ describe("theme: light by default, chosen per browser", () => {
     expect(actions.setTheme).toHaveBeenCalledWith("dark");
   });
 
+  it("the picker is compact (three icons, each named), and the top bar's tools keep their width so the search never covers them", () => {
+    render(<ThemeSwitch initial="system" />);
+    for (const radio of screen.getAllByRole("radio")) expect(radio.querySelector("svg")).not.toBeNull();
+    expect(screen.getByRole("radio", { name: "System" })).toHaveAttribute("title", "System");
+    expect(read("app/globals.css")).toMatch(/\n\.topbar-tools \{[^}]*flex: 0 0 auto;/);
+  });
+
   it("the picker is in the top bar's tools (the phone Menu on a phone)", () => {
     render(<AppShell session={demoSession}>Board</AppShell>);
     expect(document.getElementById("topbar-menu")).toContainElement(screen.getByRole("radiogroup", { name: "Theme" }));

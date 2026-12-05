@@ -33,7 +33,7 @@ small { font-size: var(--text-sm); }
 .search { display: flex; flex: 1; min-width: 110px; max-width: 350px; position: relative; }
 .search input { width: 100%; min-width: 0; color: white; border: 1px solid #7d90a3; border-radius: 5px; background: #243442; padding: 8px 12px; }
 .search input::placeholder { color: #bbc8d2; }
-.topbar-tools { display: flex; align-items: center; justify-content: flex-end; gap: 14px; flex: 1; min-width: 0; }
+.topbar-tools { display: flex; align-items: center; justify-content: flex-end; gap: 14px; flex: 0 0 auto; min-width: 0; margin-left: auto; }
 .menu-button { display: none; }
 .menu-backdrop { display: none; }
 .view-switch { display: flex; gap: 2px; background: #293b4a; padding: 3px; border-radius: 5px; white-space: nowrap; }
@@ -357,5 +357,7 @@ input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; min-wid
 .topbar .scope-menu :focus-visible { outline-color: var(--blue); }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .theme-switch { display: flex; gap: 2px; background: #293b4a; padding: 3px; border-radius: 5px; white-space: nowrap; }
-.theme-switch button { background: transparent; border: 0; padding: 5px 9px; color: #ced9e2; border-radius: 3px; font-size: var(--text-sm); }
+.theme-switch button { display: grid; place-items: center; width: 36px; background: transparent; border: 0; padding: 0; color: #ced9e2; border-radius: 3px; }
+/* Between the phone layout and a wide screen the user chip shows the avatar only, so the top bar fits. */
+@media (min-width: 761px) and (max-width: 1100px) { .user-chip > span:last-child { display: none; } }
 .theme-switch button[aria-checked="true"] { background: #e7eff6; color: #162230; }
