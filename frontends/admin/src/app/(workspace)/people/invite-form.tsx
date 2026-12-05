@@ -50,7 +50,7 @@ export function InviteForm({ clients, canInviteLab, actors, defaultClientId, day
       </div>
       <DemoActor actors={actors} id="invite-actor" hint="Lab roles need the demo Owner; client roles an Owner or Admin." />
       <div className={styles.inviteSubmit}>
-        <button className="button" disabled={pending}>{pending ? "Sending…" : "Send invitation"}</button>
+        <button className={`button ${styles.sendInvite}`} disabled={pending}>{pending ? "Sending…" : "Send invitation"}</button>
         <p className="muted">The invitation is valid for {days} days. It is emailed, and its link is shown here once to copy. Lab roles are given by the Owner only.</p>
       </div>
       {state.error && <FormAlert>{state.error}</FormAlert>}
