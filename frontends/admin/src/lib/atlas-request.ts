@@ -6,11 +6,14 @@ import { isAtlasBridgeCode, isCalendarDate, looksLikeRecordNumber } from "./atla
 import { DataError } from "./samples";
 import type { Visit } from "./study";
 
-export const REQUEST_DESTINATIONS = ["behaviour_atlas", "partner_centre"] as const;
+// lipidomics (0055, U3): the tube is wanted for Lipidomics; it only records the request (the derived samples are still
+// registered in an order through the Sample registry).
+export const REQUEST_DESTINATIONS = ["behaviour_atlas", "partner_centre", "lipidomics"] as const;
 export type RequestDestination = (typeof REQUEST_DESTINATIONS)[number];
-export const destinationLabels: Record<RequestDestination, string> = { behaviour_atlas: "Behaviour Atlas", partner_centre: "Partner centre" };
+export const destinationLabels: Record<RequestDestination, string> = { behaviour_atlas: "Behaviour Atlas", partner_centre: "Partner centre", lipidomics: "Lipidomics" };
 const ATLAS: RequestDestination = "behaviour_atlas";
 const PARTNER: RequestDestination = "partner_centre";
+const LIPIDOMICS: RequestDestination = "lipidomics";
 
 // The new arguments of admin.receive_tube (p_requested_by, p_requested_for, p_partner_recipient, p_received_on).
 export type RequestInput = { requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null };
@@ -97,7 +100,8 @@ export function newAtlasToken(): string {
 }
 
 // taken: the tokens other visits already hold (the database's UNIQUE retries on a collision; so does the demo).
-export type DemoIssuance = { token?: () => string; id: () => string; now?: string; taken?: ReadonlySet<string> };
+// author: the signed-in user, who the database stamps as the Lipidomics requester (auth.uid(), 0055).
+export type DemoIssuance = { token?: () => string; id: () => string; now?: string; taken?: ReadonlySet<string>; author?: string | null };
 export const takenTokens = (visits: readonly Pick<Visit, "tubeToken">[]): Set<string> => new Set(visits.flatMap(visit => visit.tubeToken ? [visit.tubeToken] : []));
 
 function freshToken(issuance: DemoIssuance): string {
@@ -142,5 +146,18 @@ export function mergeDemoRequests(visit: Visit, patientCode: string, input: Omit
   };
   if (merged.requestedFor?.includes(PARTNER) && !merged.partnerRecipient) throw new DataError(RECIPIENT_REQUIRED);
   if (looksLikeRecordNumber(merged.partnerRecipient)) throw new DataError(RECIPIENT_RECORD_NUMBER);
-  return input.requestedFor.includes(ATLAS) ? requestDemoAtlas(merged, patientCode, issuance) : merged;
+  const stamped = stampDemoLipidomics(visit, merged, issuance.author ?? null, issuance.now);
+  return input.requestedFor.includes(ATLAS) ? requestDemoAtlas(stamped, patientCode, issuance) : stamped;
+}
+
+// admin.stamp_lipidomics_request (0055): who asked for Lipidomics and when, the first time it appears; never again.
+function stampDemoLipidomics(before: Visit, after: Visit, author: string | null, now = new Date().toISOString()): Visit {
+  if (before.requestedFor?.includes(LIPIDOMICS) || !after.requestedFor?.includes(LIPIDOMICS)) return after;
+  return { ...after, lipidomicsRequestedBy: author, lipidomicsRequestedAt: now };
+}
+
+// admin.request_visit_lipidomics over the demo's visit: added once, with who and when; asking again changes nothing.
+export function requestDemoLipidomics(visit: Visit, author: string | null, now?: string): Visit {
+  if (visit.requestedFor?.includes(LIPIDOMICS)) return visit;
+  return stampDemoLipidomics(visit, { ...visit, requestedFor: [...(visit.requestedFor ?? []), LIPIDOMICS].sort() }, author, now);
 }

@@ -6,6 +6,7 @@ import { applyDemoState } from "../samples-demo";
 import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
 import { demoPeopleSeed } from "../people";
 import { standardName } from "../sample-label";
+import { getAppSession } from "../session";
 import { seedDemoStudies, type DemoStudyState } from "../study";
 import { intakeDraws, intakePatients, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
@@ -73,10 +74,10 @@ function clientPatients(db: Db, clientId: string) {
 }
 
 // PostgREST answers RANGE_PAGE rows at most (its max-rows, 1000 by default): a read that can pass that goes page by
-// page, in a stable order, as data/audit.ts's readIn does.
+// page, in a stable order, as data/audit.ts's readIn does. Also the patient page's Atlas marks (0055, data/studies.ts).
 const RANGE_PAGE = 1000;
 type Ranged = { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: DbError | null }> };
-async function readPaged<T>(query: () => Ranged): Promise<T[]> {
+export async function readPaged<T>(query: () => Ranged): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += RANGE_PAGE) {
     const { data, error } = await query().range(from, from + RANGE_PAGE - 1);
@@ -217,7 +218,9 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
   if (input.orderCode && !applyDemoState(demoOrders, await readDemoState()).some(order => order.code === input.orderCode && order.clientId === clientId)) {
     throw new DataError(`Order ${input.orderCode} is not an order of this client.`);
   }
-  const { state: next, result } = receiveTubeInDemo(state, clientId, input, () => crypto.randomUUID());
+  // The receiver is stamped as who asked for Lipidomics, as the database does with auth.uid() (0055).
+  const author = await (async () => (await getAppSession())?.userId ?? null)().catch(() => null);
+  const { state: next, result } = receiveTubeInDemo(state, clientId, input, () => crypto.randomUUID(), { author });
   await writeDemoStudies(next);
   return result;
 }

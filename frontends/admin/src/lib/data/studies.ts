@@ -1,6 +1,7 @@
 import "server-only";
+import { cleanNote, excludeDemoVisit, exclusionProblem, isExclusionReason, type AtlasExclusion, type ExclusionInput } from "../atlas-exclusion";
 import { atlasSkips, goesToAtlasByMatrix, type AtlasSkip } from "../atlas-matrix";
-import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, requestDemoAtlas, takenTokens } from "../atlas-request";
+import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
 import { isCalendarDate } from "../atlas-file-name";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
@@ -8,6 +9,7 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
 import { commentProblem, type TubeComment } from "../study-intake";
+import { readPaged } from "./study-intake";
 import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
@@ -201,15 +203,21 @@ type VisitRow = {
   id: string; patient_id: string; day: number | null; label: string | null; order_id: string | null; collection_time?: string | null;
   tube_token?: string | null; tube_issue?: string | null; requested_by?: string | null; requested_for?: string[] | null; partner_recipient?: string | null;
   received_on?: string | null; atlas_requested_at?: string | null; requested_for_cleared_at?: string | null;
+  lipidomics_requested_by?: string | null; lipidomics_requested_at?: string | null;
 };
 // 0054: a tube's comment, in the lab-only admin.visit_comment (never a column of admin.visit, which clients read).
 type CommentRow = { visit_id: string; comment: string | null; comment_by: string | null; comment_at: string | null };
+// 0055: a tube's exclusions from the Atlas, in the lab-only admin.visit_atlas_exclusion (same rule as the comment).
+type ExclusionRow = { visit_id: string; seq: number; excluded: boolean; reason: string | null; note: string; created_by: string | null; created_at: string };
+const EXCLUSION_COLUMNS = "visit_id, seq, excluded, reason, note, created_by, created_at";
 type SampleRow = { id: string; sample_code: string; order_id: string; matrix: string | null; visit_id: string | null; patient_term: string | null; time_point_term: string | null };
 type Db = Awaited<ReturnType<typeof admin>>;
 const SAMPLE_COLUMNS = "id, sample_code, order_id, matrix, visit_id, patient_term, time_point_term";
 const PATIENT_COLUMNS = "id, client_id, code, status, disease_category, diagnosis, age, sex, hospitalized, care_level, died_in_hospital, days_to_discharge";
 // 0051: the visit's requests and its Atlas token.
 const VISIT_COLUMNS = "id, patient_id, day, label, order_id, collection_time, tube_token, tube_issue, requested_by, requested_for, partner_recipient, received_on, atlas_requested_at, requested_for_cleared_at";
+// The patient page also reads who asked for Lipidomics and when (0055).
+const PATIENT_VISIT_COLUMNS = `${VISIT_COLUMNS}, lipidomics_requested_by, lipidomics_requested_at`;
 const none = { data: [], error: null };
 
 const toPatient = (row: PatientRow): Patient => ({
@@ -220,6 +228,10 @@ const toVisit = (row: VisitRow, orders: Map<string, OrderRef>): Visit => ({
   id: row.id, patientId: row.patient_id, day: row.day, label: row.label, orderCode: row.order_id ? orders.get(row.order_id)?.code ?? null : null, collectionTime: row.collection_time ?? null,
   tubeToken: row.tube_token, tubeIssue: row.tube_issue, requestedBy: row.requested_by, requestedFor: row.requested_for ?? undefined, partnerRecipient: row.partner_recipient,
   receivedOn: row.received_on, atlasRequestedAt: row.atlas_requested_at, requestClearedAt: row.requested_for_cleared_at,
+  lipidomicsRequestedBy: row.lipidomics_requested_by, lipidomicsRequestedAt: row.lipidomics_requested_at,
+});
+const toExclusion = (row: ExclusionRow): AtlasExclusion => ({
+  seq: row.seq, excluded: row.excluded, reason: isExclusionReason(row.reason) ? row.reason : null, note: row.note, by: row.created_by, at: row.created_at,
 });
 
 // The demo's samples the study pages can show: the synthetic studies', then this browser's registered ones.
@@ -310,7 +322,7 @@ export async function getPatientOverview(client: { id: string; name: string }, p
   if (found.error) throw refusal(found.error);
   const row = ((found.data ?? []) as PatientRow[]).find(item => item.code.toLowerCase() === pseudonym.trim().toLowerCase());
   if (!row) return null;
-  const visitRows = await db.from("visit").select(VISIT_COLUMNS).eq("patient_id", row.id).is("archived_at", null);
+  const visitRows = await db.from("visit").select(PATIENT_VISIT_COLUMNS).eq("patient_id", row.id).is("archived_at", null);
   if (visitRows.error) throw refusal(visitRows.error);
   const tubes = (visitRows.data ?? []) as VisitRow[];
   // Each tube's comment (0054): this page is lab staff's only, and so is admin.visit_comment.
@@ -326,9 +338,19 @@ export async function getPatientOverview(client: { id: string; name: string }, p
   const studyIds = [...new Set([...orders.values()].map(item => item.study_id).filter((id): id is string => Boolean(id)))];
   const studyRows = studyIds.length ? await db.from("study").select("id, client_id, code, title").in("id", studyIds).order("study_number") : none;
   if (studyRows.error) throw refusal(studyRows.error);
+  // 0055: each tube's exclusions from the Atlas in seq order (the highest is the current state); lab-only, as the
+  // comment. Page by page in a stable order (visit, seq: unique), so PostgREST's row cap never hides the latest mark.
+  const exclusionRows = tubes.length ? await readPaged<ExclusionRow>(() => db.from("visit_atlas_exclusion").select(EXCLUSION_COLUMNS)
+    .in("visit_id", tubes.map(item => item.id)).order("visit_id").order("seq")) : [];
+  const exclusions = new Map<string, AtlasExclusion[]>();
+  for (const row of exclusionRows) exclusions.set(row.visit_id, [...exclusions.get(row.visit_id) ?? [], toExclusion(row)]);
   const visits = tubes.map((item): Visit => {
     const note = comments.get(item.id);
-    return { ...toVisit(item, orders), ...(note ? { comment: note.comment, commentBy: note.comment_by, commentAt: note.comment_at } : {}) };
+    return {
+      ...toVisit(item, orders),
+      ...(note ? { comment: note.comment, commentBy: note.comment_by, commentAt: note.comment_at } : {}),
+      ...(exclusions.has(item.id) ? { atlasExclusions: exclusions.get(item.id) } : {}),
+    };
   });
   const visitIds = new Set(visits.map(item => item.id));
   return {
@@ -439,6 +461,56 @@ export async function setTubeComment(clientId: string, patientCode: string, visi
   const saved: TubeComment = { comment, commentBy: comment ? author : null, commentAt: comment ? new Date().toISOString() : null };
   await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? { ...visit, ...saved } : item) });
   return saved;
+}
+
+// Exclude a tube from the Atlas or include it again (0055, admin.set_visit_atlas_exclusion; the roles that receive
+// tubes): a reason from the list when excluding, a note of 10 to 280 characters, never a record-number-like text. A mark
+// in the Admin only: the token and what the Atlas reads stay. Only a visit of THAT patient of THAT client, as above.
+// author: the signed-in user, for the demo (the database takes auth.uid()). Answers the row written.
+export async function setAtlasExclusion(clientId: string, patientCode: string, visitId: string, input: ExclusionInput, author: string): Promise<AtlasExclusion> {
+  const problem = exclusionProblem(input);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { data, error } = await db.rpc("set_visit_atlas_exclusion", { p_visit_id: visitId, p_excluded: input.excluded, p_reason: input.reason, p_note: input.note });
+    if (error) throw atlasRefusal(error);
+    const saved = (data ?? {}) as Partial<ExclusionRow>;
+    return toExclusion({ visit_id: visitId, seq: saved.seq ?? 0, excluded: saved.excluded === true, reason: saved.reason ?? null, note: saved.note ?? cleanNote(input.note),
+      created_by: saved.created_by ?? null, created_at: saved.created_at ?? new Date().toISOString() });
+  }
+  const state = await demoState();
+  const { visit } = demoVisit(state, clientId, patientCode, visitId);
+  const { visit: next, saved } = excludeDemoVisit(visit, input, author);
+  await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? next : item) });
+  return saved;
+}
+
+// A tube's stored Atlas marks in seq order, read again (0055): what the panel shows when the store answers "already
+// excluded" or "not excluded" (someone else wrote first). Page by page, as the patient page. Only a visit of THAT
+// patient of THAT client.
+export async function getAtlasExclusionHistory(clientId: string, patientCode: string, visitId: string): Promise<AtlasExclusion[]> {
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const rows = await readPaged<ExclusionRow>(() => db.from("visit_atlas_exclusion").select(EXCLUSION_COLUMNS).eq("visit_id", visitId).order("seq"));
+    return rows.map(toExclusion);
+  }
+  const { visit } = demoVisit(await demoState(), clientId, patientCode, visitId);
+  return [...visit.atlasExclusions ?? []].sort((a, b) => a.seq - b.seq);
+}
+
+// Request a tube for Lipidomics (0055, admin.request_visit_lipidomics; the roles that receive tubes): who and when are
+// stamped once; asking again changes nothing. It only records the request. Only a visit of THAT patient of THAT client.
+export async function requestLipidomics(clientId: string, patientCode: string, visitId: string, author: string): Promise<void> {
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { error } = await db.rpc("request_visit_lipidomics", { p_visit_id: visitId });
+    if (error) throw atlasRefusal(error);
+    return;
+  }
+  const state = await demoState();
+  const { visit } = demoVisit(state, clientId, patientCode, visitId);
+  const next = requestDemoLipidomics(visit, author);
+  if (next !== visit) await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? next : item) });
 }
 
 function demoVisit(state: DemoStudyState, clientId: string, patientCode: string, visitId: string) {

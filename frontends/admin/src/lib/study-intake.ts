@@ -93,7 +93,7 @@ export function tubeSummary(patient: IntakePatient): string {
 // reused on the same reception date; a new visit's reception date defaults to today in New York, a reused visit keeps
 // its own. The reception's requests are merged into the visit (an Atlas request issues its token, or is refused).
 export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input: TubeInput, nextId: () => string,
-  options: { today?: string; token?: () => string } = {}): { state: DemoStudyState; result: TubeResult } {
+  options: { today?: string; token?: () => string; author?: string | null } = {}): { state: DemoStudyState; result: TubeResult } {
   // admin.receive_tube (0050) refuses a record-number-like code, with or without a request (review round 2, A24).
   if (looksLikeRecordNumber(input.patient)) throw new DataError(PATIENT_RECORD_NUMBER);
   const patients = [...state.patients];
@@ -118,7 +118,7 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
     : visits[index];
   const merged = mergeDemoRequests(visit, patient.code,
     { requestedBy: input.requestedBy ?? null, requestedFor: input.requestedFor ?? [], partnerRecipient: input.partnerRecipient ?? null },
-    { id: nextId, token: options.token, taken: takenTokens(visits.filter(other => other.id !== visit.id)) });
+    { id: nextId, token: options.token, taken: takenTokens(visits.filter(other => other.id !== visit.id)), author: options.author ?? null });
   if (visitCreated) visits.push(merged); else visits[index] = merged;
   return {
     state: { ...state, patients, visits },

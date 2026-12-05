@@ -19,7 +19,8 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: () => live.on ? { mock: false, url: "https://example.test", anonKey: "anon-example" } : { mock: true, url: "", anonKey: "" } }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
-vi.mock("@/app/(workspace)/patients/[pseudonym]/actions", () => ({ setAtlasAction: vi.fn(), setVisitRequestAction: vi.fn(), setVisitReceivedOnAction: vi.fn() }));
+vi.mock("@/app/(workspace)/patients/[pseudonym]/actions", () => ({ setAtlasAction: vi.fn(), setVisitRequestAction: vi.fn(), setVisitReceivedOnAction: vi.fn(),
+  requestLipidomicsAction: vi.fn(), saveAtlasExclusionAction: vi.fn() }));
 vi.mock("@/app/(workspace)/receive/actions", () => ({ receiveTubeAction: vi.fn(), readLabelPhotoAction: vi.fn() }));
 vi.mock("@/lib/action-redirect", () => ({ redirectAfterAction: async (url: string) => { throw new Error(`redirect:${url}`); } }));
 

@@ -7,7 +7,8 @@ import styles from "@/components/study.module.css";
 import { seedDemoStudies } from "@/lib/study";
 import { demoPatientOverview, demoStudyPool } from "@/lib/study-view";
 
-vi.mock("@/app/(workspace)/patients/[pseudonym]/actions", () => ({ setAtlasAction: vi.fn(), setVisitRequestAction: vi.fn(), setVisitReceivedOnAction: vi.fn() }));
+vi.mock("@/app/(workspace)/patients/[pseudonym]/actions", () => ({ setAtlasAction: vi.fn(), setVisitRequestAction: vi.fn(), setVisitReceivedOnAction: vi.fn(),
+  requestLipidomicsAction: vi.fn(), saveAtlasExclusionAction: vi.fn() }));
 
 // The patient page (0047): a patient of Example Cedar whose tubes feed two studies, STD001 (plasma and neutrophils,
 // ORD044 and ORD057) and STD002 (monocytes, ORD047). SYN-002's day 7 plasma (ORD044-S007) goes to the Atlas.
