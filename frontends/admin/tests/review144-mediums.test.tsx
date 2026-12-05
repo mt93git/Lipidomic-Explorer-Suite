@@ -85,7 +85,7 @@ describe("contrast and print (cross-review mediums)", () => {
   it("a skipped well keeps its readable fill and is marked by a dashed ring", () => {
     const body = rule(read("components/visual-map.module.css"), ".well > span.skip");
     expect(body).not.toMatch(/color-mix|opacity/);
-    expect(body).toMatch(/border-style: dashed;/);
+    expect(body).toMatch(/dashed/);
   });
   it("edges that identify a control use --field-line", () => {
     const globals = read("app/globals.css");
@@ -99,5 +99,23 @@ describe("contrast and print (cross-review mediums)", () => {
     const print = read("app/(workspace)/storage/print/page.tsx");
     expect(print).not.toMatch(/className=\{styles\.sheet\}/);
     expect(read("app/globals.css")).toMatch(/@media print \{\s*\.topbar, \.sidebar, \.skip-link, \.example-banner, \.menu-backdrop \{ display: none !important; \}/);
+  });
+});
+
+describe("short cross-review of PR 145 (2026-12-04)", () => {
+  it("no select's own padding lets the drawn chevron cover its text", () => {
+    expect(rule(read("app/globals.css"), "select")).toMatch(/padding-right: 40px !important;/);
+  });
+  it("a skipped well has its own high-contrast dashed ring", () => {
+    expect(rule(read("components/visual-map.module.css"), ".well > span.skip")).toMatch(/border: 2px dashed var\(--ink\);/);
+  });
+  it("the client guide never prints over a page", () => {
+    expect(read("components/companion/companion.module.css")).toMatch(/@media print\{\.dock,\.fly,\.pop,\.ring,\.tip\{display:none!important\}\}/);
+  });
+  it("the logo is one responsive image that keeps its name on a phone", () => {
+    const logo = read("components/lab-logo.tsx");
+    expect(logo).toMatch(/<picture className="lab-logo">/);
+    expect(logo).toMatch(/<source media="\(max-width: 760px\)"/);
+    expect(logo.match(/alt=/g)).toHaveLength(1);
   });
 });

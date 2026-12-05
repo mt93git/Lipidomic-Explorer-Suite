@@ -63,3 +63,5 @@
 /* A narrow phone has no room for the brand's badge next to the dock and Menu (the sidebar strip below names the portal). */
 @media (max-width:480px){:global(.topbar):has(> .slot) :global(.badge){display:none}}
 .said{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Never on paper (short cross-review of PR 145): the guide printed over Choose a client. */
+@media print{.dock,.fly,.pop,.ring,.tip{display:none!important}}

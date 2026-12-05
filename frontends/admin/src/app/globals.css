@@ -370,7 +370,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .panel h2, .panel-heading h2 { font-family: var(--font-body), "Nunito Sans", sans-serif; font-size: 20px; font-weight: 800; letter-spacing: 0; line-height: 1.3; margin-bottom: 6px; }
 .chev { display: inline-block; flex: none; width: 12px; height: 8px; margin-left: 2px; vertical-align: middle; background: currentColor; -webkit-mask: var(--chev-mask) no-repeat center / contain; mask: var(--chev-mask) no-repeat center / contain; transition: transform .15s ease; }
 [aria-expanded="true"] > .chev, details[open] > summary .chev, .chev[data-open] { transform: rotate(180deg); }
-select { appearance: none; -webkit-appearance: none; padding-right: 40px; background-image: var(--select-chev) !important; background-repeat: no-repeat !important; background-position: right 14px center !important; background-size: 12px 8px !important; }
+select { appearance: none; -webkit-appearance: none; padding-right: 40px !important; background-image: var(--select-chev) !important; background-repeat: no-repeat !important; background-position: right 14px center !important; background-size: 12px 8px !important; }
 input[type="search"] { background-image: var(--search-icon); background-repeat: no-repeat; background-position: 14px center; background-size: 16px 16px; padding-left: 40px; }
 input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
 .topbar .search input { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M7 12.5a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11Zm4-1.5 3.5 3.5' fill='none' stroke='%23bbc8d2' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: 12px center; background-size: 16px 16px; padding-left: 38px; }
@@ -386,12 +386,14 @@ input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; }
    thin rule between the lab and the app's name. */
 .brand:hover, .brand:focus-visible { text-decoration: none; }
 .lab-logo { display: inline-flex; align-items: center; padding-right: 12px; margin-right: 2px; border-right: 1px solid #3d5266; }
-.lab-logo img { display: block; width: auto; }
-.lab-logo-full { height: 38px; }
-.lab-logo-mark { display: none !important; height: 30px; }
+.lab-logo img { display: block; width: auto; height: 38px; }
 @media (max-width: 760px) {
   .lab-logo { padding-right: 8px; }
-  .lab-logo-full { display: none !important; }
-  .lab-logo-mark { display: block !important; }
+  .lab-logo img { height: 30px; }
   .brand-name { font-size: 20px; }
+}
+/* On the narrowest phones the name steps down so the badge never meets Menu. */
+@media (max-width: 400px) {
+  .brand-name { font-size: 18px; }
+  .brand { gap: 7px; }
 }
