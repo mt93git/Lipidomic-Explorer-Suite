@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { printLabelName } from "@/app/(workspace)/receive/label/label-layout";
 import Link from "@/components/app-link";
 import { AtlasFileName } from "@/components/atlas-file-name";
 import { LabelCapture, type ConfirmedLabel } from "@/components/label-capture";
@@ -273,7 +274,8 @@ function TubeDone({ client, result, names, saveComment, onAnother, ref }: DonePr
       <button type="button" className="button" onClick={onAnother}>Receive another tube</button>
       {code && <Link className={`button secondary ${styles.wrap}`} href={patientHref(client, code)}>Open {code}</Link>}
       {/* Print label (2026-12-04): the tube's label page in a new tab, for the browser's print dialog. */}
-      {tube?.visitId && <Link className="button secondary" href={`/receive/label?visit=${encodeURIComponent(tube.visitId)}`} target="_blank" rel="noopener noreferrer">Print label</Link>}
+      {tube?.visitId && <Link className="button secondary" href={`/receive/label?visit=${encodeURIComponent(tube.visitId)}`} target="_blank" rel="noopener noreferrer"
+        aria-label={printLabelName(code, tube.day, tube.receivedOn)}>Print label</Link>}
     </div>
   </section>;
 }

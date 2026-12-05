@@ -2,7 +2,10 @@
 // It applies filters, ordering (Postgres defaults: ASC puts NULLs last, DESC puts NULLs first), limit and
 // maybeSingle to plain rows, so a test sees which row a query really selects. Optional unique checks return
 // the 23505 error Postgres would. An optional row cap (maxRows) cuts every answer as PostgREST's max-rows does (1000
-// by default), so a read that goes past it must page with range(). Only the builder methods the adapters use exist.
+// by default), so a read that goes past it must page with range(). With the embeds option, embedded many-to-one
+// resources in select() ("alias:table!inner(columns)") are joined on <table>_id = table.id for a table the test gives,
+// a filter on "alias.column" applies to the embedded row, and !inner drops a row whose embedded row is missing or
+// filtered out; without it, rows come back as the test wrote them (pre-shaped embeds). Only the builder methods the adapters use exist.
 type Row = Record<string, unknown>;
 type Result = { data: unknown; error: { code: string; message: string } | null; count?: number };
 type Unique = (row: Row, others: Row[]) => string | null;
@@ -18,16 +21,26 @@ class Query implements PromiseLike<Result> {
   private patch?: Row;
   private insertRow?: Row;
   private counted?: { head: boolean };
+  private embeds: { alias: string; table: string; inner: boolean }[] = [];
+  private embedFilters = new Map<string, ((row: Row) => boolean)[]>();
 
-  constructor(private rows: Row[], private unique?: Unique, private maxRows?: number) {}
+  constructor(private rows: Row[], private unique?: Unique, private maxRows?: number, private tables?: Record<string, Row[]>) {}
 
   // { count: "exact", head: true }: the number of matching rows in `count`, and no rows when head is set.
-  select(_columns?: string, options?: { count?: "exact"; head?: boolean }) {
+  select(columns?: string, options?: { count?: "exact"; head?: boolean }) {
     if (options?.count) this.counted = { head: options.head === true };
+    if (this.tables) for (const [, alias, table, inner] of (columns ?? "").matchAll(/(?:(\w+):)?(\w+)(!inner)?\(/g)) this.embeds.push({ alias: alias ?? table, table, inner: Boolean(inner) });
     return this;
   }
-  eq(column: string, value: unknown) { this.filters.push(row => row[column] === value); return this; }
-  is(column: string, value: null) { this.filters.push(row => nil(row[column]) === value); return this; }
+  // A filter on "alias.column" goes to that embedded resource.
+  private where(column: string, test: (value: unknown) => boolean) {
+    const dot = this.tables ? column.indexOf(".") : -1;
+    if (dot < 0) this.filters.push(row => test(row[column]));
+    else this.embedFilters.set(column.slice(0, dot), [...this.embedFilters.get(column.slice(0, dot)) ?? [], row => test(row[column.slice(dot + 1)])]);
+    return this;
+  }
+  eq(column: string, value: unknown) { return this.where(column, found => found === value); }
+  is(column: string, value: null) { return this.where(column, found => nil(found) === value); }
   in(column: string, values: unknown[]) { this.filters.push(row => values.includes(row[column])); return this; }
   not(column: string, operator: string, value: null) {
     if (operator !== "is") throw new Error(`fake-postgrest: not.${operator} is not implemented`);
@@ -54,6 +67,17 @@ class Query implements PromiseLike<Result> {
       return { data: null, error: null };
     }
     let rows = this.rows.filter(row => this.filters.every(filter => filter(row)));
+    if (this.embeds.length && !this.patch) rows = rows.flatMap(row => {
+      const joined: Row = { ...row };
+      for (const { alias, table, inner } of this.embeds) {
+        if (!this.tables?.[table]) continue; // a resource the test did not give as a table keeps its rows as written
+        const tests = this.embedFilters.get(alias) ?? [];
+        const other = (this.tables?.[table] ?? []).find(item => item.id === row[`${table}_id`] && tests.every(test => test(item))) ?? null;
+        if (!other && inner) return [];
+        joined[alias] = other;
+      }
+      return [joined];
+    });
     if (this.patch) {
       for (const row of rows) {
         const next = { ...row, ...this.patch };
@@ -89,6 +113,6 @@ class Query implements PromiseLike<Result> {
   }
 }
 
-export function fakePostgrest(tables: Record<string, Row[]>, unique: Record<string, Unique> = {}, options: { maxRows?: number } = {}) {
-  return { from: (table: string) => new Query((tables[table] ??= []), unique[table], options.maxRows) };
+export function fakePostgrest(tables: Record<string, Row[]>, unique: Record<string, Unique> = {}, options: { maxRows?: number; embeds?: boolean } = {}) {
+  return { from: (table: string) => new Query((tables[table] ??= []), unique[table], options.maxRows, options.embeds ? tables : undefined) };
 }

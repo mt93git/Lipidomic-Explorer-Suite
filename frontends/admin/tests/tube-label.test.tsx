@@ -31,7 +31,7 @@ const { createAdminClient } = await import("@/lib/supabase/server");
 const { default: LabelPage } = await import("@/app/(workspace)/receive/label/page");
 const { default: PatientPage } = await import("@/app/(workspace)/patients/[pseudonym]/page");
 const { LabelSheet } = await import("@/app/(workspace)/receive/label/label-sheet");
-const { LABEL_SIZES, LABEL_SIZE_KEY, MIN_CODE_PT, fitCode, innerMm, tubeLabelText, CHAR_EM, PT_PER_MM } = await import("@/app/(workspace)/receive/label/label-layout");
+const { LABEL_SIZES, LABEL_SIZE_KEY, MIN_CODE_PT, MIN_READABLE_PT, fitCode, innerMm, lineEm, tubeLabelText, PT_PER_MM } = await import("@/app/(workspace)/receive/label/label-layout");
 const { getTubeLabel } = await import("@/lib/data/studies");
 const { readDemoStudies, writeDemoStudies } = await import("@/lib/data/demo-store");
 const { viewCookie } = await import("@/lib/auth-cookies");
@@ -97,6 +97,26 @@ describe("/receive/label: the label of the tube asked for, and nothing else of t
     expect(tubeLabelText("SYN-001", 5)).toBe("SYN-001-D5");
     expect(tubeLabelText("SYN-001", null)).toBe("SYN-001");
   });
+
+  // Review of the label (2026-12-04): the database (visit.day BETWEEN -99999 AND 99999, admin.receive_tube), Receive
+  // a tube's day field (-?\d{1,5}) and its action (|day| <= 99999) all accept a day before baseline, and the label
+  // prints it "D-5". The reader takes the minus right after a final D as the day's sign, and only there.
+  it("a negative day survives the round trip: D-5 at the end of a label is day -5", () => {
+    for (const [code, day] of [["P-31", -5], ["P-31", 0], ["P-31", 5], ["SYN-001", -5], ["SYN-001", 0], ["SYN-001", 5], ["Donor-24", -365]] as const) {
+      expect(readSampleLabel(tubeLabelText(code, day)).label, `${code} ${day}`).toMatchObject({ patient: code, day });
+    }
+    expect(tubeLabelText("P-31", -5)).toBe("P-31-D-5");
+    expect(readSampleLabel("P-31-D5").label).toMatchObject({ patient: "P-31", day: 5 });
+    expect(readSampleLabel("p31 d-5").label).toMatchObject({ patient: "P-31", day: -5 });
+    // A code that merely contains a hyphen does not change.
+    for (const [text, patient] of [["Yale-003", "Yale-003"], ["SYN-001", "SYN-001"], ["D-5", "Donor-5"], ["P-31", "P-31"]] as const) {
+      const label = readSampleLabel(text).label;
+      expect(label, text).toMatchObject({ patient });
+      expect(label?.day, text).toBeUndefined();
+    }
+    // Not at the end (a tube number follows): read as before.
+    expect(readSampleLabel("P-31-D-5-T2").label).toMatchObject({ patient: "P-31", day: 5, tube: 2 });
+  });
 });
 
 describe("/receive/label: the patient page's guard", () => {
@@ -136,7 +156,7 @@ describe("/receive/label: the patient page's guard", () => {
           { id: id(5), client_id: B, patient_id: "p3", day: 0, received_on: "2099-01-01", archived_at: null },
         ],
         visit_comment: [{ visit_id: id(1), comment: SECRET.comment, comment_by: "u1", comment_at: "2099-01-15T12:00:00Z" }],
-      });
+      }, {}, { embeds: true });
       vi.mocked(createAdminClient).mockResolvedValue({ schema: () => db } as never);
     }
     const clients = [{ id: A, name: "Example client with a long synthetic name" }];
@@ -152,6 +172,32 @@ describe("/receive/label: the patient page's guard", () => {
       live.on = true;
       liveDb();
       for (const visit of [id(3), id(4), id(5), id(99), "not-a-uuid"]) expect(await getTubeLabel(clients, visit), visit).toBeNull();
+    });
+
+    // Review of the label: one projected read by visit id (the visit, its patient's code, its client's short code),
+    // never the client's roster, so PostgREST's row cap cannot hide the tube, and every answer costs the same read.
+    it("one read by visit id: a patient beyond the API's row cap gets its label, and not found costs the same", async () => {
+      live.on = true;
+      const patients = Array.from({ length: 5 }, (_, n) => ({ id: `cap-p${n}`, client_id: A, code: `SYN-${300 + n}`, status: "complete", archived_at: null }));
+      const db = fakePostgrest({
+        client: [{ id: A, code: "CL-007", name: "Example A" }, { id: B, code: "CL-008", name: "Example B" }],
+        patient: [...patients, { id: "cap-old", client_id: A, code: "SYN-399", status: "complete", archived_at: "2099-01-01T00:00:00Z" }, { id: "cap-b", client_id: B, code: "SYN-001", status: "complete", archived_at: null }],
+        visit: [
+          ...patients.map((patient, n) => ({ id: id(10 + n), client_id: A, patient_id: patient.id, day: n - 1, received_on: `2099-01-1${n}`, archived_at: null })),
+          { id: id(20), client_id: A, patient_id: "cap-p4", day: 9, received_on: "2099-01-20", archived_at: "2099-01-21T00:00:00Z" },
+          { id: id(21), client_id: A, patient_id: "cap-old", day: 0, received_on: "2099-01-01", archived_at: null },
+          { id: id(22), client_id: B, patient_id: "cap-b", day: 0, received_on: "2099-01-01", archived_at: null },
+        ],
+      }, {}, { maxRows: 2, embeds: true });
+      const from = vi.spyOn(db, "from");
+      vi.mocked(createAdminClient).mockResolvedValue({ schema: () => db } as never);
+      expect(await getTubeLabel(clients, id(14))).toEqual({ patient: "SYN-304", day: 3, receivedOn: "2099-01-14", clientCode: "CL-007" });
+      expect(await getTubeLabel(clients, id(10))).toEqual({ patient: "SYN-300", day: -1, receivedOn: "2099-01-10", clientCode: "CL-007" });
+      for (const visit of [id(14), id(20), id(21), id(22), id(99)]) {
+        from.mockClear();
+        await getTubeLabel(clients, visit);
+        expect(from.mock.calls.map(([table]) => table), visit).toEqual(["visit"]);
+      }
     });
   });
 });
@@ -196,7 +242,7 @@ describe("label size", () => {
 
 describe("long codes fit", () => {
   // The width a line of bold monospace takes at a font size, against the label's width inside its 2 mm padding.
-  const widthMm = (line: string, pt: number) => line.length * CHAR_EM * pt / PT_PER_MM;
+  const widthMm = (line: string, pt: number) => lineEm(line) * pt / PT_PER_MM;
   it("a usual code stays on one line, large, on every size", () => {
     for (const size of LABEL_SIZES) {
       const fit = fitCode("SYN-001-D5", size);
@@ -210,19 +256,65 @@ describe("long codes fit", () => {
     const wide = fitCode(long, LABEL_SIZES[1]);
     expect(wide.lines).toEqual([long]);
     expect(wide.pt).toBeGreaterThanOrEqual(MIN_CODE_PT);
-    const small = fitCode(long, LABEL_SIZES.find(size => size.id === "25x25")!);
-    expect(small.lines).toEqual(["SYNTHETICSTUDY-000123-", "D365"]);
-    expect(small.lines.join("")).toBe(long);
+    const short = "SYN-000123-D365";
+    const small = fitCode(short, LABEL_SIZES.find(size => size.id === "25x25")!);
+    expect(small.lines).toEqual(["SYN-000123-", "D365"]);
+    expect(small.lines.join("")).toBe(short);
+    expect(small.pt).toBeGreaterThanOrEqual(MIN_READABLE_PT);
+    expect(small.fits).toBe(true);
     for (const line of small.lines) expect(widthMm(line, small.pt)).toBeLessThanOrEqual(21);
   });
   it("the label wraps only where the fit says: one block per line, no wrapping inside a line", () => {
-    render(<LabelSheet code="SYNTHETICSTUDY-000123-D365" receivedOn="2099-01-15" clientCode="CL-001"/>);
+    render(<LabelSheet code="SYN-000123-D365" receivedOn="2099-01-15" clientCode="CL-001"/>);
     fireEvent.change(screen.getByLabelText("Label size"), { target: { value: "25x25" } });
     const code = screen.getByTestId("label-code");
-    expect([...code.children].map(line => line.textContent)).toEqual(["SYNTHETICSTUDY-000123-", "D365"]);
-    expect(code.textContent).toBe("SYNTHETICSTUDY-000123-D365");
+    expect([...code.children].map(line => line.textContent)).toEqual(["SYN-000123-", "D365"]);
+    expect(code.textContent).toBe("SYN-000123-D365");
     const css = read("app/(workspace)/receive/label/label.module.css");
     expect(css).toMatch(/\.line \{[^}]*white-space: nowrap;/);
+  });
+});
+
+// Review of the label: a label that cannot be read is not printed. Below 6 pt (after the one wrap) the size is refused
+// in place of the preview and Print is disabled for it; nothing is ever clipped.
+describe("a code that does not fit", () => {
+  const widthMm = (line: string, pt: number) => lineEm(line) * pt / PT_PER_MM;
+  const tiny = LABEL_SIZES.find(size => size.id === "25x25")!;
+  it("is refused below 6 pt after the one wrap, on that size only", () => {
+    const long = "SYNTHETICSTUDY-000123-D365";
+    const fit = fitCode(long, tiny);
+    expect(fit.fits).toBe(false);
+    expect(fit.pt).toBeLessThan(MIN_READABLE_PT);
+    expect(MIN_READABLE_PT).toBe(6);
+    expect(fitCode(long, LABEL_SIZES[1]).fits).toBe(true);
+    expect(fitCode("SYN-001-D5", tiny).fits).toBe(true);
+  });
+
+  it("counts any character outside printable ASCII as a full em, so a wide code never overflows", () => {
+    expect(lineEm("SYN-1")).toBeCloseTo(5 * 0.62);
+    expect(lineEm("ＳＹＮ-1")).toBeCloseTo(3 + 2 * 0.62);
+    expect(lineEm("Sé")).toBeCloseTo(0.62 + 1);
+    for (const size of LABEL_SIZES) {
+      const fit = fitCode("ＳＹＮ-００１", size);
+      if (!fit.fits) continue;
+      for (const line of fit.lines) expect(widthMm(line, fit.pt), size.id).toBeLessThanOrEqual(innerMm(size).width);
+    }
+    const wide = "患者患者患者患者患者患者-患者患者患者患者患者患者"; // 13 em on a line once wrapped: under 6 pt on 25 x 25 mm
+    expect(fitCode(wide, tiny).fits).toBe(false);
+  });
+
+  it("shows why in place of the preview and disables Print for that size", async () => {
+    render(<LabelSheet code="SYNTHETICSTUDY-000123-D365" receivedOn="2099-01-15" clientCode="CL-001"/>);
+    expect(screen.getByRole("figure", { name: "Tube label SYNTHETICSTUDY-000123-D365" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Print" })).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("Label size"), { target: { value: "25x25" } });
+    expect(screen.getByText("This code does not fit a 25 x 25 mm label. Choose a larger size.")).toBeVisible();
+    expect(screen.queryByRole("figure")).toBeNull();
+    expect(screen.queryByTestId("label-code")).toBeNull();
+    expect(screen.getByRole("button", { name: "Print" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Label size"), { target: { value: "89x28" } });
+    expect(screen.queryByText(/does not fit/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Print" })).toBeEnabled();
   });
 });
 
@@ -252,7 +344,8 @@ describe("Print label buttons", () => {
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     const done = (await screen.findByRole("heading", { name: "Tube recorded" })).closest("section")!;
-    const print = within(done).getByRole("link", { name: "Print label" });
+    const print = within(done).getByRole("link", { name: "Print label of SYN-001 day 21" });
+    expect(print).toHaveTextContent(/^Print label$/);
     expect(print).toHaveAttribute("href", "/receive/label?visit=v-1");
     expect(print).toHaveAttribute("target", "_blank");
     expect(print.getAttribute("rel")?.split(" ")).toContain("noopener");
@@ -261,13 +354,32 @@ describe("Print label buttons", () => {
     expect(within(done).getByRole("link", { name: "Open SYN-001" })).toBeVisible();
   });
 
+  it("Receive a tube: a tube with a pending day is named by its reception date", async () => {
+    const receive = vi.fn().mockResolvedValue({ ok: true, message: "SYN-001 · day pending", tube: { patient: "SYN-001", day: null, patientCreated: false, visitCreated: true, visitId: "v-2",
+      receivedOn: "2099-03-01", token: null, issue: null, requestedFor: [], readBack: true, storedCode: "SYN-001" } });
+    render(<ReceiveTube client={{ id: "example-cedar", name: "Example Cedar" }} orders={[]} patients={[{ code: "SYN-001", days: [0], pending: 0 }]} receive={receive} today="2099-03-01" />);
+    fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    const done = (await screen.findByRole("heading", { name: "Tube recorded" })).closest("section")!;
+    const print = within(done).getByRole("link", { name: "Print label of SYN-001, received 2099-03-01" });
+    expect(print).toHaveTextContent(/^Print label$/);
+    expect(print).toHaveAttribute("href", "/receive/label?visit=v-2");
+  });
+
   it("the patient page: a quiet Print label on each tube, outside Edit, for that tube", () => {
-    const overview = demoPatientOverview(seedDemoStudies(), { id: "example-cedar", name: "Example Cedar" }, "SYN-002", demoStudyPool())!;
+    const seeded = demoPatientOverview(seedDemoStudies(), { id: "example-cedar", name: "Example Cedar" }, "SYN-002", demoStudyPool())!;
+    const extra = [{ id: "label-pending", patientId: seeded.patient.id, day: null, label: null, receivedOn: "2099-03-01", requestedFor: [] },
+      { id: "label-before", patientId: seeded.patient.id, day: -5, label: null, receivedOn: "2099-02-20", requestedFor: [] }];
+    const overview = { ...seeded, visits: [...seeded.visits, ...extra] };
     render(<PatientTimeline overview={overview} />);
+    expect(overview.visits.some(visit => visit.day !== null)).toBe(true);
     for (const visit of overview.visits) {
       const tube = document.getElementById(`visit-${visit.id}`)!;
       const print = within(tube).getAllByRole("link").filter(link => link.textContent === "Print label");
       expect(print).toHaveLength(1);
+      expect(print[0]).toHaveAccessibleName(visit.day === null ? `Print label of SYN-002, received ${visit.receivedOn}` : `Print label of SYN-002 day ${visit.day}`);
       expect(print[0]).toHaveAttribute("href", `/receive/label?visit=${encodeURIComponent(visit.id)}`);
       expect(print[0]).toHaveAttribute("target", "_blank");
       expect(print[0].getAttribute("rel")?.split(" ")).toContain("noopener");

@@ -360,43 +360,30 @@ export async function getPatientOverview(client: { id: string; name: string }, p
   };
 }
 
-// Print label (2026-12-04): what one tube's label shows, only for a tube the patient page shows. The visit names its
-// patient and client; the client must be one of `clients` (the session's), and the tube is then read through
-// getPatientOverview, the patient page's own read. Null for an unknown or archived visit, an archived patient's visit
+// Print label (2026-12-04): what one tube's label shows, only for a tube the patient page shows: a live visit of a live
+// patient of a client in `clients` (the session's). Null for an unknown or archived visit, an archived patient's visit
 // or another client's. clientCode: the client's code as Clients shows it (CL-001), never its name.
+// Review of the label: ONE projected read by visit id (the visit, its patient's code and its client's short code, live
+// rows only), then the session check, so PostgREST's row cap can never hide the tube (no roster of the client is read)
+// and every answer, found or not, costs the same read.
 export type TubeLabel = { patient: string; day: number | null; receivedOn: string | null; clientCode: string | null };
+type TubeLabelRow = { client_id: string; day: number | null; received_on: string | null; patient: { code: string } | null; client: { code: string | null } | null };
 export async function getTubeLabel(clients: readonly { id: string; name: string }[], visitId: string): Promise<TubeLabel | null> {
-  const owner = await visitOwner(visitId);
-  const client = owner ? clients.find(item => item.id === owner.clientId) : undefined;
-  if (!owner || !client) return null;
-  const overview = await getPatientOverview(client, owner.patient);
-  const visit = overview?.visits.find(item => item.id === visitId);
-  if (!overview || !visit) return null;
-  return { patient: overview.patient.code, day: visit.day, receivedOn: visit.receivedOn ?? null, clientCode: await clientCode(client.id) };
-}
-async function visitOwner(visitId: string): Promise<{ clientId: string; patient: string } | null> {
+  const inSession = (clientId: string) => clients.some(item => item.id === clientId);
   if (!live()) {
     const state = await demoState();
     const visit = state.visits.find(item => item.id === visitId);
     const patient = visit ? state.patients.find(item => item.id === visit.patientId) : undefined;
-    return patient ? { clientId: patient.clientId, patient: patient.code } : null;
+    if (!visit || !patient || !inSession(patient.clientId)) return null;
+    return { patient: patient.code, day: visit.day, receivedOn: visit.receivedOn ?? null, clientCode: (await getClient(patient.clientId))?.code ?? null };
   }
   if (!isUuid(visitId)) return null;
-  const db = await admin();
-  const visit = await db.from("visit").select("patient_id, client_id").eq("id", visitId).is("archived_at", null).maybeSingle();
-  if (visit.error) throw refusal(visit.error);
-  const row = visit.data as { patient_id: string; client_id: string } | null;
-  if (!row) return null;
-  const patient = await db.from("patient").select("code").eq("id", row.patient_id).eq("client_id", row.client_id).is("archived_at", null).maybeSingle();
-  if (patient.error) throw refusal(patient.error);
-  const code = (patient.data as { code: string } | null)?.code;
-  return code ? { clientId: row.client_id, patient: code } : null;
-}
-async function clientCode(clientId: string): Promise<string | null> {
-  if (!live()) return (await getClient(clientId))?.code ?? null;
-  const found = await (await admin()).from("client").select("code").eq("id", clientId).maybeSingle();
+  const found = await (await admin()).from("visit").select("client_id, day, received_on, patient!inner(code, archived_at), client(code)")
+    .eq("id", visitId).is("archived_at", null).is("patient.archived_at", null).maybeSingle();
   if (found.error) throw refusal(found.error);
-  return (found.data as { code: string | null } | null)?.code ?? null;
+  const row = found.data as TubeLabelRow | null;
+  if (!row?.patient || !inSession(row.client_id)) return null;
+  return { patient: row.patient.code, day: row.day, receivedOn: row.received_on ?? null, clientCode: row.client?.code ?? null };
 }
 
 // Mark a sample as going to the Behaviour Atlas, or unmark it (admin.set_sample_destination; lab writers). The

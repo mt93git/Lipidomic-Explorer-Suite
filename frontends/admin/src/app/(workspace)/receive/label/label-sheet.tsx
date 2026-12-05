@@ -25,7 +25,8 @@ function choose(id: string) {
 // Print label (2026-12-04): the size choice (remembered in this browser), Print and one line of help, then the label
 // at its real size. Only the label goes on paper: the printed page is set to the label's size with no margin (@page,
 // injected for the size chosen), the tools and the app's chrome are hidden (label.module.css), and the sheet is always
-// light.
+// light. A code that cannot be read at 6 pt on the size chosen is not shown and cannot be printed on it (review of the
+// label): a notice takes the preview's place and Print is disabled until a larger size is chosen.
 export function LabelSheet({ code, receivedOn, clientCode }: { code: string; receivedOn: string | null; clientCode: string | null }) {
   const size = labelSize(useSyncExternalStore(subscribe, chosenSize, () => DEFAULT_LABEL_SIZE));
   const fit = fitCode(code, size);
@@ -42,17 +43,17 @@ export function LabelSheet({ code, receivedOn, clientCode }: { code: string; rec
             {LABEL_SIZES.map(item => <option key={item.id} value={item.id}>{sizeName(item)}</option>)}
           </select>
         </div>
-        <PrintButton />
+        {fit.fits ? <PrintButton /> : <button type="button" className="button" disabled>Print</button>}
       </div>
       <p className={styles.help}>Choose the label printer and &apos;Actual size&apos; in the print dialog.</p>
     </div>
-    <div className={styles.preview}>
+    {!fit.fits ? <p className="notice warning" role="status">{`This code does not fit a ${size.width} x ${size.height} mm label. Choose a larger size.`}</p> : <div className={styles.preview}>
       <figure className={styles.label} aria-label={`Tube label ${code}`} style={{ width: `${size.width}mm`, height: `${size.height}mm` }}>
         <div className={styles.code} data-testid="label-code" style={{ fontSize: `${fit.pt}pt` }}>
           {fit.lines.map((line, index) => <span className={styles.line} key={index}>{line}</span>)}
         </div>
         {meta && <div className={styles.meta} data-testid="label-meta" style={{ fontSize: `${fitMeta(meta, size)}pt` }}>{meta}</div>}
       </figure>
-    </div>
+    </div>}
   </div>;
 }
