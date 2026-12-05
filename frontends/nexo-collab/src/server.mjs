@@ -69,7 +69,7 @@ export async function start({ port, dbPath, restUrl, anonKey, path = '/collab', 
       // Only a document with an origin (written by POST /collab/projects) has an R session to open.
       const meta = connection.document.getMap('meta');
       const project = engine && meta.has('origin') ? meta.get('project') : null;
-      if (project) engine.connect(connection.document, context.userId)
+      if (project) engine.connect(connection.document, context.userId, (id, workspace) => auth.dataset(context.token, id, workspace))
         .catch(e => console.warn(JSON.stringify({ engine: e.code ?? e.message, project })));
       connections.set(`${socketId}:${documentName}`, { stop, project, connection });
     },

@@ -15,7 +15,8 @@ async function setup(t) {
     disabled: [{ caller: 'disabled-id', caller_view: 'client', client_id: client, members_prepare: false }],
     member: [{ caller: 'member-id', caller_view: 'client', client_id: client }],
     stranger: [{ caller: 'stranger-id', caller_view: 'client', client_id: 'cccccccc-0000-4000-8000-00000000000c' }] }, { people: { [client]: [{ user_id: 'staff-id', display_name: 'Staff Example', kind: 'staff' }],
-    null: [{ user_id: 'staff-id', display_name: 'Staff Example', kind: 'staff' }] } });
+    null: [{ user_id: 'staff-id', display_name: 'Staff Example', kind: 'staff' }] },
+    datasets: [{ dataset_id: origin.id, client_id: client }] });
   const server = await start({ port: 0, dbPath: ':memory:', restUrl: admin.url, anonKey: 'test' });
   t.after(async () => { await server.close(); await admin.close(); });
   return (method, suffix = '', body, token = 'staff') => fetch(`${server.httpUrl}/collab/projects${suffix}`, {

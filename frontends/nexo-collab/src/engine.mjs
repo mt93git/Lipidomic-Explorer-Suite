@@ -63,6 +63,13 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     const collab = { workspace: meta.get('workspace'), project: meta.get('project') };
     // A preparation change (reopen with `settings`) prepares the dataset again, even after a restore.
     const checkpointId = settings ? undefined : origin.checkpointId;
+    // R fetches an Admin dataset with the lab's reader, whatever the workspace: before the first fetch for a project,
+    // a person connected to it must be allowed that dataset in its workspace (`allowed`, auth.mjs dataset()). Without
+    // that answer nothing is fetched.
+    if (!checkpointId && origin.adminDatasetId && !state.bound) {
+      if (!await state.allowed?.(origin.adminDatasetId, meta.get('workspace'))) throw Object.assign(new Error('dataset_not_found'), { code: 'dataset_not_found' });
+      state.bound = true;
+    }
     const body = checkpointId ? { checkpointId, collab } : {
       ...(origin.adminDatasetId ? { adminDatasetId: origin.adminDatasetId } : { datasetId: origin.datasetId }), settings: settings ?? origin.settings, collab,
     };
@@ -123,11 +130,12 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     }
   }
   return {
-    connect(doc, actor) {
+    /** `allowed(datasetId, workspace)`: whether the person connecting may have that Admin dataset on a board of that workspace. */
+    connect(doc, actor, allowed) {
       const project = doc.getMap('meta').get('project');
       let state = projects.get(project);
       if (!state) { state = { doc, actor, connections: 0, tail: Promise.resolve() }; projects.set(project, state); }
-      state.doc = doc; state.actor = actor; state.connections++;
+      state.doc = doc; state.actor = actor; state.allowed = allowed; state.connections++;
       if (!state.timer) state.timer = setInterval(() => { void queue(state, () => renew(state)).catch(() => write(state, { engineStatus: 'error' })); }, 60_000);
       return queue(state, () => renew(state));
     },
