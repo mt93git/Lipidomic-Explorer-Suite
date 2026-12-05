@@ -1,4 +1,5 @@
-.scroll { max-width: 100%; overflow-x: auto; }
+/* position: relative keeps the cells screen-reader text inside the box (P8 of the visual proposal, 2026-12-04). */
+.scroll { position: relative; max-width: 100%; overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }
 .table th { color: var(--muted); font-weight: 700; }
 .table th, .table td { border-bottom: 1px solid var(--line); padding: 10px 12px; vertical-align: top; }

@@ -1,28 +1,27 @@
 /* Follow-up study pages (phase 2C): the coverage matrix and a patient's timeline. */
 .matrix td { min-width: 120px; }
 .chips { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
-.chip { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; font-size: var(--text-xs); border: 1px solid #a8c2d7; border-radius: 12px; background: var(--tint); color: var(--blue); white-space: nowrap; }
+.chip { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; font-size: var(--text-xs); border: 1px solid var(--accent-line); border-radius: 12px; background: var(--tint); color: var(--blue); white-space: nowrap; }
 .atlas { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
-.noDraw { color: #b4c0ca; }
+.noDraw { color: var(--muted); }
 .status { display: block; color: var(--muted); font-size: var(--text-xs); }
 .summary { color: var(--muted); font-size: var(--text-sm); margin: 0 0 14px; }
 .legend { display: inline-flex; gap: 6px; align-items: center; }
 .coverageFilters { margin-bottom: 14px; }
-.coverageFilters a[aria-current="page"] { color: var(--blue); background: var(--tint); border-color: #a8c2d7; }
+.coverageFilters a[aria-current="page"] { color: var(--blue); background: var(--tint); border-color: var(--accent-line); }
 .atlasCodes { list-style: none; margin: 0; padding: 0; }
 .atlasCodes li { padding: 8px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
 .timeline { list-style: none; margin: 0; padding: 0; border-left: 2px solid var(--line); }
 .visit { position: relative; padding: 0 0 18px 20px; }
 .visit::before { content: ""; position: absolute; left: -6px; top: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); }
-.visit h3 { margin: 0 0 4px; font-size: var(--text-md, 1rem); }
+.visit h3 { display: inline-block; margin: 0 0 8px; padding: 6px 12px; border-radius: 12px; background: var(--tint); color: var(--blue); font-size: 18px; font-weight: 800; }
 .code { font-size: var(--text-xs); color: var(--muted); margin: 0 0 8px; }
 .code[data-error="true"] { color: var(--warning); }
 .samples { list-style: none; margin: 0; padding: 0; }
 .sample { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
 .sample form { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.toggle { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; font: inherit; font-size: var(--text-xs); border: 1px solid #bfcbd5; border-radius: 5px; background: white; color: var(--blue); font-weight: 700; cursor: pointer; }
-.toggle[aria-pressed="true"] { border-color: var(--ok); background: var(--ok); color: white; }
-.toggle[aria-pressed="true"] .atlas { background: white; }
+.toggle { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; font: inherit; font-size: var(--text-xs); border: 1px solid var(--field-line); border-radius: 5px; background: var(--surface); color: var(--blue); font-weight: 700; cursor: pointer; }
+.toggle[aria-pressed="true"] { border-color: var(--ok); background: var(--ok-tint); color: var(--ok); }
 .toggle:disabled { cursor: not-allowed; opacity: .7; }
 .error { color: var(--danger); font-size: var(--text-xs); }
 /* 0047: a tube's samples, grouped by study and order. */
@@ -38,17 +37,17 @@
 .fileName { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--tint); }
 .fileFields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; max-width: 520px; }
 .fileFields :global(.field-label) { margin: 0; }
-.fileFields input, .fileFields select { border: 1px solid #bfcbd5; padding: 6px 10px; border-radius: 5px; background: white; color: var(--ink); font: inherit; font-size: var(--text-sm); }
+.fileFields input, .fileFields select { border: 1px solid var(--field-line); padding: 6px 10px; border-radius: 5px; background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-sm); }
 .nameLine { margin: 8px 0 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .reason { margin: 8px 0 0; font-size: var(--text-sm); color: var(--warning); }
 .visitForms { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; font-size: var(--text-sm); }
 .visitForms form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.visitForms input[type="date"] { border: 1px solid #bfcbd5; padding: 4px 8px; border-radius: 5px; font: inherit; font-size: var(--text-xs); }
+.visitForms input[type="date"] { border: 1px solid var(--field-line); padding: 4px 8px; border-radius: 5px; font: inherit; font-size: var(--text-xs); }
 .receipt { margin: 12px 0 0; }
 
 /* U2 (2026-12-04): a tube's comment, on the patient page and Receive a tube's finished state; one line growing to three. */
 .comment { margin: 8px 0; max-width: 560px; }
-.comment textarea { display: block; width: 100%; min-height: 0; resize: none; border: 1px solid #bfcbd5; padding: 10px 12px; border-radius: 5px; background: white; color: var(--ink); }
+.comment textarea { display: block; width: 100%; min-height: 0; resize: none; border: 1px solid var(--field-line); padding: 10px 12px; border-radius: 5px; background: var(--surface); color: var(--ink); }
 .comment small { display: block; color: var(--muted); font-size: var(--text-xs); margin-top: 5px; }
 .commentActions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 /* Receive a tube's finished state: what was recorded, then its two ends. */
@@ -58,3 +57,38 @@
 .wrap { overflow-wrap: anywhere; min-width: 0; }
 /* The confirm step's name of the person read from the label (its standard name, or its stored spelling): large. */
 .standardName { display: inline-block; font-size: 22px; line-height: 1.25; }
+
+/* P6 of the visual proposal (2026-12-04): the patient page's tubes beside its clinical data, and each tube's
+   corrections behind a closed Edit. */
+.patientGrid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 22px; align-items: start; }
+.patientGrid > .panel { margin: 0; }
+.edit { margin: 6px 0 8px; }
+.edit > summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--blue); font-weight: 700; font-size: var(--text-sm); }
+@media (max-width: 1000px) {
+  .patientGrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* P5 of the visual proposal (2026-12-04), Receive a tube: the order and the request as one line that opens, the photo
+   first and Confirm in a bar at the bottom on a phone, and a tick drawn on the finished state. */
+.request { margin: 0 0 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--subtle); }
+.request > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 48px; padding: 8px 14px; cursor: pointer; list-style: none; }
+.request > summary::-webkit-details-marker { display: none; }
+.request[open] > summary { border-bottom: 1px solid var(--line); }
+.request[open] .requestChange { visibility: hidden; }
+.request > .field, .request > fieldset { margin: 14px; }
+.request fieldset { border: 0; padding: 0; min-width: 0; }
+.requestTitle { font-weight: 700; }
+.requestLine { color: var(--muted); font-size: var(--text-sm); }
+.requestChange { margin-left: auto; color: var(--blue); font-weight: 700; font-size: var(--text-sm); }
+.done { animation: done-in .3s cubic-bezier(.2, .8, .2, 1) both; }
+.done h3 { display: flex; align-items: center; gap: 12px; }
+.doneCheck { width: 40px; height: 40px; flex: none; }
+.doneCheck circle { fill: var(--ok); }
+.doneCheck path { fill: none; stroke: var(--surface); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 24; animation: draw-tick .42s .12s ease-out both; }
+@keyframes done-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes draw-tick { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@media (max-width: 760px) {
+  .captureRow { flex-direction: column; align-items: stretch; }
+  .photoButton { order: -1; }
+  .confirmRow { position: sticky; bottom: 0; z-index: 5; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--surface); border-top: 1px solid var(--line); }
+}

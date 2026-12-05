@@ -1,12 +1,12 @@
-.form select { width: 100%; border: 1px solid #bfcbd5; padding: 10px 12px; border-radius: 5px; background: white; color: var(--ink); font: inherit; }
-.form select:disabled { background: var(--surface, #f3f6f8); color: var(--muted); }
+.form select { width: 100%; border: 1px solid var(--field-line); padding: 10px 12px; border-radius: 5px; background: var(--surface); color: var(--ink); font: inherit; }
+.form select:disabled { background: var(--surface, var(--subtle)); color: var(--muted); }
 /* Long forms (profile, panel) in two columns on a wide screen; the button and the messages span both. */
 .formGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; align-items: start; }
 .formGrid > :global(.field) { margin: 12px 0; }
 .formGrid > :not(:global(.field)) { grid-column: 1 / -1; justify-self: start; }
 .scroll { max-width: 100%; overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }
-.table thead th { background: #f4f7f9; color: var(--muted); font-family: var(--font-mono), monospace; font-size: 13px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+.table thead th { background: var(--subtle); color: var(--muted); font-family: var(--font-mono), monospace; font-size: 13px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
 .table th, .table td { border-bottom: 1px solid var(--line); padding: 11px 14px; vertical-align: top; }
 .table tbody th { font-weight: 400; color: var(--ink); }
 .table td { overflow-wrap: break-word; }
@@ -27,26 +27,26 @@
 /* After the rule above (same specificity): the two cards of the top row start level. */
 .top > .card, .top > :global(.panel) { margin-top: 0; }
 .card .table { font-size: 14px; }
-.cardHead { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 18px; background: #f8fafb; border-bottom: 1px solid var(--line); min-height: 52px; }
+.cardHead { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 18px; background: var(--subtle); border-bottom: 1px solid var(--line); min-height: 52px; }
 .cardHead h2 { margin: 0; font-family: inherit; font-size: 15px; font-weight: 600; letter-spacing: 0; }
 .cardActions { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; font-size: var(--text-sm); }
 .cardBody { padding: 14px 18px 16px; }
 .active, .inactive { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 12px; font-family: var(--font-mono), monospace; font-size: var(--text-sm); font-weight: 700; }
-.active { background: var(--ok-tint); color: var(--ok); border: 1px solid #b9dcc8; }
-.inactive { background: white; color: var(--muted); border: 1px solid var(--line); }
+.active { background: var(--ok-tint); color: var(--ok); border: 1px solid var(--ok-line); }
+.inactive { background: var(--surface); color: var(--muted); border: 1px solid var(--line); }
 .caption { margin: 10px 0 0; color: var(--muted); font-size: var(--text-xs); }
 .activate { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 14px; margin-top: 8px; }
 .activate > :global(.field) { margin: 8px 0 0; }
 
 .switcher { display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 16px; }
-.switcher a { padding: 5px 10px; border: 1px solid var(--line); border-radius: 14px; background: white; font-size: var(--text-sm); }
-.switcher a[aria-current="page"] { background: var(--tint); border-color: #a8c2d7; font-weight: 700; }
+.switcher a { padding: 5px 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); font-size: var(--text-sm); }
+.switcher a[aria-current="page"] { background: var(--tint); border-color: var(--accent-line); font-weight: 700; }
 
 /* Blank and QC rules: four boxes in a row, each a label over one input-like box. */
 .ruleGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 0; }
 .rule { min-width: 0; margin: 0; padding: 0; border: 0; }
 .rule legend, .rule dt { padding: 0; margin-bottom: 7px; font-size: var(--text-sm); font-weight: 700; }
-.ruleBox { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-height: 40px; margin: 0; padding: 6px 12px; border: 1px solid #bfcbd5; border-radius: 5px; background: white; font-size: 14px; }
+.ruleBox { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-height: 40px; margin: 0; padding: 6px 12px; border: 1px solid var(--field-line); border-radius: 5px; background: var(--surface); font-size: 14px; }
 .ruleBox:focus-within { border-color: var(--blue); box-shadow: 0 0 0 2px var(--tint); }
 .ruleBox input { border: 0; padding: 2px 0; background: transparent; color: var(--ink); font: inherit; min-width: 0; }
 .ruleBox input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; border-radius: 2px; }

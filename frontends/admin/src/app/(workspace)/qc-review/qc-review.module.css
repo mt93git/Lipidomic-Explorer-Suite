@@ -3,7 +3,7 @@
 .scroll { overflow-x: auto; position: relative; }
 .excluded { display: inline-flex; padding: 2px 6px; border-radius: 4px; font-size: var(--text-xs); font-weight: 700; background: var(--danger-tint); color: var(--danger); }
 .decide summary { cursor: pointer; font-size: var(--text-sm); font-weight: 700; color: var(--blue); white-space: nowrap; }
-.decide summary:global(.button) { display: inline-flex; color: white; list-style: none; }
+.decide summary:global(.button) { display: inline-flex; color: var(--on-accent); list-style: none; }
 .decide summary:global(.button)::-webkit-details-marker { display: none; }
 .decide[open] summary:global(.button) { opacity: .75; }
 .decide :global(.button) { white-space: nowrap; }

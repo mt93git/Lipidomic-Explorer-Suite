@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import Link from "@/components/app-link";
 import { stripBasePath } from "@/lib/base-path";
 import { usePathname } from "next/navigation";
@@ -32,14 +32,9 @@ export function AppShell({ session, children, counts = {}, nexoApiBase }: { sess
     setMenuOpen(false);
     menuButton.current?.focus();
   };
-  // Phone: the sidebar is one strip that scrolls sideways. It opens on the current screen's link, with the end of
-  // the link before it in view (a hint that the strip goes on to the left).
-  const sidebar = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const strip = sidebar.current;
-    const link = strip?.querySelector('[aria-current="page"]');
-    if (strip && link && strip.scrollWidth > strip.clientWidth) strip.scrollLeft += link.getBoundingClientRect().left - strip.getBoundingClientRect().left - 40;
-  }, [pathname]);
+  // Phone (P7 of the visual proposal, 2026-12-04): the sidebar is not a sideways strip any more; Menu opens it as a sheet
+  // under the tools, over a backdrop that closes it. Desktop shows the sidebar as before.
+  const closeMenu = () => { setMenuOpen(false); menuButton.current?.focus(); };
   const { groups, comingNext } = sidebarNavigation(session.view, session.role);
   // Order pages are reached from cards and tables; the sidebar marks their home.
   const current = (href: string) => pathname === href || (href === (staff ? "/pipeline" : "/client/home") && pathname.startsWith("/orders/")) ? "page" as const : undefined;
@@ -71,8 +66,9 @@ export function AppShell({ session, children, counts = {}, nexoApiBase }: { sess
         <form action={signOut}><button className="sign-out">Sign out</button></form>
       </div>
     </header>
-    <div className="workspace">
-      <aside className="sidebar" ref={sidebar}>
+    <div className="workspace" data-menu-open={menuOpen || undefined}>
+      {menuOpen && <button type="button" className="menu-backdrop" aria-label="Close menu" onClick={closeMenu} />}
+      <aside className="sidebar" onKeyDown={closeOnEscape}>
         <nav aria-label="Admin navigation">
           {groups.map(group => <div className="nav-group" key={group.title}>
             <h2 className="nav-heading">{group.title}</h2>
