@@ -81,7 +81,7 @@ async function demoSourceWorkbook(ref: OrderDatasetRef, state: DemoStudyState): 
 // The demo's admin.assign_client_pseudonyms for the study's client (data/pseudonyms.ts), asked for patients only.
 function demoPseudonyms(state: DemoStudyState, clientId: string) {
   const store = demoClientPseudonyms(state, clientId);
-  return { ...store, assign: async (ids: string[]) => patientPseudonyms(ids, store.assign({ patientIds: ids, termKeys: [] })) };
+  return { ...store, assign: async (ids: string[], patientTerms: [string, string][] = []) => patientPseudonyms(ids, store.assign({ patientIds: ids, termKeys: [], patientTerms })) };
 }
 const patientPseudonyms = (ids: string[], named: Map<string, string>) => new Map(ids.flatMap(id => named.has(`patient:${id}`) ? [[id, named.get(`patient:${id}`)!] as const] : []));
 const demoCodes = (state: DemoStudyState, clientId: string) => state.patients.filter(item => item.clientId === clientId).map(item => item.code);
@@ -145,9 +145,9 @@ async function liveView(db: Db, code: string) {
 
 // The order's samples with their visit's patient (its id) and day, and Admin's batch code (the batches its aliquots were injected in).
 async function liveSamples(db: Db, orderIds: string[]): Promise<Map<string, StudySourceSample[]>> {
-  type SampleRow = { id: string; order_id: string; sample_code: string; full_name: string; visit_id: string | null };
+  type SampleRow = { id: string; order_id: string; sample_code: string; full_name: string; visit_id: string | null; patient_term?: string | null };
   // Every read page by page by id (a study may hold more samples than PostgREST's max-rows).
-  const samples = await rowsIn<SampleRow>(orderIds, slice => db.from("sample").select("id, order_id, sample_code, full_name, visit_id").in("order_id", slice).order("id"));
+  const samples = await rowsIn<SampleRow>(orderIds, slice => db.from("sample").select("id, order_id, sample_code, full_name, visit_id, patient_term").in("order_id", slice).order("id"));
   const visits = await rowsIn<{ id: string; patient_id: string; day: number | null }>([...new Set(samples.flatMap(item => item.visit_id ? [item.visit_id] : []))],
     slice => db.from("visit").select("id, patient_id, day").in("id", slice).order("id"));
   const aliquots = await rowsIn<{ id: string; sample_id: string }>(samples.map(item => item.id), slice => db.from("aliquot").select("id, sample_id").in("sample_id", slice).order("id"));
@@ -165,7 +165,7 @@ async function liveSamples(db: Db, orderIds: string[]): Promise<Map<string, Stud
   for (const sample of samples) {
     const visit = visits.find(item => item.id === sample.visit_id);
     const list = out.get(sample.order_id) ?? [];
-    list.push({ code: sample.sample_code, fullName: sample.full_name, patientId: visit?.patient_id ?? null, day: visit?.day ?? null, batch: batchOf(sample.id) });
+    list.push({ code: sample.sample_code, fullName: sample.full_name, patientId: visit?.patient_id ?? null, day: visit?.day ?? null, batch: batchOf(sample.id), patientTerm: sample.patient_term ?? null });
     out.set(sample.order_id, list);
   }
   return out;
@@ -179,8 +179,9 @@ const liveCodes = async (db: Db, clientId: string) =>
 const liveTerms = async (db: Db, clientId: string) =>
   (await readPaged<{ id: string; patient_term: string | null }>(() => db.from("sample").select("id, patient_term").eq("client_id", clientId).order("id"))).map(row => row.patient_term);
 // The client pseudonyms of these patients, given now to those without one (admin.assign_client_pseudonyms, 0058).
-const livePseudonyms = (db: Db, clientId: string) => async (ids: string[]) =>
-  patientPseudonyms(ids, await assignLivePseudonyms(db, clientId, { patientIds: ids, termKeys: [] }, refusal));
+// 0059 (Review 7): with each linked sample's own patient term, so one person keeps one pseudonym.
+const livePseudonyms = (db: Db, clientId: string) => async (ids: string[], patientTerms: [string, string][]) =>
+  patientPseudonyms(ids, await assignLivePseudonyms(db, clientId, { patientIds: ids, termKeys: [], patientTerms }, refusal));
 
 // ---------------------------------------------------------------- the seam
 
@@ -260,7 +261,9 @@ export async function publishStudyDataset(code: string): Promise<{ id: string; v
       // 0058: the server's record of the workbook it built with pseudonyms and checked, once Storage holds exactly it at
       // its canonical path (read back); publish_study_dataset refuses any other.
       await verifyStored("admin-files", files);
-      await recordCheckedWorkbook({ userId: session.userId, studyId: view.study.id, version: plan.version, sha256: built.sha256 });
+      // 0059 (Quick check 5): with the pseudonyms it carries; the database rechecks them against the client's codes and
+      // terms as they are now (each attempt reads codes and terms again, above).
+      await recordCheckedWorkbook({ userId: session.userId, studyId: view.study.id, version: plan.version, sha256: built.sha256, pseudonyms: [...new Set(built.rows.flatMap(row => row.PatientNumber ? [row.PatientNumber] : []))] });
       const { data, error } = await db.rpc("publish_study_dataset", {
         p_study_id: view.study.id, p_expected_version: plan.version, p_storage_path: path, p_sha256: built.sha256,
         p_source_dataset_ids: plan.sources.map(item => item.id), p_sample_count: built.samples, p_lipid_count: built.lipids,

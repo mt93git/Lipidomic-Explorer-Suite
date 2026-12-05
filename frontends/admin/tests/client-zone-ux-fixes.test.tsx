@@ -137,7 +137,8 @@ describe("4 · client members' names (0023)", () => {
 const deliverable = (over: Partial<Deliverable> = {}): Deliverable => ({
   id: "d-1", orderCode: "ORD040", clientId: "example-cedar", datasetVersion: 1, title: "Study report", kind: "report", fileName: "study-report.pdf",
   contentType: "application/pdf", sizeBytes: 2048, sha256: "a".repeat(64), storagePath: "x", visibleToClient: false, addedAt: "2026-11-09T15:00:00Z",
-  addedBy: "Demo Operator", retiredAt: null, retiredReason: null, ...over,
+  // 0059: a file on a dataset version, confirmed by the lab (no patient codes), on a version built with pseudonyms.
+  addedBy: "Demo Operator", retiredAt: null, retiredReason: null, confirmedAt: "2026-11-09T15:05:00Z", versionPseudonymised: true, ...over,
 });
 
 describe("5 · Deliverables in the left column, the files before the form", () => {
