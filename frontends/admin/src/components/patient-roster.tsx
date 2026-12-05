@@ -4,6 +4,7 @@ import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "@/components/app-link";
 import directory from "@/components/directory.module.css";
+import { Spot } from "@/components/spot";
 import { personKey, personParts } from "@/lib/sample-label";
 
 // One row of the Patients list, written on the server.
@@ -16,6 +17,7 @@ export type RosterRow = {
 // action: false where the page already offers Receive a tube (Patients), so it is not there twice.
 export function PatientsEmpty({ clientId, action = true }: { clientId?: string; action?: boolean }) {
   return <div className="empty-state">
+    <Spot name="empty" />
     <p>No patients yet. The first tube received creates one.</p>
     {action && <Link className="button secondary" href={clientId ? `/receive?client=${encodeURIComponent(clientId)}` : "/receive"}>Receive a tube</Link>}
   </div>;
@@ -68,7 +70,7 @@ export function PatientRoster({ rows, clients }: { rows: RosterRow[]; clients: {
         <td><span className="status-pill" data-tone={row.complete ? "ok" : "wait"}>{row.complete ? tick : clock}{row.status}</span></td>
       </tr>)}</tbody>
     </table>
-    {!shown.length && <p className="empty-state" role="status">No patient matches.</p>}</div>
+    {!shown.length && <div className="empty-state" role="status"><Spot name="nomatch" /><p>No patient matches.</p></div>}</div>
     <div className={directory.rosterFoot}>
       <span aria-live="polite">{visible.length < shown.length ? `${visible.length} of ${shown.length} shown` : `${shown.length} of ${rows.length}`}</span>
       {visible.length < shown.length && <button type="button" className="button secondary" onClick={() => setLimit(value => value + PAGE)}>Show {Math.min(PAGE, shown.length - visible.length)} more</button>}

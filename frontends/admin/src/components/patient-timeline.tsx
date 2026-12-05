@@ -4,6 +4,7 @@ import { AtlasExclusionPanel, type SaveExclusion } from "@/components/atlas-excl
 import { AtlasFileName } from "@/components/atlas-file-name";
 import { AtlasToggle } from "@/components/atlas-toggle";
 import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
+import { Spot } from "@/components/spot";
 import { RemoveAtlasRequest, VisitAtlasActions } from "@/components/visit-atlas-actions";
 import { isAtlasBridgeCode } from "@/lib/atlas-file-name";
 import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
@@ -49,7 +50,7 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
       <p className="field-hint">By day of the draw; a tube whose day is pending comes last.</p>
       {atlas?.notice && <p className="notice warning" role="status">{atlas.notice}</p>}
       {tubes.length === 0
-        ? <p className="empty-state">No tube yet.</p>
+        ? <div className="empty-state"><Spot name="empty" /><p>No tube yet.</p></div>
         : <ol className={styles.tubes} aria-label="Tubes">{tubes.map(({ visit, atlas: code, groups }) => {
           const heading = dayHeading(visit.day);
           const requested = isAtlasRequested(visit);
