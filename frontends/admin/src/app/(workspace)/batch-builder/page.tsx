@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
+import { Spot } from "@/components/spot";
 import { ErrorSummary } from "@/components/error-summary";
 import { PlateMap } from "@/components/plate-map";
 import { SequenceTable } from "@/components/sequence-table";
@@ -80,10 +81,11 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
       </div>
     </div>
 
-    {!samples.length ? <p className="empty-state">
+    {!samples.length ? <div className="empty-state">
+      <Spot name="empty" />
       <strong>No registered sample is waiting for a batch.</strong>
-      Samples appear here once their order is Registered. <Link href="/sample-registry">Open the sample registry</Link> or <Link href="/receive-shipment">receive a shipment</Link>.
-    </p> : <form key={search.toString()} method="get" className="record-form" aria-label="Batch plan">
+      <p>Samples appear here once their order is Registered. <Link href="/sample-registry">Open the sample registry</Link> or <Link href="/receive-shipment">receive a shipment</Link>.</p>
+    </div> : <form key={search.toString()} method="get" className="record-form" aria-label="Batch plan">
       <ErrorSummary fields={labels.filter(([field]) => errors[field]).map(([, label, id]) => ({ id, label }))} />
       <section className="panel" aria-labelledby="pick-title">
         <div className="panel-heading"><div><div className="eyebrow">Samples</div><h2 id="pick-title">Choose the samples</h2></div>

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
+import { Spot } from "@/components/spot";
 import { getQcOrder, listQcOrders } from "@/lib/data/qc-review";
 import { formatLabInstant } from "@/lib/lab-time";
 import { stages } from "@/lib/models";
@@ -93,7 +94,8 @@ export default async function QcReviewPage({ searchParams }: { searchParams: Pro
       <h2 id="orders-title">Orders to review · {orders.length}</h2>
       {orders.length
         ? <OrderTable orders={orders} />
-        : <p className="empty-state">No order is at Processed or QC reviewed. <Link href="/ingest-results">Accept a results file</Link> first.</p>}
+        // P1 of the sweep (2026-12-05): nothing left to review is a finished state, with the saved tube.
+        : <div className="empty-state"><Spot name="saved" /><strong>All reviewed</strong><p>No order is at Processed or QC reviewed. <Link href="/ingest-results">Accept a results file</Link> first.</p></div>}
     </section>}
 
     {detail && order && <>

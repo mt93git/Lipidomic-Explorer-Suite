@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { requireWorkspace } from "@/lib/session";
 import Link from "@/components/app-link";
+import { Spot } from "@/components/spot";
 import { redirect } from "next/navigation";
 import { auditEntities, auditExportHref, auditHref, formatAuditWhen, parseAuditFilters, type AuditClientTag } from "@/lib/audit";
 import { listAuditEvents } from "@/lib/data/audit";
@@ -82,7 +83,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
               : row.summary}</td>
           </tr>)}</tbody>
         </table></div>
-        : <p className="empty-state">{filtered || filters.before ? "No events match these filters." : "Nothing has been recorded yet."}</p>}
+        : <div className="empty-state"><Spot name={filtered || filters.before ? "nomatch" : "empty"} /><p>{filtered || filters.before ? "No events match these filters." : "Nothing has been recorded yet."}</p></div>}
       {(filters.before || older) && <nav className={styles.pages} aria-label="Pages">
         {filters.before && <Link className="button" href={auditHref({ ...filters, before: null })}>Newest</Link>}
         {older && <Link className="button" href={auditHref({ ...filters, before: older })}>Older</Link>}
