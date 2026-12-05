@@ -59,7 +59,7 @@
 .well > span.used { background: var(--fill); border: 2px solid var(--ring); color: var(--text); font-weight: 600; }
 .well > span.used.dashed { border-style: dashed; background: var(--surface); color: var(--ink); }
 .well > span.fail { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--danger); }
-.well > span.skip { border-style: dashed; }
+.well > span.skip { border: 2px dashed var(--ink); }
 
 /* ------------------------------------------------------------ run monitor */
 .status { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-family: var(--font-mono), monospace; font-size: var(--text-xs); border: 1px solid transparent; }
