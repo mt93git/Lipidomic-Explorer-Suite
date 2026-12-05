@@ -2,7 +2,7 @@
 // opened by Nexo like an order dataset (admin.nexo_dataset, nexo_dataset_for_caller, the nexo_reader storage policy).
 // Synthetic data only.
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { applyMigrations, as, C, freshDb, id, setNexoAccess, U } from './helpers.js';
+import { applyMigrations, as, C, freshDb, id, markPrivacy, recordChecked, setNexoAccess, U } from './helpers.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 let db;
@@ -38,6 +38,7 @@ async function release(client, order, version, digit) {
     VALUES ($1, $2, $3, $4, $5, $6, 100, $7, 50) RETURNING id`, [client, order.id, version, `${client}/${order.code}/datasets/${sha(digit)}/dataset-v1.xlsx`, sha(digit), sha('9'), sha('7')])).rows[0].id;
   await db.query("INSERT INTO admin.signature(client_id, dataset_id, user_id, role) VALUES ($1, $2, $3, 'prepared'), ($1, $2, $4, 'approved')", [client, ds, U.owner, U.admin]);
   await db.query("UPDATE admin.dataset SET status = 'released' WHERE id = $1", [ds]);
+  await markPrivacy(db, { dataset: ds }); // 0058: built with pseudonyms, as build_dataset marks it
   return ds;
 }
 // Publish as `user` with the given sources; the path and counts are the ones the app would send.
@@ -45,6 +46,7 @@ async function publish(user, { study = STUDY_A, client = C.A, version, digest, s
   await as(db, null);
   const where = path ?? await pathOf(client, study, digest, version);
   await as(db, user);
+  await recordChecked(db, { study, version, sha256: digest }); // 0058: the Admin server built and checked it
   return rpc('publish_study_dataset', [study, version, where, digest, sources, 4, 12]);
 }
 async function asNexo() {

@@ -220,3 +220,54 @@ test('a queue length left in the document by a crash is reset when the engine op
   await engine.connect(doc, 'a');
   assert.equal(doc.getMap('meta').get('engineQueue'), 0);
 });
+
+// Admin 0058 and the second review of 2026-12-05, finding 3: whether the person connecting may have the project's
+// source version is asked at every connect, also when the session a staff member opened is reused and when the board
+// is a restored checkpoint of that dataset.
+test('each connect asks for the person connecting: a refused one never reuses the session a staff member opened', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'ds-legacy', settings: { samples: ['s1'] } });
+  const asked = [];
+  const as = answer => async (id, workspace) => { asked.push([id, workspace, answer]); return answer; };
+  await engine.connect(doc, 'staff', as(true));
+  const count = r.calls.length;
+  await assert.rejects(engine.connect(doc, 'client', as(false)), /dataset_not_found/);
+  assert.equal(r.calls.length, count);
+  // The staff connect and its open each asked (true); the client's connect asked once (false) and stopped there.
+  assert.deepEqual(asked, [['ds-legacy', 'lab', true], ['ds-legacy', 'lab', true], ['ds-legacy', 'lab', false]]);
+});
+test('a restored checkpoint of a dataset project asks too before R opens it', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'ds-legacy', checkpointId: 'chk-1' });
+  await assert.rejects(engine.connect(doc, 'client', async () => false), /dataset_not_found/);
+  assert.equal(r.calls.length, 0);
+  const made = await setup(t, { checkpointId: 'chk-2', sourceDatasetId: 'ds-legacy' });
+  await assert.rejects(made.engine.connect(made.doc, 'client', async () => false), /dataset_not_found/);
+  assert.equal(made.r.calls.length, 0);
+});
+
+// Admin 0058 and the third review of 2026-12-05, finding 8: recovery is authorised by a person still connected, and a
+// re-preparation by the person acting, never by the stored answer of whoever connected last.
+test('recovery after the last connecting person left is authorised by a person still connected', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'ds-current', settings: { samples: ['s1'] } });
+  let visitorValid = true;
+  await engine.connect(doc, 'staff', async () => true, 'socket-staff');
+  await engine.connect(doc, 'visitor', async () => visitorValid, 'socket-visitor');
+  engine.disconnect('project', 'socket-visitor');
+  visitorValid = false; // the visitor's token expired after it left
+  r.replies.push({ status: 409, body: { error: 'session_lost' } });
+  const opens = r.calls.filter(c => c.path === '/api/v1/datasets/sessions').length;
+  await engine.renew('project');
+  const reopened = r.calls.filter(c => c.path === '/api/v1/datasets/sessions');
+  assert.equal(reopened.length, opens + 1);
+  assert.equal(JSON.parse(Buffer.from(reopened.at(-1).token.split('.')[1], 'base64url')).actor, 'staff');
+});
+test('a re-preparation is authorised by the person acting, not by the last connection', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'ds-current', settings: { samples: ['s1'] } });
+  let lastValid = true;
+  await engine.connect(doc, 'last', async () => lastValid, 'socket-last');
+  lastValid = false;
+  const opens = () => r.calls.filter(c => c.path === '/api/v1/datasets/sessions').length, before = opens();
+  await engine.run('project', ({ reopen }) => reopen({ samples: ['s1'] }, { actor: 'acting', allowed: async () => true }));
+  assert.equal(opens(), before + 1);
+  await assert.rejects(engine.run('project', ({ reopen }) => reopen({ samples: ['s1'] }, { actor: 'refused', allowed: async () => false })), /dataset_not_found/);
+  assert.equal(opens(), before + 1);
+});

@@ -6,6 +6,7 @@
 import { isAtlasBridgeCode, looksLikeRecordNumber } from "./atlas-file-name";
 import { requestDemoAtlas, takenTokens } from "./atlas-request";
 import { DataError } from "./samples";
+import { pseudonymOf } from "./pseudonym";
 import { demoStudyDrawsWithoutDay, demoStudySamples, visitDay, type DemoStudyState, type Patient, type Study, type Visit } from "./study";
 
 // One derived sample (plasma, neutrophils...) of an order, the visit (tube) it came from, and its order's study.
@@ -15,7 +16,9 @@ export type DerivedSample = {
 };
 // patients and visits: those the study's samples (and the tubes received with its orders) come from. unsplit: the
 // client's other patients with tubes received without an order and not split yet (withUnsplitTubes).
-export type StudyOverview = { study: Study; patients: Patient[]; visits: Visit[]; samples: DerivedSample[]; unsplit?: UnsplitTubes[] };
+// pseudonyms (0058, lab staff only): patient id → its client pseudonym in every published workbook of the client (PX-01
+// ...), for the patients a build has named so far.
+export type StudyOverview = { study: Study; patients: Patient[]; visits: Visit[]; samples: DerivedSample[]; unsplit?: UnsplitTubes[]; pseudonyms?: Record<string, string> };
 export type UnsplitTubes = { patient: Pick<Patient, "id" | "code">; tubes: number };
 // One patient of a client: its tubes (visits) and every sample derived from them, in whichever study; studies: those
 // samples' orders' studies.
@@ -185,7 +188,9 @@ export function demoOverview(state: DemoStudyState, code: string, pool: PoolSamp
   const ofClient = new Set(clientPatients.map(item => item.id));
   const split = new Set(Object.values(state.sampleVisit));
   const tubes = state.visits.filter(item => !item.orderCode && !split.has(item.id) && ofClient.has(item.patientId));
-  return withUnsplitTubes({ study, patients: state.patients.filter(item => patientIds.has(item.id)), visits, samples }, clientPatients, tubes);
+  const pseudonyms = Object.fromEntries(Object.entries(state.pseudonyms?.[study.clientId] ?? {}).flatMap(([person, n]) =>
+    person.startsWith("patient:") ? [[person.slice("patient:".length), pseudonymOf(n)]] : []));
+  return withUnsplitTubes({ study, patients: state.patients.filter(item => patientIds.has(item.id)), visits, samples, pseudonyms }, clientPatients, tubes);
 }
 
 // One patient of a client over the demo's records; null when the client has no such patient.

@@ -286,20 +286,62 @@ export function syntheticResults(fixture, injections) {
 
 // ---------------------------------------------------------------- build (as src/lib/release.ts)
 
-/** src/lib/release.ts matchSamples: a SCIEX Unknown name is a registered sample by code, FullName or a name ending in _code. */
+/** src/lib/release.ts registryEntryFor: the sample code first (the name, or a name ending in _code), a FullName only
+ *  when exactly one sample has it; anything that could be two samples pairs none. */
+export function registryEntryFor(name, registry) {
+  const exact = registry.find(sample => sample.code === name);
+  if (exact) return exact;
+  const one = found => found.length === 1 ? found[0] : undefined;
+  const byCode = registry.filter(sample => name.endsWith(`_${sample.code}`));
+  if (byCode.length) return one(byCode);
+  return one(registry.filter(sample => sample.full_name === name));
+}
+/** src/lib/release.ts matchSamples. */
 export function matchSamples(sciexNames, registry) {
   const metadata = [];
   const unmatched = [];
+  const sampleCodes = []; // each matched injection's sample code (Provenance sample_codes, as the app records it)
   for (const name of sciexNames) {
-    const entry = registry.find(sample => sample.code === name || sample.full_name === name || name.endsWith(`_${sample.code}`));
+    const entry = registryEntryFor(name, registry);
     if (!entry) { unmatched.push(name); continue; }
+    sampleCodes.push({ sampleName: name, sampleCode: entry.code });
     metadata.push({
       sampleName: name, FullName: entry.full_name, Group1Term: entry.group1_term, Group2Term: entry.group2_term,
       ReplicateTerm: entry.replicate_term, PatientTerm: entry.patient_term, TimePointTerm: entry.time_point_term,
     });
   }
   const matched = metadata.length;
-  return { metadata, matched, headerMode: sciexNames.length && matched === sciexNames.length ? "fullName" : "sampleName", unmatched };
+  return { metadata, matched, headerMode: sciexNames.length && matched === sciexNames.length ? "fullName" : "sampleName", unmatched, sampleCodes };
+}
+
+/** src/lib/pseudonym.ts termKeyOf (sample-label.ts personKey) for the seed's own synthetic patient terms: letters
+ *  then a number (HLP0101) read as <letters>-<number>, lower case; anything else lower case, trimmed; empty or NA: none.
+ *  tests/demo-seed.test.ts checks it against the app's for every demo term. */
+export function demoTermKey(term) {
+  const text = (term ?? "").trim();
+  if (!text || /^n\/?a$/i.test(text)) return null;
+  const parts = /^([A-Za-z]+)[\s_-]*(\d+)$/.exec(text);
+  return (parts ? `${parts[1]}-${parts[2]}` : text).toLowerCase();
+}
+/** src/lib/pseudonym.ts orderPseudonymRequest, for samples without a visit (the seed links none): the term keys of the
+ *  samples the export holds, once each, in the order first seen. */
+export function demoPseudonymTerms(sciexNames, registry) {
+  const held = [...new Set(sciexNames.flatMap(name => registryEntryFor(name, registry) ?? []))];
+  return [...new Set(held.flatMap(entry => demoTermKey(entry.patient_term) ?? []))];
+}
+/** src/lib/pseudonym.ts withPseudonyms: each held sample's PatientTerm is its term's client pseudonym (0058). */
+export function withDemoPseudonyms(sciexNames, registry, pseudonyms) {
+  const held = new Set(sciexNames.flatMap(name => registryEntryFor(name, registry) ?? []));
+  const missing = [];
+  const out = registry.map(entry => {
+    const key = demoTermKey(entry.patient_term);
+    if (!key) return { ...entry };
+    const pseudonym = pseudonyms.get(`term:${key}`) ?? null;
+    if (!pseudonym && held.has(entry)) missing.push(entry.code);
+    return { ...entry, patient_term: pseudonym };
+  });
+  if (missing.length) throw new Error(`${missing.length} sample(s) have no pseudonym (${missing.slice(0, 5).join(", ")}); nothing was built.`);
+  return out;
 }
 
 /** src/lib/release.ts datasetPaths: each file of a build under the order at its own digest. */

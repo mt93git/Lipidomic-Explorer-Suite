@@ -90,10 +90,14 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
       const token = request.headers['x-nexo-admin-token'];
       const who = await auth.caller(token);
       const [id, members, userId, extra] = path.split('/');
-      const project = () => {
+      // Admin 0058 (second review of 2026-12-05, finding 3): a project whose source version the caller may not have (a
+      // client and a version without pseudonyms) is not found, on every route, as a project outside the caller's scope.
+      const visible = async row => { try { auth.allow(who, row.workspace); } catch { return false; } return auth.sourceAllowed(token, { project: row.id, workspace: row.workspace }); };
+      const project = async () => {
         const row = find.get(id);
         if (!row) fail(404, 'unknown_project');
         auth.allow(who, row.workspace);
+        if (!await auth.sourceAllowed(token, { project: row.id, workspace: row.workspace })) fail(404, 'unknown_project');
         return row;
       };
       let value;
@@ -106,6 +110,11 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         // Before anything is said about the dataset, its project included: one answer for a dataset Admin does not
         // know, one the caller may not open and one of another client than the workspace's.
         if (origin.kind === 'dataset' && !await auth.dataset(token, origin.id, workspace)) fail(404, 'dataset_not_found');
+        // A checkpoint a Collab project saved carries that project's source dataset (0058): asked the same way, and
+        // recorded on the new project (meta.origin.sourceDatasetId) for every later open.
+        const source = origin.kind === 'checkpoint' ? auth.checkpointSource(origin.id) : null;
+        // A saved version of a board: lab staff keep it whatever its source became (auth.mjs boardAllowed).
+        if (source && !await auth.boardAllowed(token, source, workspace)) fail(404, 'dataset_not_found');
         const existing = origin.kind === 'dataset' && dataset.get(workspace, origin.id);
         if (existing) {
           response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ projectId: existing.id }));
@@ -122,7 +131,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
           doc.transact(() => {
             const meta = doc.getMap('meta');
             meta.set('project', projectId); meta.set('workspace', workspace);
-            meta.set('origin', origin.kind === 'checkpoint' ? { checkpointId: origin.id } : { adminDatasetId: origin.id, ...(settings && { settings }) });
+            meta.set('origin', origin.kind === 'checkpoint' ? { checkpointId: origin.id, ...(source && { sourceDatasetId: source }) } : { adminDatasetId: origin.id, ...(settings && { settings }) });
           }, 'server');
           document.run(projectId, Y.encodeStateAsUpdate(doc));
           doc.destroy();
@@ -133,7 +142,8 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         // joins the shared board). A row outside the caller's scope is never revealed: 404 as for none.
         const params = new URL(request.url, 'http://x').searchParams;
         if (!params.has('dataset') && !params.toString()) {
-          const rows = all.all().filter(r => { try { auth.allow(who, r.workspace); return true; } catch { return false; } });
+          const rows = [];
+          for (const row of all.all()) if (await visible(row)) rows.push(row);
           const names = new Map();
           value = { projects: await Promise.all(rows.map(async row => {
             const states = online(row.id).filter(person => person?.userId).map(({ userId, displayName }) => ({ userId, displayName }));
@@ -143,21 +153,22 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
           })) };
         } else {
         const origin = params.get('dataset');
-        const row = origin && byDataset.all(origin).find(r => { try { auth.allow(who, r.workspace); return true; } catch { return false; } });
+        let row = null;
+        for (const candidate of origin ? byDataset.all(origin) : []) if (await visible(candidate)) { row = candidate; break; }
         if (!row) fail(404, 'unknown_project');
         const settings = settingsOf(row.id);
         value = { projectId: row.id, workspace: row.workspace, ...(settings && { settings }), createdBy: await creator(row, who, token) };
         }
       } else if (request.method === 'GET' && id && members === undefined) {
-        const row = project();
+        const row = await project();
         const settings = row.origin_kind === 'dataset' ? settingsOf(row.id) : undefined;
         value = { projectId: row.id, workspace: row.workspace, origin: row.origin_kind ? { kind: row.origin_kind, id: row.origin_id } : null, ...(settings && { settings }),
           createdBy: await creator(row, who, token) };
       } else if (request.method === 'GET' && id && members === 'versions' && userId === undefined) {
-        value = versions.all(project().id);
+        value = versions.all((await project()).id);
       } else if (request.method === 'GET' && id && members === 'members' && userId === undefined) {
         // A lab-only workspace has no client, so nobody to list beyond the members (the Share dialog reads `workspace`).
-        const { workspace } = project(), client = /^nexo-client-(.+)$/.exec(workspace)?.[1];
+        const { workspace } = await project(), client = /^nexo-client-(.+)$/.exec(workspace)?.[1];
         const list = client ? await people(token, client) : [];
         // The caller is named even where Admin lists nobody (a lab-only workspace): from its own token, as on the board.
         const me = identity(who, token);
@@ -165,7 +176,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         value = { workspace, members: roles.members(id).map(({ userId: user, role }) =>
           ({ userId: user, displayName: named.get(user)?.displayName ?? null, kind: named.get(user)?.kind ?? null, role })), people: list };
       } else if (['PUT', 'DELETE'].includes(request.method) && id && members === 'members' && userId && extra === undefined) {
-        project();
+        await project();
         if (!who.staff && !can(roles.effectiveRole(id, who), 'share')) fail(403, 'forbidden_role');
         const role = request.method === 'PUT' ? (await json(request, 'invalid_role'))?.role : null;
         if (request.method === 'PUT' && !ROLES.includes(role)) fail(400, 'invalid_role');
@@ -175,7 +186,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
       } else if (request.method === 'PUT' && id && members === 'settings' && userId === undefined) {
         // A dataset project that lost its preparation settings (a restore before PR #76) takes the ones Prepare chose on
         // a joined link, so the next open joins the board instead of asking again. Settings already there are kept.
-        const row = project();
+        const row = await project();
         if (row.origin_kind !== 'dataset') fail(409, 'not_a_dataset_project');
         if (!prepares(who, row.workspace)) fail(403, 'lab_prepares');
         const { settings } = await json(request, 'invalid_settings') ?? {};
@@ -187,7 +198,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
           return { settings, filled: true };
         });
       } else if (request.method === 'PUT' && id && members === 'decisions' && userId === undefined) {
-        const row = project();
+        const row = await project();
         if (!prepares(who, row.workspace)) fail(403, 'lab_prepares');
         if (!who.staff && !can(roles.effectiveRole(id, who), 'intent')) fail(403, 'forbidden_role');
         const { sample, choice, reason } = await json(request, 'invalid_decision') ?? {};
@@ -207,7 +218,8 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
             logActivity(doc, { actor: who.userId, displayName: me.displayName, kind: 'decision', label: said(before, change) });
           }, 'server');
           if (!engine || prepared(settings()) === prepared(decided(settings(), change, by))) write();
-          else await engine.run(id, async ({ reopen }) => { await reopen(decided(settings(), change, by)); write(true); })
+          // Re-prepared for the person deciding, with that person's own Admin answer (never the last connection's).
+          else await engine.run(id, async ({ reopen }) => { await reopen(decided(settings(), change, by), { actor: who.userId, allowed: (source, ws) => auth.boardAllowed(token, source, ws) }); write(true); })
             .catch(e => fail(503, e.code === 'engine_not_ready' ? e.code : 'engine_unavailable'));
           return { settings: settings() };
         });

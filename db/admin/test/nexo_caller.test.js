@@ -3,7 +3,7 @@
 // A row only for a released, unarchived dataset of an unarchived order, and only when the caller is lab staff
 // ('staff') or an active member of the dataset's client ('client'). Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, id, U, C, setNexoAccess } from './helpers.js';
+import { freshDb, as, id, U, C, setNexoAccess, markPrivacy } from './helpers.js';
 
 let db;
 afterEach(async () => { await db?.close(); });
@@ -36,6 +36,7 @@ async function scenario() {
   for (const [ds, version, digit, release] of versions) {
     await db.query(`INSERT INTO admin.dataset(id, client_id, order_id, version, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes)
       VALUES ($1, $2, $3, $4, $5, $6, $7, 100, $8, 50)`, [ds, C.A, ORDER, version, pathOf(code, sha(digit)), sha(digit), sha('9'), sha('7')]);
+    await markPrivacy(db, { dataset: ds }); // 0058: built with pseudonyms, as build_dataset marks it
     if (!release) continue;
     await db.query("INSERT INTO admin.signature(client_id, dataset_id, user_id, role) VALUES ($1, $2, $3, 'prepared'), ($1, $2, $4, 'approved')", [C.A, ds, U.owner, U.admin]);
     await db.query("UPDATE admin.dataset SET status = 'released' WHERE id = $1", [ds]);

@@ -45,8 +45,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BOX, CLIENTS, ORDERS, PANEL, POINTS, PROCESSING_METHOD, RESET_REASON, SCIEX_OS_VERSION, STAFF, archivedClientName, batchInjections,
-  batchRules, sharedBatchInjections, sharedBatchRules, runningStatuses, clientOf, datasetPaths, deliverablePath, demoDeliverable, demoSamples, formatPlan, isDemoName, matchSamples, matchesOrder,
-  nextSteps, orderRequest, policyChange, sequenceCsv, sha256, slotName, slotOffsets, syntheticResults,
+  batchRules, sharedBatchInjections, sharedBatchRules, runningStatuses, clientOf, datasetPaths, deliverablePath, demoDeliverable, demoPseudonymTerms, demoSamples, formatPlan, isDemoName, matchSamples, matchesOrder,
+  nextSteps, orderRequest, policyChange, sequenceCsv, sha256, slotName, slotOffsets, syntheticResults, withDemoPseudonyms,
 } from "./demo-plan.mjs";
 
 const PREFIX = "demo-seed";
@@ -342,11 +342,12 @@ async function seedDemo() {
     return { ingest, ExcelJS };
   }
   // src/lib/release-build.ts: the dataset v1 workbook, then its analysis and companion files, cells copied as they are.
-  async function buildFiles({ sourceText, sourceSha256, metadata, headerMode, version, sciexOsVersion, processingMethod }) {
+  async function buildFiles({ sourceText, sourceSha256, metadata, headerMode, version, sciexOsVersion, processingMethod, sampleCodes }) {
     const { ingest: { buildDatasetV1, classify, parseSciexTxt }, ExcelJS: Excel } = await tools();
     if (sha256(Buffer.from(sourceText, "utf8")) !== sourceSha256) throw new Error("the results text does not re-encode to the accepted bytes; nothing built");
     const classified = classify(parseSciexTxt(sourceText));
-    const provenance = { sourceText, datasetVersion: String(version), ...(sciexOsVersion ? { sciexOsVersion } : {}), ...(processingMethod ? { processingMethod } : {}) };
+    const provenance = { sourceText, datasetVersion: String(version), ...(sciexOsVersion ? { sciexOsVersion } : {}), ...(processingMethod ? { processingMethod } : {}),
+      ...(sampleCodes ? { extra: [["sample_codes", JSON.stringify(sampleCodes)]] } : {}) };
     const full = Buffer.from(await buildDatasetV1(classified, { headerMode, metadata, provenance }));
     const book = new Excel.Workbook();
     await book.xlsx.load(full);
@@ -431,19 +432,36 @@ async function seedDemo() {
       if (sha256(bytes) !== accepted.sha256) throw new Error("the stored results file does not match its recorded digest");
       const sourceText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
       const registry = (await orderSamples(ctx.row.id)).map(s => ({ code: s.sample_code, full_name: s.full_name, group1_term: s.group1_term, group2_term: s.group2_term, replicate_term: s.replicate_term, patient_term: s.patient_term, time_point_term: s.time_point_term }));
-      const match = matchSamples(parseSciexTxt(sourceText).samples.filter(s => s.type === "Unknown").map(s => s.name), registry);
-      if (match.unmatched.length) throw new Error(`Unknown injections that are not samples of ${ctx.row.code}: ${match.unmatched.join(", ")}`);
+      const names = parseSciexTxt(sourceText).samples.filter(s => s.type === "Unknown").map(s => s.name);
+      const first = matchSamples(names, registry);
+      if (first.unmatched.length) throw new Error(`Unknown injections that are not samples of ${ctx.row.code}: ${first.unmatched.join(", ")}`);
+      // 0058: PatientTerm is each term's client pseudonym, given by admin.assign_client_pseudonyms (the seed links no visit).
+      const termKeys = demoPseudonymTerms(names, registry);
+      const given = termKeys.length ? await rpc(as.staff, "assign_client_pseudonyms", { p_client_id: ctx.row.client_id, p_patient_ids: [], p_patient_keys: [], p_term_keys: termKeys }) : {};
+      const match = matchSamples(names, withDemoPseudonyms(names, registry, new Map(Object.entries(given ?? {}))));
       const [latest] = await db(as.staff, `dataset?select=version&order_id=eq.${ctx.row.id}&order=version.desc&limit=1`);
       const version = (latest?.version ?? 0) + 1;
-      const built = await buildFiles({ sourceText, sourceSha256: accepted.sha256, metadata: match.metadata, headerMode: match.headerMode, version, sciexOsVersion: accepted.sciex_os_version, processingMethod: accepted.processing_method });
+      const built = await buildFiles({ sourceText, sourceSha256: accepted.sha256, metadata: match.metadata, headerMode: match.headerMode, version, sciexOsVersion: accepted.sciex_os_version, processingMethod: accepted.processing_method, sampleCodes: match.sampleCodes });
       const paths = datasetPaths(ctx.row.client_id, ctx.row.code, { full: built.full.sha256, analysis: built.analysis.sha256, companion: built.companion.sha256 });
-      await uploadThenRecord(as.staff, [
+      const files = [
         { path: paths.full, bytes: built.full.bytes, contentType: XLSX }, { path: paths.analysis, bytes: built.analysis.bytes, contentType: XLSX },
         { path: paths.companion, bytes: built.companion.bytes, contentType: XLSX },
-      ], () => rpc(as.staff, "build_dataset", {
-        p_order_id: ctx.row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,
-        p_analysis_sha256: built.analysis.sha256, p_analysis_size_bytes: built.analysis.sizeBytes, p_companion_sha256: built.companion.sha256, p_companion_size_bytes: built.companion.sizeBytes,
-      }));
+      ];
+      await uploadThenRecord(as.staff, files, async () => {
+        // 0058, as src/lib/data/release.ts: the stored bytes read back, then the check recorded with the service role
+        // (admin.record_checked_workbook, data/checked-workbook.ts) for the person who builds; build_dataset requires it.
+        for (const file of files) {
+          if (sha256(await download(as.staff, file.path)) !== sha256(file.bytes)) throw new Error(`the stored ${file.path.split("/").at(-1)} does not hold the bytes built; nothing recorded`);
+        }
+        await kit.rest("rpc/record_checked_workbook", { method: "POST", body: {
+          p_user: as.staff.userId, p_order_id: ctx.row.id, p_study_id: null, p_version: version,
+          p_sha256: built.full.sha256, p_analysis_sha256: built.analysis.sha256, p_companion_sha256: built.companion.sha256,
+        } });
+        return rpc(as.staff, "build_dataset", {
+          p_order_id: ctx.row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,
+          p_analysis_sha256: built.analysis.sha256, p_analysis_size_bytes: built.analysis.sizeBytes, p_companion_sha256: built.companion.sha256, p_companion_size_bytes: built.companion.sizeBytes,
+        });
+      });
     },
     async sign_prepared(ctx) {
       await ensureSigners();

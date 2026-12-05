@@ -83,6 +83,22 @@ describe("live seam: the wave 2 database contract", () => {
     schema.mockReturnValue({ rpc, from: fakePostgrest({ order: [order], shipment: [arrival("nameless-uuid")], sample: [], lab_staff }).from } as never);
     expect((await getRegistryOrder("ORD041"))?.shipment?.receivedBy).toBe("Lab staff");
   });
+  it("reads each registered sample's client pseudonym (0058, lab staff): its visit's patient, else its own term normalised", async () => {
+    const order = { id: "order-uuid", code: "ORD041", title: "Synthetic", stage: "processed", matrix: null, expected_samples: 3, client_id: "client-uuid", order_number: 41, archived_at: null, client: { name: "Example Cedar" } };
+    const row = (n: number, patient_term: string | null, visit_id: string | null = null) => ({ id: `s${n}`, order_id: "order-uuid", sample_code: `ORD041-S00${n}`, sample_number: n, full_name: `Name_${n}`, client_sample_id: null, group1_term: null, group2_term: null, replicate_term: null, patient_term, time_point_term: "D0", matrix: null, volume_ul: null, visit_id, archived_at: null });
+    schema.mockReturnValue({ rpc, from: fakePostgrest({
+      order: [order], shipment: [], lab_staff: [],
+      sample: [row(1, "P-31"), row(2, "p031"), row(3, "Subject one", "visit-1"), row(4, null), row(5, "P-77")],
+      visit: [{ id: "visit-1", patient_id: "pat-1", client_id: "client-uuid" }],
+      client_pseudonym: [
+        { client_id: "client-uuid", patient_id: null, term_key: "patient:31", number: 2, pseudonym: "PX-02" },
+        { client_id: "client-uuid", patient_id: "pat-1", term_key: null, number: 1, pseudonym: "PX-01" },
+        { client_id: "other-client", patient_id: null, term_key: "patient:77", number: 1, pseudonym: "PX-01" },
+      ],
+    }).from } as never);
+    // P-77 has no pseudonym in this client (another client's row is not this one's); an empty term names nobody.
+    expect((await getRegistryOrder("ORD041"))?.pseudonyms).toEqual({ s1: "PX-02", s2: "PX-02", s3: "PX-01" });
+  });
   it("fails closed when there is no authenticated client", async () => {
     vi.mocked(createAdminClient).mockResolvedValue(null);
     await expect(receiveShipment(shipment)).rejects.toThrow(DataError);

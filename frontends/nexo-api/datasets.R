@@ -401,6 +401,38 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
 # "1": the shared workspace, as before. On, list(staff, clients) from admin.nexo_caller() with the user's token; no rows
 # is a caller without any scope. Answers are kept 60 s in memory, keyed by a digest: the token itself is never kept.
 api_admin_caller_cache <- new.env(parent = emptyenv())
+# Admin 0058 (second review of 2026-12-05, finding 3): whether the person with `authorization` may open Admin dataset
+# `id` now (admin.nexo_dataset_for_caller answers one row; a client gets none for a version without pseudonyms, lab
+# staff get every version). Cached 60 s per token and dataset, as the caller lookup; 401 and an Admin that cannot answer
+# fail as there.
+api_admin_dataset_allowed_cache <- new.env(parent = emptyenv())
+api_admin_dataset_allowed <- function(id, authorization) {
+  if (!is.character(authorization) || length(authorization) != 1L || is.na(authorization) ||
+      !grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)) api_dataset_admin_fail(401L, "admin_auth_required")
+  now <- Sys.time()
+  for (key in ls(api_admin_dataset_allowed_cache))
+    if (difftime(now, api_admin_dataset_allowed_cache[[key]]$at, units = "secs") >= 60) rm(list = key, envir = api_admin_dataset_allowed_cache)
+  key <- digest::digest(paste(authorization, tolower(id)), algo = "sha256", serialize = FALSE)
+  if (!is.null(api_admin_dataset_allowed_cache[[key]])) return(api_admin_dataset_allowed_cache[[key]]$allowed)
+  fail <- function() api_dataset_admin_fail(503L, "admin_datasets_unavailable")
+  config <- Sys.getenv(c("LIPIDOMIC_ADMIN_SUPABASE_URL", "LIPIDOMIC_ADMIN_ANON_KEY"))
+  if (any(!nzchar(trimws(config)))) fail()
+  headers <- c(apikey = config[[2L]], Authorization = authorization, `Content-Profile` = "admin",
+    `Accept-Profile` = "admin", `Content-Type` = "application/json")
+  fetch <- getOption("lipidomic.admin.http_fetcher", api_dataset_admin_http)
+  response <- tryCatch(fetch("POST", paste0(sub("/+$", "", config[[1L]]), "/rest/v1/rpc/nexo_dataset_for_caller"), headers,
+      jsonlite::toJSON(list(p_dataset_id = id), auto_unbox = TRUE)),
+    error = function(e) if (grepl("HTTP error 401", conditionMessage(e), fixed = TRUE)) list(status = 401L) else NULL)
+  if (!is.list(response) || length(response$status) != 1L || is.na(response$status)) fail()
+  if (response$status == 401L) api_dataset_admin_fail(401L, "admin_auth_required")
+  if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
+  rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
+  if (!is.list(rows)) fail()
+  allowed <- length(rows) == 1L && is.list(rows[[1L]]) && identical(tolower(rows[[1L]]$dataset_id %||% ""), tolower(id))
+  api_admin_dataset_allowed_cache[[key]] <- list(at = now, allowed = allowed)
+  allowed
+}
+
 api_admin_caller <- function(authorization, required = identical(Sys.getenv("LIPIDOMIC_ADMIN_REQUIRE_USER"), "1")) {
   if (!required) return(NULL)
   if (!is.character(authorization) || length(authorization) != 1L || is.na(authorization) ||

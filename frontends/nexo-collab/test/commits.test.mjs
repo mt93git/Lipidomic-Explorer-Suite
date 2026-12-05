@@ -675,3 +675,23 @@ test('activity keeps the last 200 entries', async t => {
   assert.equal(activity[0].at, 1);
   assert.equal(activity.at(-1).kind, 'inputs');
 });
+
+// Admin 0058 and the second review of 2026-12-05, finding 3: every intent (a restore included) re-checks, right before it
+// runs, that the sender may still have the board's source version; a client is refused one without pseudonyms.
+test('an intent on a board whose source version a client may not open is refused and R is not called', async t => {
+  const clientA = 'aaaaaaaa-0000-4000-8000-00000000000a', legacyDs = 'dd000000-0000-4000-8000-0000000000d1';
+  const admin = await fakePostgrest({ 'token-a': [{ caller: 'bo', caller_view: 'client', client_id: clientA }] },
+    { datasets: [{ dataset_id: legacyDs, order_code: 'SYN001', version: 1, client_id: clientA, storage_path: 'x.xlsx', sha256: '0'.repeat(64), pseudonymised: false }] });
+  t.after(() => admin.close());
+  const { db } = openDatabase(':memory:'); t.after(() => db.close());
+  const { r, doc, send } = await setup(t, { auth: createAuth({ restUrl: admin.url, anonKey: 'anon-test', db }), roles: createRoles(db) });
+  doc.transact(() => {
+    doc.getMap('meta').set('workspace', `nexo-client-${clientA}`);
+    doc.getMap('meta').set('origin', { checkpointId: 'synthetic', adminDatasetId: legacyDs });
+  });
+  const count = r.calls.length;
+  const answer = await send({ intentId: 'i-1', kind: 'inputs', target: { nodeId: 'n1' }, payload: { inputs: { top_n: 9 } } }, clientEditor,
+    { context: { token: 'token-a', userId: 'bo', staff: false } });
+  assert.deepEqual(answer, { type: 'refused', intentId: 'i-1', reason: 'dataset_not_found' });
+  assert.equal(r.calls.length, count);
+});

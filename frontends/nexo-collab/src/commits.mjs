@@ -232,12 +232,15 @@ const expired = token => {
 
 // Who the sender is now, right before its intent runs: the socket is open, the token unexpired and, with the server's
 // `auth` and `roles`, still within Admin scope (auth's 60 s cache) with the role roles.mjs gives it today.
-async function current({ webSocket, context }, project, workspace, { auth, roles }) {
+// Admin 0058: and still allowed the board's source version (`origin`, the live meta.origin), a restore included.
+async function current({ webSocket, context }, project, workspace, { auth, roles }, origin) {
   if (webSocket?.readyState >= 2) throw refusal('connection_closed'); // CLOSING or CLOSED
   if (expired(context.token)) throw refusal('token_expired');
+  if (context.suspended) throw refusal('admin_unavailable'); // held until Admin answers again (expiry.mjs)
   if (!auth) return context.identity;
   const who = await auth.caller(context.token);
   auth.allow(who, workspace);
+  if (!await auth.sourceAllowed(context.token, { project, workspace, origin })) throw refusal('dataset_not_found');
   return { ...context.identity, role: roles.effectiveRole(project, who), kind: who.staff ? 'staff' : 'client' };
 }
 
@@ -261,7 +264,7 @@ export function createCommits({ engine, auth, roles }) {
       if (!run) throw refusal(NOT_HERE.has(kind) ? 'not_here' : 'unknown_kind');
       const revision = await engine.run(document.getMap('meta').get('project'), async ({ doc, call, revision }) => {
         const meta = doc.getMap('meta');
-        permit(await current(connection, meta.get('project'), meta.get('workspace'), { auth, roles }), kind);
+        permit(await current(connection, meta.get('project'), meta.get('workspace'), { auth, roles }, meta.get('origin')), kind);
         const key = JSON.stringify([meta.get('project'), intentId]);
         for (const [k, { at }] of done) if (Date.now() - at >= 600_000) done.delete(k);
         if (done.has(key)) return done.get(key).revision;

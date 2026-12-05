@@ -6,7 +6,7 @@ import { getEnvironment } from "../environment";
 import { stages } from "../models";
 import {
   datasetPaths, defaultPolicy, describeHeaders, isLabStaff, matchSamples, ownSamplesProblem,
-  type DatasetStatus, type LabPerson, type LabRole, type ReleasePolicy, type RegistryEntry, type SignerRole,
+  type DatasetStatus, type LabPerson, type LabRole, type ReleasePolicy, type RegistryEntry, type SampleMatch, type SignerRole,
 } from "../release";
 import { ANALYSIS_SHEETS, COMPANION_SHEETS, DATASET_SHEETS, buildDatasetFiles, digest, sourceTextOf, unknownSampleNames, type BuiltFile } from "../release-build";
 import {
@@ -17,8 +17,12 @@ import { DataError, stageFromDb } from "../samples";
 import { applyDemoState, demoOrderSamples, type DemoState } from "../samples-demo";
 import { requireWorkspace } from "../session";
 import { createAdminClient } from "../supabase/server";
-import { readDemoState, readDemoWorkbook, storeDemoWorkbook, writeDemoState } from "./demo-store";
+import { collisionProblem, orderPseudonymRequest, pseudonymCollisions, withPseudonyms, type OrderRegistryEntry, type PseudonymRequest } from "../pseudonym";
+import { readDemoState, readDemoWorkbook, storeDemoWorkbook, writeDemoState, writeDemoStudies } from "./demo-store";
 import { notify, requesterOf } from "./notifications";
+import { assignLivePseudonyms, demoClientPseudonyms, visitPatients } from "./pseudonyms";
+import { recordCheckedWorkbook } from "./checked-workbook";
+import { demoStudyState, readPaged } from "./study-intake";
 
 export { DataError };
 
@@ -119,7 +123,7 @@ type DbError = { code?: string; message: string };
 type OrderRow = { id: string; code: string; title: string | null; stage: string; client_id: string };
 type ClientRow = { id: string; name: string };
 type ResultFileRow = { id: string; order_id: string; status: string; sha256: string; storage_path: string; sciex_os_version: string | null; processing_method: string | null; accepted_at: string | null };
-type SampleRow = { sample_code: string; full_name: string; group1_term: string | null; group2_term: string | null; replicate_term: string | null; patient_term: string | null; time_point_term: string | null };
+type SampleRow = { sample_code: string; full_name: string; group1_term: string | null; group2_term: string | null; replicate_term: string | null; patient_term: string | null; time_point_term: string | null; visit_id?: string | null };
 type DatasetRow = {
   id: string; order_id: string; client_id: string; result_file_id: string | null; version: number; status: DatasetStatus; storage_path: string; sha256: string;
   analysis_sha256: string | null; analysis_size_bytes: number | string | null; companion_sha256: string | null; companion_size_bytes: number | string | null;
@@ -265,6 +269,19 @@ async function upload(bucket: string, path: string, bytes: Buffer): Promise<bool
 export async function uploadThenRecord<T>(bucket: string, files: { path: string; bytes: Buffer }[], record: () => Promise<T>): Promise<T> {
   return recordUploads(files, file => upload(bucket, file.path, file.bytes), paths => removeQuietly(bucket, paths), record);
 }
+// 0058 (second review of 2026-12-05, finding 6): what the server attests is what Storage holds. Each file is read back
+// from its canonical path right before the check is recorded and the build or publish function is called; bytes other
+// than the ones built (same SHA-256 and size) stop it there, before anything is recorded. SQL cannot read Storage's
+// bytes, so this is the check; admin.record_checked_workbook is the service role's only, called after it.
+export async function verifyStored(bucket: string, files: { path: string; bytes: Buffer }[]): Promise<void> {
+  for (const file of files) {
+    const stored = await download(bucket, file.path);
+    if (stored.byteLength !== file.bytes.byteLength || digest(stored) !== digest(file.bytes)) {
+      const name = file.path.split("/").at(-1);
+      throw new DataError(`The stored ${name} does not hold the bytes the server built (sha256 ${digest(stored).slice(0, 12)}…); nothing was recorded.`);
+    }
+  }
+}
 async function removeQuietly(bucket: string, paths: string[]): Promise<void> {
   if (!paths.length) return;
   let problem: string;
@@ -320,9 +337,35 @@ export async function listReleaseOrders(): Promise<ReleaseOrder[]> {
   }).filter(order => order.resultFileId || order.versions.length);
 }
 
+// The registry with each held sample's PatientTerm replaced by its person's client pseudonym (lib/pseudonym.ts): asks
+// assign for the people of the samples the export holds. A refusal of ours is the build's refusal.
+async function pseudonymised(names: string[], people: OrderRegistryEntry[], assign: (request: PseudonymRequest) => Map<string, string> | Promise<Map<string, string>>): Promise<RegistryEntry[]> {
+  const ours = (error: unknown) => error instanceof DataError ? error : new DataError(error instanceof Error ? error.message : "The pseudonyms could not be given; nothing was built.");
+  let request: PseudonymRequest;
+  try { request = orderPseudonymRequest(names, people); } catch (error) { throw ours(error); }
+  const pseudonyms = await assign(request);
+  try { return withPseudonyms(names, people, pseudonyms); } catch (error) { throw ours(error); }
+}
+
+// The pre-attestation check of the pseudonyms a build writes (third review of 2026-12-05, finding 6): none may be
+// spelled by one of the client's patient codes or patient terms (intake accepts any; the allocator skipped those it
+// knew). Throws the lab's wording; nothing is built, uploaded or recorded.
+function refuseCollisions(match: SampleMatch, codesAndTerms: (string | null | undefined)[]) {
+  const problem = collisionProblem(pseudonymCollisions(match.metadata.flatMap(item => item.PatientTerm ? [String(item.PatientTerm)] : []), codesAndTerms));
+  if (problem) throw new DataError(`Not built: ${problem}`);
+}
+// Every patient code and sample patient term of the client (lab staff read both), page by page.
+async function liveCodesAndTerms(db: Parameters<typeof visitPatients>[0], clientId: string) {
+  const codes = await readPaged<{ id: string; code: string }>(() => db.from("patient").select("id, code").eq("client_id", clientId).order("id"));
+  const terms = await readPaged<{ id: string; patient_term: string | null }>(() => db.from("sample").select("id, patient_term").eq("client_id", clientId).order("id"));
+  return [...codes.map(row => row.code), ...terms.map(row => row.patient_term)];
+}
+
 // build_dataset: the server builds the dataset v1 workbook from the accepted TXT, splits it, stores each of the
 // three files in admin-files under <client_id>/<order_code>/datasets/<its sha256>/ and records the manifest.
 // Only this order's registered samples may be in the TXT; the version in the files is the one the database records.
+// PatientTerm carries each person's client pseudonym (PX-01 ...; 0058), never the term the client wrote; FullName (the
+// client's own sample name), TimePointTerm and the other columns go as registered.
 export async function buildDataset(input: { orderId: string; actorId?: string }): Promise<{ datasetId: string; version: number }> {
   const session = await staffSession();
   requireBuilder(session.role);
@@ -336,13 +379,21 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
     const batch = order.batch ?? `B2026-0${order.code.slice(-2)}`;
     const names = registry.map((sample, i) => `${batch}_${pad3(i + 1)}_${sample.code}`);
     const sourceText = demoSourceText(order.code, names);
-    const match = matchSamples(names, registry);
-    const foreign = ownSamplesProblem(order.code, match);
+    const foreign = ownSamplesProblem(order.code, matchSamples(names, registry));
     if (foreign) throw new DataError(foreign);
+    // 0058: PatientTerm is each person's client pseudonym (a sample with a visit: its patient; else the client's term).
+    const studies = await demoStudyState();
+    const visitPatient = (code: string) => studies.visits.find(visit => visit.id === studies.sampleVisit[code])?.patientId ?? null;
+    const people: OrderRegistryEntry[] = registry.map(entry => ({ ...entry, patient_id: visitPatient(entry.code) }));
+    const pseudonyms = demoClientPseudonyms(studies, order.clientId);
+    const match = matchSamples(names, await pseudonymised(names, people, pseudonyms.assign));
+    const clientOrders = applyDemoState(demoOrders, state).filter(item => item.clientId === order.clientId);
+    refuseCollisions(match, [...studies.patients.filter(patient => patient.clientId === order.clientId).map(patient => patient.code),
+      ...clientOrders.flatMap(item => demoOrderSamples(item, state).map(sample => sample.patient_term))]);
     const version = (state.datasets ?? []).filter(dataset => dataset.orderCode === order.code).reduce((max, dataset) => Math.max(max, dataset.version), 0) + 1;
     const sciexOsVersion = "3.4.5 (example)";
     const processingMethod = "Example processing method";
-    const built = await buildDatasetFiles({ sourceText, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version), sciexOsVersion, processingMethod });
+    const built = await buildDatasetFiles({ sourceText, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version), sciexOsVersion, processingMethod, sampleCodes: match.sampleCodes });
     const strip = (file: BuiltFile) => ({ sha256: file.sha256, sizeBytes: file.sizeBytes, sheets: file.sheets });
     const result = recordBuild(state, {
       order, actor: demoActor(session, input.actorId), now: new Date(), id: randomUUID(),
@@ -352,6 +403,7 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
     });
     storeDemoWorkbook(built.full.sha256, built.full.bytes);
     await writeDemoState(result.state);
+    if (pseudonyms.changed()) await writeDemoStudies(pseudonyms.save(studies));
     return { datasetId: result.dataset.id, version: result.dataset.version };
   }
   const db = (await client()).schema("admin");
@@ -364,15 +416,23 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
   if (file.error) throw refusal(file.error);
   const accepted = file.data as unknown as ResultFileRow | null;
   if (!accepted) throw new DataError(`${row.code} has no accepted results file yet. Accept one in Ingest results first.`);
-  const samples = await db.from("sample").select("sample_code, full_name, group1_term, group2_term, replicate_term, patient_term, time_point_term").eq("order_id", row.id).is("archived_at", null).order("sample_number");
-  if (samples.error) throw refusal(samples.error);
+  // Page by page by a stable key (sample_number, then id): an order may hold more samples than PostgREST's max-rows.
+  const sampleRows = await readPaged<SampleRow>(() => db.from("sample").select("sample_code, full_name, group1_term, group2_term, replicate_term, patient_term, time_point_term, visit_id")
+    .eq("order_id", row.id).is("archived_at", null).order("sample_number").order("id"));
   const bytes = await download("admin-files", accepted.storage_path);
   if (digest(bytes) !== accepted.sha256) throw new DataError("The stored results file does not match the digest recorded when it was accepted; nothing was built.");
   const sourceText = sourceTextOf(bytes);
-  const registry: RegistryEntry[] = ((samples.data ?? []) as unknown as SampleRow[]).map(sample => ({ code: sample.sample_code, full_name: sample.full_name, group1_term: sample.group1_term, group2_term: sample.group2_term, replicate_term: sample.replicate_term, patient_term: sample.patient_term, time_point_term: sample.time_point_term }));
-  const match = matchSamples(unknownSampleNames(sourceText), registry);
-  const foreign = ownSamplesProblem(row.code, match);
+  const registry: RegistryEntry[] = sampleRows.map(sample => ({ code: sample.sample_code, full_name: sample.full_name, group1_term: sample.group1_term, group2_term: sample.group2_term, replicate_term: sample.replicate_term, patient_term: sample.patient_term, time_point_term: sample.time_point_term }));
+  const names = unknownSampleNames(sourceText);
+  const foreign = ownSamplesProblem(row.code, matchSamples(names, registry));
   if (foreign) throw new DataError(foreign);
+  // 0058: PatientTerm is each person's client pseudonym: a sample with a visit names its patient (admin.visit, lab staff),
+  // one without names the client's own term. Given (or read back) by admin.assign_client_pseudonyms before the build.
+  const patientOf = await visitPatients(db, sampleRows.flatMap(sample => sample.visit_id ? [sample.visit_id] : []));
+  const people: OrderRegistryEntry[] = registry.map((entry, i) => ({ ...entry, patient_id: patientOf.get(sampleRows[i].visit_id ?? "") ?? null }));
+  const named = await pseudonymised(names, people, request => assignLivePseudonyms(db, row.client_id, request, refusal));
+  const match = matchSamples(names, named);
+  refuseCollisions(match, await liveCodesAndTerms(db, row.client_id));
 
   // The version is written into the files, so it is fixed before they are built: build_dataset refuses the files
   // under the order lock (PT409) when another build took that version meanwhile, and they are built again.
@@ -382,13 +442,16 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
     const version = num((latest.data as unknown as { version: number } | null)?.version) + 1;
     const built = await buildDatasetFiles({
       sourceText, sourceSha256: accepted.sha256, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version),
-      sciexOsVersion: accepted.sciex_os_version, processingMethod: accepted.processing_method,
+      sciexOsVersion: accepted.sciex_os_version, processingMethod: accepted.processing_method, sampleCodes: match.sampleCodes,
     });
     const paths = datasetPaths(row.client_id, row.code, { full: built.full.sha256, analysis: built.analysis.sha256, companion: built.companion.sha256 });
-    // If build_dataset fails (a stale version included), this attempt's own uploads are removed again (0012).
-    const datasetId = await uploadThenRecord("admin-files", [
-      { path: paths.full, bytes: built.full.bytes }, { path: paths.analysis, bytes: built.analysis.bytes }, { path: paths.companion, bytes: built.companion.bytes },
-    ], async () => {
+    const files = [{ path: paths.full, bytes: built.full.bytes }, { path: paths.analysis, bytes: built.analysis.bytes }, { path: paths.companion, bytes: built.companion.bytes }];
+    // If anything below fails (a stale version included), this attempt's own uploads are removed again (0012).
+    const datasetId = await uploadThenRecord("admin-files", files, async () => {
+      // 0058: the server's record of the three files it built with pseudonyms, once Storage holds exactly them at their
+      // canonical paths; build_dataset refuses any others.
+      await verifyStored("admin-files", files);
+      await recordCheckedWorkbook({ userId: session.userId, orderId: row.id, version, sha256: built.full.sha256, analysisSha256: built.analysis.sha256, companionSha256: built.companion.sha256 });
       const { data, error } = await db.rpc("build_dataset", {
         p_order_id: row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,
         p_analysis_sha256: built.analysis.sha256, p_analysis_size_bytes: built.analysis.sizeBytes,

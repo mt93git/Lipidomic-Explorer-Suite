@@ -4,7 +4,7 @@
 // members_prepare in every RPC row is the row's client's effective value (nexo_access AND members_prepare); the staff
 // row of nexo_caller has no client, so NULL. Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, id, count, U, C, setNexoAccess } from './helpers.js';
+import { freshDb, as, id, count, U, C, setNexoAccess, markPrivacy } from './helpers.js';
 
 let db;
 afterEach(async () => { await db?.close(); });
@@ -40,6 +40,7 @@ async function moreDatasets() {
   for (const [ds, version] of [[A2, 1], [BUILT, 2]]) {
     await db.query(`INSERT INTO admin.dataset(id, client_id, order_id, version, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes)
       VALUES ($1, $2, $3, $4, 'datasets/y.xlsx', $5, $6, 100, $7, 50)`, [ds, C.A, id(152), version, String(version).repeat(64), '9'.repeat(64), '7'.repeat(64)]);
+    await markPrivacy(db, { dataset: ds }); // 0058: built with pseudonyms, as build_dataset marks it
   }
   await db.query("INSERT INTO admin.signature(client_id, dataset_id, user_id, role) VALUES ($1, $2, $3, 'prepared'), ($1, $2, $4, 'approved')", [C.A, A2, U.owner, U.admin]);
   await db.query("UPDATE admin.dataset SET status = 'released' WHERE id = $1", [A2]);

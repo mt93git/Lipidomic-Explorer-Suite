@@ -66,6 +66,19 @@ describe("sample registry page", () => {
     // The next sample takes the number after the last one registered.
     expect(screen.getByText("next 4")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Registered samples" })).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Pseudonym" })).not.toBeInTheDocument(); // no build named anyone yet
+  });
+  it("shows each sample's client pseudonym next to its PatientTerm once a dataset build gave one (0058, lab staff)", async () => {
+    const sample = (n: number, term: string | null) => ({ id: `s${n}`, code: `ORD042-S00${n}`, sampleNumber: n, full_name: `Name_${n}`, group1_term: null, group2_term: null, replicate_term: null, patient_term: term, time_point_term: "D0", client_sample_id: null, matrix: null, volume_ul: null });
+    vi.mocked(getRegistryOrder).mockResolvedValue({ order: { ...order, stage: 7 }, shipment, samples: [sample(1, "P-31"), sample(2, "p031"), sample(3, null)], pseudonyms: { s1: "PX-03", s2: "PX-03" } });
+    render(await page({ order: "ORD042" }));
+    const table = screen.getByRole("table", { name: "Registered samples" });
+    const headers = within(table).getAllByRole("columnheader").map(cell => cell.textContent);
+    expect(headers.slice(headers.indexOf("PatientTerm"), headers.indexOf("PatientTerm") + 3)).toEqual(["PatientTerm", "Pseudonym", "TimePointTerm"]);
+    const rows = within(table).getAllByRole("row").slice(1).map(row => within(row).getAllByRole("cell").map(cell => cell.textContent));
+    const at = headers.indexOf("PatientTerm");
+    expect(rows.map(cells => cells.slice(at, at + 2))).toEqual([["P-31", "PX-03"], ["p031", "PX-03"], ["", ""]]);
+    expect(within(table).getByRole("columnheader", { name: "Pseudonym" })).toHaveAttribute("title", "The client pseudonym its published datasets carry instead of the PatientTerm");
   });
   it("after a save in a follow-up study, the banner says how many samples were linked to visits and how many have no day", async () => {
     vi.mocked(getRegistryOrder).mockResolvedValue({ order: { ...order, stage: 2 }, shipment, samples: [] });

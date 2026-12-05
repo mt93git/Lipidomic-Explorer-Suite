@@ -299,7 +299,11 @@ export async function getStudyOverview(code: string): Promise<StudyOverview | nu
   const marked = await atlasMarks(db, rows);
   const visits = [...visitById.values()].map(row => toVisit(row, orders));
   const visitIds = new Set(visits.map(item => item.id));
-  const overview = { study, patients, visits, samples: rows.map(row => toSample(row, orders, marked, visitIds)) };
+  // 0058: each patient's client pseudonym, the one every published workbook of the client uses (admin.client_pseudonym,
+  // lab staff only); the client's term keys (order samples without a visit) are no patient of the matrix.
+  const named = await readPaged<{ patient_id: string | null; pseudonym: string }>(() => db.from("client_pseudonym").select("patient_id, pseudonym").eq("client_id", study.clientId).order("number"));
+  const pseudonyms = Object.fromEntries(named.flatMap(row => row.patient_id ? [[row.patient_id, row.pseudonym]] : []));
+  const overview = { study, patients, visits, samples: rows.map(row => toSample(row, orders, marked, visitIds)), pseudonyms };
   // The client's tubes received without an order and not split yet (no sample in any order points at them).
   const clientRows = await db.from("patient").select(PATIENT_COLUMNS).eq("client_id", study.clientId).is("archived_at", null);
   if (clientRows.error) throw refusal(clientRows.error);

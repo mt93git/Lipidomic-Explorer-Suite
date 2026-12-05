@@ -75,16 +75,26 @@ function clientPatients(db: Db, clientId: string) {
 
 // PostgREST answers RANGE_PAGE rows at most (its max-rows, 1000 by default): a read that can pass that goes page by
 // page, in a stable order, as data/audit.ts's readIn does. Also the patient page's Atlas marks (0055, data/studies.ts).
+// A page may come back shorter than asked when the server's cap is lower (review of 2026-12-05): the next page starts
+// after the rows received, until a page is empty. A backend that answers a non-empty page it already answered (the
+// same rows by their stable keys: the id, else the whole row) would make that loop endless: it fails loudly instead
+// (second review, finding 8).
 const RANGE_PAGE = 1000;
 type Ranged = { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: DbError | null }> };
+const rowKey = (row: unknown) => row && typeof row === "object" && "id" in row ? `id:${String((row as { id: unknown }).id)}` : JSON.stringify(row);
 export async function readPaged<T>(query: () => Ranged): Promise<T[]> {
   const out: T[] = [];
-  for (let from = 0; ; from += RANGE_PAGE) {
+  const pages = new Set<string>();
+  for (let from = 0; ;) {
     const { data, error } = await query().range(from, from + RANGE_PAGE - 1);
     if (error) throw refusal(error);
     const rows = (data ?? []) as T[];
+    if (!rows.length) return out;
+    const page = JSON.stringify(rows.map(rowKey));
+    if (pages.has(page)) throw new DataError("The database answered the same page twice while reading page by page; nothing was read. Try again.");
+    pages.add(page);
     out.push(...rows);
-    if (rows.length < RANGE_PAGE) return out;
+    from += rows.length;
   }
 }
 

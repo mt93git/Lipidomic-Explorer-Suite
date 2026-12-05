@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { register, logActivity } from './commits.mjs';
 import { teamCanvas, nexoOf, replaceBoard } from './board.mjs';
+import { originSource } from './auth.mjs';
 
 export function createVersions({ db, engine, connected }) {
   const last = db.prepare('SELECT revision FROM versions WHERE project = ? ORDER BY rowid DESC LIMIT 1');
@@ -37,7 +38,8 @@ export function createVersions({ db, engine, connected }) {
     const version = find.get(project, payload?.versionId ?? '');
     if (!version) throw Object.assign(new Error('unknown_version'), { reason: 'unknown_version' });
     const beforeRestoreId = await save(doc, call, 'before-restore', null, identity);
-    const opened = await unscoped('/sessions', { checkpointId: version.checkpoint_id, collab: { workspace: meta.get('workspace'), project } });
+    const source = originSource(meta.get('origin')); // Admin 0058: R checks a person's reads against it
+    const opened = await unscoped('/sessions', { checkpointId: version.checkpoint_id, collab: { workspace: meta.get('workspace'), project, ...(source && { source }) } });
     if (!opened) throw Object.assign(new Error('engine_unavailable'), { reason: 'engine_unavailable' });
     await engine.transfer(project, opened.sessionId);
     return Object.assign(() => {

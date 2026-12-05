@@ -34,7 +34,7 @@ export function createRoles(db) {
     tell(connection) {
       const { identity, staff } = connection.context;
       identity.role = effectiveRole(connection.document.name, connection.context);
-      connection.readOnly = identity.role === 'viewer';
+      connection.readOnly = identity.role === 'viewer' || !!connection.context.suspended; // held while Admin cannot answer (expiry.mjs)
       connection.sendStateless(JSON.stringify({ type: 'role', role: identity.role, canShare: staff || can(identity.role, 'share') }));
     },
   };

@@ -4,6 +4,7 @@
 .chip { display: inline-flex; gap: 5px; align-items: center; padding: 2px 8px; font-size: var(--text-xs); border: 1px solid var(--accent-line); border-radius: 12px; background: var(--tint); color: var(--blue); white-space: nowrap; }
 .atlas { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
 .noDraw { color: var(--muted); }
+.pseudonym { margin-left: 6px; color: var(--muted); font-size: var(--text-xs); }
 .status { display: block; color: var(--muted); font-size: var(--text-xs); }
 .summary { color: var(--muted); font-size: var(--text-sm); margin: 0 0 14px; }
 .legend { display: inline-flex; gap: 6px; align-items: center; }

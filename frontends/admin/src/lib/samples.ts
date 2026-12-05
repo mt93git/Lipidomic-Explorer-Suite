@@ -226,6 +226,8 @@ export function parseShipmentForm(form: FormData): ShipmentFormResult {
 export type OrderSummary = { id: string; code: string; clientId: string; clientName: string; description: string; stage: number; expectedSamples: number | null; sampleType: string | null };
 export type ShipmentRecord = { id: string; carrier: string | null; trackingNumber: string | null; condition: Condition | null; boxCount: number | null; notes: string | null; receivedAt: string | null; receivedBy: string | null };
 export type RegisteredSample = SampleInput & { id: string; code: string; sampleNumber: number };
-export type RegistryDetail = { order: OrderSummary; shipment: ShipmentRecord | null; samples: RegisteredSample[] };
+// pseudonyms (0058, lab staff only): sample id → the client pseudonym its person carries in published datasets, for the
+// samples whose person a build has named so far.
+export type RegistryDetail = { order: OrderSummary; shipment: ShipmentRecord | null; samples: RegisteredSample[]; pseudonyms?: Record<string, string> };
 
 export const plural = (count: number, noun: string, many = `${noun}s`) => `${count} ${count === 1 ? noun : many}`;

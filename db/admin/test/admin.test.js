@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY, UNAUDITED, LAB_ONLY_TABLES } from './helpers.js';
+import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY, UNAUDITED, LAB_ONLY_TABLES, recordChecked } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -192,6 +192,7 @@ describe('release paths under a three-signature policy', () => {
     await as(db, U.operator);
     const order = (await db.query("INSERT INTO admin.\"order\"(client_id, title) VALUES ($1, 'Three signers') RETURNING id, code", [C.A])).rows[0];
     const rf = (await db.query("SELECT admin.accept_result_file($1, 'results/three.txt', $2, '3.4.5', 'Global v1', '{}'::jsonb) AS id", [order.id, 'a'.repeat(64)])).rows[0].id;
+    await recordChecked(db, { order: order.id, version: 1, sha256: 'e'.repeat(64), analysis: MANIFEST.analysis_sha256, companion: MANIFEST.companion_sha256 }); // 0058
     return (await db.query('SELECT admin.build_dataset($1, $2, 1, $3, $4, $5, $6, $7, $8) AS id',
       [order.id, rf, `${C.A}/${order.code}/datasets/${'e'.repeat(64)}/dataset-v1.xlsx`, 'e'.repeat(64), MANIFEST.analysis_sha256, MANIFEST.analysis_size_bytes, MANIFEST.companion_sha256, MANIFEST.companion_size_bytes])).rows[0].id;
   }
@@ -432,6 +433,7 @@ describe('wave 2 contract functions', () => {
     await register(order.id, shipment, SAMPLES);
     const rf = await accept(order.id);
     // Built: the combined workbook plus the manifest of the two files it is split into (analysis, companion).
+    await recordChecked(db, { order: order.id, version: 1, sha256: sha('b'), analysis: sha('9'), companion: sha('7') }); // 0058
     const ds = (await db.query('SELECT admin.build_dataset($1, $2, 1, $3, $4, $5, 1234, $6, 99) AS id',
       [order.id, rf, `${C.A}/${order.code}/datasets/${sha('b')}/dataset-v1.xlsx`, sha('b'), sha('9'), sha('7')])).rows[0].id;
     return { order, shipment, rf, ds };

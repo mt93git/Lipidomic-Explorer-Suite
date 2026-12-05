@@ -82,6 +82,23 @@ export function personKey(code: string): string {
   return read?.kind ? `${read.kind}:${read.code.split("-")[1]}` : (read?.code ?? code.trim()).toLowerCase();
 }
 
+// Every person a free text may name, as personKey keys (review of 2026-12-05: a published workbook must not carry a
+// patient's code in any spelling the lab treats as the same person). The text is read as the label reader reads it
+// (any dash, any case, -, _, . or spaces between parts): each run of letters and a number not inside a longer run of
+// letters and digits, with a day after it ("P31D7", "P-31_D14", "p 31-day 7") read as that person's day; so P-031,
+// Patient-31 and P–31 are all "patient:31", D31 and Donor-031 "donor:31", and P-3 is not P-31. The whole text is also
+// read as one person (a code that is not letters and a number, such as "mouse a", is found only as the whole text).
+// A number alone is no person (it needs a kind): never a key.
+const labelsInside = new RegExp(String.raw`(?<![a-z0-9])${LABEL_BODY}(?![a-z0-9])`, "gi");
+export function personKeysIn(text: string): string[] {
+  const clean = normalise(text);
+  if (!clean) return [];
+  const keys = new Set<string>();
+  if (!NUMBER_ONLY.test(clean) && !/^\d+([.,]\d+)?$/.test(clean)) keys.add(personKey(clean));
+  for (const match of clean.matchAll(labelsInside)) keys.add(personKey(`${match[1]}-${match[2]}`));
+  return [...keys];
+}
+
 // The client's stored person a text names, never renaming one (existing records keep their spelling):
 // - the stored people the text names: a stored code that is the whole text (P31D5 is that person, before any day is
 //   read off it), and for a patient or a donor every stored one of the same kind and number in any spelling

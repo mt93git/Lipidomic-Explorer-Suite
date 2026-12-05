@@ -45,9 +45,12 @@ api_session_caller <- function(req) {
   required <- identical(Sys.getenv("LIPIDOMIC_ADMIN_REQUIRE_USER"), "1")
   if (!required && !collab) return(NULL)
   service <- api_service_caller(req)
-  caller <- if (!is.null(service)) service else api_admin_caller(api_admin_authorization(req), required = TRUE)
+  authorization <- api_admin_authorization(req)
+  caller <- if (!is.null(service)) service else api_admin_caller(authorization, required = TRUE)
   if (is.null(caller)) caller <- list(anonymous = TRUE)
   caller$sessionRead <- isTRUE(read)
+  # Admin 0058: a person's reads of a collab session also need its source dataset (session.R api_session_get).
+  if (is.null(service)) caller$sourceAllowed <- function(id) api_admin_dataset_allowed(id, authorization)
   caller
 }
 # Open authorization is independent of the legacy REQUIRE_USER switch.

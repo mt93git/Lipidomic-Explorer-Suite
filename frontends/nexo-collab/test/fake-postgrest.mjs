@@ -7,18 +7,24 @@
 // p_dataset_id (`dataset.row` or one of `datasets`) with the caller's columns to lab staff and to a member of the row's
 // client, else no row.
 // nexo_datasets_for_caller (C2) answers the row's C2 columns to lab staff and to a member of the row's client, else [].
+// Admin 0058: a row with `pseudonymised: false` (a version built before client pseudonyms) answers a client caller
+// nothing in both RPCs, as for a dataset that does not exist; lab staff still get it. A row without the field is a
+// version built with pseudonyms. A row with `status` other than 'released' (superseded, withdrawn) answers nobody, as
+// the RPCs' released-only rule. `tamper(rows)` rewrites nexo_dataset_for_caller's answer (a malformed Admin answer).
 // Synthetic tokens only.
 import { createServer } from 'node:http';
 
+const forClients = row => row.pseudonymised !== false;
 const released = ({ dataset_id, order_code, version, client_id, client_name, released_at, members_prepare }) =>
   ({ dataset_id, order_code, version, client_id, client_name, released_at, members_prepare });
 
-export async function fakePostgrest(table, { people = {}, dataset = null, datasets = [] } = {}) {
+export async function fakePostgrest(table, { people = {}, dataset = null, datasets = [], tamper = rows => rows } = {}) {
   const calls = [];
   const forCaller = (rows, id) => {
     const row = [...(dataset ? [dataset.row] : []), ...datasets].find(d => d.dataset_id === id);
-    const who = row && (rows.find(r => r.caller_view === 'staff') ?? rows.find(r => r.client_id === row.client_id));
-    return who ? [{ ...row, caller: who.caller, caller_view: who.caller_view }] : [];
+    const who = row && (row.status ?? 'released') === 'released' && (rows.find(r => r.caller_view === 'staff') ?? (forClients(row) ? rows.find(r => r.client_id === row.client_id) : undefined));
+    const { pseudonymised: _, status: __, ...columns } = row ?? {};
+    return tamper(who ? [{ ...columns, caller: who.caller, caller_view: who.caller_view }] : []);
   };
   const server = createServer(async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk;
@@ -33,7 +39,7 @@ export async function fakePostgrest(table, { people = {}, dataset = null, datase
       : url === '/rpc/nexo_caller' ? table[token] ?? 401
       : dataset && url === '/rpc/nexo_dataset' ? [dataset.row]
       : url === '/rpc/nexo_dataset_for_caller' ? (table[token] ? forCaller(table[token], JSON.parse(body).p_dataset_id) : 401)
-      : url === '/rpc/nexo_datasets_for_caller' ? (table[token] ? (dataset && table[token].some(r => r.caller_view === 'staff' || r.client_id === dataset.row.client_id) ? [released(dataset.row)] : []) : 401)
+      : url === '/rpc/nexo_datasets_for_caller' ? (table[token] ? (dataset && table[token].some(r => r.caller_view === 'staff' || (r.client_id === dataset.row.client_id && forClients(dataset.row))) ? [released(dataset.row)] : []) : 401)
       : url === '/rpc/nexo_people' ? (table[token] ? people[JSON.parse(body).p_client_id] ?? [] : 401) : 404;
     if (typeof answer === 'number') { res.writeHead(answer).end(); return; }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(answer));

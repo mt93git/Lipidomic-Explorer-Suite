@@ -1,8 +1,10 @@
 import { serviceToken } from './service.mjs';
 import { replaceBoard } from './board.mjs';
 import { cardInstanceId } from './commits.mjs';
+import { originSource } from './auth.mjs';
 
 const BUSY_DEADLINE = 60_000;
+const notAllowed = () => Object.assign(new Error('dataset_not_found'), { code: 'dataset_not_found' });
 
 /** One promise chain and lease timer per project. The document's persisted meta supplies the origin, never a client. */
 export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = process.env.NEXO_SERVICE_SECRET } = {}) {
@@ -57,20 +59,34 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
   // connections 0 releases the session (R's lease is live only while connections + inFlight > 0).
   const lease = (state, id, connections = state.connections) =>
     call(state, `/sessions/${encodeURIComponent(id)}/lease`, { connections, inFlight: 0 });
-  async function open(state, settings) {
+  // Who an open is for (third review of 2026-12-05, finding 8): the person acting (`by`, a re-preparation), else a
+  // person still connected whom Admin still allows the source (recovery), newest connection first; never the stored
+  // answer of whoever connected last. Sets state.actor to that person. Throws dataset_not_found when nobody is allowed,
+  // or Admin's own error when it could not answer for anyone.
+  async function authorise(state, source, workspace, by) {
+    const candidates = by ? [by] : [...state.people.values()].reverse();
+    let failure = null;
+    for (const person of candidates) {
+      try {
+        if (await person.allowed?.(source, workspace)) { state.actor = person.actor; return; }
+      } catch (error) { failure ??= error; }
+    }
+    throw failure && !by && candidates.length ? failure : notAllowed();
+  }
+  async function open(state, settings, by) {
     const meta = state.doc.getMap('meta'), origin = meta.get('origin');
     if (!origin || !meta.get('workspace') || !meta.get('project')) throw new Error('Project meta origin, workspace and project are required');
     const collab = { workspace: meta.get('workspace'), project: meta.get('project') };
     // A preparation change (reopen with `settings`) prepares the dataset again, even after a restore.
     const checkpointId = settings ? undefined : origin.checkpointId;
-    // R fetches an Admin dataset with the lab's reader, whatever the workspace: before the first fetch for a project,
-    // a person connected to it must be allowed that dataset in its workspace (`allowed`, auth.mjs dataset()). Without
-    // that answer nothing is fetched.
-    if (!checkpointId && origin.adminDatasetId && !state.bound) {
-      if (!await state.allowed?.(origin.adminDatasetId, meta.get('workspace'))) throw Object.assign(new Error('dataset_not_found'), { code: 'dataset_not_found' });
-      state.bound = true;
-    }
-    const body = checkpointId ? { checkpointId, collab } : {
+    // R fetches an Admin dataset with the lab's reader, whatever the workspace: before every open (a restored checkpoint
+    // of the dataset and a reopen after a lost session included), the person the session is open for must be allowed
+    // the board's source dataset in its workspace (`allowed`, auth.mjs dataset(); Admin 0058: a client never a version
+    // without pseudonyms). Without that answer nothing is opened.
+    const source = originSource(origin);
+    if (source) await authorise(state, source, meta.get('workspace'), by);
+    // A checkpoint session carries no dataset of its own in R: the source goes with it, so R's person reads check it too.
+    const body = checkpointId ? { checkpointId, collab: { ...collab, ...(source && { source }) } } : {
       ...(origin.adminDatasetId ? { adminDatasetId: origin.adminDatasetId } : { datasetId: origin.datasetId }), settings: settings ?? origin.settings, collab,
     };
     const opened = await call(state, checkpointId ? '/sessions' : '/datasets/sessions', body);
@@ -109,9 +125,9 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
   }
   // A preparation change (projects.mjs decisions): a session prepared with `settings`, the board replayed onto it as
   // recovery does, then the old session released. The caller writes meta.origin.settings once this has succeeded.
-  async function reopen(state, settings) {
+  async function reopen(state, settings, by) {
     const meta = state.doc.getMap('meta'), old = meta.get('session');
-    await open(state, settings);
+    await open(state, settings, by);
     if (!meta.get('session') || meta.get('session').id === old?.id) throw Object.assign(new Error('engine_unavailable'), { code: 'engine_unavailable' });
     const revision = state.revision; // the release answers the old session's revision
     if (old) await lease(state, old.id, 0).catch(() => {});
@@ -130,29 +146,45 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     }
   }
   return {
-    /** `allowed(datasetId, workspace)`: whether the person connecting may have that Admin dataset on a board of that workspace. */
-    connect(doc, actor, allowed) {
+    /** `allowed(datasetId, workspace)`: whether the person connecting may have that Admin dataset on a board of that
+     *  workspace; `key` names the connection (disconnect(project, key) forgets it). */
+    connect(doc, actor, allowed, key = Symbol('connection')) {
       const project = doc.getMap('meta').get('project');
       let state = projects.get(project);
-      if (!state) { state = { doc, actor, connections: 0, tail: Promise.resolve() }; projects.set(project, state); }
-      state.doc = doc; state.actor = actor; state.allowed = allowed; state.connections++;
+      if (!state) { state = { doc, actor, connections: 0, people: new Map(), left: new Set(), tail: Promise.resolve() }; projects.set(project, state); }
+      state.doc = doc; state.connections++;
       if (!state.timer) state.timer = setInterval(() => { void queue(state, () => renew(state)).catch(() => write(state, { engineStatus: 'error' })); }, 60_000);
-      return queue(state, () => renew(state));
+      // Each connect asks for the person connecting (Admin 0058; second review, finding 3), also when the session a staff
+      // member opened is running: a refused person never reuses it and never becomes who the session is for.
+      return queue(state, async () => {
+        const meta = state.doc.getMap('meta'), source = originSource(meta.get('origin'));
+        if (source && !await allowed?.(source, meta.get('workspace'))) {
+          state.connections = Math.max(0, state.connections - 1);
+          if (!state.connections) { clearInterval(state.timer); state.timer = null; }
+          throw notAllowed();
+        }
+        // A connection that already left (its disconnect ran before this job) is never one recovery may ask.
+        if (!state.left.delete(key)) { state.people.delete(key); state.people.set(key, { actor, allowed }); }
+        state.actor = actor;
+        return renew(state);
+      });
     },
-    disconnect(project) {
+    disconnect(project, key = state => state.people.keys().next().value) {
       const state = projects.get(project); if (!state) return;
+      const gone = typeof key === 'function' ? key(state) : key;
+      if (!state.people.delete(gone) && gone !== undefined) state.left.add(gone);
       state.connections = Math.max(0, state.connections - 1);
       if (!state.connections) { clearInterval(state.timer); state.timer = null; state.wake?.(); }
     },
     renew(project) { const state = projects.get(project); return queue(state, () => renew(state)); },
-    /** Runs fn({doc, call, revision, reopen(settings)}) on the project's queue, after every earlier open, renewal and intent. The number
+    /** Runs fn({doc, call, revision, reopen(settings, by)}) (by: { actor, allowed } of the person acting) on the project's queue, after every earlier open, renewal and intent. The number
      *  of these jobs waiting or running is meta.engineQueue (the client's "Engine busy · N queued"). */
     run(project, fn) {
       const state = projects.get(project);
       if (!state) return Promise.reject(Object.assign(new Error('engine_not_ready'), { code: 'engine_not_ready' }));
       const count = n => { state.queued = n; write(state, { engineQueue: n }); };
       count((state.queued ?? 0) + 1);
-      return queue(state, () => fn({ doc: state.doc, revision: () => state.revision, reopen: settings => reopen(state, settings),
+      return queue(state, () => fn({ doc: state.doc, revision: () => state.revision, reopen: (settings, by) => reopen(state, settings, by),
         call: (path, body, method, options) => call(state, path, body, method, options) })).finally(() => count(state.queued - 1));
     },
     /** Inside run(): leases the session a restore opened, then releases the one meta.session still names. */

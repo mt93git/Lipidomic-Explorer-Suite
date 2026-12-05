@@ -3,7 +3,7 @@
 // writes admin.exclusion directly; the release path builds from processed and from qc_checked alike, and does not
 // read exclusions. Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, id, U, C } from './helpers.js';
+import { freshDb, as, id, U, C, recordChecked } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -192,8 +192,11 @@ describe('0027: the release path with and without the QC step', () => {
     await as(db, U.operator);
     return { order, rf };
   }
-  const build = (order, rf) => db.query('SELECT admin.build_dataset($1, $2, 1, $3, $4, $5, $6, $7, $8) AS id',
-    [order.id, rf, `${C.A}/${order.code}/datasets/${sha('b')}/dataset-v1.xlsx`, ...MANIFEST]).then((r) => r.rows[0].id);
+  const build = async (order, rf) => {
+    await recordChecked(db, { order: order.id, version: 1, sha256: MANIFEST[0], analysis: MANIFEST[1], companion: MANIFEST[3] }); // 0058
+    return db.query('SELECT admin.build_dataset($1, $2, 1, $3, $4, $5, $6, $7, $8) AS id',
+      [order.id, rf, `${C.A}/${order.code}/datasets/${sha('b')}/dataset-v1.xlsx`, ...MANIFEST]).then((r) => r.rows[0].id);
+  };
 
   test('build_dataset from processed (the step skipped) still works and moves the order to Excel built', async () => {
     const { order, rf } = await processedOrder();

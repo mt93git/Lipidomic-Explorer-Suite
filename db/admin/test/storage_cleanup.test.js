@@ -2,7 +2,7 @@
 // function that would have recorded it fails. admin-files: lab writers, only objects no admin row refers to.
 // case-files: eligible signers, only a pending analysis file (0007's condition). Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C } from './helpers.js';
+import { freshDb, as, count, id, U, C, recordChecked } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -31,6 +31,7 @@ const paths = (folder, m = MANIFEST) => ({
 });
 async function build(o, m = MANIFEST) {
   await as(db, U.operator);
+  await recordChecked(db, { order: o.order.id, version: o.next, sha256: m.sha256, analysis: m.analysis_sha256, companion: m.companion_sha256 }); // 0058
   const ds = (await db.query('SELECT admin.build_dataset($1, $2, $3, $4, $5, $6, $7, $8, $9) AS id',
     [o.order.id, o.rf, o.next, paths(o.folder, m).full, m.sha256, m.analysis_sha256, m.analysis_size_bytes, m.companion_sha256, m.companion_size_bytes])).rows[0].id;
   o.next += 1;

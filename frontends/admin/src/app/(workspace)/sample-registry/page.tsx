@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Fragment } from "react";
 import Link from "@/components/app-link";
 import { SampleRegistryGrid } from "@/components/sample-registry-grid";
 import { getPlacedSampleList } from "@/lib/data/order-drafts";
@@ -88,17 +89,23 @@ export default async function SampleRegistryPage({ searchParams }: { searchParam
         : <p className="muted">No shipment record for this order.</p>}
     </details>
   </section>;
+  // 0058: once a dataset build named the samples' people, each one's client pseudonym (what its published datasets carry
+  // instead of the PatientTerm) right after PatientTerm. Lab staff only, like this page.
+  const pseudonyms = detail?.pseudonyms ?? {};
+  const showPseudonyms = Object.keys(pseudonyms).length > 0;
   const registeredList = detail && detail.samples.length > 0 && <section className="panel" aria-labelledby="registered-title">
     <div className="panel-heading"><div><div className="eyebrow">Registered</div><h2 id="registered-title">{plural(detail.samples.length, "sample")}</h2></div><span className="pill ok">Codes assigned</span></div>
     <div className="grid-frame"><div className="grid-scroll" role="region" aria-label="Registered sample list" tabIndex={0}>
       <table className="registry-table registered" aria-label="Registered samples">
-        <thead><tr><th scope="col" className="pinned">Code</th>{columns.map(column => <th key={column.field} scope="col">{column.label}</th>)}</tr></thead>
+        <thead><tr><th scope="col" className="pinned">Code</th>{columns.map(column => <Fragment key={column.field}><th scope="col">{column.label}</th>
+          {showPseudonyms && column.field === "patient_term" && <th scope="col" title="The client pseudonym its published datasets carry instead of the PatientTerm">Pseudonym</th>}</Fragment>)}</tr></thead>
         <tbody>{detail.samples.map(sample => <tr key={sample.id}>
           <td className="mono code-cell pinned"><Link href={`/samples/${sample.code}`}>{sample.code}</Link></td>
-          {columns.map(column => <td key={column.field} className={column.field === "full_name" || column.field === "client_sample_id" ? "mono" : undefined}>{sample[column.field] ?? ""}</td>)}
+          {columns.map(column => <Fragment key={column.field}><td className={column.field === "full_name" || column.field === "client_sample_id" ? "mono" : undefined}>{sample[column.field] ?? ""}</td>
+            {showPseudonyms && column.field === "patient_term" && <td className="mono">{pseudonyms[sample.id] ?? ""}</td>}</Fragment>)}
         </tr>)}</tbody>
       </table>
-    </div><p className="grid-hint">↔ {columns.length} more columns · Code stays pinned</p></div>
+    </div><p className="grid-hint">↔ {columns.length + (showPseudonyms ? 1 : 0)} more columns · Code stays pinned</p></div>
   </section>;
 
   // An open registry is the registration screen itself: its heading carries the column matches and the save button.

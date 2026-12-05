@@ -137,25 +137,41 @@ export function nexoDatasetLink(base: string | undefined, dataset: NexoTarget | 
 
 export type RegistryEntry = { code: string; full_name: string; group1_term: string | null; group2_term: string | null; replicate_term: string | null; patient_term: string | null; time_point_term: string | null };
 export type HeaderMode = "fullName" | "sampleName";
-export type SampleMatch = { metadata: SampleMetadata[]; matched: number; headerMode: HeaderMode; unmatched: string[] };
+// sampleCodes: the immutable sample code each matched injection was paired with (third review of 2026-12-05, finding
+// 4), written into the dataset's Provenance (sample_codes) so a study pairs by it, never by a FullName edited since.
+export type SampleCodeRecord = { sampleName: string; sampleCode: string };
+export type SampleMatch = { metadata: SampleMetadata[]; matched: number; headerMode: HeaderMode; unmatched: string[]; sampleCodes: SampleCodeRecord[] };
 
-// A SCIEX Unknown injection is a registered sample when its name is the sample code, the FullName, or an
-// injection name ending in the sample code (B2026-031_017_ORD041-S037). Abundance headers become FullNames
-// only when every sample matched; otherwise the SCIEX names stay and the matched metadata is still written.
-// `unmatched` lists the injections that are not a sample of the registry given (see ownSamplesProblem).
+// A SCIEX Unknown injection is a registered sample when its name is the sample code, an injection name ending in the
+// sample code (B2026-031_017_ORD041-S037), or the FullName. The immutable sample code pairs first; a FullName (which
+// the client writes and may repeat or reuse) only when no code pairs and exactly one sample has it; anything that
+// could be two samples pairs none (second review of 2026-12-05, finding 4), never the first of several. Abundance
+// headers become FullNames only when every sample matched; otherwise the SCIEX names stay and the matched metadata is
+// still written. `unmatched` lists the injections that are not a sample of the registry given (see ownSamplesProblem).
+export function registryEntryFor<T extends RegistryEntry>(name: string, registry: T[]): T | undefined {
+  const exact = registry.find(sample => sample.code === name);
+  if (exact) return exact;
+  const one = (found: T[]) => found.length === 1 ? found[0] : undefined;
+  const byCode = registry.filter(sample => name.endsWith(`_${sample.code}`));
+  if (byCode.length) return one(byCode);
+  return one(registry.filter(sample => sample.full_name === name));
+}
+
 export function matchSamples(sciexNames: string[], registry: RegistryEntry[]): SampleMatch {
   const metadata: SampleMetadata[] = [];
   const unmatched: string[] = [];
+  const sampleCodes: SampleCodeRecord[] = [];
   for (const name of sciexNames) {
-    const entry = registry.find(sample => sample.code === name || sample.full_name === name || name.endsWith(`_${sample.code}`));
+    const entry = registryEntryFor(name, registry);
     if (!entry) { unmatched.push(name); continue; }
+    sampleCodes.push({ sampleName: name, sampleCode: entry.code });
     metadata.push({
       sampleName: name, FullName: entry.full_name, Group1Term: entry.group1_term, Group2Term: entry.group2_term,
       ReplicateTerm: entry.replicate_term, PatientTerm: entry.patient_term, TimePointTerm: entry.time_point_term,
     });
   }
   const matched = metadata.length;
-  return { metadata, matched, headerMode: sciexNames.length && matched === sciexNames.length ? "fullName" : "sampleName", unmatched };
+  return { metadata, matched, headerMode: sciexNames.length && matched === sciexNames.length ? "fullName" : "sampleName", unmatched, sampleCodes };
 }
 
 // The analysis file goes to the order's client: every Unknown injection of the accepted TXT must be a registered

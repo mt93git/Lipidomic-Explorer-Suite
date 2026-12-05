@@ -124,7 +124,7 @@ test('online lists distinct people in document awareness', async t => {
   const { db } = openDatabase(':memory:');
   t.after(() => db.close());
   db.prepare("INSERT INTO projects (id, workspace, created_by) VALUES ('p', 'nexo-lab', 'one')").run();
-  const projects = createProjects({ db, auth: { caller: async () => ({ userId: 'one', staff: true }), allow() {} },
+  const projects = createProjects({ db, auth: { caller: async () => ({ userId: 'one', staff: true }), allow() {}, sourceAllowed: async () => true },
     roles: {}, restUrl: '', anonKey: '', online: () => [{ userId: 'two', displayName: 'Second Example' }, { userId: 'two', displayName: 'Second Example' }] });
   let body;
   await projects({ method: 'GET', url: '/collab/projects', headers: {} }, { writeHead() { return this; }, end(value) { body = JSON.parse(value); } }, '');
