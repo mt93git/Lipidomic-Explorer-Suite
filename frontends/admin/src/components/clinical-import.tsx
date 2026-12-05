@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
+import { Waiting } from "@/components/waiting";
 import { PATIENT_FIELD_NAMES, previewSummary, type ClinicalPreview, type PatientField } from "@/lib/clinical-sheet";
 
 type PreviewState = { ok: true; preview: ClinicalPreview; sha256: string } | { ok: false; error: string };
@@ -21,12 +22,14 @@ export function ClinicalImport({ client, preview, apply }: Props) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [applied, setApplied] = useState<ApplyState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
   const router = useRouter();
 
   async function run(form: FormData) {
     setBusy(true);
+    setReading(true);
     setApplied(null);
-    try { setState(await preview(form)); } catch { setState({ ok: false, error: "The workbook could not be read. Try again." }); } finally { setBusy(false); }
+    try { setState(await preview(form)); } catch { setState({ ok: false, error: "The workbook could not be read. Try again." }); } finally { setBusy(false); setReading(false); }
   }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,6 +65,7 @@ export function ClinicalImport({ client, preview, apply }: Props) {
       </div>
       <div className="form-row">
         <button className={ready ? "button secondary" : "button"} disabled={busy}>{busy ? "Reading…" : "Preview"}</button>
+        {reading && <Waiting label="Reading the workbook" />}
       </div>
     </form>
 
