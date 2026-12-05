@@ -7,6 +7,7 @@ import { HocuspocusProvider } from '@hocuspocus/provider';
 import { fakePostgrest } from './fake-postgrest.mjs';
 import { fakeR } from './fake-r.mjs';
 import { start } from '../src/server.mjs';
+import { knownAncestry } from './ancestry.mjs';
 
 const workspace = 'nexo-lab-synthetic';
 const checkpoint = { kind: 'checkpoint', id: 'synthetic-checkpoint' };
@@ -17,10 +18,12 @@ const people = { 'token-ada': [{ caller: '44444444-0000-4000-8000-000000000004',
   'token-cy': [{ caller: '66666666-0000-4000-8000-000000000006', caller_view: 'staff' }],
   'token-cliff': [{ caller: '77777777-0000-4000-8000-000000000007', caller_view: 'client', client_id: clientId }] };
 
-async function setup(t, { engine = true } = {}) {
+// ancestry: the test checkpoint was saved from a dataset project of the client (test/ancestry.mjs).
+async function setup(t, { engine = true, ancestry = false } = {}) {
   const admin = await fakePostgrest(people, { datasets: [{ dataset_id: dataset, client_id: clientId }] });
   const r = await fakeR();
-  const server = await start({ port: 0, dbPath: ':memory:', restUrl: admin.url, anonKey: 'anon-test',
+  const dbPath = ancestry ? knownAncestry(t, { workspace: `nexo-client-${clientId}`, dataset, checkpoint: checkpoint.id }) : ':memory:';
+  const server = await start({ port: 0, dbPath, restUrl: admin.url, anonKey: 'anon-test',
     ...(engine ? { apiUrl: r.url, serviceSecret: 'synthetic-secret' } : {}) });
   t.after(async () => { await server.close(); await r.close(); await admin.close(); });
   const create = async (body, token = 'token-ada') => (await (await fetch(`${server.httpUrl}/collab/projects`, { method: 'POST',
@@ -114,7 +117,7 @@ test('without NEXO_API_URL a person connects and R is never called', { timeout: 
 
 // Astra #3: with an engine the sidecar seeds a project board from R, so a person's seed may not write protected fields.
 test('with an engine a client Owner seed carrying nodes.n1.finished is refused', { timeout: 10_000 }, async t => {
-  const { create, connect } = await setup(t);
+  const { create, connect } = await setup(t, { ancestry: true });
   const project = await create({ workspace: `nexo-client-${clientId}`, origin: checkpoint }, 'token-cliff');
   const a = await connect(project, 'token-cliff');
   const refused = new Promise(resolve => a.on('stateless', ({ payload }) => {

@@ -343,3 +343,16 @@ test('an autosave appends one activity entry in its transaction', async t => {
   assert.deepEqual(touched, [true]);
   assert.deepEqual(activity(doc), [{ actor: null, displayName: null, kind: 'autosave' }]);
 });
+
+// Review 2 (docs/admin/nexo-client-enable-checklist.md): restoring a version of a board whose source is not known is
+// lab staff's only; missing ancestry no longer lets a client member through.
+test('a restore on a board without a known source is lab staff\'s only', async t => {
+  const { r, send, rows } = await setup(t);
+  await send('save', { name: 'Synthetic' });
+  const versionId = rows()[0].id, opens = () => r.calls.filter(c => c.path === '/api/v1/sessions').length, before = opens();
+  const client = { userId: 'client-1', displayName: 'Client', kind: 'client', role: 'owner' };
+  assert.deepEqual(await send('restore', { versionId }, client), { type: 'refused', intentId: 'i-2', reason: 'dataset_not_found' });
+  assert.equal(opens(), before);
+  assert.equal((await send('restore', { versionId })).type, 'intent-result');
+  assert.equal(opens(), before + 1);
+});

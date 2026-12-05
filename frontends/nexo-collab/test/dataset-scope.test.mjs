@@ -192,3 +192,18 @@ test('lab staff keep listing and opening a board whose source version was supers
   assert.ok(!(await listed('a-prepares')).includes(board));
   assert.equal((await s.get('a-prepares', `/${board}`)).status, 404);
 });
+
+// Review 2 (docs/admin/nexo-client-enable-checklist.md): a checkpoint whose source the sidecar does not know (saved
+// outside Collab, or its autosave row pruned) makes a project for lab staff only; a client member cannot create or open it.
+test('a project made from a checkpoint without a known source is lab staff\'s only', { timeout: 20_000 }, async t => {
+  const s = await setup(t);
+  const refused = await s.createFrom('a-prepares', workspaceA, 'chk-unknown');
+  assert.deepEqual([refused.status, await refused.json()], [404, { error: 'dataset_not_found' }]);
+  const made = await s.createFrom('staff', workspaceA, 'chk-unknown');
+  assert.equal(made.status, 201);
+  const { projectId } = await made.json();
+  assert.equal((await s.get('a-prepares', `/${projectId}`)).status, 404);
+  assert.deepEqual((await (await s.get('a-prepares', '')).json()).projects.map(p => p.projectId), []);
+  await assert.rejects(s.connect(projectId, 'a-prepares'), /dataset_not_found|permission-denied|Unauthorized/);
+  assert.equal((await s.get('staff', `/${projectId}`)).status, 200);
+});

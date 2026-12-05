@@ -113,8 +113,9 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         // A checkpoint a Collab project saved carries that project's source dataset (0058): asked the same way, and
         // recorded on the new project (meta.origin.sourceDatasetId) for every later open.
         const source = origin.kind === 'checkpoint' ? auth.checkpointSource(origin.id) : null;
-        // A saved version of a board: lab staff keep it whatever its source became (auth.mjs boardAllowed).
-        if (source && !await auth.boardAllowed(token, source, workspace)) fail(404, 'dataset_not_found');
+        // A saved version of a board: lab staff keep it whatever its source became (auth.mjs boardAllowed). One whose
+        // source is not known here (saved outside Collab, its version row pruned: Review 2) is lab staff's only.
+        if (origin.kind === 'checkpoint' && !await auth.boardAllowed(token, source, workspace)) fail(404, 'dataset_not_found');
         const existing = origin.kind === 'dataset' && dataset.get(workspace, origin.id);
         if (existing) {
           response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ projectId: existing.id }));
@@ -219,7 +220,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
           }, 'server');
           if (!engine || prepared(settings()) === prepared(decided(settings(), change, by))) write();
           // Re-prepared for the person deciding, with that person's own Admin answer (never the last connection's).
-          else await engine.run(id, async ({ reopen }) => { await reopen(decided(settings(), change, by), { actor: who.userId, allowed: (source, ws) => auth.boardAllowed(token, source, ws) }); write(true); })
+          else await engine.run(id, async ({ reopen }) => { await reopen(decided(settings(), change, by), { actor: who.userId, allowed: (source, ws) => auth.boardAllowed(token, source, ws), staff: async () => (await auth.caller(token)).staff }); write(true); })
             .catch(e => fail(503, e.code === 'engine_not_ready' ? e.code : 'engine_unavailable'));
           return { settings: settings() };
         });

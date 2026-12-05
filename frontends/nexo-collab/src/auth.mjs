@@ -102,23 +102,27 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
   // client), and a client's workspace holds only that client's datasets. R fetches a project's dataset with the lab's
   // reader, so this is the check. An uploaded workbook is R's own: it resolves one only inside the workspace it was
   // uploaded to (api_upload_resolve). Throws as caller() does when Admin cannot answer.
+  // A cached decision holds only for the caller scope it was made for (Quick check 6 of docs/admin/
+  // nexo-client-enable-checklist.md): the caller and dataset caches expire independently, so an entry names the user and
+  // the view (staff or client) it was answered for, and is asked again when the current caller() differs.
   async function dataset(token, id, workspace) {
     if (upload.test(id)) return true;
     if (!uuid.test(id.toLowerCase())) return false;
+    const who = await caller(token), view = who.staff ? 'staff' : 'client';
     const now = Date.now();
     for (const [k, entry] of answers) if (now >= entry.until) answers.delete(k);
     const key = createHash('sha256').update(`${token}\n${id}\n${workspace}`).digest('hex');
-    if (answers.has(key)) return answers.get(key).allowed;
+    const cached = answers.get(key);
+    if (cached && cached.userId === who.userId && cached.view === view) return cached.allowed;
     let exp = Infinity;
     try { const { exp: s } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); if (Number.isFinite(s)) exp = s * 1000; } catch { /* not a JWT */ }
-    const allowed = await ask(token, id, workspace);
-    answers.set(key, { until: Math.min(now + 60_000, exp), allowed });
+    const { allowed, view: answered } = await ask(token, id, workspace, who);
+    answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view: answered ?? view });
     return allowed;
   }
   // An allow names the dataset asked about and the person the token belongs to (third review of 2026-12-05, finding
   // 3); a row naming anything else is no answer (admin_unavailable), never cached.
-  async function ask(token, id, workspace) {
-    const who = await caller(token);
+  async function ask(token, id, workspace, who) {
     let response;
     try {
       response = await fetch(`${restUrl.replace(/\/+$/, '')}/rpc/nexo_dataset_for_caller`, {
@@ -133,24 +137,39 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     const client = /^nexo-client-(.+)$/.exec(workspace)?.[1];
     if (rows.length && (rows.length !== 1 || typeof rows[0]?.dataset_id !== 'string' || rows[0].dataset_id.toLowerCase() !== id.toLowerCase() ||
         !who.userId || rows[0].caller !== who.userId || !['staff', 'client'].includes(rows[0].caller_view))) throw refused('admin_unavailable');
-    return rows.length === 1 && typeof rows[0]?.client_id === 'string' &&
-      (client ? rows[0].client_id.toLowerCase() === client : rows[0].caller_view === 'staff');
+    return { view: rows[0]?.caller_view, allowed: rows.length === 1 && typeof rows[0]?.client_id === 'string' &&
+      (client ? rows[0].client_id.toLowerCase() === client : rows[0].caller_view === 'staff') };
   }
 
   // Whether the token's person may keep an EXISTING board (or saved version) of this source dataset in its workspace.
   // Lab staff (admin.nexo_caller's staff row: admin.is_lab_staff) keep every board they have, whatever happened to the
   // source version since (superseded, withdrawn, built before pseudonyms; third review of 2026-12-05, finding 8); a
   // client member only while admin.nexo_dataset_for_caller answers the version (released, with pseudonyms, Admin 0058).
-  // A fresh dataset load asks dataset() itself. Throws as caller() does when Admin cannot answer.
+  // A fresh dataset load asks dataset() itself. No known source (`id` null: a checkpoint saved outside Collab, or one
+  // whose Collab version row was pruned; Review 2 of docs/admin/nexo-client-enable-checklist.md): lab staff only.
+  // Throws as caller() does when Admin cannot answer.
   async function boardAllowed(token, id, workspace) {
-    if (upload.test(id)) return true;
-    return (await caller(token)).staff || dataset(token, id, workspace);
+    if (id && upload.test(id)) return true;
+    return (await caller(token)).staff || (!!id && dataset(token, id, workspace));
+  }
+  // Whether the project's board comes from R at all (a dataset or a checkpoint: its row's origin_kind, else its
+  // document's meta.origin). A board without one (made before origins, collab migration 002) holds no source data.
+  function fromR(id) {
+    const row = project.get(id);
+    if (!row || row.origin_kind) return !!row;
+    const data = stored.get(id)?.data;
+    if (!data) return false;
+    const doc = new Y.Doc(); Y.applyUpdate(doc, data);
+    const has = doc.getMap('meta').has('origin'); doc.destroy();
+    return has;
   }
   // boardAllowed for the board's source. `board`: { project, workspace, origin? } (origin: the live document's
-  // meta.origin, else the stored one). No known source: allowed (as before 0058).
+  // meta.origin, else the stored one). A board from R whose source is not known: lab staff only (Review 2; it was
+  // allowed before); a board without R data: allowed, as before.
   async function sourceAllowed(token, { project: id, workspace, origin }) {
     const source = originSource(origin) ?? sourceOf(id);
-    return !source || boardAllowed(token, source, workspace);
+    if (!source && !origin && !fromR(id)) return true;
+    return boardAllowed(token, source, workspace);
   }
 
   return {

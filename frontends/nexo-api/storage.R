@@ -23,6 +23,34 @@ api_scope_allow <- function(caller, workspace) {
     api_abort("api_forbidden_scope", "This session belongs to a workspace you cannot save into.")
   invisible(workspace)
 }
+# Review 2 (docs/admin/nexo-client-enable-checklist.md): every new checkpoint records the dataset its data comes from
+# (source_dataset_id next to the ZIP). The session's Admin dataset (or Nexo upload), else the source the collaboration
+# sidecar named for it, else the one recorded on the checkpoint it was restored from; NULL when none is known.
+api_storage_upload <- function(id) exists("api_upload_id", mode = "function") && isTRUE(api_upload_id(id))
+api_checkpoint_source_id <- function(s) {
+  for (id in list(s$dataset$adminDatasetId, s$collabSource, s$checkpointSource))
+    if (is.character(id) && length(id) == 1L && !is.na(id) && (api_storage_upload(id) ||
+        grepl("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", id))) return(id)
+  NULL
+}
+# Whether `caller` may have stored checkpoint `x` (its raw record) by its source. Lab staff, the switch off (NULL) and the
+# sidecar's service identity (which authorises the person itself, api_checkpoint_session) keep every checkpoint of
+# their scope. A client member only one whose recorded source passes the client rule (caller$sourceAllowed: Admin's
+# nexo_dataset_for_caller with that member's token, released and pseudonymised) or is an upload of its workspace; one
+# without a recorded source (saved before Review 2) is lab staff's.
+api_checkpoint_source_allowed <- function(x, caller) {
+  if (!api_caller_member(caller) || isTRUE(caller$service)) return(TRUE)
+  source <- x$source_dataset_id
+  if (!is.character(source) || length(source) != 1L || is.na(source)) return(FALSE)
+  api_storage_upload(source) || (is.function(caller$sourceAllowed) && isTRUE(caller$sourceAllowed(source)))
+}
+# The caller of a person's checkpoint route: api_admin_caller, a member's with the client rule on its own token.
+api_checkpoint_caller <- function(req) {
+  authorization <- api_admin_authorization(req)
+  caller <- api_admin_caller(authorization)
+  if (api_caller_member(caller)) caller$sourceAllowed <- function(id) api_admin_dataset_allowed(id, authorization)
+  caller
+}
 api_checkpoint_record <- function(x, source = "store") c(list(id = x$id, name = x$name,
   sizeBytes = x$size_bytes, sha256 = x$sha256, createdAt = x$created_at, source = source), if (isTRUE(x$version)) list(version = TRUE))
 # A member's records name their client.
@@ -45,7 +73,8 @@ api_checkpoint_stored <- function(workspace = api_workspace()) {
 api_checkpoint_list <- function(caller = NULL) {
   if (api_caller_member(caller)) {
     records <- unlist(lapply(api_caller_workspaces(caller), function(workspace)
-      lapply(api_checkpoint_stored(workspace), api_checkpoint_scoped_record, workspace)), recursive = FALSE)
+      lapply(Filter(function(x) api_checkpoint_source_allowed(x, caller), api_checkpoint_stored(workspace)),
+        api_checkpoint_scoped_record, workspace)), recursive = FALSE)
     if (!length(records)) return(list())
     return(records[order(vapply(records, `[[`, character(1), "createdAt"), decreasing = TRUE)])
   }
@@ -69,9 +98,10 @@ api_checkpoint_resolve <- function(id, caller = NULL, workspace = NULL) {
   workspaces <- if (is.null(workspace)) api_caller_workspaces(caller) else
     api_scope_allow(caller, api_storage_project(workspace))
   for (workspace in workspaces) {
-    matches <- Filter(function(x) identical(x$id, id), api_checkpoint_stored(workspace))
+    matches <- Filter(function(x) identical(x$id, id) && api_checkpoint_source_allowed(x, caller), api_checkpoint_stored(workspace))
     if (length(matches)) return(list(path = api_store()$load(workspace, id),
-      record = api_checkpoint_scoped_record(matches[[1L]], workspace), workspace = workspace))
+      record = api_checkpoint_scoped_record(matches[[1L]], workspace), workspace = workspace,
+      source = matches[[1L]]$source_dataset_id))
   }
   # The folder belongs to the staff workspace: staff and a collab service for that workspace see it, members never.
   folder <- !api_caller_member(caller) || isTRUE(caller$service)
@@ -92,9 +122,15 @@ api_checkpoint_delete <- function(id, caller = NULL, workspace = NULL) {
 # another workspace with the same bytes is left to its tab (marked dirty, so the open below starts a fresh one).
 api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab = NULL) {
   x <- api_checkpoint_resolve(id, caller, workspace)
+  # Review 2: the sidecar authorises the person against the source it names, so a checkpoint whose source R recorded
+  # opens only with that source named; otherwise 409 checkpoint_source tells the sidecar which one to authorise.
+  if (!is.null(collab) && !is.null(x$source) && !identical(tolower(collab$source %||% ""), tolower(x$source)))
+    stop(structure(list(message = "This checkpoint opens only with the source it was saved from.", call = NULL, source = x$source),
+      class = c("api_checkpoint_source", "error", "condition")))
   if (!is.null(collab) || is.null(caller)) {
     s <- if (is.null(collab)) api_session_for_checkpoint(x$path) else api_session_for_checkpoint(x$path, collab)
     s$lineage <- id
+    if (!is.null(x$source)) s$checkpointSource <- x$source
     return(s)
   }
   sha <- digest::digest(file = x$path, algo = "sha256")
@@ -105,6 +141,7 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
   s <- api_session_for_checkpoint(x$path)
   s$workspace <- x$workspace
   s$lineage <- id
+  if (!is.null(x$source)) s$checkpointSource <- x$source
   s
 }
 # Team's validated board with the cards only Nexo draws back in place (nexo_store.R api_canvas_split).
@@ -190,7 +227,7 @@ api_checkpoint_save <- function(s, label, canvas, nexo = s$nexo, caller = NULL, 
   tryCatch(api_nexo_append(tmp, s), error = function(e) { s$nexo <- previous; stop(e) })
   store <- api_store()
   record <- store$save(project, tmp, label,
-    lineage = if (identical(label, "autosave")) s$lineage else NULL, collab = collab)
+    lineage = if (identical(label, "autosave")) s$lineage else NULL, collab = collab, source = api_checkpoint_source_id(s))
   # The live session now equals the checkpoint just written: reopening it may reuse
   # this session, reopening the one it came from opens that file fresh.
   s$sha256 <- record$sha256; s$dirty <- FALSE

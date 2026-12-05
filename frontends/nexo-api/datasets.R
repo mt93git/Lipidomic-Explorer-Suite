@@ -296,7 +296,11 @@ api_dataset_admin_http <- function(method, url, headers, body = NULL) {
   list(status = response$status_code, path = path)
 }
 api_dataset_workbooks <- new.env(parent = emptyenv())
-api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE) {
+# reopen: the collaboration sidecar rebuilds an EXISTING project for a person it found to be lab staff (Quick check 2 of
+# docs/admin/nexo-client-enable-checklist.md): the reader asks admin.nexo_dataset_reopen (Admin 0060), which answers any
+# version that was released only while the service identity's actor is lab staff, and opens its Storage read. A person's
+# own token, a fresh load, or an actor that is not a user id keep the released-only admin.nexo_dataset.
+api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE, reopen = FALSE) {
   if (exists("api_upload_id", mode = "function") && api_upload_id(id)) return(api_upload_resolve(id, path, authorization, service, cache))
   caller <- is.character(authorization) && length(authorization) == 1L && !is.na(authorization) &&
     grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)
@@ -343,9 +347,11 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
     }
     invisible(NULL)
   }
-  rpc <- if (caller) "nexo_dataset_for_caller" else "nexo_dataset"
+  reopen <- isTRUE(reopen) && !caller && isTRUE(service$service) && is.character(service$actor) && length(service$actor) == 1L &&
+    !is.na(service$actor) && grepl("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", service$actor)
+  rpc <- if (caller) "nexo_dataset_for_caller" else if (reopen) "nexo_dataset_reopen" else "nexo_dataset"
   raw <- request("POST", paste0(base, "/rest/v1/rpc/", rpc),
-    jsonlite::toJSON(list(p_dataset_id = id), auto_unbox = TRUE), user_rpc = caller)
+    jsonlite::toJSON(c(list(p_dataset_id = id), if (reopen) list(p_actor = service$actor)), auto_unbox = TRUE), user_rpc = caller)
   rows <- tryCatch(jsonlite::fromJSON(rawToChar(raw), simplifyVector = FALSE), error = function(e) fail())
   if (identical(rows, list())) api_dataset_admin_fail(404L, "dataset_not_found")
   if (!is.list(rows) || length(rows) != 1L || !is.list(rows[[1L]])) fail()
@@ -507,7 +513,9 @@ api_dataset_route <- function(req, res) tryCatch({
       if (!is.character(id) || length(id) != 1L || is.na(id) ||
           !(api_upload_id(id) || grepl("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$", id)) ||
           !is.null(body$datasetId)) api_abort("api_bad_request", "Expected one adminDatasetId (uuid).")
-      admin <- api_dataset_admin(id, tmp, api_admin_authorization(req), collab_caller)
+      # A staff rebuild of an existing collab project (engine.mjs open, Quick check 2): the staff reopen read.
+      admin <- api_dataset_admin(id, tmp, api_admin_authorization(req), collab_caller,
+        reopen = !is.null(collab_caller) && identical(collab$reopen, "staff"))
       name <- paste0(admin$orderCode, "-v", admin$version, ".xlsx")
     } else {
       if (is.null(collab_caller)) api_admin_staff_only(api_admin_authorization(req))

@@ -77,7 +77,9 @@ options(lipidomic.admin.http_fetcher = function(method, url, headers, payload = 
   if (grepl("/rest/v1/rpc/nexo_dataset_for_caller$", url)) {
     token <- sub("^Bearer ", "", headers[["Authorization"]])
     who <- user_rows[[token]]
-    rows <- if (token %in% c("token-a", "token-staff")) list(c(dataset_row,
+    # Admin answers the released dataset of client A to lab staff and to every member of A (the checkpoint routes ask
+    # it about each checkpoint's recorded source for a member, Review 2).
+    rows <- if (token %in% c("token-a", "token-a2", "token-ab", "token-staff")) list(c(dataset_row,
       list(caller = who[[1L]]$caller, caller_view = who[[1L]]$caller_view))) else list()
     return(list(status = 200L, body = charToRaw(jsonlite::toJSON(rows, auto_unbox = TRUE))))
   }
