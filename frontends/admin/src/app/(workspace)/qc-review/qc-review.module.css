@@ -5,7 +5,7 @@
 .decide summary { cursor: pointer; font-size: var(--text-sm); font-weight: 700; color: var(--blue); white-space: nowrap; }
 .decide summary:global(.button) { display: inline-flex; color: var(--on-accent); list-style: none; }
 .decide summary:global(.button)::-webkit-details-marker { display: none; }
-.decide[open] summary:global(.button) { opacity: .75; }
+.decide[open] summary:global(.button) { background: var(--surface); color: var(--blue); }
 .decide :global(.button) { white-space: nowrap; }
 .code { white-space: nowrap; }
 .confirm { margin: 12px 0 0; font-size: var(--text-sm); }

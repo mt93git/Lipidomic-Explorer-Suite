@@ -8,7 +8,8 @@ import { endSignedInSession, startAppSession } from "@/lib/app-sign-in";
 import { nexoReturnPath, signInNext } from "@/lib/return-path";
 import { getAppSession } from "@/lib/session";
 import { selectClient } from "@/lib/session-model";
-import { clientCookie, preferenceCookieOptions, signedOutCookie, viewCookie } from "@/lib/auth-cookies";
+import { clientCookie, preferenceCookieOptions, signedOutCookie, themeCookie, themeCookieOptions, viewCookie } from "@/lib/auth-cookies";
+import { themeFrom } from "@/lib/theme";
 
 // next: a Nexo path to leave the app for after signing in (the form navigates the browser there).
 export type SignInState = { error?: string; next?: string };
@@ -61,4 +62,9 @@ export async function chooseClient(form: FormData) {
   if (session.view === "staff") return redirectAfterAction(`/pipeline?client=${encodeURIComponent(selected.id)}`);
   (await cookies()).set(clientCookie, selected.id, preferenceCookieOptions);
   return redirectAfterAction("/client/home");
+}
+
+// The theme picker (components/theme-switch.tsx): remembered for this browser. The page already shows the choice.
+export async function setTheme(theme: string) {
+  (await cookies()).set(themeCookie, themeFrom(theme), themeCookieOptions);
 }

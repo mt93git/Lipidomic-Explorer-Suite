@@ -57,9 +57,9 @@
 .well > span { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 50%;
   font-family: var(--font-mono), "IBM Plex Mono", monospace; font-size: 13px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
 .well > span.used { background: var(--fill); border: 2px solid var(--ring); color: var(--text); font-weight: 600; }
-.well > span.used.dashed { border-style: dashed; background: var(--surface); }
+.well > span.used.dashed { border-style: dashed; background: var(--surface); color: var(--ink); }
 .well > span.fail { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--danger); }
-.well > span.skip { opacity: .45; }
+.well > span.skip { background: color-mix(in srgb, var(--fill) 45%, var(--surface)); border-color: color-mix(in srgb, var(--ring) 45%, var(--surface)); }
 
 /* ------------------------------------------------------------ run monitor */
 .status { display: inline-flex; padding: 2px 8px; border-radius: 999px; font-family: var(--font-mono), monospace; font-size: var(--text-xs); border: 1px solid transparent; }

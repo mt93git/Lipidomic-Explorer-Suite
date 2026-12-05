@@ -10,7 +10,7 @@
 .grid { border-spacing: 4px; }
 .cell { width: 84px; height: 54px; border-radius: 6px; padding: 4px 5px; vertical-align: top; background: var(--fill); border: 1px solid var(--ring); color: var(--text);
   -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.free { background: white; border: 1px dashed #c4ced8; color: var(--muted); }
+.free { background: var(--surface); border: 1px dashed var(--field-line); color: var(--muted); }
 .cell[aria-current="true"] { box-shadow: 0 0 0 2px var(--ink); }
 /* The printed box map keeps its paper sizes (P1 of the visual proposal leaves print alone). */
 .position { display: block; font-family: var(--font-mono), "IBM Plex Mono", monospace; font-size: 11px; font-weight: 700; }

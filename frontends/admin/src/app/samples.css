@@ -112,8 +112,8 @@
 .registry-table.check-table .cell.warning { background: var(--warning-tint); border: 1px solid var(--warning-line); }
 .registry-table.check-table .cell.warning input { color: var(--warning); }
 .check-table .remove-cell { width: 28px; text-align: center; }
-.check-table .remove-cell .link-button { text-decoration: none; color: var(--muted); font-size: 16px; opacity: .35; }
-.check-table tr:hover .remove-cell .link-button, .check-table .remove-cell .link-button:focus-visible { opacity: 1; color: var(--danger); }
+.check-table .remove-cell .link-button { text-decoration: none; color: var(--muted); font-size: 16px; }
+.check-table tr:hover .remove-cell .link-button, .check-table .remove-cell .link-button:focus-visible { color: var(--danger); }
 .check-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 22px; }
 .check-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); min-width: 0; }
 .check-card + .check-card { margin-top: 0; }

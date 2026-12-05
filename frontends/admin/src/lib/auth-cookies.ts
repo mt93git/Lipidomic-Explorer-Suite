@@ -14,4 +14,7 @@ export const preferenceCookieOptions = {
 };
 export const clientCookie = "le-admin-client";
 export const viewCookie = "le-admin-demo-view";
+// The colour theme picked in the top bar (lib/theme.ts); light when absent.
+export const themeCookie = "le-admin-theme";
+export const themeCookieOptions = { ...appCookieScope, maxAge: 60 * 60 * 24 * 365 };
 export const signedOutCookie = "le-admin-demo-signed-out";
