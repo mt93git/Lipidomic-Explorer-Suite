@@ -363,10 +363,13 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   return <form className={styles.steps} onSubmit={submit}>
     {kindStep}
     <Step n={first} done={false} title={<label htmlFor="label-capture-text">Label</label>} hint="Type or paste the patient ID on the tube, or scan its barcode.">
-      <input id="label-capture-text" ref={textInput} className="mono" autoComplete="off" value={text} onChange={event => { supersede(); setText(event.target.value); }}
+      {/* One grid of two equal columns (the project owner, 2026-12-05: "no se ve un buen padding"): the field and its
+          suggestion, Use this ID and Scan barcode, Photo and its note; 12 px apart and 48 px tall; one column on a phone. */}
+      <div className={styles.entryGrid} data-suggested={suggested && !text.trim() ? "true" : undefined}>
+      <input id="label-capture-text" ref={textInput} className={`mono ${styles.entryInput}`} autoComplete="off" value={text} onChange={event => { supersede(); setText(event.target.value); }}
         placeholder={suggested ? `e.g. ${suggested}` : PATTERN[kind ?? "patient"]} aria-label="Label text" />
       {/* Typed text always wins: the suggestion is offered only while the field is empty, and goes to the same confirm step. */}
-      {suggested && !text.trim() && <button type="button" className="button secondary" style={{ marginTop: 8 }} onClick={() => { supersede(); read(suggested, true, true); }}>Use suggested: {suggested}</button>}
+      {suggested && !text.trim() && <button type="button" className={`button secondary ${styles.suggestButton}`} onClick={() => { supersede(); read(suggested, true, true); }}>Use suggested: {suggested}</button>}
       {nearMisses.length > 0 && <ul className="notice" aria-live="polite">
         {nearMisses.map(miss => <li key={miss.message}>{miss.message}
           {miss.suggestion && <button type="button" className="button secondary" onClick={() => { supersede(); setReview(miss.suggestion!); setNearMisses([]); }}>Use {formatSampleLabel(miss.suggestion)}</button>}
@@ -374,15 +377,16 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       </ul>}
       {cameraError && <p className="field-error" role="alert">{cameraError}</p>}
       <video ref={video} hidden={!scanning} muted playsInline aria-label="Camera preview" style={{ maxWidth: "100%" }} />
-      <div className={`form-row ${styles.captureRow}`}>
+      <div className={styles.captureRow}>
         <button className="button">Use this ID</button>
         {formats.length > 0 && (scanning
           ? <button type="button" className="button secondary" onClick={() => { supersede(); stopCamera(); }}>Stop camera</button>
           : <button type="button" className="button secondary" onClick={scan}>Scan barcode</button>)}
         {readPhoto && <button type="button" className={`button secondary ${styles.photoButton}`} disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Photo (optional)"}</button>}
       </div>
+      {readPhoto && <small className={`field-hint ${styles.photoHint}`}>Photo: one tube, with the label text level (not sideways or upside down).</small>}
+      </div>
       {photoField}
-      {readPhoto && <small className="field-hint">Photo: one tube, with the label text level (not sideways or upside down).</small>}
     </Step>
     <Step n={first + 1} done={false} title="Day of the draw" hint="Chosen once the label is read." quiet />
     {footer}
