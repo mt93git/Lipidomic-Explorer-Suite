@@ -166,3 +166,27 @@ describe("Skip to content", () => {
     expect(css).not.toMatch(/\.skip-link \{[^}]*top: -\d/);
   });
 });
+
+// Step 5 of the prototype plan (2026-12-05): on a phone the open menu shows the screens first and the account band at
+// the bottom; focus goes to the current screen and Tab follows that order.
+describe("phone menu: screens first, account at the bottom", () => {
+  it("opening focuses the current screen; Tab from the last screen goes to the account band", async () => {
+    pathname.current = "/clients";
+    const user = userEvent.setup();
+    render(<AppShell session={demoSession}>Board</AppShell>);
+    await user.click(screen.getByRole("button", { name: "Menu" }));
+    const nav = screen.getByRole("navigation", { name: "Admin navigation" });
+    expect(within(nav).getByRole("link", { name: "Clients" })).toHaveFocus();
+    const links = within(nav).getAllByRole("link");
+    links[links.length - 1].focus();
+    await user.tab();
+    expect(document.getElementById("topbar-menu")!.contains(document.activeElement)).toBe(true);
+    pathname.current = "/pipeline";
+  });
+  it("on a phone the account band is fixed at the bottom of the open menu, with Sign out beside who you are", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
+    const phone = css.slice(css.indexOf("@media (max-width: 760px) {"));
+    expect(phone).toMatch(/\n  \.topbar-tools\[data-open\] \{ display: grid;[^}]*position: fixed; left: 0; right: 0; bottom: 0;/);
+    expect(phone).toMatch(/\n  \.topbar-tools\[data-open\] > form:last-child \{ grid-column: 2; grid-row: 1; \}/);
+  });
+});

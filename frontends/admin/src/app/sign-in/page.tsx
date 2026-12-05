@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { Companion } from "@/components/companion/Companion";
 import { getEnvironment } from "@/lib/environment";
-import { SignInForm } from "@/components/sign-in-form";
+import { DemoEntry, SignInForm } from "@/components/sign-in-form";
 import { ACTIVATE_DONE, RESET_DONE } from "@/lib/password-reset";
 import { nexoReturnPath, signInNext } from "@/lib/return-path";
 import { LabLogo } from "@/components/lab-logo";
@@ -17,8 +17,11 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const nexo = nexoReturnPath(returnTo);
   return <>
     <header className="topbar"><Link className="brand" href="/"><LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
-    <main className="auth-page"><Companion screen="sign-in" /><section className="auth-card" aria-labelledby="sign-in-title">
-      <div className="eyebrow">Lipidomics service</div>{mock && <span className="example-label">Example data</span>}
+    {/* Step 5 of the prototype plan (2026-12-05): the sign-in art beside the form (a band above it on a phone). */}
+    <main className="auth-page auth-split"><Companion screen="sign-in" />
+      <div className="auth-art"><p className="auth-tagline"><strong>Lipidomic Explorer</strong>Orders, tubes and results of the lipidomics service, in one place.</p></div>
+      <section className="auth-card" aria-labelledby="sign-in-title">
+      <div className="eyebrow">Libreros Lab · Lipidomics service</div>{mock && <span className="example-label">Example data</span>}
       <h1 id="sign-in-title">Welcome back.</h1><p className="muted">Sign in to follow your orders or to work in the lab.</p>
       {error === "sign-out" && <p className="error" role="alert">Sign-out could not be completed. Your session may still be active; return to the workspace and try again.</p>}
       {reset === "done" && <p className="notice success" role="status">{RESET_DONE}</p>}
@@ -28,6 +31,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       <SignInForm mock={mock} next={returnTo} />
       <hr className="auth-divider" />
       <p className="sso-note auth-switch">New to the lipidomics service? <Link href="/request-access">Request access →</Link></p>
+      {mock && <DemoEntry />}
     </section></main>
   </>;
 }

@@ -11,7 +11,7 @@ import { listClientDocuments, type ClientDocument } from "@/lib/data/deliverable
 import { getPatientRoster } from "@/lib/data/study-intake";
 import { deliverableKinds } from "@/lib/deliverables";
 import { lastActive, lowerFirst, personLabel, stageTone } from "@/lib/directory";
-import { formatLabInstant } from "@/lib/lab-time";
+import { formatLabDay, formatLabInstant } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
 import type { RosterPatient } from "@/lib/study-intake";
 import { patientHref } from "@/lib/study-view";
@@ -22,13 +22,23 @@ import { ClientFields, DemoActor } from "../client-fields";
 import styles from "../clients.module.css";
 
 export const metadata: Metadata = { title: "Client details" };
-// The Patients card lists this many codes, then See all.
-const PATIENT_LINKS = 8;
+// The Patients card lists the patients with the latest tubes, this many, then See all.
+const PATIENT_LINKS = 5;
+// Step 5 of the prototype plan (2026-12-05): the page's sections as tabs in the URL (?tab=), Overview first.
+const TABS = [["overview", "Overview"], ["clinical", "Clinical source"], ["people", "People"], ["settings", "Settings"]] as const;
+type Tab = (typeof TABS)[number][0];
+// "8 Mar 2099" for a reception date (an ISO day, read as that calendar day).
+const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const showDay = (iso: string) => { const value = new Date(`${iso}T00:00:00Z`); return Number.isNaN(value.getTime()) ? iso : dayFormat.format(value); };
 
 // Client detail (prototype a18): who the client's people are, its orders, and three cards: Nexo access (the
 // prototype's "Team workspace": Team is retired, Nexo is where released datasets open), Documents and Billing.
 // Editing the client and archiving it follow. No two-step column: two-step sign-in is off for everyone (2026-11-11).
-export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; created?: string; nexo?: string; prepare?: string; source?: string }> }) {
+// Step 5 of the prototype plan (2026-12-05, the project owner's yes to the mock-up): four numbers at the top (open orders,
+// patients, the last tube received, the clinical sync), then tabs: Overview (orders, the latest tubes, Nexo access,
+// documents), Clinical source, People and Settings (edit, billing, archive). New order is the one filled button. A
+// save returns to its tab (saved: Settings; source: Clinical source); ?tab= chooses one.
+export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ saved?: string; created?: string; nexo?: string; prepare?: string; source?: string; tab?: string }> }) {
   await requireWorkspace("staff");
   const { id } = await params;
   const [client, permissions, query] = await Promise.all([getClient(id), clientPermissions(), searchParams]);
@@ -42,6 +52,13 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
   const billing = client.billingMethod ? billingLabels[client.billingMethod] ?? client.billingMethod : null;
   const facts = [client.code, kindLabels[client.kind] ?? client.kind, billing ? `billing by ${lowerFirst(billing)}` : "billing not set"].filter(Boolean).join(" · ");
   const active = !client.archivedAt;
+  const tab: Tab = TABS.some(([key]) => key === query.tab) ? query.tab as Tab : query.saved === "1" ? "settings" : query.source ? "clinical" : "overview";
+  const tabHref = (key: Tab) => `/clients/${encodeURIComponent(client.id)}${key === "overview" ? "" : `?tab=${key}`}`;
+  const received = (patients ?? []).filter(patient => patient.lastReceived).sort((a, b) => (b.lastReceived ?? "").localeCompare(a.lastReceived ?? ""));
+  const lastSync = clinical ? [clinical.checkedAt, clinical.syncAppliedAt].filter((value): value is string => !!value).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null : null;
+  const sync = !clinical ? { value: "Not read", note: "clinical sync" } : !clinical.source ? { value: "Not set up", note: "clinical sync" }
+    : !clinical.source.enabled ? { value: "Off", note: "clinical sync" } : clinical.refusedSince ? { value: "Stopped", note: "clinical sync: sign in again" }
+    : { value: lastSync ? formatLabDay(lastSync) : "Not yet", note: "last clinical sync, hourly" };
   return <>
     <div className={directory.heading}>
       <div>
@@ -49,7 +66,6 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
         <p>{facts}</p>
       </div>
       {active && <div className={directory.actions}>
-        {permissions.canInvite && <Link className="button secondary" href={`/people?client=${encodeURIComponent(client.id)}#invite-title`}>Invite user</Link>}
         <Link className="button" href={`/new-order?client=${encodeURIComponent(client.id)}`}>New order</Link>
       </div>}
     </div>
@@ -60,19 +76,17 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
     {(query.source === "on" || query.source === "off") && <p className="notice success" role="status">Clinical metadata source saved; the hourly sync is {query.source}.</p>}
     {client.archivedAt && <p className="notice">Archived {formatLabInstant(client.archivedAt)} · {client.archivedReason}</p>}
 
-    <div className={directory.pair}>
-      <section className={directory.card} aria-labelledby="members"><h2 id="members" className={directory.boxTitle}>Users</h2>
-        {client.members.length
-          ? <div className={`${directory.inset} ${directory.scroll}`}><table className={directory.table} aria-label="Client members">
-            <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Last active</th></tr></thead>
-            <tbody>{client.members.map(member => <tr key={member.userId}>
-              <td>{personLabel(member)}{member.name && member.email && member.email !== member.name && <span className={directory.sub}>{member.email}</span>}</td>
-              <td>{memberRoleLabels[member.role] ?? member.role}</td>
-              <td className={directory.mono}>{member.lastSignInAt === undefined ? <span className={directory.dash}>—</span> : lastActive(member.lastSignInAt)}</td>
-            </tr>)}</tbody>
-          </table></div>
-          : <p className={`${directory.boxBody} muted`}>No active members.{permissions.canInvite && active && " Invite someone with Invite user."}</p>}
-      </section>
+    <ul className={styles.stats} aria-label={`${client.name} in numbers`}>
+      <li><Link href={tabHref("overview")}><strong>{client.openOrders}</strong><span>open {client.openOrders === 1 ? "order" : "orders"}</span></Link></li>
+      <li><Link href={`/patients?client=${encodeURIComponent(client.id)}`}><strong>{patients === null ? "Not read" : patients.length}</strong><span>{patients?.length === 1 ? "patient" : "patients"}</span></Link></li>
+      <li><Link href={`/patients?client=${encodeURIComponent(client.id)}`}><strong>{received[0]?.lastReceived ? showDay(received[0].lastReceived) : "None yet"}</strong><span>last tube received</span></Link></li>
+      <li><Link href={tabHref("clinical")}><strong>{sync.value}</strong><span>{sync.note}</span></Link></li>
+    </ul>
+    <nav className={styles.tabs} aria-label="Client sections">
+      {TABS.map(([key, label]) => <Link key={key} href={tabHref(key)} aria-current={tab === key ? "page" : undefined}>{label}</Link>)}
+    </nav>
+
+    {tab === "overview" && <div className={styles.overview}>
       <section className={directory.card} aria-labelledby="orders"><h2 id="orders" className={directory.boxTitle}>Orders</h2>
         {client.orders.length
           ? <div className={`${directory.inset} ${directory.scroll}`}><table className={directory.table} aria-label="Client orders">
@@ -86,24 +100,23 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
           </table></div>
           : <p className={`${directory.boxBody} muted`}>No orders for this client yet.</p>}
       </section>
+      <div className={styles.side}>
       <section className={directory.card} aria-labelledby="patients"><h2 id="patients" className={directory.boxTitle}>Patients</h2>
         <div className={directory.boxBody}>
           {patients === null ? <p className="muted">Patients could not be read.</p>
             : patients.length
             ? <>
               <p>{plural(patients.length, "patient")}</p>
-              <ul className={directory.list} aria-label="First patients">{patients.slice(0, PATIENT_LINKS).map(patient => <li className={directory.code} key={patient.code}>
+              <ul className={`${directory.list} ${styles.latest}`} aria-label="Latest patients">{(received.length ? received : patients).slice(0, PATIENT_LINKS).map(patient => <li className={directory.code} key={patient.code}>
                 {client.archivedAt ? <span className="mono">{patient.code}</span>
-                  : <Link className="mono" href={patientHref(client.id, patient.code)}>{patient.code}</Link>}</li>)}</ul>
+                  : <Link className="mono" href={patientHref(client.id, patient.code)}>{patient.code}</Link>}
+                {patient.lastReceived && <span className="muted">{showDay(patient.lastReceived)}</span>}</li>)}</ul>
               {!client.archivedAt && <p><Link href={`/patients?client=${encodeURIComponent(client.id)}`}>See all {plural(patients.length, "patient")}</Link></p>}
             </>
             // An archived client's card is read-only: the count and the codes, no link and no Receive a tube.
             : client.archivedAt ? <p className="muted">No patients.</p> : <PatientsEmpty clientId={client.id} />}
         </div>
       </section>
-    </div>
-
-    <div className={directory.cards}>
       <section className={directory.card} aria-labelledby="nexo-access"><h2 id="nexo-access" className={directory.boxTitle}>Nexo access</h2>
         <div className={directory.boxBody}>
           <div className={directory.switchRow}>
@@ -136,28 +149,47 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
               : <p className="muted">No documents yet. Files for the client are added on each order&apos;s Deliverables.</p>}
         </div>
       </section>
+      </div>
+    </div>}
+
+    {tab === "clinical" && <ClinicalSourceCard clientId={client.id} clientName={client.name} state={clinical} canEdit={canEdit} className="panel" formClassName={styles.form} />}
+
+    {tab === "people" && <div className={styles.narrowCards}>
+      <section className={directory.card} aria-labelledby="members"><h2 id="members" className={directory.boxTitle}>Users</h2>
+        {client.members.length
+          ? <div className={`${directory.inset} ${directory.scroll}`}><table className={directory.table} aria-label="Client members">
+            <thead><tr><th scope="col">Person</th><th scope="col">Role</th><th scope="col">Last active</th></tr></thead>
+            <tbody>{client.members.map(member => <tr key={member.userId}>
+              <td>{personLabel(member)}{member.name && member.email && member.email !== member.name && <span className={directory.sub}>{member.email}</span>}</td>
+              <td>{memberRoleLabels[member.role] ?? member.role}</td>
+              <td className={directory.mono}>{member.lastSignInAt === undefined ? <span className={directory.dash}>—</span> : lastActive(member.lastSignInAt)}</td>
+            </tr>)}</tbody>
+          </table></div>
+          : <p className={`${directory.boxBody} muted`}>No active members.{permissions.canInvite && active && " Invite someone with Invite user."}</p>}
+        {permissions.canInvite && active && <p className={directory.boxBody}><Link className="button secondary" href={`/people?client=${encodeURIComponent(client.id)}#invite-title`}>Invite user</Link></p>}
+      </section>
+    </div>}
+
+    {tab === "settings" && <div className={directory.manage}>
+      <section className="panel" aria-labelledby="edit-client"><h2 id="edit-client">{canEdit ? "Edit client" : "Client details"}</h2>
+        {canEdit
+          ? <ActionForm action={updateClientAction} submit="Save details" pendingLabel="Saving…" secondary className={styles.form}><ClientFields client={client} actors={permissions.demoActors} /></ActionForm>
+          : <><dl className="facts"><div className="fact-row"><dt>Name</dt><dd>{client.name}</dd></div><div className="fact-row"><dt>Kind</dt><dd>{kindLabels[client.kind]}</dd></div><div className="fact-row"><dt>Billing method</dt><dd>{billing ?? "Not set"}</dd></div><div className="fact-row"><dt>Notes</dt><dd>{client.notes ?? "None"}</dd></div></dl>{active && <p className="notice">Only a lab Owner or Admin can edit client details.</p>}</>}
+      </section>
+      <div className={styles.side}>
       <section className={directory.card} aria-labelledby="billing"><h2 id="billing" className={directory.boxTitle}>Billing</h2>
         <div className={directory.boxBody}>
           <p>{billing ? <>Billed by <strong>{lowerFirst(billing)}</strong>.</> : "No billing method set yet."} Each order carries its own billing reference.</p>
           <p className="muted">Invoicing stays outside Admin.</p>
         </div>
       </section>
-    </div>
-
-    <ClinicalSourceCard clientId={client.id} clientName={client.name} state={clinical} canEdit={canEdit} className="panel" formClassName={styles.form} />
-
-    <div className={directory.manage}>
-      <section className="panel" aria-labelledby="edit-client"><h2 id="edit-client">{canEdit ? "Edit client" : "Client details"}</h2>
-        {canEdit
-          ? <ActionForm action={updateClientAction} submit="Save details" pendingLabel="Saving…" secondary className={styles.form}><ClientFields client={client} actors={permissions.demoActors} /></ActionForm>
-          : <><dl className="facts"><div className="fact-row"><dt>Name</dt><dd>{client.name}</dd></div><div className="fact-row"><dt>Kind</dt><dd>{kindLabels[client.kind]}</dd></div><div className="fact-row"><dt>Billing method</dt><dd>{billing ?? "Not set"}</dd></div><div className="fact-row"><dt>Notes</dt><dd>{client.notes ?? "None"}</dd></div></dl>{active && <p className="notice">Only a lab Owner or Admin can edit client details.</p>}</>}
-      </section>
-      {canEdit && <section className="panel" aria-labelledby="archive-client"><h2 id="archive-client">Archive client</h2><p className="muted">A client can be archived once every order is released or archived. The record and its history are kept.</p>
+      {canEdit && <section className={`panel ${styles.danger}`} aria-labelledby="archive-client"><h2 id="archive-client">Archive client</h2><p className="muted">A client can be archived once every order is released or archived. The record and its history are kept.</p>
         {client.openOrders > 0 && <p className="notice">This client has {client.openOrders} open orders. Release or archive them first.</p>}
         <ActionForm action={archiveClientAction} submit="Archive client" pendingLabel="Archiving…" disabled={client.openOrders > 0} secondary className={styles.form}>
           <input type="hidden" name="clientId" value={client.id} /><label className="field"><span className="field-label">Reason for archiving</span><input name="reason" required /></label><DemoActor actors={permissions.demoActors} id="archive-actor" />
         </ActionForm>
       </section>}
-    </div>
+      </div>
+    </div>}
   </>;
 }

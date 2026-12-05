@@ -34,7 +34,8 @@ describe("phone menu as a modal (cross-review medium)", () => {
     for (const element of [container.querySelector(".brand"), container.querySelector(".search"), container.querySelector(".skip-link"), container.querySelector("main")]) expect(element).toHaveAttribute("inert");
     expect(screen.getByRole("button", { name: "Menu" })).not.toHaveAttribute("inert");
   });
-  it("Shift+Tab from Menu wraps to the last screen in the sheet; the backdrop takes no focus", async () => {
+  // Step 5 of the prototype plan: the account band comes after the screens, so the last control is in it (Sign out).
+  it("Shift+Tab from Menu wraps to the last control of the sheet; the backdrop takes no focus", async () => {
     const user = userEvent.setup();
     const { container } = render(<AppShell session={demoSession}>Board</AppShell>);
     const button = screen.getByRole("button", { name: "Menu" });
