@@ -67,7 +67,8 @@ describe("phone top bar menu", () => {
     render(<AppShell session={demoSession}>Board</AppShell>);
     const button = screen.getByRole("button", { name: "Menu" });
     expect(button).toHaveAttribute("aria-expanded", "false");
-    expect(button).toHaveAttribute("aria-controls", "topbar-menu");
+    // One dialog on a phone: the tools and the screens (review of PR 142, finding 2).
+    expect(button).toHaveAttribute("aria-controls", "topbar-menu admin-nav");
     expect(menu()).not.toHaveAttribute("data-open");
     // brand and search stay in the bar itself, the rest moves into the panel
     expect(menu()).not.toContainElement(screen.getByRole("searchbox", { name: "Search orders" }));

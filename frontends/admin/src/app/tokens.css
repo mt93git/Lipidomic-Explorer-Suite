@@ -1,5 +1,6 @@
-:root {
-  color-scheme: light dark;
+/* The light palette is the default (and always on paper: .paper and print). */
+:root, .paper {
+  color-scheme: light;
   --navy: #162230;
   --blue: #2d5f8a;
   --focus-dark: #78afe0;
@@ -18,11 +19,11 @@
   --warning-tint: #fbf1d9;
   /* P10 of the visual proposal (2026-12-04): text on a filled accent, and the borders that used to be written by hand. */
   --on-accent: #ffffff;
-  --field-line: #bfcbd5;
-  --accent-line: #a8c2d7;
-  --ok-line: #b9dcc9;
-  --warning-line: #e2c98e;
-  --danger-line: #e9b8bb;
+  --field-line: #7a8b9c;
+  --accent-line: #4f7fa8;
+  --ok-line: #3f8a68;
+  --warning-line: #a87a1e;
+  --danger-line: #c4525a;
   --client-atlas: #476b95;
   --client-cedar: #73805a;
   --client-meridian: #a66a4b;
@@ -34,10 +35,11 @@
   --shadow: 0 2px 5px rgb(22 34 48 / 4%);
 }
 
-/* P10: the same design at night, when the system asks for dark. Every text pair stays at WCAG AA or better (the
-   proposal measured 6.79:1 as the lowest); the top bar is dark in both themes. */
-@media (prefers-color-scheme: dark) {
-  :root {
+/* The same design at night, on screen only (print stays light): for Dark, or for System when the system is dark.
+   Control and state borders reach 3:1 on the surfaces they sit on (review of PR 142, finding 9). */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
     --navy: #0a1016;
     --blue: #8cbfec;
     --paper: #0d141b;
@@ -47,24 +49,45 @@
     --ink: #e8eef3;
     --muted: #a3b3c2;
     --line: #2a3845;
-    --field-line: #3a4a59;
-    --accent-line: #3d6488;
+    --field-line: #6a7d90;
+    --accent-line: #5f8fbf;
     --on-accent: #0d141b;
     --ok: #6fcf9f;
     --ok-tint: #16302a;
-    --ok-line: #2c5a45;
+    --ok-line: #3f9a72;
     --danger: #ff8a8f;
     --danger-tint: #3a1c20;
-    --danger-line: #6e3036;
+    --danger-line: #b8545b;
     --warning: #f0b85a;
     --warning-tint: #33280f;
-    --warning-line: #6b5420;
+    --warning-line: #a0782a;
     --shadow: 0 2px 5px rgb(0 0 0 / 30%);
   }
 }
-
-html.system-fonts {
-  --font-title: Georgia, "Times New Roman", serif;
-  --font-body: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+@media screen and (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    color-scheme: dark;
+    --navy: #0a1016;
+    --blue: #8cbfec;
+    --paper: #0d141b;
+    --surface: #151f29;
+    --subtle: #1c2833;
+    --tint: #1d3247;
+    --ink: #e8eef3;
+    --muted: #a3b3c2;
+    --line: #2a3845;
+    --field-line: #6a7d90;
+    --accent-line: #5f8fbf;
+    --on-accent: #0d141b;
+    --ok: #6fcf9f;
+    --ok-tint: #16302a;
+    --ok-line: #3f9a72;
+    --danger: #ff8a8f;
+    --danger-tint: #3a1c20;
+    --danger-line: #b8545b;
+    --warning: #f0b85a;
+    --warning-tint: #33280f;
+    --warning-line: #a0782a;
+    --shadow: 0 2px 5px rgb(0 0 0 / 30%);
+  }
 }

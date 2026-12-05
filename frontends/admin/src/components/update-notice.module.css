@@ -3,6 +3,6 @@
 .bar button { font: inherit; cursor: pointer; border-radius: 5px; }
 .bar button:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 .reload { padding: 4px 12px; border: 1px solid var(--navy); background: var(--navy); color: white; }
-.reload:hover { background: var(--blue); border-color: var(--blue); }
+.reload:hover { background: var(--blue); border-color: var(--blue); color: var(--on-accent); }
 .close { padding: 0 8px; border: 1px solid transparent; background: transparent; color: var(--navy); font-size: 18px; line-height: 1; min-height: 28px; }
 .close:hover { border-color: var(--navy); }

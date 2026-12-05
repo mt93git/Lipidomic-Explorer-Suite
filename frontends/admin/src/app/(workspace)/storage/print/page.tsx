@@ -38,7 +38,7 @@ export default async function PrintBoxPage({ searchParams }: { searchParams: Pro
   const grid = boxGrid(slots, item => item.location?.position);
   const clients = colourSlots(slots.map(item => item.clientName));
   const selected = slot ? normalPosition(slot) : undefined;
-  return <div className={styles.sheet}>
+  return <div className={`${styles.sheet} paper`}>
     {toolbar}
     <header className={styles.header}>
       <div>

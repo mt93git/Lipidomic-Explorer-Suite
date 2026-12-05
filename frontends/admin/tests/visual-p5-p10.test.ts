@@ -38,11 +38,13 @@ describe("P10: a dark theme from the same tokens", () => {
   const tokens = () => read("app/tokens.css");
   const NAMES = ["paper", "surface", "subtle", "tint", "ink", "muted", "line", "field-line", "accent-line", "blue", "on-accent", "navy",
     "ok", "ok-tint", "ok-line", "danger", "danger-tint", "danger-line", "warning", "warning-tint", "warning-line"];
-  it("declares every colour token once for light and again for the system's dark preference", () => {
+  // Since the project owner's 2026-12-04 decision the light palette is the default and the night one is chosen (Dark, or
+  // System when the system is dark), on screen only; tests/theme-fixes.test.tsx covers the picker.
+  it("declares every colour token once for light (and paper) and again for the chosen night palette", () => {
     const css = tokens();
-    expect(css).toMatch(/:root \{[^}]*color-scheme: light dark;/);
-    const light = css.slice(0, css.indexOf("@media (prefers-color-scheme: dark)"));
-    const dark = css.slice(css.indexOf("@media (prefers-color-scheme: dark)"));
+    expect(css).toMatch(/:root, \.paper \{[^}]*color-scheme: light;/);
+    const light = css.slice(0, css.indexOf("@media screen {"));
+    const dark = css.slice(css.indexOf("@media screen {"), css.indexOf("@media screen and (prefers-color-scheme: dark)"));
     for (const name of NAMES) {
       expect(light, name).toMatch(new RegExp(`--${name}: #[0-9a-f]{6};`));
       expect(dark, name).toMatch(new RegExp(`--${name}: #[0-9a-f]{6};`));

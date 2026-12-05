@@ -8,7 +8,7 @@
 .list { list-style: none; padding: 0; margin: 8px 0 0; }
 .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 18px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .item:last-child { border-bottom: 0; }
-.item[data-retired="true"] { opacity: .7; }
+.item[data-retired="true"] .name { color: var(--muted); }
 .name { display: block; font-weight: 700; overflow-wrap: anywhere; }
 .meta { display: block; color: var(--muted); font-size: var(--text-xs); margin-top: 3px; overflow-wrap: anywhere; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }

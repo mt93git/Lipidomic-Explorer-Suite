@@ -28,7 +28,7 @@ export default async function ShipmentLabelsPage({ searchParams }: { searchParam
       </div>
     </div>
     {view && (view.tubes.length
-      ? <ul className={styles.labels} aria-label="Tube labels">
+      ? <ul className={`${styles.labels} paper`} aria-label="Tube labels">
         {view.tubes.map(tube => <li key={tube.sampleCode} className={styles.label}>
           <strong>{tube.sampleCode}</strong>
           <span>{tube.clientSampleId ? `Client ID ${tube.clientSampleId}` : "No client ID"} · {view.orderCode}</span>
