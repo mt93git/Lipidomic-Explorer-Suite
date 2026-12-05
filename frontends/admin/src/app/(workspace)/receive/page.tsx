@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { ReceiveTubePanel } from "@/components/receive-tube-panel";
 import { getClientIntake } from "@/lib/data/study-intake";
+import styles from "@/components/study.module.css";
 import { requireWorkspace } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Receive a tube" };
@@ -35,7 +36,8 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
       <h2 id="receive-client-title">Client</h2>
       {wanted && <p className="field-error" role="alert">That client is not one you can receive tubes for. Choose one below.</p>}
       {clients.length
-        ? <ul className="record-form" style={{ listStyle: "none", padding: 0 }} aria-label="Clients">{clients.map(item => <li key={item.id}><Link className="button secondary" href={`/receive?client=${encodeURIComponent(item.id)}`}>{item.name}</Link></li>)}</ul>
+        // The sweep of 2026-12-05: the clients as a grid of equal buttons 12 px apart (they touched, each its own width).
+        ? <ul className={styles.clientPicker} aria-label="Clients">{clients.map(item => <li key={item.id}><Link className="button secondary" href={`/receive?client=${encodeURIComponent(item.id)}`}>{item.name}</Link></li>)}</ul>
         : <p className="empty-state">No client yet: add one in Clients first.</p>}
     </section>}
     {intake && <ReceiveTubePanel intake={intake} patient={one(params.patient) || undefined} />}

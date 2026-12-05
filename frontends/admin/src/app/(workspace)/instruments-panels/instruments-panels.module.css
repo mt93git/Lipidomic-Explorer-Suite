@@ -51,7 +51,7 @@
 .ruleBox input { border: 0; padding: 2px 0; background: transparent; color: var(--ink); font: inherit; min-width: 0; }
 .ruleBox input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; border-radius: 2px; }
 /* Each input as wide as what it holds, so the box reads as one sentence: "4 blanks (1:1 IPA:ACN)". */
-.count { width: 2.6ch; field-sizing: content; min-width: 1.2ch; text-align: right; -moz-appearance: textfield; appearance: textfield; }
+.count { width: 2.6ch; field-sizing: content; min-width: 3ch; text-align: right; -moz-appearance: textfield; appearance: textfield; }
 .count::-webkit-outer-spin-button, .count::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .note { flex: 0 1 auto; width: 9em; field-sizing: content; min-width: 3ch; max-width: 100%; }
 /* "(1:1 IPA:ACN)": the brackets hug the note. */
