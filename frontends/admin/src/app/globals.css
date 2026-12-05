@@ -114,7 +114,8 @@ small { font-size: var(--text-sm); }
 .summary-tile.blocked .number { color: var(--danger); }
 .summary-tile.ready .number { color: var(--ok); }
 .summary-tile.released .number { color: var(--blue); }
-.client-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+/* The sweep of 2026-12-05: the client filters in columns of one width (they wrapped at their own widths). */
+.client-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .client-row { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; text-align: left; min-width: 150px; padding: 9px 12px; background: var(--surface); border: 1px solid var(--field-line); border-radius: 6px; color: var(--ink); font-size: var(--text-sm); }
 .client-row:hover { border-color: var(--accent-line); }
 .client-row[aria-pressed="true"] { background: var(--tint); border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }

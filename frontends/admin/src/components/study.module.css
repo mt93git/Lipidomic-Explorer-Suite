@@ -128,6 +128,14 @@
 .receiveGrid > .receiveForm, .receiveSide > :global(.panel) { margin: 0; }
 .receiveSide { display: grid; gap: 18px; align-content: start; }
 .readySlot:empty { display: none; }
+/* Receive a tube's first step (2026-12-05): a select with a search; the matches under the field, eight at most. */
+.picker { max-width: 560px; }
+.pickerInput { width: 100%; height: 48px; padding: 0 14px 0 44px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface) var(--search-icon) 14px center / 18px no-repeat; color: var(--ink); font-size: 16px; }
+.pickerList { list-style: none; margin: 8px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.pickerOption { display: flex; align-items: center; min-height: 48px; padding: 0 12px; border-radius: 8px; color: var(--ink); font-weight: 700; text-decoration: none; }
+.pickerOption:hover, .pickerOption[aria-selected="true"] { background: var(--tint); color: var(--blue); text-decoration: none; }
+.pickerEmpty { padding: 12px; color: var(--muted); }
+.picker :global(.field-hint) { margin: 8px 0 0; }
 .steps { display: grid; }
 .step { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 14px; padding: 18px 0; border-top: 1px solid var(--line); }
 .step:first-child { border-top: 0; padding-top: 0; }
