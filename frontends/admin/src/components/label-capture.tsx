@@ -47,7 +47,8 @@ type Props = {
   // U2: "Patient" or "Donor" before the label (initial: the kind of the client's last reception, or none), and the next
   // code of that kind one click away (suggest; null without history). A code against the chosen kind is not refused:
   // the confirm step says so.
-  kinds?: { initial: PatientKind | null; suggest: (kind: PatientKind) => string | null };
+  // remember: the kind chosen with the switch, kept by the caller for the next tube of this client (in this browser).
+  kinds?: { initial: PatientKind | null; suggest: (kind: PatientKind) => string | null; remember?: (kind: PatientKind) => void };
   // U2: the confirm step's notice when the label and day picked are a draw already received (null when new).
   sameDraw?: (patient: string, day: number | null) => string | null;
   // Focus the first field once shown (after "Receive another tube").
@@ -96,7 +97,10 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   // screen, so the review opens with it.
   const [start] = useState(() => initial ? spelled(lookUp(initial, patientKind(initial)).label) : null);
   const [text, setText] = useState("");
-  const [kind, setKind] = useState<PatientKind | null>(initial ? patientKind(initial) : kinds?.initial ?? null);
+  // The kind: the one chosen with the switch, else the patient read first (Receive a tube for one patient), else the
+  // caller's (the remembered choice for this client, or the kind of its last reception), which can arrive after mount.
+  const [chosenKind, setChosenKind] = useState<PatientKind | null>(null);
+  const kind = chosenKind ?? (initial ? patientKind(initial) : kinds?.initial ?? null);
   const kindGroup = useRef<HTMLFieldSetElement>(null);
   const textInput = useRef<HTMLInputElement>(null);
   const suggested = kind && kinds ? kinds.suggest(kind) : null;
@@ -267,7 +271,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
     <fieldset ref={kindGroup} className={styles.segmented} role="radiogroup" aria-label="Patient or donor">
       {(["patient", "donor"] as const).map(item => <label key={item} className={styles.segment}>
         <input type="radio" name="label-capture-kind" checked={kind === item} disabled={saving} onChange={() => {
-          supersede(); setKind(item);
+          supersede(); setChosenKind(item); kinds?.remember?.(item);
           if (review) { setText(review.raw); setReview(null); }
         }} /> <span>{kindLabel(item)}</span>
       </label>)}

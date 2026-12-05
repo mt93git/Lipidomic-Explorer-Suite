@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { printLabelName } from "@/app/(workspace)/receive/label/label-layout";
 import Link from "@/components/app-link";
 import { AtlasFileName } from "@/components/atlas-file-name";
@@ -10,6 +10,7 @@ import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { destinationLabels, fileNameWithheld, REQUEST_DESTINATIONS, receptionProblem, requestedForLabel, SAVE_NOT_CONFIRMED, type RequestDestination, type Requester } from "@/lib/atlas-request";
 import { labToday } from "@/lib/lab-time";
 import { PHOTO_MAX_BYTES, PHOTO_TOO_BIG, shrinkPhoto } from "@/lib/photo-shrink";
+import { rememberKind, rememberedKind, subscribeKind } from "@/lib/receive-kind-memory";
 import { plural } from "@/lib/samples";
 import { kindLabel, lastKind, patientKind, type PatientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
 import { findStoredPerson, storedSpellings, wholeStoredCode } from "@/lib/sample-label";
@@ -111,6 +112,9 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     return () => query.removeEventListener("change", update);
   }, []);
   const requestBox = useRef<HTMLDetailsElement>(null);
+  // The last Patient or Donor chosen for this client in this browser (the project owner, 2026-12-05: "Remember last
+  // choice"); none: the kind of the client's last reception, as before.
+  const remembered = useSyncExternalStore(subscribeKind, () => rememberedKind(client.id), () => null);
 
   const requests = {
     requestedBy: requestedBy || null, requestedFor, receivedOn: receivedOn || null,
@@ -238,7 +242,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       <h2 id="receive-tube-title" className="sr-only">Tube label</h2>
       {done ? <TubeDone ref={doneHeading} client={client.id} result={done} names={names} saveComment={saveComment} onAnother={another} request={requestLine} /> : <LabelCapture
         key={round} focusFirst={round > 0} initial={round === 0 ? preset : undefined}
-        kinds={{ initial: lastKind(draws), suggest: kind => suggestCode(kind, patients.map(patient => patient.code), [...archived, ...taken]) }}
+        kinds={{ initial: remembered ?? lastKind(draws), suggest: kind => suggestCode(kind, patients.map(patient => patient.code), [...archived, ...taken]), remember: kind => rememberKind(client.id, kind) }}
         saving={busy} offer={result && !result.ok ? result.suggested ?? null : null}
         sameDraw={(patient, day) => sameDrawNotice(patient, day, draws, receptionDate(), defaultDay)}
         onConfirm={label => { void confirm(label); }}
