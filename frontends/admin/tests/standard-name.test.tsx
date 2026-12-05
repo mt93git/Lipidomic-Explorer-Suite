@@ -188,7 +188,7 @@ describe("the confirm step", () => {
     readLabel("patient 31");
     expect(screen.getByText("Patient P-31")).toHaveClass(styles.standardName);
     expect(screen.getByText(/^Label text:/)).toHaveTextContent("Label text: patient 31");
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     readLabel("SYN-002");
     expect(screen.getByText("Patient SYN-002")).toBeVisible();
     expect(screen.queryByText(/^Label text:/)).toBeNull();
@@ -201,14 +201,14 @@ describe("the confirm step", () => {
     readLabel("31");
     expect(screen.getByText("Donor Donor-31")).toBeVisible();
     expect(screen.getByText(/^Label text:/)).toHaveTextContent("Label text: 31");
-    fireEvent.click(screen.getByRole("button", { name: "Change ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     fireEvent.click(screen.getByRole("radio", { name: "Patient" }));
     readLabel("d 31");
     expect(screen.getByText("Donor Donor-31")).toBeVisible();
     expect(screen.getByText("Read as a donor")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByRole("heading", { name: "Tube recorded" });
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    await screen.findByRole("heading", { name: "Tube saved" });
     expect(receive).toHaveBeenCalledWith(expect.objectContaining({ patient: "Donor-31" }));
   });
 
@@ -218,8 +218,8 @@ describe("the confirm step", () => {
     readLabel("p31");
     expect(screen.getByText("Patient Patient-31")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByRole("heading", { name: "Tube recorded" });
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    await screen.findByRole("heading", { name: "Tube saved" });
     expect(receive).toHaveBeenCalledWith(expect.objectContaining({ patient: "Patient-31" }));
   });
 
@@ -230,9 +230,9 @@ describe("the confirm step", () => {
     const ask = screen.getByRole("radiogroup", { name: "Which person is this tube?" });
     expect(within(ask).getAllByRole("radio").map(radio => radio.closest("label")!.textContent!.trim())).toEqual(["Patient-31", "P-31"]);
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeDisabled();
     fireEvent.click(within(ask).getByRole("radio", { name: "P-31" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await waitFor(() => expect(receive).toHaveBeenCalledWith(expect.objectContaining({ patient: "P-31" })));
   });
 
@@ -270,7 +270,7 @@ describe("second review", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Donor" }));
     await act(async () => { answer.settle({ text: "31" }); });
     expect(screen.queryByText(/^(Patient|Donor) (P|Donor)-31$/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Confirm( |$)/ })).toBeNull();
     expect(screen.getByLabelText("Label text")).toHaveValue("");
     expect(screen.getByRole("button", { name: "Photo (optional)" })).toBeEnabled();
   });
@@ -313,8 +313,8 @@ describe("second review", () => {
     const { unmount } = render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("Patient-31")} draws={drawsOf("Patient-31")} receive={receive} today="2099-03-22" />);
     readLabel("p31");
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByRole("heading", { name: "Tube recorded" });
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    await screen.findByRole("heading", { name: "Tube saved" });
     expect(receive.mock.lastCall![0]).toMatchObject({ patient: "Patient-31" });
     expect(receive.mock.lastCall![0]).not.toHaveProperty("chosen");
     unmount();
@@ -322,7 +322,7 @@ describe("second review", () => {
     readLabel("patient 31");
     fireEvent.click(within(screen.getByRole("radiogroup", { name: "Which person is this tube?" })).getByRole("radio", { name: "Patient-31" }));
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await waitFor(() => expect(receive.mock.lastCall![0]).toMatchObject({ patient: "Patient-31", chosen: "Patient-31" }));
   });
 
@@ -334,8 +334,8 @@ describe("second review", () => {
     expect(screen.getByText("Patient P31D5")).toBeVisible();
     expect(screen.getByLabelText("Day of the visit")).toHaveValue(null);
     fireEvent.click(screen.getByLabelText(/Day pending/));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    await screen.findByRole("heading", { name: "Tube recorded" });
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    await screen.findByRole("heading", { name: "Tube saved" });
     expect(receive.mock.lastCall![0]).toMatchObject({ patient: "P31D5", day: null });
     // The server finds it as itself too.
     const { sent } = liveWith(rows(["P31D5", null], ["P-31", null]));

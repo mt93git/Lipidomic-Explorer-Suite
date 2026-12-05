@@ -42,15 +42,15 @@ describe("Receive a tube from the sidebar", () => {
     await page({ client: "example-cedar" });
     expect(screen.queryByRole("heading", { name: "Study" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Tube label" })).toBeVisible();
-    expect(screen.getByRole("heading", { name: "4 patients" })).toBeVisible(); // Example Cedar's, whichever study their samples went to
-    expect(screen.getByRole("link", { name: "SYN-003" })).toHaveAttribute("href", "/patients/SYN-003?client=example-cedar");
+    expect(screen.getByRole("region", { name: "Example Cedar today" })).toHaveTextContent("4 patients"); // Example Cedar's, whichever study their samples went to
+    expect(screen.getByRole("link", { name: "See all patients" })).toHaveAttribute("href", "/patients?client=example-cedar");
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "syn-003" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
     expect(screen.getByText("Patient SYN-003")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Use suggested: 21" }));
-    expect(screen.getByLabelText("Day of the visit")).toHaveValue(21);
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByRole("region", { name: "Recorded tube SYN-003 · D21" })).toHaveTextContent("Tube recorded");
+    fireEvent.click(screen.getByRole("radio", { name: "D21 suggested" }));
+    expect(screen.getByRole("radio", { name: "D21 suggested" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
+    expect(await screen.findByRole("region", { name: "Recorded tube SYN-003 · D21" })).toHaveTextContent("Tube saved");
     expect((await getClientIntake({ id: "example-cedar", name: "Example Cedar" })).patients.find(patient => patient.code === "SYN-003")?.days).toContain(21);
     // Another client has its own patients: a new SYN-003 there is another person.
     expect((await getClientIntake({ id: "example-atlas", name: "Example Atlas" })).patients).toEqual([]);

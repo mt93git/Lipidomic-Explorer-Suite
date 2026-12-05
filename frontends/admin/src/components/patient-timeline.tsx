@@ -12,6 +12,9 @@ import { tubeComment } from "@/lib/study-intake";
 import { dayHeading, patientTubes, statusLabel, type PatientOverview } from "@/lib/study-view";
 import styles from "./study.module.css";
 
+// "8 Mar 2099" for a reception date (an ISO day, read as that calendar day).
+const receivedDay = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const showDay = (iso: string) => { const value = new Date(`${iso}T00:00:00Z`); return Number.isNaN(value.getTime()) ? iso : receivedDay.format(value); };
 const yesNo = (value: boolean | null | undefined) => value === null || value === undefined ? null : value ? "Yes" : "No";
 
 // The Atlas's view of the visits' tokens (lib/atlas-status.ts): the status text by visit id, and the page's notice
@@ -30,40 +33,56 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
   const { patient } = overview;
   const tubes = patientTubes(overview);
   const names = new Map(requesters.map(person => [person.userId, person.name]));
+  // Step 3 of the prototype plan: the status and five fields in view, the other three behind "3 more fields" (the cross-review of PR 151: it opens only those).
   const facts: [string, string | number | null | undefined][] = [
-    ["Disease category", patient.diseaseCategory], ["Diagnosis", patient.diagnosis], ["Age", patient.age === 90 ? "90 or older" : patient.age],
-    ["Sex", patient.sex], ["Hospitalized", yesNo(patient.hospitalized)], ["Care level", patient.careLevel],
-    ["Died in hospital", yesNo(patient.diedInHospital)], ["Days to discharge", patient.daysToDischarge],
+    ["Disease category", patient.diseaseCategory], ["Age", patient.age === 90 ? "90 or older" : patient.age], ["Sex", patient.sex],
+    ["Hospitalized", yesNo(patient.hospitalized)], ["Care level", patient.careLevel],
   ];
+  const more: [string, string | number | null | undefined][] = [
+    ["Diagnosis", patient.diagnosis], ["Died in hospital", yesNo(patient.diedInHospital)], ["Days to discharge", patient.daysToDischarge],
+  ];
+  const complete = patient.status === "complete";
   // P6 of the visual proposal (2026-12-04): the tubes lead and the clinical data sit beside them (below on a phone).
   return <div className={styles.patientGrid}>
     <section className="panel" aria-labelledby="visits-title">
-      <div className="eyebrow">Follow-up</div><h2 id="visits-title">Tubes by day</h2>
+      <h2 id="visits-title">Tubes</h2>
+      <p className="field-hint">By day of the draw; a tube whose day is pending comes last.</p>
       {atlas?.notice && <p className="notice warning" role="status">{atlas.notice}</p>}
       {tubes.length === 0
         ? <p className="empty-state">No tube yet.</p>
-        : <ol className={styles.timeline} aria-label="Tubes">{tubes.map(({ visit, atlas: code, groups }) => {
+        : <ol className={styles.tubes} aria-label="Tubes">{tubes.map(({ visit, atlas: code, groups }) => {
           const heading = dayHeading(visit.day);
           const requested = isAtlasRequested(visit);
           const lipidomics = Boolean(visit.requestedFor?.includes("lipidomics"));
-          return <li className={styles.visit} key={visit.id} id={`visit-${visit.id}`}>
-            <h3>{heading}{visit.label ? ` · ${visit.label}` : ""}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</h3>
+          // Step 3 of the prototype plan: a day badge (its visit label under it), then "Received <date>" and the tube's lines.
+          return <li className={styles.tube} key={visit.id} id={`visit-${visit.id}`}>
+            <h3 className={styles.dayBadge} data-pending={visit.day === null ? "true" : undefined}>{visit.day === null ? <>Day<small> pending</small></> : heading}{visit.label && <small><span className="sr-only"> · </span>{visit.label}</small>}</h3>
+            <div className={styles.tubeBody}>
+            <p className={styles.tubeTitle}>{visit.receivedOn ? `Received ${showDay(visit.receivedOn)}` : "Reception date not recorded"}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</p>
             {visit.day === null
               ? <p className={styles.code}>No Atlas code yet: the day is pending.</p>
               : <p className={styles.code} data-error={code.error !== null}>
                 {code.error === null ? <>Atlas code <span className="mono">{code.code}</span></> : <>No Atlas code: {code.error}</>}
               </p>}
             <dl className={styles.requests} aria-label={`Requests of ${heading}`}>
-              <div><dt>Received</dt><dd>{visit.receivedOn ?? "Date not recorded"}</dd></div>
+              {visit.tubeToken && <div><dt>Token</dt><dd className="mono">{visit.tubeToken}</dd></div>}
+              {visit.orderCode && <div><dt>Order</dt><dd className="mono">{visit.orderCode}</dd></div>}
               <div><dt>Requested for</dt><dd className={styles.wrap}>{requestedForLabel(visit.requestedFor, visit.partnerRecipient)}{!requested && visit.requestClearedAt ? " · Atlas request removed" : ""}</dd></div>
               {visit.requestedBy && <div><dt>Asked by</dt><dd className={styles.wrap}>{names.get(visit.requestedBy) ?? "Someone no longer listed"}</dd></div>}
               {lipidomics && <div><dt>Lipidomics requested</dt><dd className={styles.wrap}>{`${visit.lipidomicsRequestedBy ? names.get(visit.lipidomicsRequestedBy) ?? "Someone no longer listed" : "Someone no longer listed"} · ${visit.lipidomicsRequestedAt ? formatLabInstant(visit.lipidomicsRequestedAt) : "time not recorded"}`}</dd></div>}
             </dl>
-            {/* Print label (2026-12-04): on the tube, not behind Edit; the label page opens in a new tab. */}
-            <Link className="button subtle" href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer" aria-label={printLabelName(patient.code, visit.day, visit.receivedOn)}>Print label</Link>
-            <TubeCommentField client={overview.clientId} patient={patient.code} visit={visit.id} label="Comments" initial={tubeComment(visit)} names={names} save={saveComment} />
-            {visit.tubeToken && <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null}
-              status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />}
+            {tubeComment(visit)?.comment && <p className={styles.commentNote}>{tubeComment(visit)!.comment}</p>}
+            {/* Step 3 of the prototype plan: the tube's actions on one quiet row; each opens under it. */}
+            <div className={styles.tubeActions}>
+            <details className={styles.edit}>
+              <summary>{tubeComment(visit)?.comment ? "Edit the comment" : "Add a comment"}</summary>
+              <TubeCommentField client={overview.clientId} patient={patient.code} visit={visit.id} label="Comments" initial={tubeComment(visit)} names={names} save={saveComment} />
+            </details>
+            {visit.tubeToken && <details className={styles.edit}>
+              <summary>File name</summary>
+              <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null}
+                status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />
+            </details>}
             {/* The Atlas exclusion's mark and its earlier marks stay in view next to the Atlas token; its actions join the
                 tube's other corrections behind the one Edit (P6). */}
             <AtlasExclusionPanel client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} requested={requested}
@@ -71,6 +90,9 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
               quiet={requested ? <RemoveAtlasRequest client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} /> : null}
               edit={<VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
                 requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={isAtlasBridgeCode(patient.code)} lipidomics={lipidomics} />} />
+            {/* Print label (2026-12-04): on the tube, not behind Edit; the label page opens in a new tab. */}
+            <Link className={styles.quietLink} href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer" aria-label={printLabelName(patient.code, visit.day, visit.receivedOn)}>Print label</Link>
+            </div>
             {groups.length === 0
               ? <p className="muted"><small>Tube received{visit.orderCode ? ` with ${visit.orderCode}` : ""} · not split yet.</small></p>
               : groups.map(group => <div className={styles.group} key={`${group.study?.code ?? ""}-${group.orderCode}`}>
@@ -81,16 +103,23 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
                   <AtlasToggle client={overview.clientId} patient={patient.code} sample={item.code} marked={item.atlas} atlas={code} />
                 </li>)}</ul>
               </div>)}
+            </div>
           </li>;
         })}</ol>}
     </section>
     <section className="panel" aria-labelledby="patient-facts">
-      <div className="eyebrow">{overview.clientName}</div><h2 id="patient-facts">Clinical data</h2>
-      <dl className="facts">
-        <div className="fact-row"><dt>Status</dt><dd>{statusLabel(patient.status)}</dd></div>
+      <h2 id="patient-facts">Clinical data</h2>
+      <p className="field-hint">From {overview.clientName}&apos;s <Link href={`/clients/${encodeURIComponent(overview.clientId)}/clinical`}>clinical workbook</Link></p>
+      <dl className={styles.clinical}>
+        <div className="fact-row"><dt>Status</dt><dd><span className="status-pill" data-tone={complete ? "ok" : "wait"}>{statusLabel(patient.status)}</span></dd></div>
         {facts.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
       </dl>
-      <p className="field-hint">Filled by the client&apos;s clinical metadata source (<Link href={`/clients/${encodeURIComponent(overview.clientId)}/clinical`}>clinical workbook</Link>).</p>
+      <details className={styles.moreFacts}>
+        <summary>{more.length} more fields</summary>
+        <dl className={styles.clinical}>
+          {more.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
+        </dl>
+      </details>
     </section>
   </div>;
 }

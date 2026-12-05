@@ -1,6 +1,7 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
 import { kindLabel, patientKind, type PatientKind } from "@/lib/study-intake";
@@ -56,6 +57,17 @@ type Props = {
   saving?: boolean;
   // A code offered by the caller in place of the one under review (its suggested code was used meanwhile).
   offer?: string | null;
+  // Step 3 of the prototype plan (2026-12-05, the project owner's yes to "Day buttons, Receive for this patient, Tubes
+  // received today"): the days offered as buttons for this person (the suggested one is marked), a line under the code
+  // read ("Known patient · 2 tubes so far"), the patient to start with (Receive a tube for SYN-001), what sits between
+  // the steps and Confirm (the request line), and the "Ready to save" card's place beside the form (desktop) with what
+  // it lists of the request. Without readySlot, Confirm stays under the steps (a bar at the bottom on a phone).
+  dayChoices?: (patient: string, suggested: number | null) => readonly number[];
+  describe?: (patient: string) => string;
+  initial?: string;
+  footer?: ReactNode;
+  readySlot?: HTMLElement | null;
+  ready?: { request: string; received: string; onChange: () => void };
 };
 const PATTERN: Record<PatientKind, string> = { patient: "e.g. Yale-012", donor: "e.g. Donor-1" };
 const DAY_TEXT = /^-?\d{1,5}$/;
@@ -71,20 +83,34 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
   return (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
 }
 
-export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null }: Props) {
+export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null,
+  dayChoices, describe, initial, footer, readySlot = null, ready }: Props) {
+  // What a text reads as for this client: a stored code that is the whole label first (P31D5 is not P-31 on day 5), else
+  // the label reader with the kind chosen; and a label named by its stored spelling.
+  const lookUp = (value: string, as: PatientKind | null) => {
+    const stored = looksLikeRecordNumber(value) ? null : whole?.(value) ?? null;
+    return stored ? { label: { patient: stored, raw: value }, nearMisses: [] } : readSampleLabel(value, { kind: as });
+  };
+  const spelled = (read: SampleLabel | null) => read && spell ? { ...read, patient: spell(read.patient) } : read;
+  // Receive a tube for one patient (the patient page's button): that patient's code is read as if typed, on the first
+  // screen, so the review opens with it.
+  const [start] = useState(() => initial ? spelled(lookUp(initial, patientKind(initial)).label) : null);
   const [text, setText] = useState("");
-  const [kind, setKind] = useState<PatientKind | null>(kinds?.initial ?? null);
+  const [kind, setKind] = useState<PatientKind | null>(initial ? patientKind(initial) : kinds?.initial ?? null);
   const kindGroup = useRef<HTMLFieldSetElement>(null);
   const textInput = useRef<HTMLInputElement>(null);
   const suggested = kind && kinds ? kinds.suggest(kind) : null;
-  const [review, setReviewState] = useState<SampleLabel | null>(null);
+  const [review, setReviewState] = useState<SampleLabel | null>(start);
   // The stored person picked when the label names two (choices).
   const [picked, setPicked] = useState<string | null>(null);
   // The label under review is the caller's suggested code (create-only when confirmed).
   const [fromSuggestion, setFromSuggestion] = useState(false);
   // The current photo or barcode read: an answer of an older one is dropped.
   const attempt = useRef(0);
-  const [dayText, setDayText] = useState("");
+  // The day: a day button (chip) or the "Other" field (otherText); one clears the other.
+  const [chip, setChip] = useState<number | null>(start?.day ?? null);
+  const [otherText, setOtherText] = useState("");
+  const dayText = chip !== null ? String(chip) : otherText;
   const [pending, setPending] = useState(false);
   const [dayError, setDayError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
@@ -107,7 +133,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
 
   // A label to confirm: the day field starts at the label's day, else empty (the suggestion is a button, never pre-filled).
   function setReview(read: SampleLabel | null, suggested = false) {
-    const label = read && spell ? { ...read, patient: spell(read.patient) } : read;
+    const label = spelled(read);
     setPreview(null);
     setReviewState(label);
     setPicked(null);
@@ -116,7 +142,8 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
     setDayError(null);
     if (!label) return;
     onRead?.();
-    setDayText(label.day === undefined ? "" : String(label.day));
+    setChip(label.day === undefined ? null : label.day);
+    setOtherText("");
   }
   // The person under review: the one picked among the stored ones the label names, else the name read.
   const among = review ? choices?.(review.patient) ?? [] : [];
@@ -162,8 +189,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   // The kind chosen reads a bare number (31 is P-31 or Donor-31); a prefix says the kind itself (lib/sample-label.ts).
   // A stored code that is the whole label is that person (P31D5 is not P-31 on day 5): looked up first.
   function read(value: string, typed = false, suggested = false) {
-    const stored = looksLikeRecordNumber(value) ? null : whole?.(value) ?? null;
-    const reading = stored ? { label: { patient: stored, raw: value }, nearMisses: [] } : readSampleLabel(value, { kind });
+    const reading = lookUp(value, kind);
     setReview(reading.label, suggested);
     setNearMisses(reading.nearMisses);
     if (!reading.label) { setText(typed || !looksLikeRecordNumber(value) ? value : ""); onRead?.(); }
@@ -232,83 +258,145 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
 
   // The day as picked right now (null: Day pending; undefined: none yet), for the notice of a draw already received.
   const dayPicked = pending ? null : DAY_TEXT.test(dayText.trim()) ? Number(dayText.trim()) : undefined;
+  const pickChip = (day: number) => { setChip(day); setOtherText(""); setDayError(null); };
+
+  // The photo goes through the same input in both states ("Photo (optional)", then "Retake").
+  const photoField = readPhoto ? <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} /> : null;
+  // Step 1: Patient or Donor, a two-way switch. Changing it on the review reads the label again with the new kind.
+  const kindStep = kinds ? <Step n={1} done={kind !== null} title="Who is the tube from?" hint="A donor never goes to the Atlas.">
+    <fieldset ref={kindGroup} className={styles.segmented} role="radiogroup" aria-label="Patient or donor">
+      {(["patient", "donor"] as const).map(item => <label key={item} className={styles.segment}>
+        <input type="radio" name="label-capture-kind" checked={kind === item} disabled={saving} onChange={() => {
+          supersede(); setKind(item);
+          if (review) { setText(review.raw); setReview(null); }
+        }} /> <span>{kindLabel(item)}</span>
+      </label>)}
+    </fieldset>
+  </Step> : null;
+  const first = kinds ? 2 : 1;
+
   if (review) {
     const shown = person ?? review.patient;
     const readKind = patientKind(shown);
     const again = person && dayPicked !== undefined ? sameDraw?.(person, dayPicked) ?? null : null;
     // The name is the standard one (or the stored spelling): the text as read is one quiet line, only when it differs.
     const asRead = review.raw.replace(/\s+/g, " ").trim();
-    return <div className="record-form" aria-live="polite">
-      <p className="field-label">Read from the label</p>
-      <p><strong className={`${styles.wrap} ${styles.standardName}`}>{formatSampleLabel({ ...review, patient: shown }).replace(/^Patient /, `${kindLabel(readKind)} `)}</strong></p>
-      {kind && kind !== readKind && <p className="field-hint">Read as a {readKind}</p>}
-      {asRead !== shown && <small className="field-hint">Label text: <span className={`mono ${styles.wrap}`}>{review.raw}</span></small>}
-      {among.length > 1 && <fieldset className="field" role="radiogroup" aria-label="Which person is this tube?" aria-describedby="label-capture-person-hint">
-        <legend className="field-label">Which person is this tube?</legend>
-        <small className="field-hint" id="label-capture-person-hint">{among.join(" and ")} are both {review.patient} for this client.</small>
-        {among.map(code => <label key={code} style={{ display: "inline-flex", gap: 8, alignItems: "center", marginRight: 18, minHeight: 44 }}>
-          <input type="radio" name="label-capture-person" style={{ width: "auto" }} checked={picked === code} disabled={saving} onChange={() => setPicked(code)} /> <span className="mono">{code}</span>
-        </label>)}
-      </fieldset>}
-      {preview && <figure style={{ margin: 0 }}>
-        {/* A blob: URL of the photo just taken: next/image cannot load it. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={preview} alt="The photo of the label" style={{ display: "block", maxWidth: "100%", maxHeight: 300, borderRadius: 6 }} onError={() => setPreview(null)} />
-        <figcaption className="field-hint">Check the ID against the photo before you confirm.</figcaption>
-      </figure>}
-      <div className="field">
-        <label className="field-label" htmlFor="label-capture-day">Day of the visit</label>
-        <input id="label-capture-day" type="number" inputMode="numeric" step={1} value={pending ? "" : dayText} disabled={pending || saving}
-          onChange={event => { setDayText(event.target.value); setDayError(null); }} aria-describedby="label-capture-day-hint" />
-        {suggestion?.day != null && !pending && <div className="form-row">
-          <button type="button" className="button secondary" disabled={saving} onClick={() => { setDayText(String(suggestion.day)); setDayError(null); }}>Use suggested: {suggestion.day}</button>
-          <small className="field-hint">{suggestion.note}</small>
-        </div>}
-        <small className="field-hint" id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.day == null ? suggestion?.note ?? "Enter the day of this visit." : "Enter the day of this visit."}</small>
-        <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" style={{ width: "auto" }} checked={pending} disabled={saving} onChange={event => { setPending(event.target.checked); setDayError(null); }} /> Day pending (the clinical workbook gives it later)</label>
+    const days = [...new Set([...(person ? dayChoices?.(person, suggestion?.day ?? null) ?? [0, ...(suggestion?.day != null ? [suggestion.day] : [])] : []),
+      ...(review.day !== undefined ? [review.day] : [])])].sort((a, b) => a - b);
+    const dayLabel = pending ? "Day pending" : dayPicked !== undefined ? `D${dayPicked}` : "Choose a day";
+    const confirmText = saving ? "Saving..." : `Confirm${person ? ` ${person}` : ""}${pending ? " · day pending" : dayPicked !== undefined ? ` · D${dayPicked}` : ""}`;
+    const confirmRow = <div className={`form-row ${styles.confirmRow}`}>
+      <button type="button" className="button" disabled={saving || !person || (!pending && !dayText.trim())} onClick={() => confirm(review)}>{confirmText}</button>
+      {offer && !saving && <button type="button" className="button secondary" onClick={() => { supersede(); read(offer, true, true); }}>Use suggested: {offer}</button>}
+    </div>;
+    // Desktop: "Ready to save" beside the form lists what Confirm records and holds Confirm (its label repeats it).
+    const readyCard = <section className={`panel ${styles.ready}`} aria-labelledby="label-capture-ready">
+      <h2 id="label-capture-ready">Ready to save</h2>
+      <ul className={styles.readyList}>
+        <li><span>Tube</span><b className={`mono ${styles.wrap}`}>{person ?? "Choose the person"}</b></li>
+        <li><span>Day</span><b>{dayLabel}</b></li>
+        {ready && <li><span>Request</span><b className={styles.wrap}>{ready.request}</b></li>}
+        {ready && <li><span>Received</span><b>{ready.received}</b></li>}
+      </ul>
+      {ready && <button type="button" className="link-button" onClick={ready.onChange}>Change the request</button>}
+      {confirmRow}
+    </section>;
+    return <div className={styles.steps} aria-live="polite">
+      {kindStep}
+      <Step n={first} done title="Label" hint={preview ? "Read from your photo. Check it against the tube." : "Check it against the tube."}>
+        <div className={styles.labelCard} data-photo={preview ? "true" : undefined}>
+          {preview && <figure className={styles.labelThumb}>
+            {/* A blob: URL of the photo just taken: next/image cannot load it. */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={preview} alt="The photo of the label" onError={() => setPreview(null)} />
+            <figcaption className="sr-only">Check the ID against the photo before you confirm.</figcaption>
+          </figure>}
+          <div className={styles.labelRead}>
+            <p className="sr-only">Read from the label</p>
+            {(() => {
+              // The code large; its kind ("Patient ", "Donor ") is said to screen readers and written in the line under it.
+              const named = formatSampleLabel({ ...review, patient: shown }).replace(/^Patient /, `${kindLabel(readKind)} `);
+              const prefix = `${kindLabel(readKind)} `;
+              return <p className={styles.labelCode}>
+                <strong className={`sr-only ${styles.wrap} ${styles.standardName}`}>{named}</strong>
+                <strong className={`${styles.wrap} ${styles.standardName}`} aria-hidden="true">{named.startsWith(prefix) ? named.slice(prefix.length) : named}</strong>
+              </p>;
+            })()}
+            {person && describe && <p className={styles.labelNote}>{describe(person)}</p>}
+            {kind && kind !== readKind && <p className="field-hint">Read as a {readKind}</p>}
+            {asRead !== shown && <small className="field-hint">Label text: <span className={`mono ${styles.wrap}`}>{review.raw}</span></small>}
+            <div className={styles.labelActions}>
+              {readPhoto && <button type="button" className="link-button" disabled={saving || reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Retake"}</button>}
+              <button type="button" className="link-button" disabled={saving} onClick={() => { supersede(); setText(review.raw); setReview(null); }}>Type it</button>
+            </div>
+          </div>
+        </div>
+        {photoField}
+        {among.length > 1 && <fieldset className="field" role="radiogroup" aria-label="Which person is this tube?" aria-describedby="label-capture-person-hint">
+          <legend className="field-label">Which person is this tube?</legend>
+          <small className="field-hint" id="label-capture-person-hint">{among.join(" and ")} are both {review.patient} for this client.</small>
+          {among.map(code => <label key={code} style={{ display: "inline-flex", gap: 8, alignItems: "center", marginRight: 18, minHeight: 44 }}>
+            <input type="radio" name="label-capture-person" style={{ width: "auto" }} checked={picked === code} disabled={saving} onChange={() => setPicked(code)} /> <span className="mono">{code}</span>
+          </label>)}
+        </fieldset>}
+      </Step>
+      <Step n={first + 1} done={dayPicked !== undefined} title="Day of the draw"
+        hint={<span id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.note ?? "Enter the day of this visit."}</span>}>
+        <fieldset className={styles.dayChips} role="radiogroup" aria-label="Day of the draw" aria-describedby="label-capture-day-hint">
+          {days.map(day => <label key={day} className={styles.dayChip}>
+            <input type="radio" name="label-capture-day-chip" checked={!pending && chip === day} disabled={pending || saving} onChange={() => pickChip(day)} />
+            <span>D{day}{suggestion?.day === day && review.day === undefined && <small> suggested</small>}</span>
+          </label>)}
+          <input className={styles.dayOther} type="number" inputMode="numeric" step={1} placeholder="Other" aria-label="Day of the visit"
+            value={pending ? "" : otherText} disabled={pending || saving} aria-describedby="label-capture-day-hint"
+            onChange={event => { setOtherText(event.target.value); setChip(null); setDayError(null); }} />
+        </fieldset>
+        <label className={styles.pendingChoice}><input type="checkbox" checked={pending} disabled={saving} onChange={event => { setPending(event.target.checked); setDayError(null); }} /> Day pending, the clinical workbook gives it later</label>
         {dayError && <p className="field-error" role="alert">{dayError}</p>}
-      </div>
-      {again && <p className="notice warning" role="status">{again}</p>}
-      <div className={`form-row ${styles.confirmRow}`}>
-        <button type="button" className="button" disabled={saving || !person || (!pending && !dayText.trim())} onClick={() => confirm(review)}>{saving ? "Saving..." : "Confirm"}</button>
-        <button type="button" className="button secondary" disabled={saving} onClick={() => { supersede(); setText(review.raw); setReview(null); }}>Change ID</button>
-        {offer && !saving && <button type="button" className="button secondary" onClick={() => { supersede(); read(offer, true, true); }}>Use suggested: {offer}</button>}
-      </div>
+        {again && <p className="notice warning" role="status">{again}</p>}
+      </Step>
+      {footer}
+      {readySlot ? createPortal(readyCard, readySlot) : confirmRow}
     </div>;
   }
 
-  return <form className="record-form" onSubmit={submit}>
-    {kinds && <fieldset ref={kindGroup} className="field" role="radiogroup" aria-label="Patient or donor">
-      <legend className="field-label">Patient or donor</legend>
-      {(["patient", "donor"] as const).map(item => <label key={item} style={{ display: "inline-flex", gap: 8, alignItems: "center", marginRight: 18, minHeight: 44 }}>
-        <input type="radio" name="label-capture-kind" style={{ width: "auto" }} checked={kind === item} onChange={() => { supersede(); setKind(item); }} /> {kindLabel(item)}
-      </label>)}
-    </fieldset>}
-    <div className="field">
-      <label className="field-label" htmlFor="label-capture-text">Label text</label>
+  return <form className={styles.steps} onSubmit={submit}>
+    {kindStep}
+    <Step n={first} done={false} title={<label htmlFor="label-capture-text">Label</label>} hint="Type or paste the patient ID on the tube, or scan its barcode.">
       <input id="label-capture-text" ref={textInput} className="mono" autoComplete="off" value={text} onChange={event => { supersede(); setText(event.target.value); }}
-        placeholder={suggested ? `e.g. ${suggested}` : PATTERN[kind ?? "patient"]} />
-      <small className="field-hint">Type or paste the patient ID on the tube, or scan its barcode.</small>
+        placeholder={suggested ? `e.g. ${suggested}` : PATTERN[kind ?? "patient"]} aria-label="Label text" />
       {/* Typed text always wins: the suggestion is offered only while the field is empty, and goes to the same confirm step. */}
       {suggested && !text.trim() && <button type="button" className="button secondary" style={{ marginTop: 8 }} onClick={() => { supersede(); read(suggested, true, true); }}>Use suggested: {suggested}</button>}
-    </div>
-    {nearMisses.length > 0 && <ul className="notice" aria-live="polite">
-      {nearMisses.map(miss => <li key={miss.message}>{miss.message}
-        {miss.suggestion && <button type="button" className="button secondary" onClick={() => { supersede(); setReview(miss.suggestion!); setNearMisses([]); }}>Use {formatSampleLabel(miss.suggestion)}</button>}
-      </li>)}
-    </ul>}
-    {cameraError && <p className="field-error" role="alert">{cameraError}</p>}
-    <video ref={video} hidden={!scanning} muted playsInline aria-label="Camera preview" style={{ maxWidth: "100%" }} />
-    <div className={`form-row ${styles.captureRow}`}>
-      <button className="button">Use this ID</button>
-      {formats.length > 0 && (scanning
-        ? <button type="button" className="button secondary" onClick={() => { supersede(); stopCamera(); }}>Stop camera</button>
-        : <button type="button" className="button secondary" onClick={scan}>Scan barcode</button>)}
-      {readPhoto && <>
-        <button type="button" className={`button secondary ${styles.photoButton}`} disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Photo (optional)"}</button>
-        <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} />
-      </>}
-    </div>
-    {readPhoto && <small className="field-hint">Photo: one tube, with the label text level (not sideways or upside down).</small>}
+      {nearMisses.length > 0 && <ul className="notice" aria-live="polite">
+        {nearMisses.map(miss => <li key={miss.message}>{miss.message}
+          {miss.suggestion && <button type="button" className="button secondary" onClick={() => { supersede(); setReview(miss.suggestion!); setNearMisses([]); }}>Use {formatSampleLabel(miss.suggestion)}</button>}
+        </li>)}
+      </ul>}
+      {cameraError && <p className="field-error" role="alert">{cameraError}</p>}
+      <video ref={video} hidden={!scanning} muted playsInline aria-label="Camera preview" style={{ maxWidth: "100%" }} />
+      <div className={`form-row ${styles.captureRow}`}>
+        <button className="button">Use this ID</button>
+        {formats.length > 0 && (scanning
+          ? <button type="button" className="button secondary" onClick={() => { supersede(); stopCamera(); }}>Stop camera</button>
+          : <button type="button" className="button secondary" onClick={scan}>Scan barcode</button>)}
+        {readPhoto && <button type="button" className={`button secondary ${styles.photoButton}`} disabled={reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Photo (optional)"}</button>}
+      </div>
+      {photoField}
+      {readPhoto && <small className="field-hint">Photo: one tube, with the label text level (not sideways or upside down).</small>}
+    </Step>
+    <Step n={first + 1} done={false} title="Day of the draw" hint="Chosen once the label is read." quiet />
+    {footer}
   </form>;
+}
+
+// One numbered step of Receive a tube (the prototype's steps): its number (green once answered), its question and help.
+function Step({ n, done, title, hint, quiet = false, children }: { n: number; done: boolean; title: ReactNode; hint?: ReactNode; quiet?: boolean; children?: ReactNode }) {
+  return <div className={styles.step} data-quiet={quiet ? "true" : undefined}>
+    <span className={styles.stepNum} data-done={done ? "true" : undefined} aria-hidden="true">{n}</span>
+    <div className={styles.stepBody}>
+      <h3 className={styles.stepTitle}>{title}</h3>
+      {hint && <p className={styles.stepHint}>{hint}</p>}
+      {children}
+    </div>
+  </div>;
 }

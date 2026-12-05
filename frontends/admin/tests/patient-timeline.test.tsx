@@ -60,7 +60,11 @@ describe("patient page", () => {
       requesters={[{ userId: "example-staff", name: "Demo Operator", kind: "lab_staff" }]} />);
     expect(screen.getByRole("status")).toHaveTextContent("The Atlas has not read the registry since Mar 1, 2099, 04:00 EST");
     const draw = screen.getByRole("heading", { name: "D7" }).closest("li")!;
-    expect(within(draw).getByLabelText("Requests of D7")).toHaveTextContent("Received2099-03-08Requested forBehaviour Atlas");
+    expect(within(draw).getByText("Received 8 Mar 2099")).toBeVisible();
+    expect(within(draw).getByLabelText("Requests of D7")).toHaveTextContent(/Requested forBehaviour Atlas/);
+    // Step 3 of the prototype plan: the token is in the tube's line; the file name opens under "File name".
+    expect(within(draw).getByLabelText("Requests of D7")).toHaveTextContent("TokenT-B2C4D");
+    fireEvent.click(within(draw).getByText("File name"));
     const file = within(draw).getByRole("group", { name: "File name for T-B2C4D" });
     expect(file).toHaveTextContent("Atlas token T-B2C4D · 2 movies · 8 positions");
     expect(within(file).getByRole("note")).toHaveTextContent("Type at least one condition.");
@@ -175,7 +179,7 @@ describe("patient page layout (P6)", () => {
   it("puts the tubes first and the clinical data second, in one grid", () => {
     const { container } = render(<PatientTimeline overview={overview("SYN-002")} />);
     const regions = [...container.querySelectorAll("section")].map(section => section.querySelector("h2")?.textContent);
-    expect(regions).toEqual(["Tubes by day", "Clinical data"]);
+    expect(regions).toEqual(["Tubes", "Clinical data"]);
     expect(container.firstElementChild).toHaveClass(styles.patientGrid);
   });
   it("keeps each tube's Atlas request and reception date behind a closed Edit", () => {

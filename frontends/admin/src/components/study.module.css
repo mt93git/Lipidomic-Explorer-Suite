@@ -91,6 +91,13 @@
   .captureRow { flex-direction: column; align-items: stretch; }
   .photoButton { order: -1; }
   .confirmRow { position: sticky; bottom: 0; z-index: 5; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--surface); border-top: 1px solid var(--line); }
+  /* Step 3 of the prototype plan: the label card, the day badges and the tube titles a size down. */
+  .labelCard[data-photo="true"] { grid-template-columns: 84px minmax(0, 1fr); }
+  .labelThumb img { width: 84px; height: 84px; }
+  .labelCode .standardName { font-size: 22px; }
+  .tube { grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
+  .dayBadge { width: 56px; height: 56px; font-size: 18px; }
+  .tubeTitle { font-size: 18px; }
 }
 
 /* U3 (2026-12-04): a tube's exclusion from the Atlas (an Admin-only mark) and its earlier marks; same field rules as the
@@ -115,3 +122,100 @@
 .quietAction { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin-top: 4px; }
 .quietAction :global(.link-button) { padding-left: 0; }
 .quietAction small { flex-basis: 100%; color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
+
+/* Step 3 of the prototype plan (2026-12-05), Receive a tube: numbered steps, Patient or Donor as a two-way switch, the
+   label read as a card with its code in large monospace, the day as buttons, "Ready to save" beside the form, a green
+   receipt with the next tube, and the client's tubes received today. Colours only through tokens (dark theme). */
+.receiveGrid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr); gap: 22px; align-items: start; }
+.receiveGrid > .receiveForm, .receiveSide > :global(.panel) { margin: 0; }
+.receiveSide { display: grid; gap: 18px; align-content: start; }
+.readySlot:empty { display: none; }
+.steps { display: grid; }
+.step { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 14px; padding: 18px 0; border-top: 1px solid var(--line); }
+.step:first-child { border-top: 0; padding-top: 0; }
+.step[data-quiet="true"] { opacity: .62; }
+.stepNum { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 15px; background: var(--subtle); color: var(--muted); transition: background .2s ease, color .2s ease; }
+.stepNum[data-done="true"] { background: var(--ok); color: var(--surface); }
+.stepBody { min-width: 0; }
+.stepTitle { margin: 0 0 4px; font-size: 20px; font-weight: 800; line-height: 1.3; }
+.stepTitle label { cursor: pointer; }
+.stepHint { margin: 0 0 14px; font-size: 15px; color: var(--muted); }
+.segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; max-width: 420px; margin: 0; padding: 4px; border: 0; border-radius: 12px; background: var(--subtle); min-width: 0; }
+.segment { position: relative; display: grid; place-items: center; min-height: 48px; border-radius: 9px; font-weight: 800; font-size: 16px; color: var(--muted); cursor: pointer; transition: background .15s ease, color .15s ease; }
+.segment input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.segment:has(input:checked) { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.segment:has(input:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
+.labelCard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: center; padding: 12px 16px; border-radius: 14px; background: var(--subtle); }
+.labelCard[data-photo="true"] { grid-template-columns: 120px minmax(0, 1fr); padding: 12px; }
+.labelThumb { margin: 0; }
+.labelThumb img { display: block; width: 120px; height: 120px; object-fit: cover; border-radius: 10px; }
+.labelRead { min-width: 0; }
+.labelCode { margin: 0; }
+.labelCode .standardName { font-family: var(--font-mono), "IBM Plex Mono", monospace; font-weight: 500; font-size: 26px; line-height: 1.1; }
+.labelNote { margin: 4px 0 0; font-size: 15px; color: var(--muted); }
+.labelActions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
+.labelActions :global(.link-button), .ready :global(.link-button) { padding-left: 0; min-height: 44px; font-size: 15px; font-weight: 700; text-decoration: none; }
+.labelActions :global(.link-button):hover, .ready :global(.link-button):hover { text-decoration: underline; }
+.dayChips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.dayChip { position: relative; display: inline-flex; align-items: center; min-height: 44px; min-width: 64px; padding: 0 16px; border: 1px solid var(--field-line); border-radius: 999px; background: var(--surface); color: var(--ink); font-weight: 800; font-size: 16px; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.dayChip input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.dayChip small { margin-left: 8px; font-size: 13px; font-weight: 700; color: var(--ok); }
+.dayChip:has(input:checked) { background: var(--tint); border-color: var(--blue); color: var(--blue); }
+.dayChip:has(input:focus-visible) { outline: 3px solid var(--blue); outline-offset: 2px; }
+.dayChip:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.dayChips .dayOther { width: 104px; min-height: 44px; padding: 0 16px; border: 1px solid var(--field-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 800; font-size: 16px; }
+.dayOther::placeholder { color: var(--muted); font-weight: 700; }
+.pendingChoice { display: inline-flex; gap: 10px; align-items: center; min-height: 44px; margin-top: 10px; color: var(--blue); font-weight: 700; font-size: 15px; cursor: pointer; }
+.pendingChoice input { width: 20px; height: 20px; margin: 0; }
+.steps > .request { margin: 18px 0 0; }
+.ready h2 { margin: 0 0 4px; }
+.readyList { list-style: none; margin: 8px 0 6px; padding: 0; }
+.readyList li { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.readyList span { color: var(--muted); }
+.readyList b { text-align: right; min-width: 0; }
+.ready .confirmRow { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 10px; }
+.ready .confirmRow :global(.button) { width: 100%; }
+.ready .confirmRow :global(.button):first-child { min-height: 52px; font-size: 17px; }
+.receiptBanner { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 16px; align-items: center; padding: 20px; border-radius: 16px; background: var(--ok-tint); color: var(--ink); }
+.receiptBanner .doneCheck { width: 56px; height: 56px; }
+.receiptBanner h3 { margin: 0 0 4px; font-size: 20px; }
+.receiptBanner .requests { margin: 0; }
+.receiveDone { display: grid; gap: 18px; min-width: 0; }
+.receiveDone > .receipt { margin: 0; display: grid; gap: 18px; }
+.receiveDone .tubeExtras, .receiveDone .nextTube { margin: 0; }
+.nextTube > .request { margin: 16px 0 0; }
+.nextTube h3 { margin: 0 0 4px; font-size: 20px; }
+.today h2 { margin: 0 0 4px; }
+.todayList { list-style: none; margin: 8px 0 0; padding: 0; }
+.todayList li { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; border-top: 1px solid var(--line); font-size: 15px; }
+.seeAll { display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px; font-weight: 700; }
+
+/* The patient page's tubes: a day badge beside each tube's lines, and the clinical card's label and value pairs. */
+.tubes { list-style: none; margin: 0; padding: 0; }
+.tube { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 16px; padding: 18px 0; border-top: 1px solid var(--line); }
+.tube:first-child { border-top: 0; padding-top: 4px; }
+.dayBadge { display: grid; place-content: center; width: 64px; height: 64px; margin: 0; border-radius: 16px; background: var(--tint); color: var(--blue); text-align: center; font-size: 20px; font-weight: 800; line-height: 1; overflow-wrap: anywhere; }
+.dayBadge small { display: block; margin-top: 3px; font-size: 13px; font-weight: 700; }
+.dayBadge[data-pending="true"] { background: var(--warning-tint); color: var(--warning); font-size: 15px; }
+.tubeBody { min-width: 0; }
+.tubeTitle { margin: 0 0 2px; font-size: 20px; font-weight: 800; line-height: 1.3; }
+.tubeBody .requests { gap: 2px 16px; font-size: 15px; margin: 4px 0 10px; }
+.tubeBody .requests dd { font-weight: 700; }
+.commentNote { margin: 0 0 6px; padding: 10px 12px; border-radius: 10px; background: var(--subtle); font-size: 15px; overflow-wrap: anywhere; white-space: pre-line; }
+.tubeActions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 18px; }
+.tubeActions > .edit { margin: 0; }
+.tubeActions > .edit[open] { flex-basis: 100%; }
+/* Edit (the Atlas exclusion's panel) comes first on the row; with a mark to show, or open, it takes the whole row. */
+.tubeActions > .exclusion { order: -1; }
+.tubeActions .edit { margin: 0; }
+.tubeActions > .exclusion { margin: 0; }
+.tubeActions > .exclusion:has(.exclusionState), .tubeActions > .exclusion:has(details[open]) { flex-basis: 100%; }
+.quietLink { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; font-size: var(--text-sm); }
+.clinical { margin: 0; font-size: 15px; }
+.clinical :global(.fact-row) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.clinical dt { color: var(--muted); }
+.clinical dd { margin: 0; font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.moreFacts > summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--blue); font-weight: 700; font-size: 15px; }
+@media (max-width: 1000px) {
+  .receiveGrid { grid-template-columns: minmax(0, 1fr); }
+}

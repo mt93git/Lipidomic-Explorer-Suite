@@ -135,17 +135,18 @@ try {
     await page.getByLabel('Arrived with order').selectOption('ORD057');
     await page.getByLabel('Label text').fill('SYN-001');
     await page.getByRole('button', { name: 'Use this ID' }).click();
-    await page.getByRole('button', { name: /^Use suggested: 21$/ }).waitFor();
+    await page.getByRole('radio', { name: 'D21 suggested' }).waitFor({ state: 'attached' });
     await shot(page, 'receive-tube', lab('Receive a tube: the label read, the suggested day offered'));
 
-    await page.getByRole('button', { name: /^Use suggested: 21$/ }).click();
-    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-    await page.getByText('Last recorded: SYN-001 · day 21').waitFor();
+    await page.getByRole('radio', { name: 'D21 suggested' }).check({ force: true });
+    await page.getByRole('button', { name: 'Confirm SYN-001 · D21', exact: true }).click();
+    await page.getByRole('region', { name: 'Recorded tube SYN-001 · D21' }).waitFor();
+    await page.getByRole('button', { name: 'Receive the next tube' }).click();
     await page.getByLabel('Label text').fill('SYN-003');
     await page.getByRole('button', { name: 'Use this ID' }).click();
     await page.getByRole('checkbox', { name: /Day pending/ }).check();
-    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
-    await page.getByText('Last recorded: SYN-003 · day pending').waitFor();
+    await page.getByRole('button', { name: 'Confirm SYN-003 · day pending', exact: true }).click();
+    await page.getByRole('region', { name: 'Recorded tube SYN-003 · Day pending' }).waitFor();
     await shot(page, 'receive-tube-recorded', lab('Receive a tube: a second tube recorded with Day pending'));
 
     await page.goto(`${admin}/clients/example-cedar`);
@@ -156,7 +157,7 @@ try {
     await shot(page, 'clinical-workbook', lab('Clinical workbook: sync status and manual upload'));
 
     await page.goto(`${admin}/patients/SYN-001?client=example-cedar`);
-    await page.getByRole('heading', { name: 'Tubes by day' }).waitFor();
+    await page.getByRole('heading', { name: 'Tubes', exact: true }).waitFor();
     await shot(page, 'patient-page', lab('Patient SYN-001: clinical data and tubes by day'));
 
     await page.goto(`${admin}/studies/STD001`);

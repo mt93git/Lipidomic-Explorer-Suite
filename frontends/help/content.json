@@ -1815,7 +1815,7 @@
           "steps": [
             "Press the patient’s ID on **Receive a tube** or on a study’s **Patients and days**.",
             "Under **Clinical data**, read the status and the clinical fields. A field reads **Not in yet** until the sync brings it from the hospital workbook.",
-            "Under **Tubes by day**, each tube shows its day, for example **D7**, and its Atlas code. Below it, the tube’s samples are grouped by study and order, for example “STD001 · Synthetic follow-up study · Order ORD044”.",
+            "Under **Tubes**, each tube shows its day in a badge, for example **D7**, the date it was received and its Atlas code. Below it, the tube’s samples are grouped by study and order, for example “STD001 · Synthetic follow-up study · Order ORD044”.",
             "To send a sample to the Behaviour Atlas, press **Send to Atlas** beside it. It then reads **Goes to the Atlas** with the visit’s Atlas code; press it again to take it back."
           ],
           "notes": [

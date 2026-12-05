@@ -6,7 +6,7 @@ import { requireWorkspace } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Receive a tube" };
 
-type Search = { client?: string | string[] };
+type Search = { client?: string | string[]; patient?: string | string[] };
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 // "Receive a tube" (0045, 0047): a blood tube (the mother sample) of a client's patient. Pick the client (picked
@@ -26,9 +26,9 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
       <div>
         <div className="eyebrow">Lab work / Receive a tube{client && <> / <Link href={`/clients/${encodeURIComponent(client.id)}`}>{client.name}</Link></>}</div>
         <h1>Receive a tube</h1>
-        <p>Choose the client, then read the patient ID on the tube (photo, scan or type it) and pick the day of the draw, or leave it pending until the clinical workbook gives it. Confirm records the patient (if new) and the tube. No study is chosen here: the samples derived from the tube go to the client&apos;s studies through their orders.</p>
+        {/* Step 3 of the prototype plan: one line under the title (the client and Change client); the steps say the rest. */}
+        <p>{client ? <>{client.name}{clients.length > 1 && <> · <Link href="/receive">Change client</Link></>}</> : "Choose the client, then read the tube's label and pick the day of the draw. No study is chosen here: the samples derived from the tube go to the client's studies through their orders."}</p>
       </div>
-      {client && clients.length > 1 && <Link className="button secondary" href="/receive">Change client</Link>}
     </div>
     {!client && <section className="panel" aria-labelledby="receive-client-title">
       <div className="eyebrow">Step 1 of 2</div>
@@ -38,6 +38,6 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
         ? <ul className="record-form" style={{ listStyle: "none", padding: 0 }} aria-label="Clients">{clients.map(item => <li key={item.id}><Link className="button secondary" href={`/receive?client=${encodeURIComponent(item.id)}`}>{item.name}</Link></li>)}</ul>
         : <p className="empty-state">No client yet: add one in Clients first.</p>}
     </section>}
-    {intake && <ReceiveTubePanel intake={intake} />}
+    {intake && <ReceiveTubePanel intake={intake} patient={one(params.patient) || undefined} />}
   </>;
 }

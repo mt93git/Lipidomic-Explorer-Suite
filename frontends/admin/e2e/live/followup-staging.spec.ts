@@ -179,23 +179,24 @@ async function receiveTubes(page: Page, origin: string, code: string) {
   const label = page.getByRole("region", { name: "Tube label" });
   await expect(label).toBeVisible(slow);
   await label.getByLabel("Arrived with order").selectOption(code);
-  const known = page.locator('[aria-label="Patients and their tubes"] .fact-row');
   for (const { patient, day } of followupVisits) {
-    const row = known.filter({ has: page.getByRole("link", { name: patient, exact: true }) });
-    const days = (await row.locator("dd").allTextContents())[0]?.match(/^Days ([\d, ]+)/)?.[1].split(",").map(value => Number(value.trim())) ?? [];
-    if (days.includes(day)) continue;
     await label.getByLabel("Label text").fill(patient);
     await label.getByRole("button", { name: "Use this ID" }).click();
     await label.getByLabel("Day of the visit").fill(String(day));
-    await label.getByRole("button", { name: "Confirm", exact: true }).click();
-    // Receive a tube ends in its finished state (U2): "Tube recorded" with what was recorded, then "Receive another
-    // tube" brings the label field back for the next reception.
+    // A draw already received is said before Confirm (U2): a rerun skips it, so the seed adds no tube twice.
+    if (await label.getByText(/^Already received/).waitFor({ timeout: 2_000 }).then(() => true, () => false)) {
+      await label.getByRole("button", { name: "Type it" }).click();
+      continue;
+    }
+    // Confirm repeats what it records ("Confirm SYN-901 · D7"); on desktop it sits in Ready to save, beside the label.
+    await page.getByRole("button", { name: `Confirm ${patient} · D${day}`, exact: true }).click();
+    // Receive a tube ends in its finished state: "Tube saved" with what was recorded, then "Receive the next tube"
+    // brings the label field back for the next reception.
     const done = label.getByRole("region", { name: /^Recorded tube / });
-    await expect(done.getByRole("heading", { name: "Tube recorded" })).toBeVisible(slow);
+    await expect(done.getByRole("heading", { name: "Tube saved" })).toBeVisible(slow);
     await expect(done.getByText(patient, { exact: true })).toBeVisible();
     await expect(done.getByText("Day", { exact: true }).locator("xpath=following-sibling::dd")).toHaveText(String(day));
-    await expect(row.locator("dd")).toContainText(new RegExp(`\\b${day}\\b`));
-    await done.getByRole("button", { name: "Receive another tube" }).click();
+    await done.getByRole("button", { name: "Receive the next tube" }).click();
     await expect(label.getByLabel("Label text")).toBeVisible(slow);
   }
 }
@@ -409,7 +410,7 @@ async function publishStudy(page: Page, { origin, evidence }: Settings, code: st
 
   await table.getByRole("link", { name: "SYN-901", exact: true }).click();
   await expect(page.getByRole("heading", { name: "SYN-901", level: 1 })).toBeVisible(slow);
-  await expect(page.getByRole("heading", { name: "Tubes by day" })).toBeVisible(slow);
+  await expect(page.getByRole("heading", { name: "Tubes", exact: true })).toBeVisible(slow);
   await shot(page, evidence, "02-patient-SYN-901");
   await page.goto(`${origin}${admin}/studies/${studyCode}`);
 
