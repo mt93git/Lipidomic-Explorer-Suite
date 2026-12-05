@@ -53,7 +53,7 @@ export function AccessRequests({ requests, clients, actors }: { requests: Access
         const expanded = open === request.id;
         const match = clients.find(client => client.id === request.matchingClientId);
         return [
-          <tr key={request.id} className={expanded ? styles.reviewing : undefined}>
+          <tr key={request.id} className={expanded ? styles.reviewing : undefined} data-reviewing={expanded || undefined}>
             <td>{request.fullName}<span className={styles.email}>{request.email}</span></td>
             <td>{request.organisation}<span className={styles.email}>{clientKindNames[request.kind].toLowerCase()} · {match ? "matches a client" : "not a client yet"}</span></td>
             <td>{request.message ?? <span className="muted">Nothing written</span>}</td>

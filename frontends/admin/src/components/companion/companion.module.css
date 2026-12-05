@@ -6,11 +6,13 @@
 /* The neutrophil companion (frontends/shared/companion): the approved proposal's cell and motion, Team's floating
    behaviour, Nexo's face, borders and blue. The 38 px slot sits in the top bar left of the account menu; everything
    that leaves it is fixed. */
-.slot{display:inline-flex;flex:none;width:38px;height:38px}
+.slot{display:inline-flex;flex:none;width:48px;height:48px}
 :global(.topbar) > .slot{margin-left:auto}
 :global(.topbar) > .slot ~ :global(.topbar-tools){flex:0 1 auto}
 .corner{position:absolute;z-index:5;top:16px;right:24px}
 .dock,.fly{width:38px;height:38px;min-width:0;min-height:0;padding:0;border:0;border-radius:50%;cursor:pointer;background:none;touch-action:none}
+/* The sweep of 2026-12-05: the docked guide is a 48 px target, as tall as Menu in the bar; its drawing stays 38 px. */
+.dock{width:48px;height:48px;padding:5px}
 .dock:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .dock svg,.fly svg,.mini svg{width:100%;height:100%;display:block;overflow:visible}
 .dock :global(.cell-body),.fly :global(.cell-body),.mini :global(.cell-body){transform-origin:50% 55%;animation:cell-beat 2.6s ease-in-out infinite}
