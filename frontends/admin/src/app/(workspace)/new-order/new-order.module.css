@@ -2,6 +2,8 @@
 .headingButton { padding: 11px 16px; font-size: 14px; }
 .steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0 0 18px; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
 .steps li + li { border-left: 1px solid var(--line); }
+.progress { height: 3px; margin: -14px 0 18px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.progress span { display: block; height: 100%; border-radius: inherit; background: var(--blue); transition: width .2s ease; }
 .step { display: block; width: 100%; border: 0; background: var(--surface); padding: 12px 14px; text-align: left; font-size: 14px; font-weight: 600; color: var(--muted); }
 .step:hover { background: var(--subtle); }
 .step[aria-current="step"] { background: var(--tint); color: var(--ink); }

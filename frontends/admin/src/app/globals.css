@@ -393,6 +393,11 @@ input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; min-wid
 .button, button { transition: background-color .15s ease, border-color .15s ease, color .15s ease, filter .15s ease, transform .15s ease; }
 .button:active:not(:disabled), button:active:not(:disabled) { transform: scale(.98); }
 .notice.success, .notice.error { animation: notice-in .3s cubic-bezier(.2, .8, .2, 1) both; }
+/* P3 of the sweep (2026-12-05): the wheel for a slow upload, with its seconds beside it. Still under reduced motion. */
+.waiting { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.waiting::before { content: ""; flex: none; width: 16px; height: 16px; box-sizing: border-box; border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: waiting-turn .8s linear infinite; }
+@keyframes waiting-turn { to { transform: rotate(360deg); } }
+.waiting-slot { align-self: center; }
 @keyframes notice-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 /* Review of PR 142 (Sol 6.2, 2026-12-04). Paper (the print pages, and print itself) is always light; popups, the skip

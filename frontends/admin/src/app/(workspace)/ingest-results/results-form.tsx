@@ -2,6 +2,7 @@
 import { useId, useState, useTransition } from "react";
 import Link from "@/components/app-link";
 import { FormAlert } from "@/components/error-summary";
+import { Waiting } from "@/components/waiting";
 import type { ResultOrder } from "@/lib/data/results";
 import type { ResultsSummary } from "@/lib/results";
 import { canAcceptResults } from "@/lib/results-gate";
@@ -95,7 +96,7 @@ export function ResultsForm({ orders }: { orders: ResultOrder[] }) {
         </div>
         <div className="form-actions">
           <button className="button" disabled={pending || !orders.length}>{pending ? "Working…" : "Parse file"}</button>
-          <span className="muted"><small>Parsing shows the summary and the checks; nothing is accepted yet.</small></span>
+          {pending ? <Waiting label="Reading the file" /> : <span className="muted"><small>Parsing shows the summary and the checks; nothing is accepted yet.</small></span>}
         </div>
       </form>}
       {error && <FormAlert>{error}</FormAlert>}

@@ -142,6 +142,8 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
           </button>
         </li>)}
       </ol>
+      {/* P3 of the sweep (2026-12-05): how far along the order is, a quarter per step. */}
+      <div className={styles.progress} aria-hidden="true"><span style={{ width: `${step * 25}%` }} /></div>
     </nav>
 
     {step === 1 && <section className={styles.card} aria-labelledby="step-title">
