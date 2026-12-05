@@ -38,7 +38,7 @@ export function PatientRoster({ sections }: { sections: RosterSection[] }) {
     {wanted && !shown.length && <p className="muted" role="status">No patient matches.</p>}
     {shown.map(({ client, rows, matches }) => <section className={`${directory.card} ${directory.roster}`} aria-labelledby={`${id}-${client.id}`} key={client.id}>
       <h2 className={directory.boxTitle}><span id={`${id}-${client.id}`}>{client.name}</span> <span className={`muted ${directory.count}`}>{plural(rows.length, "patient")}</span></h2>
-      <div className={`${directory.inset} ${directory.scroll}`}><table className={directory.table} aria-label={`Patients of ${client.name}`}>
+      <div className={`${directory.inset} ${directory.rosterScroll}`}><table className={directory.table} aria-label={`Patients of ${client.name}`}>
         <thead><tr><th scope="col">Patient</th><th scope="col">Tubes</th><th scope="col">Status</th></tr></thead>
         <tbody>{matches.map(row => <tr key={row.code}>
           <td className={`${directory.mono} ${directory.code}`}><Link href={row.href}>{row.code}</Link></td>

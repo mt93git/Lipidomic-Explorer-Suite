@@ -59,6 +59,9 @@ export default async function ReleasePage() {
         ? <div className={styles.scroll}><table className={styles.orders} aria-label="Orders with an accepted results file">
           <thead><tr><th scope="col">Order</th><th scope="col">Client</th><th scope="col">Stage</th><th scope="col">Results accepted</th><th scope="col">Versions</th><th scope="col"><span className="sr-only">Build</span></th></tr></thead>
           <tbody>{orders.map(({ order, need }) => {
+            // One filled button on the page (P3 of the visual proposal, 2026-12-04): the first order waiting for its
+            // first build; every other Build is secondary.
+            const first = orders.find(item => item.need !== "open" && item.need !== "rebuild")?.order.id === order.id;
             const last = latest(order);
             const releasedAt = order.versions.filter(version => version.status === "released").at(-1)?.releasedAt ?? order.releasedAt;
             return <tr key={order.id}>
@@ -74,7 +77,7 @@ export default async function ReleasePage() {
               <td>{need === "open" && last
                 ? <Link className="button secondary" href={`/release/${last.id}`}>Open v{last.version} →</Link>
                 : canBuild
-                  ? <ActionForm action={buildDatasetAction} submit={need === "rebuild" ? `Build v${(last?.version ?? 0) + 1}` : `Build dataset v${(last?.version ?? 0) + 1}`} pendingLabel="Building…" secondary={need === "rebuild"}>
+                  ? <ActionForm action={buildDatasetAction} submit={need === "rebuild" ? `Build v${(last?.version ?? 0) + 1}` : `Build dataset v${(last?.version ?? 0) + 1}`} pendingLabel="Building…" secondary={!first || need === "rebuild"}>
                     <input type="hidden" name="orderId" value={order.id} />
                   </ActionForm>
                   : <span className="muted">Operator access needed</span>}</td>

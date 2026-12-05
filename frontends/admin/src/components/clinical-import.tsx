@@ -61,7 +61,7 @@ export function ClinicalImport({ client, preview, apply }: Props) {
         <textarea id="clinical-workbook-paste" name="paste" rows={5} className="mono" placeholder="Patient ID	Disease category	…" />
       </div>
       <div className="form-row">
-        <button className="button" disabled={busy}>{busy ? "Reading…" : "Preview"}</button>
+        <button className={ready ? "button secondary" : "button"} disabled={busy}>{busy ? "Reading…" : "Preview"}</button>
       </div>
     </form>
 

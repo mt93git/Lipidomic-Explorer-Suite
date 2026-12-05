@@ -56,7 +56,7 @@ export function LabDeliverables({ code, items, dataset, open, notice, example, r
         <input id="deliverable-file" type="file" name="file" required accept={deliverableAccept} />
         <small>PDF, PNG, JPEG, SVG, XLSX or CSV, {example ? "5 MB at most in the demo" : "50 MB at most"}.</small></div>
       <label className={`${styles.check} ${styles.wide}`}><input type="checkbox" name="visible" /> Show to the client now</label>
-      <div className={styles.wide}><button className="button">Add file</button></div>
+      <div className={styles.wide}><button className="button secondary">Add file</button></div>
     </form>}
     {!open && <p className="notice">Files can be added once the order is accepted, and not to an archived order.</p>}
   </section>;

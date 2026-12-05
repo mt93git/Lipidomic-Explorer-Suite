@@ -168,7 +168,7 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
           </div>
         </div>
         <input type="hidden" name="preview" value="1" />
-        <div className="form-actions"><button className="button">Preview sequence</button></div>
+        <div className="form-actions"><button className={parsed?.ok && plan && plan.injections.length > 0 ? "button secondary" : "button"}>Preview sequence</button></div>
       </section>
     </form>}
 

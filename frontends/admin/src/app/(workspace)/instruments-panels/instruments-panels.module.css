@@ -6,7 +6,7 @@
 .formGrid > :not(:global(.field)) { grid-column: 1 / -1; justify-self: start; }
 .scroll { max-width: 100%; overflow-x: auto; }
 .table { width: 100%; border-collapse: collapse; text-align: left; font-size: var(--text-sm); }
-.table thead th { background: #f4f7f9; color: var(--muted); font-family: var(--font-mono), monospace; font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+.table thead th { background: #f4f7f9; color: var(--muted); font-family: var(--font-mono), monospace; font-size: 13px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
 .table th, .table td { border-bottom: 1px solid var(--line); padding: 11px 14px; vertical-align: top; }
 .table tbody th { font-weight: 400; color: var(--ink); }
 .table td { overflow-wrap: break-word; }

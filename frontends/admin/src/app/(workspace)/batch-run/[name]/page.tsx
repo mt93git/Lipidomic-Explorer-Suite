@@ -82,7 +82,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
           <strong>2. Export</strong>
           {batch.exportedAt
             ? <span>Exported {formatLabInstant(batch.exportedAt)}{batch.exportedBy ? ` · ${batch.exportedBy}` : ""}{batch.sequenceSha256 ? <> · SHA-256 <span className={`mono ${styles.hash}`}>{batch.sequenceSha256}</span></> : null}</span>
-            : <ActionForm action={markExportedAction} submit="Mark exported" pendingLabel="Freezing…" disabled={!steps.canExport}>
+            : <ActionForm action={markExportedAction} submit="Mark exported" pendingLabel="Freezing…" secondary={!steps.canExport} disabled={!steps.canExport}>
               <input type="hidden" name="name" value={batch.name} />
             </ActionForm>}
         </li>
@@ -90,7 +90,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
           <strong>3. Acquire</strong>
           {batch.status === "acquired" || batch.status === "processed" || batch.status === "qc_checked"
             ? <span>Acquired.</span>
-            : <ActionForm action={markAcquiredAction} submit="Mark acquired" pendingLabel="Recording…" disabled={!steps.canAcquire}>
+            : <ActionForm action={markAcquiredAction} submit="Mark acquired" pendingLabel="Recording…" secondary={!steps.canAcquire} disabled={!steps.canAcquire}>
               <input type="hidden" name="name" value={batch.name} />
             </ActionForm>}
         </li>
