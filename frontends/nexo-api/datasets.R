@@ -357,6 +357,16 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
       !text(row$sha256) || !grepl("^[a-fA-F0-9]{64}$", row$sha256)) fail()
   if (caller && (!text(row$caller) || !text(row$client_id) ||
       !text(row$caller_view) || !row$caller_view %in% c("staff", "client"))) fail()
+  # The reader answers whatever the dataset's client (0057 adds it): a collab project of a client's workspace takes only
+  # that client's datasets, the sidecar's check (frontends/nexo-collab/src/auth.mjs dataset()) made again here. Another
+  # client's dataset answers as one that does not exist; an answer without the client opens nothing.
+  if (!caller) {
+    workspace <- tolower(service$workspaces %||% "")
+    if (startsWith(workspace, "nexo-client-")) {
+      if (!text(row$client_id)) fail()
+      if (tolower(row$client_id) != sub("^nexo-client-", "", workspace)) api_dataset_admin_fail(404L, "dataset_not_found")
+    }
+  }
   segments <- strsplit(row$storage_path, "/", fixed = TRUE)[[1L]]
   if (startsWith(row$storage_path, "/") || any(segments %in% c("", ".", ".."))) fail()
   encoded <- paste(vapply(segments, utils::URLencode, character(1), reserved = TRUE, repeated = TRUE), collapse = "/")

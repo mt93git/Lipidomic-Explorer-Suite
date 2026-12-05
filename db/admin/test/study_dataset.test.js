@@ -165,7 +165,7 @@ describe('0048: Nexo opens a study dataset', () => {
     const v1 = await publish(U.operator, { version: 1, digest, sources: [d1] });
     const code = await studyCode(STUDY_A);
     const path = await pathOf(C.A, STUDY_A, digest, 1);
-    expect(await nexoDataset(v1)).toEqual([{ dataset_id: v1, order_code: code, version: 1, storage_path: path, sha256: digest }]);
+    expect(await nexoDataset(v1)).toEqual([{ dataset_id: v1, order_code: code, version: 1, storage_path: path, sha256: digest, client_id: C.A }]); // client_id: 0057
     expect(await forCaller(U.operator, v1)).toEqual([{ dataset_id: v1, order_code: code, version: 1, storage_path: path, sha256: digest, client_id: C.A, caller: U.operator, caller_view: 'staff', members_prepare: false }]);
     expect(await forCaller(U.aReq, v1)).toEqual([]); // client A's Nexo access is off
     expect(await forCaller(U.bReq, v1)).toEqual([]);
@@ -228,7 +228,7 @@ describe('0048: Nexo opens a study dataset', () => {
     const before = await answers();
     expect(before[`nexo ${ids[1]}`]).toHaveLength(1); // the scenario is not empty
     expect(before[`caller ${U.aReq} ${ids[1]}`]).toHaveLength(1);
-    await applyMigrations(db, '0048');
+    await applyMigrations(db, '0048', '0049'); // 0048 alone: 0057 adds client_id to nexo_dataset
     expect(await answers()).toEqual(before);
   });
 

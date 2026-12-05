@@ -456,8 +456,8 @@ check('setup: version 1 uploaded, built, signed twice and released; version 2 up
 
 const nexoRow = (ds) => rpc(nexoToken, 'nexo_dataset', { p_dataset_id: ds });
 const nxRow = await nexoRow(nxV1.body);
-check('nexo_reader: nexo_dataset returns the released, current dataset (id, order code, version, path, digest)',
-  nxRow.ok && JSON.stringify(nxRow.body) === JSON.stringify([{ dataset_id: nxV1.body, order_code: nxOrder?.code, version: 1, storage_path: nxPath(1), sha256: digest(workbook(1)) }]),
+check('nexo_reader: nexo_dataset returns the released, current dataset (id, order code, version, path, digest, client: 0057)',
+  nxRow.ok && JSON.stringify(nxRow.body) === JSON.stringify([{ dataset_id: nxV1.body, order_code: nxOrder?.code, version: 1, storage_path: nxPath(1), sha256: digest(workbook(1)), client_id: clientA }]),
   `status ${nxRow.status} ${JSON.stringify(nxRow.body)}`);
 const noRows = [await nexoRow(nxV2.body), await nexoRow(v2.body), await nexoRow(built.body), await nexoRow(randomUUID())];
 check('nexo_reader: built, withdrawn, superseded and unknown ids give an empty answer',
