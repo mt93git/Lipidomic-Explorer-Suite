@@ -88,20 +88,23 @@ describe("1. a clear end after recording", () => {
     expect(screen.getByRole("radio", { name: "Patient" })).toHaveFocus();
   });
 
-  it("names a donor as a donor and a pending day as pending; no Open link when the stored code could not be read", async () => {
+  // A3-18: a donor's tube has no day (no Day pending to choose; the receipt says No day (donor)).
+  it("names a donor as a donor with no day and a pending day as pending; no Open link when the stored code could not be read", async () => {
     const receive = vi.fn()
-      .mockResolvedValueOnce({ ok: true, message: "Donor-07 · day pending", tube: tube({ patient: "Donor-07", storedCode: "Donor-07", day: null }) })
+      .mockResolvedValueOnce({ ok: true, message: "Donor-07 · no day", tube: tube({ patient: "Donor-07", storedCode: "Donor-07", day: null }) })
       .mockResolvedValueOnce({ ok: true, message: "Tube saved · day pending", tube: tube({ patient: null, storedCode: null, readBack: false, requestedFor: null, day: null }) });
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
-    confirmPending("Donor-07");
+    readLabel("Donor-07");
+    fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const done = (await finished()).closest("section")!;
     expect(within(done).getByText("Donor").nextSibling).toHaveTextContent("Donor-07");
-    expect(within(done).getByText("Day").nextSibling).toHaveTextContent("Pending");
+    expect(within(done).getByText("Day").nextSibling).toHaveTextContent("No day (donor)");
     expect(within(done).getByRole("link", { name: "Open Donor-07" })).toBeVisible();
     fireEvent.click(within(done).getByRole("button", { name: "Receive the next tube" }));
     confirmPending("P-91");
     const unread = (await finished()).closest("section")!;
     expect(unread).toHaveTextContent("The tube was saved. Its stored patient code could not be read back.");
+    expect(within(unread).getByText("Day").nextSibling).toHaveTextContent("Pending");
     expect(within(unread).queryByRole("link", { name: /^Open/ })).toBeNull();
   });
 
@@ -194,7 +197,6 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     expect(screen.getByRole("radio", { name: "Donor" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: Donor-25" }));
     expect(screen.getByText("Donor Donor-25")).toBeVisible();
-    fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await finished();
     expect(receive).toHaveBeenCalledWith(expect.objectContaining({ patient: "Donor-25", day: null }));

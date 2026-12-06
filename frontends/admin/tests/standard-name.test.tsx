@@ -209,7 +209,7 @@ describe("the confirm step", () => {
     readLabel("d 31");
     expect(screen.getByText("Donor Donor-31")).toBeVisible();
     expect(screen.getByText("Read as a donor")).toBeVisible();
-    fireEvent.click(screen.getByLabelText(/Day pending/));
+    // A3-18: a donor's tube has no day, so there is no day to choose.
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await screen.findByRole("heading", { name: "Tube saved" });
     expect(receive).toHaveBeenCalledWith(expect.objectContaining({ patient: "Donor-31" }));

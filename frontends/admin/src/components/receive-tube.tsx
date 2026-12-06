@@ -12,7 +12,7 @@ import { labToday } from "@/lib/lab-time";
 import { PHOTO_MAX_BYTES, PHOTO_TOO_BIG, shrinkPhoto } from "@/lib/photo-shrink";
 import { rememberKind, rememberedKind, subscribeKind } from "@/lib/receive-kind-memory";
 import { plural } from "@/lib/samples";
-import { kindLabel, lastKind, patientKind, type PatientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
+import { donorWithoutDay, kindLabel, lastKind, NO_DAY_DONOR, patientKind, type PatientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
 import { findStoredPerson, storedSpellings, wholeStoredCode } from "@/lib/sample-label";
 import { dayHeading, patientHref } from "@/lib/study-view";
 import styles from "./study.module.css";
@@ -322,7 +322,7 @@ function TubesToday({ client, draws, today, patients }: { client: { id: string; 
     {list.length
       ? <ul className={styles.todayList} aria-label="Tubes received today">{list.map((draw, index) => <li key={`${draw.code}-${draw.day}-${index}`}>
         <Link className="mono" href={patientHref(client.id, draw.code)}>{draw.code}</Link>
-        <span>{patientKind(draw.code) === "donor" && draw.day === 0 ? "Donor" : dayHeading(draw.day)}</span>
+        <span>{patientKind(draw.code) === "donor" && draw.day === 0 ? "Donor" : donorWithoutDay(draw.code, draw.day) ? NO_DAY_DONOR : dayHeading(draw.day)}</span>
       </li>)}</ul>
       : <p className="empty-state">No tube received today yet.</p>}
     <Link className={styles.seeAll} href={`/patients?client=${encodeURIComponent(client.id)}`}>See all patients</Link>
@@ -339,14 +339,17 @@ type DoneProps = { client: string; result: { message: string; tube?: TubeResult 
 function TubeDone({ client, result, names, saveComment, onAnother, ref, request }: DoneProps) {
   const tube = result.tube;
   const code = tube?.patient ?? null;
-  const heading = tube ? (tube.patient ? `${tube.patient} · ${dayHeading(tube.day)}` : dayHeading(tube.day)) : result.message;
+  // A3-18: el tubo de un donante no tiene día ("No day (donor)"), no está pendiente.
+  const noDay = !!tube?.patient && donorWithoutDay(tube.patient, tube.day);
+  const day = tube ? (noDay ? NO_DAY_DONOR : dayHeading(tube.day)) : "";
+  const heading = tube ? (tube.patient ? `${tube.patient} · ${day}` : day) : result.message;
   return <section className={`${styles.receipt} ${styles.done} ${styles.wrap}`} aria-label={`Recorded tube ${heading}`}>
     <div className={styles.receiptBanner}>
       <div className={styles.wrap}>
         <h3 ref={ref} tabIndex={-1}>Tube saved</h3>
         {tube ? <dl className={styles.requests}>
           {tube.patient && <div><dt>{kindLabel(patientKind(tube.patient))}</dt><dd className="mono">{tube.patient}</dd></div>}
-          <div><dt>Day</dt><dd>{tube.day === null ? "Pending" : tube.day}</dd></div>
+          <div><dt>Day</dt><dd>{noDay ? NO_DAY_DONOR : tube.day === null ? "Pending" : tube.day}</dd></div>
           <div><dt>Received</dt><dd>{tube.receivedOn ?? "Date not recorded"}</dd></div>
           <div><dt>Requested for</dt><dd>{tube.requestedFor ? requestedForLabel(tube.requestedFor, null) : "Could not be read back"}</dd></div>
         </dl> : <p>{result.message}</p>}

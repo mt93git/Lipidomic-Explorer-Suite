@@ -102,7 +102,9 @@ export async function requestPasswordReset(client: AuthClient, email: string): P
 // the password changed, so the person signs in again with it (lab staff with their code as usual).
 // expired: the link was not accepted; unavailable: GoTrue did not answer (the link is unspent); spent: verified, then
 // something stopped the change, so the link is used up.
-export type ResetResult = { ok: true } | { ok: false; reason: "expired" | "unavailable" | "spent"; error: string };
+// email (A3-19): the account's email as GoTrue gives it with the verified link, so the caller can sign the person in
+// with the new password; null when GoTrue did not give it.
+export type ResetResult = { ok: true; email: string | null } | { ok: false; reason: "expired" | "unavailable" | "spent"; error: string };
 
 export async function completePasswordReset(client: AuthClient, tokenHash: string, password: string, code: string): Promise<ResetResult> {
   const verified = await client.auth.verifyOtp({ token_hash: tokenHash, type: "recovery" }).catch(() => ({ error: { name: "AuthRetryableFetchError" } }));
@@ -113,6 +115,7 @@ export async function completePasswordReset(client: AuthClient, tokenHash: strin
       ? { ok: false, reason: "unavailable", error: "Password reset is unavailable right now. Please try again in a few minutes." }
       : { ok: false, reason: "expired", error: "This reset link has expired or has already been used." };
   }
+  const email = ("data" in verified ? verified.data?.user?.email : null) ?? null;
   const used = "This link has now been used: ask for a new one.";
   async function fail(error: string): Promise<ResetResult> {
     await endAppSession(client).catch(() => undefined);
@@ -139,5 +142,5 @@ export async function completePasswordReset(client: AuthClient, tokenHash: strin
   }
   const out = await client.auth.signOut({ scope: "global" }).catch(() => ({ error: true }));
   if (out.error) await endAppSession(client).catch(() => undefined);
-  return { ok: true };
+  return { ok: true, email };
 }

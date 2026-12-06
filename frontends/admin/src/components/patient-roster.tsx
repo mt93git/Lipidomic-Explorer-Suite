@@ -65,7 +65,8 @@ export function PatientRoster({ rows, clients, initialQuery = "" }: { rows: Rost
         <td>{row.kind}</td>
         <td>{row.client.name}</td>
         <td><span className="day-chips">{row.days.map(day => <span className="day-chip" key={day}>D{day}</span>)}
-          {row.pending > 0 && <span className="day-chip pending">{row.pending} pending</span>}
+          {/* A3-18: los tubos sin día de un donante no están pendientes. */}
+          {row.pending > 0 && (row.kind === "Donor" ? <span className="day-chip">{row.pending} with no day</span> : <span className="day-chip pending">{row.pending} pending</span>)}
           {!row.days.length && !row.pending && <span className="muted">No tube yet</span>}</span></td>
         <td className={directory.mono}>{row.lastReceived ?? "Not recorded"}</td>
         <td><span className="status-pill" data-tone={row.complete ? "ok" : "wait"}>{row.complete ? tick : clock}{row.status}</span></td>

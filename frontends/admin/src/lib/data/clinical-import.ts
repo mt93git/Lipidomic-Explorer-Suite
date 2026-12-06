@@ -8,6 +8,7 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import type { DemoStudyState, Patient } from "../study";
 import { readDemoState, writeDemoStudies } from "./demo-store";
+import { dayPending } from "../study-intake";
 import { adminDb, demoStudyState, refusal } from "./study-intake";
 
 // The clinical workbook import (0045, per client since 0047) for /clients/[id]/clinical and the hourly sync
@@ -41,7 +42,8 @@ export function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[]
     code, complete: status === "complete", ...fields,
     visits: visits.filter(visit => visit.patient_id === id).map(visit => ({ id: visit.id, day: visit.day, collection_time: visit.collection_time })),
   }));
-  const pending = visits.filter(visit => visit.day === null).map(visit => {
+  // A3-18: el tubo sin día de un donante no está pendiente: el libro clínico no lo cuenta ni le da un día.
+  const pending = visits.filter(visit => dayPending(patients.find(item => item.id === visit.patient_id)!.code, visit.day)).map(visit => {
     const patient = patients.find(item => item.id === visit.patient_id)!;
     return { visitId: visit.id, patient: patient.code, receivedOn: visit.received_on ?? visit.receivedOn, takenDays: visits.filter(other => other.patient_id === visit.patient_id && other.day !== null).map(other => other.day!) };
   });
