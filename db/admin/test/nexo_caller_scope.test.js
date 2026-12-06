@@ -32,10 +32,11 @@ describe('0011: admin.nexo_caller (definition)', () => {
     expect(f.result).toBe('TABLE(caller uuid, caller_view text, client_id uuid, members_prepare boolean)');
   });
 
-  test('changes nothing else: nexo_reader still executes only its two functions', async () => {
+  test('changes nothing else: nexo_reader still executes only its own functions', async () => {
     const functions = (await db.query(`SELECT p.oid::regprocedure::text AS f FROM pg_proc p
       WHERE p.pronamespace IN ('admin'::regnamespace, 'public'::regnamespace) AND has_function_privilege('nexo_reader', p.oid, 'EXECUTE') ORDER BY 1`)).rows.map((r) => r.f);
-    expect(functions).toEqual(['admin.is_nexo_object(text)', 'admin.nexo_dataset(uuid)']);
+    // 0060 adds the staff reopen read and its storage helper (test/nexo_staff_reopen.test.js).
+    expect(functions).toEqual(['admin.is_nexo_object(text)', 'admin.is_nexo_reopen_object(text)', 'admin.nexo_dataset(uuid)', 'admin.nexo_dataset_reopen(uuid,uuid)']);
   });
 });
 
