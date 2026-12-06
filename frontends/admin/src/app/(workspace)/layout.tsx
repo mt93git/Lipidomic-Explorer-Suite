@@ -2,14 +2,13 @@ import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { pendingAccessCount } from "@/lib/data/access-requests";
 import { listSignaturesWaiting } from "@/lib/data/release";
-import { withDeadline } from "@/lib/deadline";
+import { RELEASE_COUNT_DEADLINE_MS, withDeadline } from "@/lib/deadline";
 import { cookies } from "next/headers";
 import { themeCookie } from "@/lib/auth-cookies";
 import { requireSession } from "@/lib/session";
 import { themeFrom } from "@/lib/theme";
 
 export const dynamic = "force-dynamic";
-const RELEASE_COUNT_DEADLINE_MS = 1500;
 
 export default async function WorkspaceLayout({ children }: { children: ReactNode }) {
   const session = await requireSession();

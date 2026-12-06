@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { listClients, listOrders } from "@/lib/data/orders";
 import { listSignaturesWaiting } from "@/lib/data/release";
+import { RELEASE_COUNT_DEADLINE_MS, withDeadline } from "@/lib/deadline";
 import { listAwaitingCheckin } from "@/lib/data/shipment-checkin";
 import { getRecentTubes } from "@/lib/data/study-intake";
 import { labToday } from "@/lib/lab-time";
@@ -26,7 +27,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const [orders, clients, checkins, signatures, tubes] = await Promise.all([
     listOrders().catch(() => null), listClients().catch(() => null),
     listAwaitingCheckin().catch(() => null),
-    listSignaturesWaiting().catch(() => null),
+    // Con el mismo plazo que el menú: una cuenta lenta se lee como no leída, nunca retiene la portada.
+    withDeadline(listSignaturesWaiting(), RELEASE_COUNT_DEADLINE_MS),
     Promise.all(session.clients.map(async client => ({ client: { id: client.id, name: client.name }, draws: await getRecentTubes(client, since).catch(() => null) }))),
   ]);
   return <StaffHome data={staffHome({ orders, clients: clients ?? session.clients, now, checkins, signatures, tubes })} />;

@@ -297,6 +297,28 @@ describe("A3-16: the staff home", () => {
     expect(within(screen.getByRole("region", { name: "This week" })).getByText("Some counts could not be read.")).toBeInTheDocument();
   });
 
+  it("a slow Release count never holds Home: after about 1.5 s it reads as a count that could not be read", async () => {
+    vi.useFakeTimers();
+    try {
+      const { default: HomePage } = await import("@/app/(workspace)/home/./page");
+      vi.mocked(listOrders).mockResolvedValue([]);
+      vi.mocked(listClients).mockResolvedValue(demoClients);
+      vi.mocked(listAwaitingCheckin).mockResolvedValue([]);
+      vi.mocked(listSignaturesWaiting).mockReturnValue(new Promise(() => {}));
+      vi.mocked(getRecentTubes).mockResolvedValue([]);
+      let done = false;
+      const page = HomePage({ searchParams: Promise.resolve({}) }).then(element => { done = true; return element; });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(done).toBe(true);
+      render(await page);
+      expect(within(screen.getByRole("region", { name: "Waiting for you" })).getByText("Some counts could not be read: versions waiting for your signature.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a demo can preview the quiet state; a live workspace ignores the preview", async () => {
     vi.mocked(listOrders).mockResolvedValue(input().orders!);
     vi.mocked(listClients).mockResolvedValue(demoClients);

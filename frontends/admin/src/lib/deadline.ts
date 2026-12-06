@@ -5,3 +5,6 @@ export function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | nu
   const late = new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), ms); });
   return Promise.race([promise.catch(() => null), late]).finally(() => clearTimeout(timer));
 }
+
+// Plazo de la cuenta de Release (revisión u20): el menú y Home dejan de esperarla a la vez.
+export const RELEASE_COUNT_DEADLINE_MS = 1500;

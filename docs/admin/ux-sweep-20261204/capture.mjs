@@ -183,7 +183,7 @@ async function submitWithoutBrowserChecks(button) {
 async function signIn(view) {
   await go("/sign-in");
   await page.getByRole("button", { name: view === "client" ? "Enter as an example client" : "Enter example workspace" }).click();
-  await page.waitForURL(view === "client" ? /\/admin\/(choose-client|client\/home)/ : /\/admin\/pipeline/, slow);
+  await page.waitForURL(view === "client" ? /\/admin\/(choose-client|client\/home)/ : /\/admin\/(home|pipeline)/, slow);
   await settle();
 }
 async function asClient(name = /Example Cedar/) {
