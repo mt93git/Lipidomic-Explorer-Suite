@@ -63,6 +63,10 @@ test('a token and its issuance are unique, formatted and immutable, and the visi
 test('refuses a missing reception date and each kind of non-bridge code without issuing a token', async () => {
   await as(db, U.operator);
   await expect(request(legacyVisit)).rejects.toThrow(/reception date/i);
+  // 0061: a new D-92 is stored Donor-92 (the standard name), so the reserved D- prefix is a stored code here.
+  await as(db, null);
+  for (const code of ['D-92', 'd-93']) await db.query('INSERT INTO admin.patient(client_id, code) VALUES ($1, $2)', [C.A, code]);
+  await as(db, U.operator);
   for (const code of ['D-92', 'd-93', 'ABCDEFGHIJKLM-9', 'SYN-1234567']) {
     const explanation = code.endsWith('1234567') ? /medical record number/i : /bridge code/i;
     await expect(receive(code, 7)).rejects.toThrow(explanation);
@@ -256,6 +260,9 @@ test('a manual sample mark requests the visit and unmarking leaves the request i
 });
 
 test('the automatic path reports refusals and continues marking later eligible samples', async () => {
+  // 0061: a new D-103 would be stored Donor-103 (the standard name); the reserved D- prefix is a stored code here.
+  await as(db, null);
+  await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'D-103')", [C.A]);
   await as(db, U.operator);
   const invalid = await receive('D-103', 7, { for: [] });
   const eligible = await receive('P-103', 7, { for: [] });
@@ -860,7 +867,7 @@ test('R11 and R12: the partner recipient is normalised, all blank text is missin
 });
 
 test('R13: the default reception date comes from the wall clock, not the start of the transaction', async () => {
-  const source = (await one("SELECT prosrc FROM pg_proc WHERE oid = 'admin.receive_tube(uuid, text, int, uuid, uuid, text[], text, date)'::regprocedure")).prosrc;
+  const source = (await one("SELECT prosrc FROM pg_proc WHERE oid = 'admin.receive_tube(uuid, text, int, uuid, uuid, text[], text, date, uuid, boolean, uuid, boolean, boolean)'::regprocedure")).prosrc;
   const reception = source.match(/reception_date date := ([^;]+);/)[1];
   expect(reception).toMatch(/clock_timestamp\(\)/);
   expect(reception).not.toMatch(/\bnow\(\)|current_(date|timestamp)|transaction_timestamp|statement_timestamp|localtimestamp/i);
