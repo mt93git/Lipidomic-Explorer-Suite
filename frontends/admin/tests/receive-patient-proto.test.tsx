@@ -49,6 +49,12 @@ function readLabel(text: string) {
 const days = () => within(screen.getByRole("radiogroup", { name: "Day of the draw" })).getAllByRole("radio").map(radio => radio.closest("label")!.textContent);
 
 describe("Receive a tube as in the mock-up", () => {
+  // Project owner's decision (2026-12-05): a donor's movies go to the Atlas, as a healthy donor; the hint said the opposite.
+  it("tells the operator that a donor's movies also go to the Atlas", () => {
+    render(<ReceiveTube client={CEDAR} orders={[]} patients={PATIENTS} receive={vi.fn()} today="2099-03-22" />);
+    expect(screen.getByText("A donor's movies also go to the Atlas, as a healthy donor.")).toBeVisible();
+    expect(screen.queryByText(/never goes to the Atlas/)).toBeNull();
+  });
   it("asks three numbered questions: who the tube is from, the label, the day of the draw", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={PATIENTS} receive={vi.fn()} today="2099-03-22" />);
     expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent)).toEqual(["Who is the tube from?", "Label", "Day of the draw"]);

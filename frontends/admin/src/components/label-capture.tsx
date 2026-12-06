@@ -279,7 +279,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   // The photo goes through the same input in both states ("Photo (optional)", then "Retake").
   const photoField = readPhoto ? <input ref={photoInput} type="file" accept="image/*" capture="environment" hidden aria-label="Label photo" onChange={event => photo(event.target.files?.[0])} /> : null;
   // Step 1: Patient or Donor, a two-way switch. Changing it on the review reads the label again with the new kind.
-  const kindStep = kinds ? <Step n={1} done={kind !== null} title="Who is the tube from?" hint="A donor never goes to the Atlas.">
+  const kindStep = kinds ? <Step n={1} done={kind !== null} title="Who is the tube from?" hint="A donor's movies also go to the Atlas, as a healthy donor.">
     <fieldset ref={kindGroup} className={styles.segmented} role="radiogroup" aria-label="Patient or donor">
       {(["patient", "donor"] as const).map(item => <label key={item} className={styles.segment}>
         <input type="radio" name="label-capture-kind" checked={kind === item} disabled={saving} onChange={() => {
