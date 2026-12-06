@@ -205,7 +205,7 @@ describe("0059: honest upload states and the lab's own check of a file on a data
     expect(addResult({ attach: "dataset", visible: true, checked: false, versionPseudonymised: true })).toBe("added-unchecked");
     expect(addResult({ attach: "dataset", visible: false, checked: false, versionPseudonymised: true })).toBe("added");
     expect(addResult({ attach: "dataset", visible: true, checked: true, versionPseudonymised: false })).toBe("added-old-version");
-    for (const key of ["attach", "added-unchecked", "added-old-version", "confirmed"]) expect(uploadNotices[key], key).toBeDefined();
+    for (const key of ["attach", "added-unchecked", "added-old-version", "confirmed", "stale-version"]) expect(uploadNotices[key], key).toBeDefined();
   });
   it("the client sees a version's file only once confirmed and on a version built with pseudonyms; an order file as before", () => {
     expect(clientMaySee(item({ confirmedAt: null }))).toBe(false);
@@ -220,10 +220,13 @@ describe("0059: honest upload states and the lab's own check of a file on a data
     const form = screen.getByRole("form", { name: "Add a deliverable" });
     expect(within(form).getByRole("radio", { name: /Order file, independent of the dataset/ })).not.toBeChecked();
     expect(within(form).getByRole("radio", { name: /Attach to dataset v2/ })).not.toBeChecked();
-    expect(within(form).getByRole("checkbox", { name: "I checked this file carries no patient codes" })).toBeVisible();
+    // Review 9 follow-up: the check covers the client's patient codes and its own patient names or terms.
+    expect(within(form).getByRole("checkbox", { name: "I checked this file carries no patient codes or patient names/terms used by the client" })).toBeVisible();
+    // Review 5 follow-up: the form sends the version it offered, so a version withdrawn meanwhile is refused.
+    expect(form.querySelector('input[type="hidden"][name="dataset_id"]')).toHaveValue("ds");
     const row = within(screen.getByRole("list", { name: "Deliverables" })).getAllByRole("listitem")[0];
     expect(within(row).getByText("Waiting for your check")).toBeVisible();
-    expect(within(row).getByRole("button", { name: "I checked: no patient codes" })).toBeVisible();
+    expect(within(row).getByRole("button", { name: "I checked: no patient codes or patient names/terms" })).toBeVisible();
   });
   it("without a released version there is no choice: every file is an order file", () => {
     render(<LabDeliverables code="ORD041" open example={false} dataset={null} items={[]} />);

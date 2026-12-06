@@ -122,16 +122,18 @@ export function assignClientPseudonyms(numbers: Record<string, number>, request:
       if (person in out || (link && out[link] !== out[t])) throw new Error(`one person would carry two pseudonyms: ${id} is ${pseudonymOf(out[person] ?? out[link!])}, and the client's own term ${t.slice(5)} of one of its samples is already ${pseudonymOf(out[t])}; nothing was built`);
       link = t;
     }
-    if (person in out) {
-      if (term && !(term in out)) out[term] = out[person];
-      continue;
-    }
+    // 0059 (Review 7 follow-up): a sample's own term not numbered yet that this request also numbers on its own (an
+    // unlinked sample) is recorded against the patient's number before any term-only entry is numbered (a later patient
+    // whose sample carries it is then refused above), as admin.assign_client_pseudonyms records it.
+    const wanted = own.filter(t => request.termKeys.includes(t.slice(5)));
+    const record = () => { for (const t of [term, ...wanted]) if (t && !(t in out)) out[t] = out[person]; };
+    if (person in out) { record(); continue; }
     if (term && term in out && !linked(out[term])) {
       if (link && out[link] !== out[term]) throw new Error(`one person would carry two pseudonyms: the code of ${id} is already ${pseudonymOf(out[term])} and the client's own term ${link.slice(5)} of one of its samples is already ${pseudonymOf(out[link])}; nothing was built`);
       link = term;
     }
     out[person] = link ? out[link] : fresh();
-    if (term && !(term in out)) out[term] = out[person];
+    record();
   }
   for (const key of request.termKeys) {
     const person = `term:${key}`;

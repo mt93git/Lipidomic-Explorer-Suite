@@ -23,7 +23,8 @@ export type Deliverable = {
   id: string; orderCode: string; clientId: string; datasetVersion: number | null; title: string; kind: DeliverableKind;
   fileName: string; contentType: string; sizeBytes: number; sha256: string; storagePath: string;
   visibleToClient: boolean; addedAt: string; addedBy: string | null; retiredAt: string | null; retiredReason: string | null;
-  // 0059 (Review 9): when a lab writer confirmed that a file on a dataset version carries no patient codes (null: not
+  // 0059 (Review 9): when a lab writer confirmed that a file on a dataset version carries no patient codes or patient
+  // names/terms used by the client (null: not
   // yet); whether that version was built with pseudonyms (null: no version, or not known here; the database decides).
   confirmedAt?: string | null; versionPseudonymised?: boolean | null;
 };
@@ -82,10 +83,12 @@ export function contentMatches(contentType: string, bytes: Uint8Array): boolean 
 }
 
 // attach (0059, Review 5): "order" (a file of the order, independent of the dataset) or "dataset" (this released
-// version's file); anything else: not chosen (an order with a released version asks). checked: the lab's "I checked
-// this file carries no patient codes" (Review 9).
-export type UploadInput = { title: string; kind: string; fileName: string; bytes: Uint8Array; visible: boolean; attach?: string | null; checked?: boolean };
-export type CheckedUpload = { title: string; kind: DeliverableKind; fileName: string; contentType: string; bytes: Uint8Array; visible: boolean; attach?: Attach | null; checked?: boolean };
+// version's file); anything else: not chosen (an order with a released version asks). datasetId: the version the form
+// offered (a hidden field); "dataset" is refused unless it is still the current released version, so a form loaded
+// before a withdrawal never turns a version file into an order file. checked: the lab's "I checked this file carries no
+// patient codes or patient names/terms used by the client" (Review 9).
+export type UploadInput = { title: string; kind: string; fileName: string; bytes: Uint8Array; visible: boolean; attach?: string | null; datasetId?: string | null; checked?: boolean };
+export type CheckedUpload = { title: string; kind: DeliverableKind; fileName: string; contentType: string; bytes: Uint8Array; visible: boolean; attach?: Attach | null; datasetId?: string | null; checked?: boolean };
 export type UploadProblem = "title" | "kind" | "empty" | "size" | "type" | "content";
 export function checkUpload(input: UploadInput): { ok: true; value: CheckedUpload } | { ok: false; problem: UploadProblem } {
   const title = input.title.trim();
@@ -98,7 +101,8 @@ export function checkUpload(input: UploadInput): { ok: true; value: CheckedUploa
   if (!fileName || !contentType) return { ok: false, problem: "type" };
   if (!contentMatches(contentType, input.bytes)) return { ok: false, problem: "content" };
   const attach = input.attach === "order" || input.attach === "dataset" ? input.attach : null;
-  return { ok: true, value: { title, kind: input.kind as DeliverableKind, fileName, contentType, bytes: input.bytes, visible: input.visible, attach, checked: input.checked === true } };
+  const datasetId = input.datasetId?.trim() || null;
+  return { ok: true, value: { title, kind: input.kind as DeliverableKind, fileName, contentType, bytes: input.bytes, visible: input.visible, attach, datasetId, checked: input.checked === true } };
 }
 
 // The download guard (the route applies it before reading anything; RLS and Storage apply it again in live mode).
@@ -139,10 +143,11 @@ export const clientMayOpenNexo = (environmentGate: boolean, nexoAccess: boolean)
 export const uploadNotices: Record<string, { tone: "success" | "error"; text: string }> = {
   added: { tone: "success", text: "File added. It stays hidden from the client until you show it." },
   "added-visible": { tone: "success", text: "File added and shown to the client." },
-  "added-unchecked": { tone: "success", text: "File added to the dataset version. The client sees it once you confirm it carries no patient codes." },
+  "added-unchecked": { tone: "success", text: "File added to the dataset version. The client sees it once you confirm it carries no patient codes or patient names/terms used by the client." },
   "added-old-version": { tone: "error", text: "File added, but to a dataset version built before client pseudonyms: the client cannot see that version's files. Add it as an order file, or release a new version and add it there." },
   attach: { tone: "error", text: "Choose whether the file is an order file or belongs to the released dataset version. Nothing was added." },
-  confirmed: { tone: "success", text: "Confirmed: the file carries no patient codes. The client sees it while it is shown." },
+  "stale-version": { tone: "error", text: "The dataset version this form offered is no longer the current released version (it was withdrawn or replaced meanwhile). Nothing was added: reload the page and choose again." },
+  confirmed: { tone: "success", text: "Confirmed: the file carries no patient codes or patient names/terms used by the client. The client sees it while it is shown." },
   title: { tone: "error", text: "Give the file a title (200 characters at most). Nothing was added." },
   kind: { tone: "error", text: "Choose a kind: report, figure, table or other. Nothing was added." },
   empty: { tone: "error", text: "Choose a file to upload." },

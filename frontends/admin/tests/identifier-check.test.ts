@@ -45,4 +45,25 @@ describe("the shared identifier check", () => {
     expect(await identifierHits(bytes, { texts: [...TEXTS, "ORD961-S001", "PX-01"], orderCodes: ["ORD961"] })).toEqual([]);
     expect(identifierProblem([], "An order dataset", "x")).toBeNull();
   });
+
+  // Review 1 follow-up (synthetic reproductions of the review): each exception holds only in its own field.
+  it("a code or term outside its own field is a hit even when it is also a FullName, looks like a pseudonym or a day", async () => {
+    const bytes = await orderDataset([
+      { full_name: "P-31", group1_term: "P-31" }, // the FullName's exception is the FullName's only
+      { group2_term: "PX-98" }, // the client itself writes PX-98: a pseudonym's shape is PatientTerm's exception only
+      { replicate_term: "D7" }, // D7 is Donor-7 (D-7) outside the day field
+      { patient_term: "P-31" }, // PatientTerm takes a pseudonym only
+    ]);
+    const hits = await identifierHits(bytes, { texts: [...TEXTS, "PX-98"], orderCodes: ["ORD961"] });
+    expect(hits).toEqual(expect.arrayContaining([
+      { sheet: "Metadata", column: "Group1Term", sample: "ORD961-S001" }, { sheet: "Metadata", column: "Group2Term", sample: "ORD961-S002" },
+      { sheet: "Metadata", column: "ReplicateTerm", sample: "ORD961-S003" }, { sheet: "Metadata", column: "PatientTerm", sample: "ORD961-S004" },
+    ]));
+    expect(hits.filter(hit => hit.column === "FullName" || hit.column === "TimePointTerm")).toEqual([]);
+  });
+
+  it("finds a free-form source term inside longer free text, at word boundaries, under the same normalisation", async () => {
+    const bytes = await orderDataset([{ group1_term: "pool  Mouse Alpha 2" }, { group1_term: "mouse alphabet" }]);
+    expect(await identifierHits(bytes, { texts: ["mouse alpha"], orderCodes: ["ORD961"] })).toEqual([{ sheet: "Metadata", column: "Group1Term", sample: "ORD961-S001" }]);
+  });
 });

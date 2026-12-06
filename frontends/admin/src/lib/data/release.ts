@@ -235,13 +235,15 @@ async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["sc
     };
   });
 }
-// The notes of these versions' signatures (admin.signature_notes, lab staff only; 0059), in slices of 100 ids.
+// The notes of these versions' signatures (admin.signature_notes, lab staff only; 0059: it also returns retraction
+// reasons, which the API role no longer reads from admin.signature; the page lists live signatures only), in slices of
+// 100 ids.
 async function signatureNotes(db: ReturnType<Awaited<ReturnType<typeof client>>["schema"]>, ids: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (let i = 0; i < ids.length; i += 100) {
     const { data, error } = await db.rpc("signature_notes", { p_dataset_ids: ids.slice(i, i + 100) });
     if (error) throw refusal(error);
-    for (const row of (data ?? []) as { id: string; note: string | null }[]) if (row.note !== null) out.set(row.id, row.note);
+    for (const row of (data ?? []) as { id: string; note: string | null; archived_reason?: string | null }[]) if (row.note !== null) out.set(row.id, row.note);
   }
   return out;
 }
@@ -557,18 +559,27 @@ export async function listDatasets(): Promise<DatasetRecord[]> {
 }
 
 // 0059 (Review 5): a version built before client pseudonyms (0058; admin.dataset_privacy false or no row) is never
-// signed or released; the database refuses it too (admin.sign_dataset / release_dataset). Checked here first, so the
-// lab reads what to do and nothing is called or announced.
+// signed or released; nor (Review 1 follow-up) a version whose files the Admin server attested before the current
+// identifier check (admin.checked_workbook.identifier_scan null: recorded before 0059's scan of every client-readable
+// cell). The database refuses both too (admin.sign_dataset / release_dataset). Checked here first, so the lab reads what
+// to do and nothing is called or announced.
 async function refuseUnpseudonymised(db: ReturnType<Awaited<ReturnType<typeof client>>["schema"]>, datasetId: string): Promise<void> {
   const [found, privacy] = await Promise.all([
-    db.from("dataset").select("id, version").eq("id", datasetId).maybeSingle(),
+    db.from("dataset").select("id, version, order_id, sha256").eq("id", datasetId).maybeSingle(),
     db.from("dataset_privacy").select("dataset_id, pseudonymised").eq("dataset_id", datasetId).maybeSingle(),
   ]);
   if (found.error) throw refusal(found.error);
   if (privacy.error) throw refusal(privacy.error);
-  const dataset = found.data as unknown as { version: number } | null;
-  if (dataset && (privacy.data as unknown as { pseudonymised: boolean } | null)?.pseudonymised !== true) {
+  const dataset = found.data as unknown as { version: number; order_id: string; sha256: string } | null;
+  if (!dataset) return;
+  if ((privacy.data as unknown as { pseudonymised: boolean } | null)?.pseudonymised !== true) {
     throw new DataError(`Dataset v${dataset.version} was built before client pseudonyms: its workbook carries patient terms and the client would see nothing. Build a new version first (Build dataset), then sign and release that one.`);
+  }
+  const checked = await db.from("checked_workbook").select("id").eq("order_id", dataset.order_id).eq("version", dataset.version).eq("sha256", dataset.sha256)
+    .not("identifier_scan", "is", null).limit(1);
+  if (checked.error) throw refusal(checked.error);
+  if (!(checked.data ?? []).length) {
+    throw new DataError(`Dataset v${dataset.version} was checked before the current identifier check (every client-readable cell for the client's patient codes and patient terms). Build a new version first (Build dataset), then sign and release that one.`);
   }
 }
 

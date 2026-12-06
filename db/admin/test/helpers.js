@@ -206,9 +206,12 @@ export async function seedAll(db) {
     // 0058: that dataset and that study version as the server would have built them now: checked (ids k25, k26) and
     // marked as built with pseudonyms (k27, k28). A database stopped before 0058 has neither table.
     if ((await q("SELECT to_regclass('admin.dataset_privacy') IS NOT NULL AS present")).rows[0].present) {
-      await q('INSERT INTO admin.checked_workbook(id, client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for) VALUES ($1, $2, $3, 1, $4, $5, $6, $7)',
+      // 0059 (Review 1): checked under the current identifier scan (a database stopped before 0059 has no such column).
+      const scan = (await q("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'identifier_scan') AS present")).rows[0].present ? 1 : null;
+      const scanned = scan ? ', identifier_scan' : '';
+      await q(`INSERT INTO admin.checked_workbook(id, client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for${scanned}) VALUES ($1, $2, $3, 1, $4, $5, $6, $7${scan ? ', 1' : ''})`,
         [id(b + 25), c, id(b + 1), 'b'.repeat(64), '9'.repeat(64), '7'.repeat(64), U.operator]);
-      await q('INSERT INTO admin.checked_workbook(id, client_id, study_id, version, sha256, checked_for) VALUES ($1, $2, $3, 1, $4, $5)', [id(b + 26), c, id(b + 15), String(k + 2).repeat(64), U.operator]);
+      await q(`INSERT INTO admin.checked_workbook(id, client_id, study_id, version, sha256, checked_for${scanned}) VALUES ($1, $2, $3, 1, $4, $5${scan ? ', 1' : ''})`, [id(b + 26), c, id(b + 15), String(k + 2).repeat(64), U.operator]);
       await q('INSERT INTO admin.dataset_privacy(id, client_id, dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 27), c, id(b + 9)]);
       await q('INSERT INTO admin.dataset_privacy(id, client_id, study_dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 28), c, id(b + 21)]);
     }
@@ -238,7 +241,10 @@ export async function recordChecked(db, { user = null, order = null, study = nul
 // 0058: a dataset or study version written directly by a test (as the migration owner), marked as built with
 // pseudonyms (pseudonymised true) or not, as admin.build_dataset / publish_study_dataset or the 0058 backfill do.
 // Nothing on a database stopped before 0058.
-export async function markPrivacy(db, { dataset = null, studyDataset = null, pseudonymised = true }) {
+// current (0059, Review 1): an order dataset marked pseudonymised also gets the server's attestation of its files under
+// the current identifier scan (admin.checked_workbook.identifier_scan), as a build through Admin records it; false: no
+// attestation (a test adds an older one itself). Nothing on a database stopped before 0059.
+export async function markPrivacy(db, { dataset = null, studyDataset = null, pseudonymised = true, current = true }) {
   const now = (await db.query('SELECT current_user AS role')).rows[0];
   await db.exec('RESET ROLE');
   if (!(await db.query("SELECT to_regclass('admin.dataset_privacy') IS NOT NULL AS present")).rows[0].present) {
@@ -247,6 +253,13 @@ export async function markPrivacy(db, { dataset = null, studyDataset = null, pse
   }
   await db.query(`INSERT INTO admin.dataset_privacy(client_id, dataset_id, study_dataset_id, pseudonymised)
     SELECT coalesce((SELECT client_id FROM admin.dataset WHERE id = $1), (SELECT client_id FROM admin.study_dataset WHERE id = $2)), $1, $2, $3`, [dataset, studyDataset, pseudonymised]);
+  if (dataset && pseudonymised && current
+      && (await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'identifier_scan') AS present")).rows[0].present) {
+    await db.query(`INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan)
+      SELECT d.client_id, d.order_id, d.version, d.sha256, d.analysis_sha256, d.companion_sha256, $2, 1 FROM admin.dataset d WHERE d.id = $1
+         AND d.analysis_sha256 IS NOT NULL AND d.companion_sha256 IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM admin.checked_workbook w WHERE w.order_id = d.order_id AND w.version = d.version AND w.sha256 = d.sha256 AND w.identifier_scan IS NOT NULL)`, [dataset, U.operator]);
+  }
   if (now.role === 'authenticated') await db.exec('SET ROLE authenticated');
 }
 

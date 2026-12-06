@@ -10,18 +10,24 @@ import { personKey, personKeysIn } from "./sample-label";
 // not P-31; a number alone, empty or NA is no person). A hit holds the build, naming sheet, column and sample.
 //
 // Read: every sheet name; every header cell; every text cell of Metadata (Group1Term, Group2Term, ReplicateTerm,
-// TimePointTerm and any other column) and of the matrix sheets; every Provenance key and value (JSON values string by
-// string). Not read, by decision:
-// - the FullName (the client's own sample name: Metadata FullName, the sample column headers, and the same strings in
-//   Provenance). The agreed FullName behaviour stays: an order dataset carries it as registered, and the study build
-//   checks it against patient codes in its own check (study-dataset-build.ts codeBlockers), as before;
-// - PatientTerm and anything spelled as a pseudonym (PX-01 ...): the build writes them; the collision of a pseudonym with
-//   a code or term is its own check (pseudonym.ts pseudonymCollisions, rechecked by admin.record_checked_workbook);
-// - a text that is only a day label ("D7", "Day 14": TimePointTerm, a study's TimePoint, a group named by its day): a
-//   day, not a donor (the label reader reads "D7" alone as Donor-7);
+// TimePointTerm, PatientTerm and any other column) and of the matrix sheets; every Provenance key and value (JSON values
+// string by string, each with the field it is under). Each exception holds only in its own field (0059 Review 1
+// follow-up); everywhere else a code or term is a hit even when it is also a FullName, looks like a pseudonym or a day:
+// - the FullName field (the client's own sample name): Metadata FullName, a sample column header of the matrix sheets
+//   and a Provenance FullName / header / sampleName that is one of those FullNames. The agreed FullName behaviour stays:
+//   an order dataset carries it as registered, and the study build checks it against patient codes in its own check
+//   (study-dataset-build.ts codeBlockers), as before;
+// - the patient field (Metadata PatientTerm, Provenance PatientTerm / PatientNumber): a pseudonym (PX-01 ...) is not
+//   read there (the build writes it; its collision with a code or term is its own check, pseudonym.ts
+//   pseudonymCollisions, rechecked by admin.record_checked_workbook); anything else there is read;
+// - the day field (Metadata TimePointTerm, Provenance TimePointTerm / TimePoint): a text that is only a day label ("D7",
+//   "Day 14") is a day, not a donor (the label reader reads "D7" alone as Donor-7); anything else there is read;
 // - the lipid names (column A of Abundance, Internal_Standards and QC_Injections below the header): instrument component
 //   names, not free text (as the study check never read them), and numbers;
 // - the order's generated sample codes (<order>-S<nnn>), removed from a text before it is read.
+// A code or term is found in any spelling the lab treats as the same person (personKeysIn), and a free-form term (one
+// that is not letters and a number, such as "mouse alpha") also inside a longer text, between word boundaries, under the
+// same normalisation (NFKC, dashes, spaces, case): "pool mouse alpha 2" carries it, "mouse alphabet" does not.
 // The full workbook is read: the analysis and companion files are its sheets split in two, so nothing else goes out.
 
 export type Cell = string | number | null;
@@ -34,12 +40,24 @@ export const keysOf = (texts: Iterable<string | null | undefined>) => new Set([.
   const key = personKey(text.normalize("NFKC"));
   return key && !/^\d+$/.test(key) ? [key] : [];
 }));
+// The normalisation a free-form term is compared under: NFKC, any dash as "-", runs of spaces as one, lower case.
+const folded = (text: string) => text.normalize("NFKC").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The free-form keys (not one person's kind and number) as one word-bounded pattern, once per set of keys.
+const freeForms = new WeakMap<Set<string>, RegExp | null>();
+function freeFormPattern(keys: Set<string>): RegExp | null {
+  if (!freeForms.has(keys)) {
+    const terms = [...new Set([...keys].filter(key => !key.includes(":")).map(folded).filter(Boolean))].sort((a, b) => b.length - a.length);
+    freeForms.set(keys, terms.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${terms.map(escape).join("|")})(?![\\p{L}\\p{N}])`, "u") : null);
+  }
+  return freeForms.get(keys)!;
+}
 export function carriesCode(value: Cell | undefined, keys: Set<string>, sampleCodes: RegExp | null): boolean {
   if (value === null || value === undefined || typeof value === "number" || !keys.size) return false;
   const text = String(value).normalize("NFKC").replace(sampleCodes ?? /$^/, " ");
-  return personKeysIn(text).some(key => keys.has(key));
+  if (personKeysIn(text).some(key => keys.has(key))) return true;
+  return freeFormPattern(keys)?.test(folded(text)) ?? false;
 }
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const sampleCodePattern = (orderCodes: string[]) =>
   orderCodes.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${orderCodes.map(escape).join("|")})-S\\d+(?![\\p{L}\\p{N}])`, "giu") : null;
 
@@ -51,10 +69,18 @@ function plain(value: ExcelJS.CellValue): Cell {
   return String(value);
 }
 const DAY = /^(?:d|day)[\s._-]*\d{1,5}$/i;
+// The field a text is in, for its one exception (null: none).
+type Field = "FullName" | "PatientTerm" | "TimePoint" | null;
+const METADATA_FIELDS: Record<string, Field> = { FullName: "FullName", PatientTerm: "PatientTerm", TimePointTerm: "TimePoint" };
+const PROVENANCE_FIELDS: Record<string, Field> = {
+  FullName: "FullName", header: "FullName", sampleName: "FullName", PatientTerm: "PatientTerm", PatientNumber: "PatientTerm", TimePointTerm: "TimePoint", TimePoint: "TimePoint",
+};
 const MATRIX_SHEETS = new Set(["Abundance", "Internal_Standards", "QC_Injections"]);
 const parseJson = (text: string): unknown => { try { return JSON.parse(text); } catch { return undefined; } };
-const strings = (value: unknown): string[] =>
-  typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(strings) : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
+// Every string of a JSON value with the field it is under (an object's key; an array keeps its parent's).
+const strings = (value: unknown, field: Field = null): [string, Field][] =>
+  typeof value === "string" ? [[value, field]] : Array.isArray(value) ? value.flatMap(item => strings(item, field))
+    : value && typeof value === "object" ? Object.entries(value).flatMap(([key, item]) => strings(item, PROVENANCE_FIELDS[key] ?? null)) : [];
 
 // Where the built workbook carries one of `texts` (the client's patient codes and patient terms). orderCodes: the orders
 // whose generated sample codes are removed before reading (the order's own; a study's sources).
@@ -64,13 +90,17 @@ export async function identifierHits(bytes: Buffer, input: { texts: Iterable<str
   const sampleCodes = sampleCodePattern(input.orderCodes);
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(bytes as unknown as Parameters<typeof book.xlsx.load>[0]);
-  const carries = (value: Cell | undefined) => {
+  // A text is read unless it is its own field's exception.
+  const carries = (value: Cell | undefined, field: Field = null) => {
     if (value === null || value === undefined || typeof value === "number") return false;
-    if (pseudonymNumberIn(String(value)) !== null || fullNames.has(String(value)) || DAY.test(String(value).trim())) return false;
+    const text = String(value);
+    if (field === "FullName" && fullNames.has(text)) return false;
+    if (field === "PatientTerm" && pseudonymNumberIn(text) !== null) return false;
+    if (field === "TimePoint" && DAY.test(text.trim())) return false;
     return carriesCode(value, keys, sampleCodes);
   };
 
-  // The FullNames (not read: the agreed behaviour) and, for naming a sample, its code: Provenance sample_codes (order
+  // The FullNames (not read in the FullName field: the agreed behaviour) and, for naming a sample, its code: Provenance sample_codes (order
   // builds: injection name → code; sample_header_mapping: injection name → header) or study_samples (FullName → code).
   const metadata = book.getWorksheet("Metadata");
   const header = metadata ? (metadata.getRow(1).values as ExcelJS.CellValue[]).slice(1).map(value => String(plain(value) ?? "")) : [];
@@ -99,8 +129,8 @@ export async function identifierHits(bytes: Buffer, input: { texts: Iterable<str
         const column = header[c - 1] ?? cell.address.replace(/\d+$/, "");
         const value = plain(cell.value);
         if (r === 1) { if (carries(value)) hits.push({ sheet: sheet.name, column: `the column header ${cell.address}`, sample: null }); return; }
-        if (column === "FullName" || column === "PatientTerm") return;
-        if (carries(value)) hits.push({ sheet: sheet.name, column, sample: sampleOf(plain(row.getCell(fullNameAt || 1).value)) });
+        if (column === "FullName") return;
+        if (carries(value, METADATA_FIELDS[column] ?? null)) hits.push({ sheet: sheet.name, column, sample: sampleOf(plain(row.getCell(fullNameAt || 1).value)) });
       }));
     } else if (sheet.name === "Provenance") {
       sheet.eachRow((row, r) => {
@@ -108,14 +138,15 @@ export async function identifierHits(bytes: Buffer, input: { texts: Iterable<str
         const key = String(plain(row.getCell(1).value) ?? "");
         const value = plain(row.getCell(2).value);
         const json = typeof value === "string" && /^[[{]/.test(value.trim()) ? parseJson(value) : undefined;
-        const texts = json !== undefined ? strings(json) : [value];
-        if (carries(key) || texts.some(text => carries(text as Cell))) hits.push({ sheet: sheet.name, column: key, sample: null });
+        const texts: [Cell, Field][] = json !== undefined ? strings(json) : [[value, null]];
+        if (carries(key) || texts.some(([text, field]) => carries(text, field))) hits.push({ sheet: sheet.name, column: key, sample: null });
       });
     } else {
       const matrix = MATRIX_SHEETS.has(sheet.name);
       sheet.eachRow((row, r) => row.eachCell((cell, c) => {
         if (matrix && r > 1 && c === 1) return; // a lipid name
-        if (carries(plain(cell.value))) hits.push({ sheet: sheet.name, column: r === 1 ? `the column header ${cell.address}` : `cell ${cell.address}`, sample: null });
+        // A sample column header of a matrix sheet is the sample's FullName field (its exception: one of the FullNames).
+        if (carries(plain(cell.value), matrix && r === 1 && c > 1 ? "FullName" : null)) hits.push({ sheet: sheet.name, column: r === 1 ? `the column header ${cell.address}` : `cell ${cell.address}`, sample: null });
       }));
     }
   });

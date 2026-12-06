@@ -7,7 +7,7 @@
 // - Quick check 5: the server's attestation (admin.record_checked_workbook) rechecks the pseudonyms the workbook used
 //   against the client's current patient codes and terms.
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { applyMigrations, as, C, freshDb, id, markPrivacy, U } from './helpers.js';
+import { applyMigrations, as, C, freshDb, id, markPrivacy, recordChecked, U } from './helpers.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 let db;
@@ -16,12 +16,18 @@ afterEach(async () => { await db?.close(); db = undefined; });
 const sha = (c) => c.repeat(64);
 // A version 2 of client A's order (k01), written directly as the migration owner, with its manifest; built, or
 // released with two signatures. pseudonymised: its dataset_privacy row (null: none, as a version stored before 0058).
-async function version2({ status = 'built', pseudonymised = null, signed = false } = {}) {
+// current: with the server's attestation under the current identifier scan (false: an attestation from before 0059's
+// scan, as 0058 recorded it).
+async function version2({ status = 'built', pseudonymised = null, signed = false, current = true } = {}) {
   await as(db, null);
   const ds = id(7001);
   await db.query("INSERT INTO admin.dataset(id, client_id, order_id, result_file_id, version, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes) VALUES ($1, $2, $3, $4, 2, 'datasets/v2.xlsx', $5, $6, 100, $7, 50)",
     [ds, C.A, id(101), id(405), sha('c'), sha('d'), sha('e')]);
-  if (pseudonymised !== null) await markPrivacy(db, { dataset: ds, pseudonymised });
+  if (pseudonymised !== null) await markPrivacy(db, { dataset: ds, pseudonymised, current });
+  if (!current) {
+    await db.query('INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for) VALUES ($1, $2, 2, $3, $4, $5, $6)',
+      [C.A, id(101), sha('c'), sha('d'), sha('e'), U.operator]);
+  }
   if (signed || status === 'released') {
     await db.query("INSERT INTO admin.signature(id, client_id, dataset_id, user_id, role, note) VALUES ($1, $2, $3, $4, 'prepared', 'Synthetic note of the preparer'), ($5, $2, $3, $6, 'approved', 'Synthetic note of the approver')",
       [id(7002), C.A, ds, U.owner, id(7003), U.admin]);
@@ -61,6 +67,29 @@ describe('Review 5: a version built before client pseudonyms is never signed or 
     await db.query("SELECT admin.release_dataset($1, 'companion.xlsx')", [none]);
     await as(db, null);
     expect((await db.query('SELECT status FROM admin.dataset WHERE id = $1', [none])).rows).toEqual([{ status: 'released' }]);
+  });
+});
+
+describe('Review 1: a version attested before 0059\'s identifier scan is never signed or released', () => {
+  test('pseudonymised but checked before the scan: sign and both releases refuse it, telling staff to build a new version; a current check lets it through', async () => {
+    db = await freshDb();
+    const old = await version2({ pseudonymised: true, current: false });
+    await as(db, U.owner);
+    await expect(db.query("SELECT admin.sign_dataset($1, 'prepared', null)", [old])).rejects.toThrow(/before the current identifier check.*Build a new version/);
+    await as(db, null);
+    await db.query("INSERT INTO admin.signature(client_id, dataset_id, user_id, role) VALUES ($1, $2, $3, 'prepared'), ($1, $2, $4, 'approved')", [C.A, old, U.owner, U.admin]);
+    await as(db, U.admin);
+    await expect(db.query("SELECT admin.release_dataset($1, 'companion.xlsx')", [old])).rejects.toThrow(/before the current identifier check.*Build a new version/);
+    await expect(db.query("SELECT admin.release_dataset($1, $2, $3, 100, 'analysis.xlsx', 'companion.xlsx')", [old, `${id(7100)}/${sha('d')}`, sha('d')]))
+      .rejects.toThrow(/before the current identifier check.*Build a new version/);
+    await as(db, null);
+    expect((await db.query('SELECT status FROM admin.dataset WHERE id = $1', [old])).rows).toEqual([{ status: 'built' }]);
+    // The Admin server checks these files again (admin.record_checked_workbook records the current scan): released.
+    await recordChecked(db, { user: U.operator, order: id(101), version: 2, sha256: sha('c'), analysis: sha('d'), companion: sha('e') });
+    await as(db, U.admin);
+    await db.query("SELECT admin.release_dataset($1, 'companion.xlsx')", [old]);
+    await as(db, null);
+    expect((await db.query('SELECT status FROM admin.dataset WHERE id = $1', [old])).rows).toEqual([{ status: 'released' }]);
   });
 });
 
@@ -120,6 +149,32 @@ describe('Review 7: one person never gets two pseudonyms', () => {
     // Without the sample's term (as 0058's callers ask): the code key links, as before.
     expect(await assign([yale], ['yale-020'])).toEqual({ [`patient:${yale}`]: 'PX-03' });
   });
+
+  test('one call: a visit-linked sample and an unlinked sample with the same unnumbered term share the patient\'s number', async () => {
+    db = await freshDb();
+    const yale = await patient(C.A, 'Yale-030');
+    expect(await assign([yale, yale], ['yale-030', 'patient:31'], ['patient:31'])).toEqual({ [`patient:${yale}`]: 'PX-03', 'term:patient:31': 'PX-03' });
+    expect((await rows()).slice(2)).toEqual([{ patient_id: yale, term_key: 'patient:31', pseudonym: 'PX-03' }]);
+    // A later build with only the unlinked sample: the same number.
+    expect(await assign([], [], ['patient:31'])).toEqual({ 'term:patient:31': 'PX-03' });
+  });
+
+  test('conflicting associations in one call refuse the whole call, nothing numbered', async () => {
+    db = await freshDb();
+    // Two patients, each with a sample the client wrote as the same unnumbered term.
+    const a = await patient(C.A, 'Yale-040');
+    const b = await patient(C.A, 'Yale-041');
+    const before = await rows();
+    await expect(assign([a, b, a, b], ['yale-040', 'yale-041', 'patient:60', 'patient:60'], ['patient:60'])).rejects.toThrow(/two pseudonyms|another person/);
+    expect(await rows()).toEqual(before);
+    // A patient already numbered under its code: its sample's unnumbered term is also on an unlinked sample, and its
+    // number cannot take a second key: refused rather than numbering the term apart.
+    const c = await patient(C.A, 'Yale-042');
+    expect(await assign([c], ['yale-042'])).toEqual({ [`patient:${c}`]: 'PX-03' });
+    const numbered = await rows();
+    await expect(assign([c, c], ['yale-042', 'patient:61'], ['patient:61'])).rejects.toThrow(/two pseudonyms.*PX-03.*patient:61/);
+    expect(await rows()).toEqual(numbered);
+  });
 });
 
 describe('Quick check 5: the attestation rechecks the pseudonyms against the current codes and terms', () => {
@@ -173,14 +228,47 @@ describe('Review 9: signatures and lab files follow what the client may see', ()
       await expect(db.query('SELECT note FROM admin.signature WHERE dataset_id = $1', [id(109)]), u).rejects.toThrow(/permission denied/);
     }
     await as(db, U.operator);
-    expect((await db.query('SELECT id, note FROM admin.signature_notes($1::uuid[]) ORDER BY id', [[legacy]])).rows)
-      .toEqual([{ id: id(7002), note: 'Synthetic note of the preparer' }, { id: id(7003), note: 'Synthetic note of the approver' }]);
+    expect((await db.query('SELECT id, note, archived_reason FROM admin.signature_notes($1::uuid[]) ORDER BY id', [[legacy]])).rows)
+      .toEqual([{ id: id(7002), note: 'Synthetic note of the preparer', archived_reason: null }, { id: id(7003), note: 'Synthetic note of the approver', archived_reason: null }]);
     for (const u of [U.aAdmin, U.member]) {
       await as(db, u);
       await expect(db.query('SELECT * FROM admin.signature_notes($1::uuid[])', [[legacy]]), u).rejects.toThrow(/lab staff/);
     }
     await as(db, U.aView);
     expect((await db.query('SELECT user_id, signed_at, archived_at FROM admin.signature WHERE dataset_id = $1', [id(109)])).rows).toHaveLength(2);
+  });
+
+  test('a retracted signature\'s reason is lab staff\'s only, like its note: column privilege, read through admin.signature_notes', async () => {
+    db = await freshDb();
+    const ds = await version2({ pseudonymised: true, signed: true });
+    await as(db, U.owner); // the owner retracts their own signature (0006: UPDATE of archived_at / archived_reason)
+    await db.query("UPDATE admin.signature SET archived_at = now(), archived_reason = 'Synthetic retraction reason' WHERE id = $1", [id(7002)]);
+    await as(db, null);
+    // The owner signs again (a new signature), and the version is released.
+    await db.query("INSERT INTO admin.signature(id, client_id, dataset_id, user_id, role) VALUES ($1, $2, $3, $4, 'prepared')", [id(7004), C.A, ds, U.owner]);
+    await db.query("UPDATE admin.dataset SET status = 'released' WHERE id = $1", [ds]);
+    for (const u of [U.aView, U.aAdmin, U.owner]) {
+      await as(db, u);
+      await expect(db.query('SELECT archived_reason FROM admin.signature WHERE dataset_id = $1', [ds]), u).rejects.toThrow(/permission denied/);
+    }
+    await as(db, U.aView); // the client keeps the timeline: who signed, when, and that one signature was retracted
+    expect((await db.query('SELECT id, archived_at IS NOT NULL AS retracted FROM admin.signature WHERE dataset_id = $1 ORDER BY id', [ds])).rows)
+      .toEqual([{ id: id(7002), retracted: true }, { id: id(7003), retracted: false }, { id: id(7004), retracted: false }]);
+    await as(db, U.operator);
+    expect((await db.query('SELECT id, note, archived_reason FROM admin.signature_notes($1::uuid[]) ORDER BY id', [[ds]])).rows).toEqual([
+      { id: id(7002), note: 'Synthetic note of the preparer', archived_reason: 'Synthetic retraction reason' },
+      { id: id(7003), note: 'Synthetic note of the approver', archived_reason: null },
+    ]);
+    await as(db, null);
+  });
+
+  test('the file confirmation covers patient codes and the client\'s patient terms', async () => {
+    db = await freshDb();
+    await as(db, U.member);
+    await expect(db.query('SELECT admin.confirm_deliverable($1)', [id(113)])).rejects.toThrow(/carries no patient codes or patient terms/);
+    await as(db, null);
+    expect((await db.query("SELECT col_description('admin.deliverable'::regclass, a.attnum) AS d FROM pg_attribute a WHERE a.attrelid = 'admin.deliverable'::regclass AND a.attname = 'confirmed_at'")).rows[0].d)
+      .toMatch(/no patient codes or patient names\/terms used by the client/);
   });
 
   const clientFiles = async (user) => {

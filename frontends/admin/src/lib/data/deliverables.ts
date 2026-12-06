@@ -163,15 +163,19 @@ export async function listClientDocuments(clientId: string): Promise<ClientDocum
 
 // ---------------------------------------------------------------- writes (lab writers)
 
-export type AddResult = "added" | "added-visible" | "added-unchecked" | "added-old-version" | "attach" | "duplicate" | "closed" | "failed" | "not-found" | "demo-size";
+export type AddResult = "added" | "added-visible" | "added-unchecked" | "added-old-version" | "attach" | "stale-version" | "duplicate" | "closed" | "failed" | "not-found" | "demo-size";
 // 0059 (Review 5 and 9): an order with a released version asks whether the file is the order's own (independent of the
 // dataset, shown as before) or that version's (the client sees it once a lab writer confirmed it carries no patient
-// codes, and only on a version built with pseudonyms). The answer says what the client can see now, never more.
+// codes or patient names/terms used by the client, and only on a version built with pseudonyms). The answer says what
+// the client can see now, never more. A version file names the version the form offered (file.datasetId): unless it is
+// still the order's current released version, nothing is added ("stale-version"), never an order file instead;
+// add_deliverable refuses a version that stopped being current in between too (0021).
 export async function addDeliverable(code: string, file: CheckedUpload): Promise<AddResult> {
   const session = await requireLabWriter();
   const order = await target(code);
   if (!order) return "not-found";
   if (!order.open) return "closed";
+  if (file.attach === "dataset" && (!order.dataset || !file.datasetId || file.datasetId !== order.dataset.id)) return "stale-version";
   if (order.dataset && !file.attach) return "attach";
   const version = file.attach === "dataset" ? order.dataset : null;
   const checked = Boolean(version && file.checked);
@@ -218,6 +222,7 @@ export async function addDeliverable(code: string, file: CheckedUpload): Promise
   } catch (error) {
     const sqlstate = (error as { code?: string }).code;
     if (sqlstate === "PT409") return "duplicate";
+    if (sqlstate === "55000" && version && /current released version/i.test((error as Error).message)) return "stale-version";
     if (sqlstate === "55000") return "closed";
     // Counts only: the message may name the client's folder.
     console.warn(`deliverables: add failed (${sqlstate ?? "storage"})`);
@@ -226,7 +231,8 @@ export async function addDeliverable(code: string, file: CheckedUpload): Promise
   return unconfirmed && ok === "added-visible" ? "added-unchecked" : ok;
 }
 
-// 0059 (Review 9): a lab writer confirms that a file on a dataset version carries no patient codes (admin.confirm_deliverable).
+// 0059 (Review 9): a lab writer confirms that a file on a dataset version carries no patient codes or patient names/terms
+// used by the client (admin.confirm_deliverable).
 export async function confirmDeliverable(id: string): Promise<void> {
   await requireLabWriter();
   if (live()) {

@@ -208,6 +208,7 @@ describe("live seam: the release contract through rpc and storage", () => {
     ],
     release_policy: [] as Record<string, unknown>[],
     dataset_privacy: [] as Record<string, unknown>[],
+    checked_workbook: [] as Record<string, unknown>[],
   });
   let tables: ReturnType<typeof rows>;
   beforeEach(() => {
@@ -275,6 +276,8 @@ describe("live seam: the release contract through rpc and storage", () => {
       project_id: null, companion_path: null, released_at: null, archived_at: null, archived_reason: null, created_at: "2026-11-07T16:00:00Z",
     });
     tables.dataset_privacy.push({ dataset_id: "ds-uuid", pseudonymised: true }); // built with pseudonyms (0058)
+    // checked by the Admin server under the current identifier scan (0059)
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 1, sha256: sha(full.bytes), identifier_scan: 1 });
     tables.signature.push({ id: "sig-1", dataset_id: "ds-uuid", user_id: "u-owner", role: "prepared", note: null, signed_at: "2026-11-07T16:10:00Z", archived_at: null },
       { id: "sig-2", dataset_id: "ds-uuid", user_id: "u-admin", role: "approved", note: "ok", signed_at: "2026-11-07T16:20:00Z", archived_at: null });
     rpc.mockResolvedValue({ data: [], error: null }); // admin.signature_notes (0059): no notes
@@ -466,6 +469,12 @@ describe("live seam: the release contract through rpc and storage", () => {
     await expect(releaseDataset({ datasetId: "ds-old" })).rejects.toThrow(/Dataset v3 was built before client pseudonyms.*Build a new version first/);
     expect(rpc).not.toHaveBeenCalled();
     tables.dataset_privacy[0].pseudonymised = true;
+    // 0059 Review 1 follow-up: with pseudonyms, but its attestation predates the current identifier scan (0058's record).
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: "a".repeat(64), identifier_scan: null });
+    await expect(signDataset({ datasetId: "ds-old", role: "prepared", note: null })).rejects.toThrow(/Dataset v3 was checked before the current identifier check.*Build a new version first/);
+    await expect(releaseDataset({ datasetId: "ds-old" })).rejects.toThrow(/Dataset v3 was checked before the current identifier check.*Build a new version first/);
+    expect(rpc).not.toHaveBeenCalled();
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: "a".repeat(64), identifier_scan: 1 });
     await signDataset({ datasetId: "ds-old", role: "prepared", note: null });
     expect(rpc).toHaveBeenLastCalledWith("sign_dataset", { p_dataset_id: "ds-old", p_role: "prepared", p_note: null });
   });

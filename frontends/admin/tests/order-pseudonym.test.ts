@@ -218,4 +218,13 @@ describe("one person, one pseudonym: a visit links a term already numbered to a 
     expect(() => assignClientPseudonyms(other, { patientIds: ["pat-other"], termKeys: [], patientTerms: [["pat-other", "patient:50"]] }, rank, [], keyOf))
       .toThrow(/two pseudonyms.*another person/);
   });
+  // Review 7 follow-up (0059): inside one request, a visit-linked sample's unnumbered term is the patient's before any
+  // term-only entry is numbered.
+  it("one request: a linked and an unlinked sample with the same unnumbered term share the patient's number; two patients with that term are refused", () => {
+    const numbers = assignClientPseudonyms({}, { patientIds: ["pat-yale"], termKeys: ["patient:31"], patientTerms: [["pat-yale", "patient:31"]] }, rank, [], keyOf);
+    expect(numbers["term:patient:31"]).toBe(numbers["patient:pat-yale"]);
+    expect(Math.max(...Object.values(numbers))).toBe(1);
+    expect(() => assignClientPseudonyms({}, { patientIds: ["pat-yale", "pat-other"], termKeys: ["patient:60"], patientTerms: [["pat-yale", "patient:60"], ["pat-other", "patient:60"]] }, rank, [], keyOf))
+      .toThrow(/two pseudonyms.*another person/);
+  });
 });

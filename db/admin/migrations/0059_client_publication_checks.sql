@@ -8,31 +8,53 @@
 --
 -- 1. Review 5: a dataset version built before 0058 (admin.dataset_privacy false or no row) is never signed or released:
 --    admin.sign_dataset and both forms of admin.release_dataset refuse it before anything changes, telling staff to
---    build a new version (the release notification is sent by the app only after release_dataset returns).
+--    build a new version (the release notification is sent by the app only after release_dataset returns). Review 1
+--    follow-up: nor a version whose files the Admin server attested before the current identifier check
+--    (admin.checked_workbook.identifier_scan, new here: null for every attestation recorded before 0059; 1 for 0059's
+--    scan of every client-readable cell for the client's patient codes and patient terms, frontends/admin
+--    src/lib/identifier-check.ts, set by admin.record_checked_workbook below).
 -- 2. Review 7: one person, one pseudonym. admin.assign_client_pseudonyms keeps its signature; a patient may now be given
 --    more than once: its first entry carries its code's person key (as in 0058), every further entry the person key of
 --    one of its samples' own patient terms (the sample has a visit of that patient). Such a term already numbered for the
 --    client gives a new patient its number; a term numbered apart from the patient's own number, or held by another
---    patient, refuses the whole call (nothing is numbered or linked) with the lab's message. A caller giving each patient
---    once gets exactly 0058's answer.
+--    patient, refuses the whole call (nothing is numbered or linked) with the lab's message. Inside one call, a sample's
+--    own term numbered nowhere yet is recorded against its patient's number before any term-only entry is numbered, so
+--    a visit-linked sample and an unlinked sample written as the same term share one number; a term on samples of two
+--    patients, or one the patient's number cannot take (it already carries another key) while the call also numbers it
+--    on its own, refuses the whole call. A caller giving each patient once gets exactly 0058's answer.
 -- 3. Quick check 5: admin.record_checked_workbook (the server's attestation, service role only) takes the pseudonyms the
 --    workbook uses and refuses, at that moment, any that one of the client's patient codes or patient terms spells
---    (admin.pseudonym_number_in), with the lab's message (frontends/admin src/lib/pseudonym.ts collisionProblem).
+--    (admin.pseudonym_number_in), with the lab's message (frontends/admin src/lib/pseudonym.ts collisionProblem). It
+--    records the current identifier scan (1) with the attestation.
 -- 4. Review 9a: a client member reads admin.signature rows only of its client's released, superseded or withdrawn
 --    versions built with pseudonyms (the client branch of 0058's dataset_read); nobody with the API role reads the free-
---    text note column (column privilege); lab staff read notes through admin.signature_notes.
+--    text columns note and archived_reason (the retraction reason; column privilege); lab staff read both through
+--    admin.signature_notes.
 -- 5. Review 9b: a lab file attached to a dataset version (admin.deliverable.dataset_id) reaches the client only once a lab
---    writer confirmed it carries no patient codes (confirmed_by / confirmed_at, set once by admin.confirm_deliverable).
+--    writer confirmed "I checked this file carries no patient codes or patient names/terms used by the client"
+--    (confirmed_by / confirmed_at, set once by admin.confirm_deliverable).
 --    A deliverable linked to no version keeps 0021's rule exactly.
 
 -- ---------------------------------------------------------------- 1. no signing or release of a version without pseudonyms
 
--- The refusal both functions raise (a version stored before 0058, or with no privacy row).
+-- Review 1 follow-up: the identifier scan the Admin server ran before it attested a workbook. Null: an attestation
+-- recorded before 0059 (0058 checked the FullName and pseudonym collisions only); 1: 0059's scan of every
+-- client-readable cell (frontends/admin src/lib/identifier-check.ts). Set once, with the row (checked_workbook is frozen).
+ALTER TABLE admin.checked_workbook ADD COLUMN IF NOT EXISTS identifier_scan smallint CHECK (identifier_scan >= 1);
+
+-- The refusal both functions raise (a version stored before 0058, or with no privacy row; or, Review 1 follow-up, whose
+-- files were attested before the current identifier check: no attestation of this order, version and workbook digest
+-- with identifier_scan).
 CREATE OR REPLACE FUNCTION admin.refuse_unpseudonymised(d admin.dataset) RETURNS void
   LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, admin AS $$
 BEGIN
   IF NOT admin.is_pseudonymised_version(d.id) THEN
     RAISE EXCEPTION 'dataset v% was built before client pseudonyms: its workbook carries patient terms and the client would see nothing. Build a new version first (Release: build dataset), then sign and release that one', d.version
+      USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM admin.checked_workbook w
+                  WHERE w.order_id = d.order_id AND w.version = d.version AND w.sha256 = d.sha256 AND w.identifier_scan IS NOT NULL) THEN
+    RAISE EXCEPTION 'dataset v% was checked before the current identifier check (every client-readable cell for the client''s patient codes and patient terms). Build a new version first (Release: build dataset), then sign and release that one', d.version
       USING ERRCODE = 'object_not_in_prerequisite_state';
   END IF;
 END $$;
@@ -172,12 +194,17 @@ END $$;
 -- ---------------------------------------------------------------- 2. assign_client_pseudonyms with the samples' own terms
 
 -- 0058's function. p_patient_ids may name a patient more than once: its first entry's key is its code's person key (null:
--- none), each later entry's key the person key of one of its samples' own patient terms. Everything else as in 0058.
+-- none), each later entry's key the person key of one of its samples' own patient terms. A key a patient's row takes is,
+-- in this order: its code's key when free and also numbered on its own in this call (p_term_keys), else a free term of
+-- its samples that this call also numbers on its own, else its code's key when free, else a free term of its samples.
+-- Everything else as in 0058.
 CREATE OR REPLACE FUNCTION admin.assign_client_pseudonyms(p_client_id uuid, p_patient_ids uuid[], p_patient_keys text[], p_term_keys text[])
   RETURNS jsonb
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, admin, pg_temp AS $$
 DECLARE c admin.client; v_patients uuid[]; v_terms text[]; v_bad int; v_next int; v_taken int[]; r record; s text;
         v_row admin.client_pseudonym; v_term admin.client_pseudonym; v_link admin.client_pseudonym; v_has boolean; v_free text; v_code text;
+        v_needed text; v_pkey_free boolean; v_key text; v_claim_terms text[] := '{}'; v_claim_patients uuid[] := '{}'; v_claim_codes text[] := '{}';
+        i int; v_other int; v_pseudonym text;
 BEGIN
   PERFORM admin.require_lab_writer('assign client pseudonyms');
   IF p_patient_ids IS NULL OR array_position(p_patient_ids, NULL) IS NOT NULL THEN
@@ -228,12 +255,16 @@ BEGIN
     v_has := FOUND;
     v_link := NULL;
     v_free := NULL;
+    v_needed := NULL;
     -- 0059: what the samples' own terms already carry. One person never gets a second number.
     FOREACH s IN ARRAY r.skeys LOOP
       CONTINUE WHEN s IS NOT DISTINCT FROM r.pkey;
       SELECT * INTO v_term FROM admin.client_pseudonym cp WHERE cp.client_id = c.id AND cp.term_key = s;
       IF NOT FOUND THEN
+        -- Numbered nowhere yet: this patient's (checked after the loop, before any term-only entry is numbered).
         v_free := coalesce(v_free, s);
+        IF v_needed IS NULL AND s = ANY (v_terms) THEN v_needed := s; END IF;
+        v_claim_terms := v_claim_terms || s; v_claim_patients := v_claim_patients || r.pid; v_claim_codes := v_claim_codes || r.code;
         CONTINUE;
       END IF;
       IF v_has AND v_term.id = v_row.id THEN CONTINUE; END IF;
@@ -249,14 +280,14 @@ BEGIN
       v_link := v_term;
     END LOOP;
 
+    -- The key this patient's row takes (see above); null: none.
+    v_pkey_free := r.pkey IS NOT NULL AND NOT EXISTS (SELECT 1 FROM admin.client_pseudonym cp WHERE cp.client_id = c.id AND cp.term_key = r.pkey);
+    v_key := CASE WHEN v_pkey_free AND r.pkey = ANY (v_terms) THEN r.pkey WHEN v_needed IS NOT NULL THEN v_needed
+                  WHEN v_pkey_free THEN r.pkey ELSE v_free END;
     IF v_has THEN
-      -- A patient numbered before its key was known takes the key (its code's first, else a free term of its samples),
-      -- unless another person holds it.
-      IF v_row.term_key IS NULL AND r.pkey IS NOT NULL
-         AND NOT EXISTS (SELECT 1 FROM admin.client_pseudonym cp WHERE cp.client_id = c.id AND cp.term_key = r.pkey) THEN
-        UPDATE admin.client_pseudonym SET term_key = r.pkey WHERE id = v_row.id;
-      ELSIF v_row.term_key IS NULL AND v_free IS NOT NULL THEN
-        UPDATE admin.client_pseudonym SET term_key = v_free WHERE id = v_row.id;
+      -- A patient numbered before its key was known takes the key, unless another person holds it.
+      IF v_row.term_key IS NULL AND v_key IS NOT NULL THEN
+        UPDATE admin.client_pseudonym SET term_key = v_key WHERE id = v_row.id;
       END IF;
       CONTINUE;
     END IF;
@@ -278,11 +309,26 @@ BEGIN
     END IF;
     v_next := v_next + 1;
     WHILE v_next = ANY (v_taken) LOOP v_next := v_next + 1; END LOOP;
-    -- The code's key goes with the patient unless another patient already holds it (a duplicate code: never guessed
-    -- between); else a term of its samples nobody holds.
+    -- The key above goes with the patient (a code's key another patient already holds, a duplicate code, never: never
+    -- guessed between).
     INSERT INTO admin.client_pseudonym (client_id, patient_id, term_key, number, created_by)
-    VALUES (c.id, r.pid, CASE WHEN r.pkey IS NOT NULL AND NOT EXISTS (SELECT 1 FROM admin.client_pseudonym cp WHERE cp.client_id = c.id AND cp.term_key = r.pkey)
-                              THEN r.pkey ELSE v_free END, v_next, auth.uid());
+    VALUES (c.id, r.pid, v_key, v_next, auth.uid());
+  END LOOP;
+  -- 0059 (Review 7 follow-up), before any term-only entry is numbered: each sample term that was numbered nowhere is one
+  -- patient's only, and one this call also numbers on its own went with that patient's number.
+  FOR i IN 1 .. coalesce(cardinality(v_claim_terms), 0) LOOP
+    v_other := (SELECT min(k.n) FROM unnest(v_claim_terms, v_claim_patients) WITH ORDINALITY AS k(t, p, n)
+                 WHERE k.t = v_claim_terms[i] AND k.p <> v_claim_patients[i]);
+    IF v_other IS NOT NULL THEN
+      RAISE EXCEPTION 'one person would carry two pseudonyms: the client''s own term % is written on samples of two people (patients % and %). Nothing was built: check those samples'' visits (Patients) or their PatientTerm (the order''s sample registry), then build again',
+        v_claim_terms[i], v_claim_codes[i], v_claim_codes[v_other] USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF v_claim_terms[i] = ANY (v_terms)
+       AND NOT EXISTS (SELECT 1 FROM admin.client_pseudonym cp WHERE cp.client_id = c.id AND cp.term_key = v_claim_terms[i]) THEN
+      SELECT cp.pseudonym INTO v_pseudonym FROM admin.client_pseudonym cp WHERE cp.client_id = c.id AND cp.patient_id = v_claim_patients[i];
+      RAISE EXCEPTION 'one person would carry two pseudonyms: patient % is %, and the client''s own term % of one of its samples is also on a sample linked to no visit, which would be numbered apart (% already carries another key). Nothing was built: link that sample to its visit (Patients) or correct its PatientTerm (the order''s sample registry), then build again',
+        v_claim_codes[i], v_pseudonym, v_claim_terms[i], v_pseudonym USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
   END LOOP;
   FOR r IN SELECT t.k FROM unnest(v_terms) WITH ORDINALITY AS t(k, n)
             WHERE NOT EXISTS (SELECT 1 FROM admin.client_pseudonym cp WHERE cp.client_id = c.id AND cp.term_key = t.k) ORDER BY t.n
@@ -305,7 +351,7 @@ END $$;
 -- The seven-argument form (0058) did not recheck: dropped, so no caller skips it.
 DROP FUNCTION IF EXISTS admin.record_checked_workbook(uuid, uuid, uuid, int, text, text, text);
 -- 0058's function, plus p_pseudonyms (every pseudonym the workbook carries; an empty list for none): refused when one of
--- the client's patient codes or patient terms, as they are now, spells one of them.
+-- the client's patient codes or patient terms, as they are now, spells one of them; and the current identifier scan.
 CREATE OR REPLACE FUNCTION admin.record_checked_workbook(p_user uuid, p_order_id uuid, p_study_id uuid, p_version int,
                                                         p_sha256 text, p_analysis_sha256 text, p_companion_sha256 text,
                                                         p_pseudonyms text[]) RETURNS uuid
@@ -356,8 +402,9 @@ BEGIN
     RAISE EXCEPTION '% % how this client also writes a patient code or patient term of its own (%): the client could take one person for another. Change that code or term in Admin (Patients or the order''s sample registry) and build again.',
       v_names, CASE WHEN v_hits = 1 THEN 'is' ELSE 'are' END, v_texts USING ERRCODE = 'PX409';
   END IF;
-  INSERT INTO admin.checked_workbook (client_id, order_id, study_id, version, sha256, analysis_sha256, companion_sha256, checked_for)
-  VALUES (v_client, p_order_id, p_study_id, p_version, p_sha256, p_analysis_sha256, p_companion_sha256, p_user)
+  -- identifier_scan 1: the Admin server, the only caller, ran 0059's identifier scan before it calls this.
+  INSERT INTO admin.checked_workbook (client_id, order_id, study_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan)
+  VALUES (v_client, p_order_id, p_study_id, p_version, p_sha256, p_analysis_sha256, p_companion_sha256, p_user, 1)
   RETURNING id INTO v_id;
   RETURN v_id;
 END $$;
@@ -375,18 +422,22 @@ CREATE POLICY signature_read ON admin.signature FOR SELECT TO authenticated
              AND EXISTS (SELECT 1 FROM admin.dataset d
                           WHERE d.id = signature.dataset_id AND d.status IN ('released', 'superseded', 'withdrawn')
                             AND admin.is_pseudonymised_version(d.id))));
--- Every column but the free-text note (UPDATE of archived_at / archived_reason, 0006, is kept).
+-- Every column but the free-text note and the free-text retraction reason (UPDATE of archived_at / archived_reason,
+-- 0006, is kept: a signer still retracts with a reason, and a client still sees that a signature was retracted).
 REVOKE SELECT ON admin.signature FROM authenticated;
-GRANT SELECT (id, created_at, archived_at, archived_reason, client_id, dataset_id, user_id, role, signed_at) ON admin.signature TO authenticated;
+GRANT SELECT (id, created_at, archived_at, client_id, dataset_id, user_id, role, signed_at) ON admin.signature TO authenticated;
 
--- The notes of these versions' signatures, for lab staff only (the release page). Signatures without a note: no row.
-CREATE OR REPLACE FUNCTION admin.signature_notes(p_dataset_ids uuid[]) RETURNS TABLE (id uuid, note text)
+-- The notes and retraction reasons of these versions' signatures, for lab staff only (the release page). Signatures
+-- with neither: no row. (Dropped first: an earlier draft of 0059 returned the note only.)
+DROP FUNCTION IF EXISTS admin.signature_notes(uuid[]);
+CREATE FUNCTION admin.signature_notes(p_dataset_ids uuid[]) RETURNS TABLE (id uuid, note text, archived_reason text)
   LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, admin AS $$
 BEGIN
   IF NOT admin.is_lab_staff(auth.uid()) THEN
     RAISE EXCEPTION 'signature notes are read by lab staff only' USING ERRCODE = 'insufficient_privilege';
   END IF;
-  RETURN QUERY SELECT s.id, s.note FROM admin.signature s WHERE s.dataset_id = ANY (p_dataset_ids) AND s.note IS NOT NULL ORDER BY s.id;
+  RETURN QUERY SELECT s.id, s.note, s.archived_reason FROM admin.signature s
+                WHERE s.dataset_id = ANY (p_dataset_ids) AND (s.note IS NOT NULL OR s.archived_reason IS NOT NULL) ORDER BY s.id;
 END $$;
 REVOKE EXECUTE ON FUNCTION admin.signature_notes(uuid[]) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION admin.signature_notes(uuid[]) TO authenticated;
@@ -395,6 +446,7 @@ GRANT EXECUTE ON FUNCTION admin.signature_notes(uuid[]) TO authenticated;
 
 ALTER TABLE admin.deliverable ADD COLUMN IF NOT EXISTS confirmed_by uuid REFERENCES auth.users;
 ALTER TABLE admin.deliverable ADD COLUMN IF NOT EXISTS confirmed_at timestamptz;
+COMMENT ON COLUMN admin.deliverable.confirmed_at IS 'When a lab writer stated, for a file attached to a dataset version: "I checked this file carries no patient codes or patient names/terms used by the client" (0059, admin.confirm_deliverable).';
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'deliverable_confirmed_pair' AND conrelid = 'admin.deliverable'::regclass) THEN
     ALTER TABLE admin.deliverable ADD CONSTRAINT deliverable_confirmed_pair CHECK ((confirmed_by IS NULL) = (confirmed_at IS NULL));
@@ -417,12 +469,14 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- A lab writer states that a file attached to a dataset version carries no patient codes. Once; again changes nothing.
+-- A lab writer states that a file attached to a dataset version carries no patient codes or patient names/terms used by
+-- the client (the client's patient codes and its own patient terms, as the workbook check reads them). Once; again
+-- changes nothing.
 CREATE OR REPLACE FUNCTION admin.confirm_deliverable(p_deliverable_id uuid) RETURNS void
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, admin AS $$
 DECLARE d admin.deliverable;
 BEGIN
-  PERFORM admin.require_lab_writer('confirm a file carries no patient codes');
+  PERFORM admin.require_lab_writer('confirm a file carries no patient codes or patient terms of the client');
   d := admin.lock_live_deliverable(p_deliverable_id);
   IF d.dataset_id IS NULL THEN
     RAISE EXCEPTION 'only a file attached to a dataset version needs this check; an order file is shown as it is' USING ERRCODE = '22023';

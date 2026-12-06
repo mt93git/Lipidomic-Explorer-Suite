@@ -43,7 +43,7 @@ export function LabDeliverables({ code, items, dataset, open, notice, example, r
           <ActionForm action={setDeliverableVisibilityAction} submit={item.visibleToClient ? "Hide from client" : "Show to client"} pendingLabel="Saving…" secondary={item.visibleToClient}>
             <input type="hidden" name="code" value={code} /><input type="hidden" name="deliverableId" value={item.id} /><input type="hidden" name="visible" value={String(!item.visibleToClient)} />
           </ActionForm>
-          {item.datasetVersion !== null && !item.confirmedAt && <ActionForm action={confirmDeliverableAction} submit="I checked: no patient codes" pendingLabel="Saving…" secondary>
+          {item.datasetVersion !== null && !item.confirmedAt && <ActionForm action={confirmDeliverableAction} submit="I checked: no patient codes or patient names/terms" pendingLabel="Saving…" secondary>
             <input type="hidden" name="code" value={code} /><input type="hidden" name="deliverableId" value={item.id} />
           </ActionForm>}
           <ActionForm action={retireDeliverableAction} submit="Retire" pendingLabel="Retiring…" secondary>
@@ -62,8 +62,9 @@ export function LabDeliverables({ code, items, dataset, open, notice, example, r
         <small>PDF, PNG, JPEG, SVG, XLSX or CSV, {example ? "5 MB at most in the demo" : "50 MB at most"}.</small></div>
       {dataset && <fieldset className={`field ${styles.wide}`}><legend className="field-label">This file is</legend>
         <label className={styles.check}><input type="radio" name="attach" value="order" required /> Order file, independent of the dataset</label>
-        <label className={styles.check}><input type="radio" name="attach" value="dataset" required /> Attach to dataset v{dataset.version} (the client sees it once you confirm it carries no patient codes)</label>
-        <label className={styles.check}><input type="checkbox" name="checked" /> I checked this file carries no patient codes</label>
+        <input type="hidden" name="dataset_id" value={dataset.id} />
+        <label className={styles.check}><input type="radio" name="attach" value="dataset" required /> Attach to dataset v{dataset.version} (the client sees it once you confirm it carries no patient codes or patient names/terms)</label>
+        <label className={styles.check}><input type="checkbox" name="checked" /> I checked this file carries no patient codes or patient names/terms used by the client</label>
       </fieldset>}
       <label className={`${styles.check} ${styles.wide}`}><input type="checkbox" name="visible" /> Show to the client now</label>
       <div className={styles.wide}><button className="button secondary">Add file</button></div>
