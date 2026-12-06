@@ -91,11 +91,12 @@ export function rosterPatients(patients: readonly Pick<Patient, "id" | "code" | 
 }
 
 // A patient's tubes as Receive a tube's side panel writes them: "Days 0, 14 · 3 tubes · 1 day pending", or "No tube yet".
+// A3-18: los tubos sin día de un donante no están pendientes: "1 with no day".
 export function tubeSummary(patient: IntakePatient): string {
   const tubes = patient.days.length + patient.pending;
   if (!tubes) return "No tube yet";
   return [patient.days.length ? `Days ${[...patient.days].sort((a, b) => a - b).join(", ")}` : null, plural(tubes, "tube"),
-    patient.pending ? `${plural(patient.pending, "day")} pending` : null].filter(Boolean).join(" · ");
+    patient.pending ? (patientKind(patient.code) === "donor" ? `${patient.pending} with no day` : `${plural(patient.pending, "day")} pending`) : null].filter(Boolean).join(" · ");
 }
 
 // admin.receive_tube over the demo's records: the same patient (case-insensitive), a dated draw reused, a pending draw
@@ -112,6 +113,8 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   if (input.createOnly) refuseTakenCode(input, own.map(code => ({ code, archived: false })));
   // The standard name again, on the stored person if there is one (its stored spelling), as the live data layer does.
   const code = storedPatientCode(input, own);
+  // A3-18 (revisión u21): el tubo de un donante no tiene día, sea cual sea el día enviado, como en vivo.
+  const day = patientKind(code) === "donor" ? null : input.day;
   let patient = patients.find(item => item.clientId === clientId && item.code.toLowerCase() === code.toLowerCase());
   const patientCreated = !patient;
   if (!patient) {
@@ -120,10 +123,10 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   }
   const receivedOn = input.receivedOn ?? options.today ?? labToday();
   const index = visits.findIndex(visit => visit.patientId === patient.id
-    && (input.day === null ? visit.day === null && visit.receivedOn === receivedOn : visit.day === input.day));
+    && (day === null ? visit.day === null && visit.receivedOn === receivedOn : visit.day === day));
   const visitCreated = index < 0;
   const visit: Visit = visitCreated
-    ? { id: nextId(), patientId: patient.id, day: input.day, label: null, orderCode: input.orderCode, receivedOn, requestedFor: [] }
+    ? { id: nextId(), patientId: patient.id, day, label: null, orderCode: input.orderCode, receivedOn, requestedFor: [] }
     : visits[index];
   const merged = mergeDemoRequests(visit, patient.code,
     { requestedBy: input.requestedBy ?? null, requestedFor: input.requestedFor ?? [], partnerRecipient: input.partnerRecipient ?? null },
@@ -132,7 +135,7 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   return {
     state: { ...state, patients, visits },
     result: {
-      patient: patient.code, day: input.day, patientCreated, visitCreated, visitId: merged.id, receivedOn: merged.receivedOn ?? null,
+      patient: patient.code, day, patientCreated, visitCreated, visitId: merged.id, receivedOn: merged.receivedOn ?? null,
       token: merged.tubeToken ?? null, issue: merged.tubeIssue ?? null, requestedFor: merged.requestedFor ?? [], readBack: true, storedCode: patient.code,
       comment: tubeComment(merged),
     },
@@ -142,7 +145,7 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
 // "Yale-012 · day pending" or "SYN-001 · day 21" for "Last recorded: …" after Confirm (the side panel shows a new patient);
 // "Tube saved · day pending" when the stored code could not be read back.
 export function tubeMessage(result: TubeResult): string {
-  const visit = result.day === null ? "day pending" : `day ${result.day}${result.visitCreated ? "" : " (visit already there)"}`;
+  const visit = result.day === null ? (result.patient && donorWithoutDay(result.patient, null) ? "no day" : "day pending") : `day ${result.day}${result.visitCreated ? "" : " (visit already there)"}`;
   return `${result.patient ?? "Tube saved"} · ${visit}`;
 }
 
@@ -162,6 +165,13 @@ export function intakeDraws(patients: readonly Pick<Patient, "id" | "code">[], v
 export type { PatientKind } from "./sample-label";
 export const patientKind = (code: string): PatientKind => personParts(code)?.kind === "donor" ? "donor" : "patient";
 export const kindLabel = (kind: PatientKind) => kind === "donor" ? "Donor" : "Patient";
+// A3-18 (auditoría del 2026-12-04, decisión del coordinador): un donante no tiene curso clínico, así que su tubo no tiene
+// día; se guarda con day null como hoy (sin inventar un valor) y no es "Day pending". El donante se reconoce por el
+// código, como en todas partes (patientKind), también uno guardado a la antigua (D-7, Donor_007). Sin migración.
+export const NO_DAY_DONOR = "No day (donor)";
+export const donorWithoutDay = (code: string, day: number | null | undefined) => day === null && patientKind(code) === "donor";
+// Lo que cuenta o lista "day pending": un tubo sin día que no es de un donante.
+export const dayPending = (code: string, day: number | null | undefined) => day === null && patientKind(code) !== "donor";
 // The kind of the client's last reception, or null without one.
 export const lastKind = (draws: readonly IntakeDraw[]): PatientKind | null => draws.length ? patientKind(draws[draws.length - 1].code) : null;
 

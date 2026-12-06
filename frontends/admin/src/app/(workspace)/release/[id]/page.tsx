@@ -3,7 +3,8 @@ import Link from "@/components/app-link";
 import { Digest } from "@/components/digest";
 import { Moment } from "@/components/moment";
 import { notFound } from "next/navigation";
-import { DataError, getDataset, readDatasetWorkbook, type DatasetFile, type DatasetRecord, type ReleaseView } from "@/lib/data/release";
+import { DataError, clientOpensNexo, getDataset, readDatasetWorkbook, releasedWorkbookShare, type DatasetFile, type DatasetRecord, type ReleaseView, type WorkbookShare } from "@/lib/data/release";
+import { FilesForClientLink, WorkbookWaitingNotice, workbookKept, workbookMissing, workbookWaiting } from "@/components/release-workbook-notice";
 import { withBasePath } from "@/lib/base-path";
 import { formatLabInstant } from "@/lib/lab-time";
 import {
@@ -21,14 +22,20 @@ type Params = { id: string };
 type Query = { built?: string; signed?: string; released?: string; withdrawn?: string; superseded?: string; sheet?: string };
 
 // The outcome of the last action, as a success banner with the next step; the dataset is what the page shows.
-function Banner({ query, view, met, missing }: { query: Query; view: ReleaseView; met: boolean; missing: number }) {
+// share (A3-17): null cuando el cliente abre la versión en Nexo; si no, dónde está el libro de análisis en Files.
+function Banner({ query, view, met, missing, share }: { query: Query; view: ReleaseView; met: boolean; missing: number; share: WorkbookShare | null }) {
   const { dataset } = view;
   const next = (href: string, label: string) => <Link className="button secondary" href={href}>{label}</Link>;
   if (query.built) return <p className="notice success" role="status"><strong>Dataset v{dataset.version} built for {dataset.orderCode}.</strong> Three files recorded with their digests. It can now be signed.{next("#signatures-title", "Signatures →")}</p>;
   // P2 of the sweep (2026-12-05): the last signature the policy needs ends the signing, a moment beside the saved drawing.
   if (query.signed && met) return <Moment title={`Signature recorded on dataset v${dataset.version}.`}>The policy count is met; it can be released.{next("#release-actions", "Release it →")}</Moment>;
   if (query.signed) return <p className="notice success" role="status"><strong>Signature recorded on dataset v{dataset.version}.</strong> {met ? "The policy count is met; it can be released." : `${missing} more signature${missing === 1 ? "" : "s"} by a different eligible person before release.`}{met && next("#release-actions", "Release it →")}</p>;
-  if (query.released) return <p className="notice success" role="status"><strong>Dataset v{dataset.version} released.</strong> {dataset.orderCode} is now Released; the client can open it in Nexo.{next(`/datasets?order=${dataset.orderCode}`, "Datasets →")}</p>;
+  if (query.released && !share) return <p className="notice success" role="status"><strong>Dataset v{dataset.version} released.</strong> {dataset.orderCode} is now Released; the client can open it in Nexo.{next(`/datasets?order=${dataset.orderCode}`, "Datasets →")}</p>;
+  if (query.released) {
+    const files = share === "waiting" ? workbookWaiting : share === "missing" ? workbookMissing : null;
+    return <p className="notice success" role="status"><strong>Dataset v{dataset.version} released.</strong> {dataset.orderCode} is now Released.{files && ` ${files}`}
+      {files ? <FilesForClientLink orderCode={dataset.orderCode} /> : next(`/datasets?order=${dataset.orderCode}`, "Datasets →")}</p>;
+  }
   if (query.withdrawn) return <p className="notice error" role="status"><strong>Dataset v{dataset.version} withdrawn.</strong></p>;
   if (query.superseded) return <p className="notice" role="status">Dataset v{dataset.version} is now superseded.</p>;
   return null;
@@ -102,6 +109,11 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
     ? policy.eligibleSigners.map(userId => people.find(person => person.userId === userId)?.name ?? `${userId.slice(0, 8)}…`).join(", ")
     : "any lab Owner or Admin";
   const nexo = nexoDatasetLink(process.env.NEXT_PUBLIC_NEXO_URL, dataset, mayOpenInNexo(session.view));
+  // A3-17: una versión publicada vigente cuyo cliente no abre Nexo dice dónde está su libro de análisis en Files.
+  // Revisión u21: la regla de Nexo del portal del cliente (hallazgo 4); una versión que ya no es la vigente dice si su
+  // libro sigue en Files (hallazgo 3).
+  const opensNexo = await clientOpensNexo(dataset);
+  const share = await releasedWorkbookShare(dataset, !newer.length, opensNexo);
   const sheet = previewSheetName(query.sheet);
   let preview: Preview | null = null;
   let stored: Buffer | null = null;
@@ -146,7 +158,9 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
         {dataset.status === "released" && nexo && <a className="button" href={nexo} target="_blank" rel="noreferrer">Open in Nexo</a>}
       </div>
     </div>
-    <Banner query={query} view={view} met={progress.met} missing={progress.missing} />
+    <Banner query={query} view={view} met={progress.met} missing={progress.missing} share={share} />
+    {share === "waiting" && !query.released && <WorkbookWaitingNotice orderCode={dataset.orderCode} />}
+    {share === "kept" && <WorkbookWaitingNotice orderCode={dataset.orderCode} text={workbookKept} />}
     {dataset.status === "withdrawn" && !query.withdrawn && <p className="notice error" role="status"><strong>Withdrawn{dataset.archivedAt ? ` ${formatLabInstant(dataset.archivedAt)}` : ""}.</strong>{dataset.archivedReason ? ` ${dataset.archivedReason}` : ""}</p>}
     {dataset.status === "superseded" && <p className="notice">{dataset.archivedReason ?? "Superseded"}{dataset.archivedAt ? ` · ${formatLabInstant(dataset.archivedAt)}` : ""}.</p>}
 
@@ -180,7 +194,8 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
               </li>)}
             </ul>
             {!dataset.signatures.length && !pending.length && <p className="muted">No signature yet.</p>}
-            {(!demoActors || dataset.status !== "built") && <p className={styles.turnNote}>{turn.reason}{turn.action === "release" && " Releasing freezes this version and lets the client's people open it in Nexo."}</p>}
+            {(!demoActors || dataset.status !== "built") && <p className={styles.turnNote}>{turn.reason}{turn.action === "release" && (opensNexo ? " Releasing freezes this version and lets the client's people open it in Nexo."
+              : " Releasing freezes this version. The client cannot open Nexo, so its analysis workbook will wait in Files for the client for your confirmation.")}</p>}
             <p className={styles.rule}>{signersRule(policy.requiredSignatures, dataset.version)}</p>
             <p className={styles.eligible}>Eligible under the current policy: {eligibleNames}.{demoActors ? " Example workspace: each Sign button acts as that demo person." : ""}</p>
           </div>

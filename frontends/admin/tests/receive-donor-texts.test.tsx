@@ -26,12 +26,14 @@ describe("Receive a tube says donor when Donor is chosen", () => {
     expect(suggestDay("SYN-001", people, 7)).toEqual({ day: 14, note: "(last visit 7 + usual gap 7)" });
   });
 
-  it("after reading Donor-7 the Day of the draw step says new donor", () => {
+  // A3-18: a donor's tube has no day: the day step is the one line "No day (donor)".
+  it("after reading Donor-7 the label says new donor and the day step is No day (donor)", () => {
     page();
     fireEvent.click(screen.getByRole("radio", { name: "Donor" }));
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "Donor-7" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
-    expect(screen.getByText("New donor for this client: enter the day of this visit.")).toBeVisible();
+    expect(screen.queryByText("New donor for this client: enter the day of this visit.")).toBeNull();
+    expect(screen.getByRole("heading", { name: "No day (donor)" })).toBeVisible();
     expect(screen.getByText("New donor for Example Cedar")).toBeVisible();
   });
 });

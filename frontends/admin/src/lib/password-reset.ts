@@ -12,6 +12,9 @@ const HOUR = 3_600_000;
 export const RESET_SENT = "If that email has an account, a reset link is on its way. It works once, for one hour.";
 export const RESET_DONE = "Password changed. Sign in with your new password.";
 export const ACTIVATE_DONE = "Password chosen. Sign in with your email and the new password.";
+// A3-19: the notice when the automatic sign-in after setting a password did not work (/sign-in?password=set, and the
+// invitation page).
+export const PASSWORD_SET = "Your password is set. Sign in to continue.";
 
 export function validateResetEmail(input: string): { email: string } | { error: string } {
   const email = input.trim().toLowerCase();

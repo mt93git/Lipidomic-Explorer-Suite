@@ -9,7 +9,7 @@ import { RemoveAtlasRequest, VisitAtlasActions } from "@/components/visit-atlas-
 import { isAtlasBridgeCode } from "@/lib/atlas-file-name";
 import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
 import { formatLabInstant } from "@/lib/lab-time";
-import { tubeComment } from "@/lib/study-intake";
+import { donorWithoutDay, NO_DAY_DONOR, tubeComment } from "@/lib/study-intake";
 import { dayHeading, patientTubes, statusLabel, type PatientOverview } from "@/lib/study-view";
 import styles from "./study.module.css";
 
@@ -52,15 +52,17 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
       {tubes.length === 0
         ? <div className="empty-state"><Spot name="empty" /><p>No tube yet. <Link href={`/receive?client=${encodeURIComponent(overview.clientId)}&patient=${encodeURIComponent(patient.code)}`}>Receive a tube for {patient.code}</Link></p></div>
         : <ol className={styles.tubes} aria-label="Tubes">{tubes.map(({ visit, atlas: code, groups }) => {
-          const heading = dayHeading(visit.day);
+          // A3-18: el tubo de un donante no tiene día: "No day (donor)", nunca "Day pending".
+          const noDay = donorWithoutDay(patient.code, visit.day);
+          const heading = noDay ? NO_DAY_DONOR : dayHeading(visit.day);
           const requested = isAtlasRequested(visit);
           const lipidomics = Boolean(visit.requestedFor?.includes("lipidomics"));
           // Step 3 of the prototype plan: a day badge (its visit label under it), then "Received <date>" and the tube's lines.
           return <li className={styles.tube} key={visit.id} id={`visit-${visit.id}`}>
-            <h3 className={styles.dayBadge} data-pending={visit.day === null ? "true" : undefined}>{visit.day === null ? <>Day<small> pending</small></> : heading}{visit.label && <small><span className="sr-only"> · </span>{visit.label}</small>}</h3>
+            <h3 className={styles.dayBadge} data-pending={visit.day === null && !noDay ? "true" : undefined}>{noDay ? heading : visit.day === null ? <>Day<small> pending</small></> : heading}{visit.label && <small><span className="sr-only"> · </span>{visit.label}</small>}</h3>
             <div className={styles.tubeBody}>
             <p className={styles.tubeTitle}>{visit.receivedOn ? `Received ${showDay(visit.receivedOn)}` : "Reception date not recorded"}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</p>
-            {visit.day === null
+            {noDay ? <p className={styles.code}>No day code: a donor&apos;s movies go to the Atlas as a healthy donor.</p> : visit.day === null
               ? <p className={styles.code}>No Atlas code yet: the day is pending.</p>
               : <p className={styles.code} data-error={code.error !== null}>
                 {code.error === null ? <>Atlas code <span className="mono">{code.code}</span></> : <>No Atlas code: {code.error}</>}

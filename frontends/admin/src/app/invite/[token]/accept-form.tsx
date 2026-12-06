@@ -1,20 +1,30 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
 import Link from "@/components/app-link";
 import { FormAlert } from "@/components/error-summary";
+import { leaveApp } from "@/lib/leave-app";
 import { signInHref } from "@/lib/return-path";
 import { acceptInvitationAction, acceptMyInvitationAction } from "./actions";
 
 // next (both forms): a Nexo path (already checked) to continue to once the invitation is accepted.
 export function AcceptForm({ token, email, minPassword, next }: { token: string; email: string; minPassword: number; next?: string }) {
   const [state, action, pending] = useActionState(acceptInvitationAction, {});
+  // A3-19: ya dentro, una ruta de Nexo se abre como en el formulario de inicio de sesión (el enlace queda por si no).
+  useEffect(() => { if (state.next) leaveApp(state.next); }, [state.next]);
+  if (state.next) return <p className="notice success" role="status">Signed in. <a href={state.next}>Continue to Nexo →</a></p>;
+  if (state.signIn) return <div role="status">
+    {/* Las mismas palabras que PASSWORD_SET (lib/password-reset.ts, que no se importa en el navegador: usa node:crypto). */}
+    <p className="notice success">Your password is set. Sign in to continue.</p>
+    <Link className="button" href={signInHref(next)}>Sign in →</Link>
+  </div>;
   if (state.email) return <div role="status">
     <p className="notice success"><strong>Your account is ready.</strong> Sign in with {state.email} and the password you chose.</p>
     <Link className="button" href={signInHref(next)}>Sign in →</Link>
   </div>;
   return <form action={action} aria-busy={pending}>
     <input type="hidden" name="token" value={token} />
+    {next && <input type="hidden" name="next" value={next} />}
     <input type="email" name="username" value={email} autoComplete="username" readOnly hidden />
     <label className="field"><span className="field-label">Password</span>
       <input name="password" type="password" autoComplete="new-password" minLength={minPassword} required aria-describedby="password-help" /></label>

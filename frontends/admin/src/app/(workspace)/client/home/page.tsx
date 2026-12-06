@@ -8,8 +8,7 @@ import { clientNexoAccess } from "@/lib/data/clients";
 import { countClientDeliverables } from "@/lib/data/deliverables";
 import { getClientContact } from "@/lib/data/order-requests";
 import { LabContact } from "@/components/lab-contact";
-import { clientMayOpenNexo } from "@/lib/deliverables";
-import { mayOpenInNexo, nexoDatasetLink } from "@/lib/release";
+import { clientNexoLink } from "@/lib/release";
 import { requireWorkspace } from "@/lib/session";
 import styles from "@/components/client-portal.module.css";
 
@@ -17,7 +16,9 @@ export const metadata: Metadata = { title: "Your orders" };
 
 // Client home: the selected client's orders, each at its client-facing step, and the datasets released to it.
 // ?requested=ORD059 after Request an order. A request the lab declined stays in the list, closed, with its reason.
-// Released datasets say how many files the client has; "you can open" only while this client can open Nexo.
+// Released datasets say how many files the client has. Revisión u21b (hallazgo 4): "Datasets you can open" y los enlaces
+// salen de clientNexoLink, la misma regla que la página del pedido y Release (URL de Nexo, puerta del entorno, interruptor
+// del lab); sin ningún enlace, no se dice.
 export default async function ClientHomePage({ searchParams }: { searchParams: Promise<{ requested?: string }> }) {
   const session = await requireWorkspace("client");
   const client = session.selectedClient;
@@ -29,11 +30,13 @@ export default async function ClientHomePage({ searchParams }: { searchParams: P
   const { requested } = await searchParams;
   const sent = requested && /^ORD\d{3,}$/.test(requested) ? requested : null;
   const [orders, nexoAccess, fileCounts, contact] = await Promise.all([listClientOrders(client.id), clientNexoAccess(client.id), countClientDeliverables(client.id), getClientContact()]);
-  const opensNexo = clientMayOpenNexo(mayOpenInNexo("client"), nexoAccess);
   const counts = homeCounts(orders);
   const mayRequest = mayRequestOrders(client.role);
   const inProgress = orders.filter(order => !declined(order) && stepOf(order) < 6).concat(orders.filter(declined));
   const released = orders.filter(order => !declined(order) && stepOf(order) === 6);
+  const nexoLinks = new Map(released.map(order => [order.code, clientNexoLink(order.release?.datasetId, nexoAccess)]));
+  // "Datasets you can open" solo si se abren todos los publicados; si no, el rótulo general (comprobación final de 0062).
+  const opensNexo = released.length > 0 && [...nexoLinks.values()].every(Boolean);
   const tiles = [
     { title: "Waiting for the lab", value: counts.waitingForLab, note: "Requests the lab has not answered yet" },
     { title: "Waiting for your samples", value: counts.waitingForSamples, note: "Accepted: ship with the order code" },
@@ -58,7 +61,7 @@ export default async function ClientHomePage({ searchParams }: { searchParams: P
         </section>
         <section className="panel" aria-labelledby="datasets-title">
           <div className="eyebrow">Released</div><h2 id="datasets-title">Datasets</h2>
-          {released.length ? <ul className={styles.list}>{released.map(order => <DatasetRow order={order} opensNexo={opensNexo} files={fileCounts.get(order.code) ?? 0} key={order.code} />)}</ul>
+          {released.length ? <ul className={styles.list}>{released.map(order => <DatasetRow order={order} nexo={nexoLinks.get(order.code) ?? null} files={fileCounts.get(order.code) ?? 0} key={order.code} />)}</ul>
             : <p className="muted">No dataset has been released yet.</p>}
         </section>
       </div>
@@ -91,11 +94,10 @@ function OrderRow({ order }: { order: ClientOrder }) {
   </li>;
 }
 
-// Open in Nexo needs the environment gate and the lab's switch for this client (F4, decision 1). files: how many the
-// client sees for the order.
-function DatasetRow({ order, opensNexo, files }: { order: ClientOrder; opensNexo: boolean; files: number }) {
+// nexo: el enlace Open in Nexo del pedido (clientNexoLink, decisión 1 de F4) o null. files: cuántos archivos ve el cliente
+// del pedido.
+function DatasetRow({ order, nexo, files }: { order: ClientOrder; nexo: string | null; files: number }) {
   const release = order.release;
-  const nexo = release?.datasetId ? nexoDatasetLink(process.env.NEXT_PUBLIC_NEXO_URL, { id: release.datasetId, status: "released" }, opensNexo) : null;
   const what = !release ? "Released" : release.retired ? `Dataset v${release.version} ${release.retired.status}`
     : `Dataset v${release.version}${release.releasedAt ? ` · released ${clientDay(release.releasedAt, true)}` : ""}`;
   return <li className={styles.dataset}>

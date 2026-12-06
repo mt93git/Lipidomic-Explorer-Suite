@@ -4,7 +4,7 @@ import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, 
 import { createPortal } from "react-dom";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
-import { kindLabel, patientKind, type PatientKind } from "@/lib/study-intake";
+import { kindLabel, NO_DAY_DONOR, patientKind, type PatientKind } from "@/lib/study-intake";
 import styles from "./study.module.css";
 
 // Reads a tube label by camera (the browser's BarcodeDetector, when it has one) or by typing/pasting, then always shows
@@ -22,6 +22,9 @@ import styles from "./study.module.css";
 // Each photo or barcode read has an attempt number; typing, the suggestion, Change ID, Stop camera and a change of
 // Patient or Donor start a new one, so a late answer of an older read is dropped and never replaces the label under
 // review, nor is read with a kind changed meanwhile (U2's review, second review).
+// A3-18 (decisión del coordinador): el tubo de un donante no tiene día. Cuando el código bajo revisión es de un donante
+// (el tipo sale del código, como en todas partes), el paso del día es una sola línea "No day (donor)", Confirm dice
+// "Confirm <code> · no day" y entrega day null; el foco va a Confirm, así Enter lo guarda.
 
 // What Confirm hands over: the label with the day picked (null = Day pending); suggested: it is the caller's suggested
 // code ("Use suggested: X"), so the caller records it only if it is still new (create-only).
@@ -255,7 +258,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   // The review stays on screen while the caller saves it (saving), so an error keeps it intact; the caller ends the step.
   function confirm(label: SampleLabel) {
     if (saving || !person) return;
-    const day = pending ? null : dayText.trim();
+    const day = pending || patientKind(person) === "donor" ? null : dayText.trim();
     if (day !== null && !DAY_TEXT.test(day)) { setDayError("Enter the study day (a whole number) or choose Day pending."); return; }
     const confirmedLabel: ConfirmedLabel = { ...label, patient: person, day: day === null ? null : Number(day), ...(kind ? { kind } : {}),
       ...(among.length > 1 && picked ? { chosen: picked } : {}), ...(fromSuggestion ? { suggested: true as const } : {}) };
@@ -269,6 +272,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   // one picked, else the suggested one, else the first); digits typed there pick a day button (1 then 4 within 0.8 s
   // is 14) or, without one, go to Other; Enter confirms once a day is picked. Scan, day, Enter: three actions a tube.
   const dayGroup = useRef<HTMLFieldSetElement>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
   const typedDay = useRef({ text: "", at: 0 });
   // A1-04 (auditoría 2026-12-04): "Type it" quita la revisión; el foco va al campo del código, que vuelve con el texto.
   const typeAgain = useRef(false);
@@ -278,7 +282,8 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   useEffect(() => {
     if (!review) return;
     const radios = [...(dayGroup.current?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])];
-    (radios.find(radio => radio.checked) ?? radios.find(radio => radio.dataset.suggested) ?? radios[0])?.focus();
+    // Sin paso del día (un donante): el foco va a Confirm.
+    (radios.find(radio => radio.checked) ?? radios.find(radio => radio.dataset.suggested) ?? radios[0] ?? confirmButton.current)?.focus();
   }, [review]);
 
   // The photo goes through the same input in both states ("Photo (optional)", then "Retake").
@@ -299,14 +304,16 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   if (review) {
     const shown = person ?? review.patient;
     const readKind = patientKind(shown);
-    const again = person && dayPicked !== undefined ? sameDraw?.(person, dayPicked) ?? null : null;
+    const noDay = readKind === "donor";
+    const dayChosen = noDay ? null : dayPicked;
+    const again = person && dayChosen !== undefined ? sameDraw?.(person, dayChosen) ?? null : null;
     // The name is the standard one (or the stored spelling): the text as read is one quiet line, only when it differs.
     const asRead = review.raw.replace(/\s+/g, " ").trim();
     const days = [...new Set([...(person ? dayChoices?.(person, suggestion?.day ?? null) ?? [0, ...(suggestion?.day != null ? [suggestion.day] : [])] : []),
       ...(review.day !== undefined ? [review.day] : [])])].sort((a, b) => a - b);
-    const dayLabel = pending ? "Day pending" : dayPicked !== undefined ? `D${dayPicked}` : "Choose a day";
-    const confirmText = saving ? "Saving..." : `Confirm${person ? ` ${person}` : ""}${pending ? " · day pending" : dayPicked !== undefined ? ` · D${dayPicked}` : ""}`;
-    const canConfirm = !saving && !!person && (pending || !!dayText.trim());
+    const dayLabel = noDay ? NO_DAY_DONOR : pending ? "Day pending" : dayPicked !== undefined ? `D${dayPicked}` : "Choose a day";
+    const confirmText = saving ? "Saving..." : `Confirm${person ? ` ${person}` : ""}${noDay ? " · no day" : pending ? " · day pending" : dayPicked !== undefined ? ` · D${dayPicked}` : ""}`;
+    const canConfirm = !saving && !!person && (noDay || pending || !!dayText.trim());
     const onDayKey = (event: KeyboardEvent<HTMLFieldSetElement>) => {
       if (!/^\d$/.test(event.key) || (event.target as HTMLElement).matches('input:not([type="radio"])') || pending || saving) return;
       event.preventDefault();
@@ -327,7 +334,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       if (canConfirm) confirm(review);
     };
     const confirmRow = <div className={`form-row ${styles.confirmRow}`}>
-      <button type="button" className="button" disabled={saving || !person || (!pending && !dayText.trim())} onClick={() => confirm(review)}>{confirmText}</button>
+      <button ref={confirmButton} type="button" className="button" disabled={!canConfirm} onClick={() => confirm(review)}>{confirmText}</button>
       {offer && !saving && <button type="button" className="button secondary" onClick={() => { supersede(); read(offer, true, true); }}>Use suggested: {offer}</button>}
     </div>;
     // Desktop: "Ready to save" beside the form lists what Confirm records and holds Confirm (its label repeats it).
@@ -381,7 +388,9 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
           </label>)}
         </fieldset>}
       </Step>
-      <Step n={first + 1} done={dayPicked !== undefined} title="Day of the draw"
+      {noDay ? <Step n={first + 1} done title={NO_DAY_DONOR}>
+        {again && <p className="notice warning" role="status">{again}</p>}
+      </Step> : <Step n={first + 1} done={dayPicked !== undefined} title="Day of the draw"
         hint={<span id="label-capture-day-hint">{review.day !== undefined ? "Read from the label." : suggestion?.note ?? "Enter the day of this visit."}</span>}>
         <fieldset ref={dayGroup} className={styles.dayChips} role="radiogroup" aria-label="Day of the draw" aria-describedby="label-capture-day-hint" onKeyDown={onDayKey}>
           {days.map(day => <label key={day} className={styles.dayChip}>
@@ -396,7 +405,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
         <label className={styles.pendingChoice}><input type="checkbox" checked={pending} disabled={saving} onChange={event => { setPending(event.target.checked); setDayError(null); }} /> Day pending, the clinical workbook gives it later</label>
         {dayError && <p className="field-error" role="alert">{dayError}</p>}
         {again && <p className="notice warning" role="status">{again}</p>}
-      </Step>
+      </Step>}
       {footer}
       {readySlot ? createPortal(readyCard, readySlot) : confirmRow}
     </div>;
@@ -430,7 +439,8 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       </div>
       {photoField}
     </Step>
-    <Step n={first + 1} done={false} title="Day of the draw" hint="Chosen once the label is read." quiet />
+    {kind === "donor" ? <Step n={first + 1} done={false} title={NO_DAY_DONOR} quiet />
+      : <Step n={first + 1} done={false} title="Day of the draw" hint="Chosen once the label is read." quiet />}
     {footer}
   </form>;
 }

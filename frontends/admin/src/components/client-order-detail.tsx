@@ -1,8 +1,8 @@
 import Link from "@/components/app-link";
 import { clientDay, clientSteps, declined, stepOf, type ClientOrder } from "@/lib/client-portal";
-import { clientMayOpenNexo, type ClientDeliverable } from "@/lib/deliverables";
+import type { ClientDeliverable } from "@/lib/deliverables";
 import { metadataColumns, templateFileName, templateHref } from "@/lib/order-wizard";
-import { mayOpenInNexo, nexoDatasetLink } from "@/lib/release";
+import { clientNexoLink } from "@/lib/release";
 import { ClientDeliverables } from "./deliverables";
 import { LabContact } from "./lab-contact";
 import { CompanionScreen } from "./companion/screen";
@@ -72,8 +72,9 @@ function NowPanel({ order, step, shipping, nexoAccess, fileCount, contact }: {
   const yours = samples ? `Your ${samples} sample${samples === 1 ? "" : "s"}` : "Your samples";
   const release = order.release;
   // Open in Nexo: a current released version, NEXT_PUBLIC_NEXO_URL, the environment gate for clients
-  // (NEXT_PUBLIC_NEXO_CLIENT_ACCESS=1, mayOpenInNexo) and the lab's switch for this client (decision 1).
-  const nexo = release?.datasetId ? nexoDatasetLink(process.env.NEXT_PUBLIC_NEXO_URL, { id: release.datasetId, status: "released" }, clientMayOpenNexo(mayOpenInNexo("client"), nexoAccess)) : null;
+  // (NEXT_PUBLIC_NEXO_CLIENT_ACCESS=1, mayOpenInNexo) and the lab's switch for this client (decision 1). Revisión u21:
+  // la misma regla que usa Release (clientNexoLink).
+  const nexo = clientNexoLink(release?.datasetId, nexoAccess);
   const content = step === 1 ? {
     title: "Waiting for the lab", tag: `Requested ${clientDay(order.requestedAt)}`, waiting: true,
     text: <>The lab has your request and will accept it or tell you why not. <strong>Do not ship samples yet.</strong></>,

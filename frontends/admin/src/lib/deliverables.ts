@@ -27,15 +27,30 @@ export type Deliverable = {
   // names/terms used by the client (null: not
   // yet); whether that version was built with pseudonyms (null: no version, or not known here; the database decides).
   confirmedAt?: string | null; versionPseudonymised?: boolean | null;
+  // 0062 (revisión u21b, hallazgo 1): si su versión sigue publicada y sin archivar (false: retirada o sustituida; sin
+  // valor: no se sabe aquí, la base de datos decide). El demo lo calcula al leer (demoVersionLive).
+  versionLive?: boolean | null;
 };
 // What a client reads: no storage path, no staff, no retired rows.
 export type ClientDeliverable = Pick<Deliverable, "id" | "title" | "kind" | "fileName" | "contentType" | "sizeBytes" | "addedAt">;
 export const forClient = (item: Deliverable): ClientDeliverable =>
   ({ id: item.id, title: item.title, kind: item.kind, fileName: item.fileName, contentType: item.contentType, sizeBytes: item.sizeBytes, addedAt: item.addedAt });
 // 0059: a file on a dataset version also needs the lab's confirmation and a version built with pseudonyms (the database's
-// admin.client_sees_deliverable); a file of the order alone, as before.
+// admin.client_sees_deliverable); a file of the order alone, as before. 0062: y esa versión sigue publicada y sin
+// archivar.
 export const clientMaySee = (item: Deliverable) => item.visibleToClient && !item.retiredAt
-  && (item.datasetVersion === null || (Boolean(item.confirmedAt) && item.versionPseudonymised !== false));
+  && (item.datasetVersion === null || (Boolean(item.confirmedAt) && item.versionPseudonymised !== false && item.versionLive !== false));
+
+// 0062 en el demo: la versión de un archivo sigue publicada y sin archivar según los registros del demo; una versión de
+// ejemplo sembrada (sin registro) cuenta como publicada mientras el pedido está publicado y no retirado. Un archivo del
+// pedido no tiene versión: true.
+type DemoVersionRow = { orderCode: string; version: number; status: string; archivedAt: string | null };
+export function demoVersionLive(item: Pick<Deliverable, "orderCode" | "datasetVersion">, datasets: readonly DemoVersionRow[], order: { released?: boolean; retired?: unknown } | undefined): boolean {
+  if (item.datasetVersion === null) return true;
+  const record = datasets.find(row => row.orderCode === item.orderCode && row.version === item.datasetVersion);
+  if (record) return record.status === "released" && !record.archivedAt;
+  return Boolean(order?.released && !order.retired);
+}
 
 // What an upload reports (Review 5): "added-visible" only when the client can list and download the file now.
 export type Attach = "order" | "dataset";

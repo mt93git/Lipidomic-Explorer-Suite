@@ -1,8 +1,8 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { clientCookie, preferenceCookieOptions, signedOutCookie, viewCookie } from "./auth-cookies";
+import { appCookieScope, clientCookie, preferenceCookieOptions, signedOutCookie, viewCookie } from "./auth-cookies";
 import { authenticate, endAppSession, type SignInResult } from "./auth-service";
-import { createAdminClient } from "./supabase/server";
+import { createAdminClient, isAuthCookie, type StagedCookies } from "./supabase/server";
 
 // Starting and ending an Admin session, shared by the sign-in form's actions (src/app/actions.ts) and Nexo's same-origin
 // API (POST <base path>/api/sign-in and /api/sign-out), so both set and clear exactly the same cookies.
@@ -50,29 +50,57 @@ const countedFailures = new Set(["invalid_credentials", "invalid_code"]);
 
 export type AppSignInResult = SignInResult | { ok: false; error: string; reason: "rate_limited"; retryAfter: number };
 
+// ---------------------------------------------------------------- the session cookies, staged (A3-19 review)
+// Revisión u21 (hallazgo 1): GoTrue escribe la sesión en cuanto acepta la contraseña (o el enlace de recuperación),
+// antes del código de dos pasos, y su cierre de sesión no la borra si el servidor no contesta. Así que la sesión se
+// prepara aparte (stagedSession) y llega al navegador solo cuando la autenticación terminó (commitSession); si no,
+// dropSession borra a mano todas las cookies de sesión del navegador, conteste o no GoTrue al cierre.
+export async function stagedSession() {
+  const staged: StagedCookies = new Map();
+  const client = await createAdminClient(staged);
+  return client && { client, staged };
+}
+// GoTrue wrote (or ended) a session: the password, or the link, was accepted. A refused password writes nothing.
+export const sessionStarted = (staged: StagedCookies) => staged.size > 0;
+
+// Expires every session cookie the browser holds and every one staged, so no session is left on this browser.
+export async function dropSession(staged: StagedCookies = new Map()) {
+  const store = await cookies();
+  const names = new Set([...store.getAll().filter(cookie => isAuthCookie(cookie.name) && cookie.value).map(cookie => cookie.name), ...staged.keys()]);
+  for (const name of names) store.set(name, "", { ...appCookieScope, maxAge: 0 });
+}
+
+// The staged session replaces the browser's: its cookies are written, any other session cookie (an older chunk) expired.
+async function commitSession(staged: StagedCookies) {
+  const store = await cookies();
+  for (const cookie of store.getAll()) if (isAuthCookie(cookie.name) && cookie.value && !staged.get(cookie.name)?.value) store.set(cookie.name, "", { ...appCookieScope, maxAge: 0 });
+  for (const [name, { value, options }] of staged) store.set(name, value, { ...options, ...appCookieScope });
+}
+
 // Live mode only (the demo has no accounts). ip is the caller's address (clientIp). A limited attempt never reaches
-// GoTrue. The session cookie is written by the cookie-backed client; on success the previous account's client
-// preference is discarded before this account's memberships are resolved.
+// GoTrue. The session cookie is written only once authentication is complete (the staged session); a refusal after
+// GoTrue accepted the password (the two-step code) leaves no session cookie at all, a wrong password leaves the
+// browser's cookies as they were. On success the previous account's client preference is discarded before this
+// account's memberships are resolved.
 export async function startAppSession(email: string, password: string, code: string, ip: string, now = Date.now(), limits = signInLimits): Promise<AppSignInResult> {
   const ipKey = `ip:${ip}`;
   const emailKey = `email:${email.trim().toLowerCase()}`;
   const retryAfter = Math.max(limits.ip.blockedFor(ipKey, now), limits.email.blockedFor(emailKey, now));
   if (retryAfter) return { ok: false, error: rateLimitedMessage, reason: "rate_limited", retryAfter };
-  const client = await createAdminClient();
-  if (!client) return { ok: false, error: "Sign-in is unavailable. Please try again.", reason: "unavailable" };
-  try {
-    const result = await authenticate(client, email, password, code);
-    if (!result.ok) {
-      if (countedFailures.has(result.reason)) {
-        limits.ip.fail(ipKey, now);
-        limits.email.fail(emailKey, now);
-      }
-      return result;
+  const session = await stagedSession();
+  if (!session) return { ok: false, error: "Sign-in is unavailable. Please try again.", reason: "unavailable" };
+  const result: SignInResult = await authenticate(session.client, email, password, code)
+    .catch(() => ({ ok: false, error: "The sign-in service is unavailable. Please try again.", reason: "unavailable" }));
+  if (!result.ok) {
+    if (sessionStarted(session.staged)) await dropSession(session.staged);
+    if (countedFailures.has(result.reason)) {
+      limits.ip.fail(ipKey, now);
+      limits.email.fail(emailKey, now);
     }
-  } catch {
-    return { ok: false, error: "The sign-in service is unavailable. Please try again.", reason: "unavailable" };
+    return result;
   }
   limits.email.clear(emailKey);
+  await commitSession(session.staged);
   (await cookies()).set(clientCookie, "", { ...preferenceCookieOptions, maxAge: 0 });
   return { ok: true };
 }

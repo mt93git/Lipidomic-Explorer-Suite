@@ -1,3 +1,5 @@
+import { donorWithoutDay } from "@/lib/study-intake";
+
 // Print label (2026-12-04): what a tube's label says and how it fits the label chosen. Pure, so the server page, the
 // client sheet and the tests share it.
 
@@ -10,10 +12,11 @@ export function tubeLabelText(patient: string, day: number | null): string {
 // The accessible name of a "Print label" link (review of the label): which tube it prints, by the patient's code and the
 // day ("Print label of SYN-001 day 5"), or for a pending day by the reception date ("Print label of SYN-001, received
 // 2099-03-01"). Its visible text stays "Print label".
+// A3-18: a donor's tube has no day: "no day", never "day pending".
 export function printLabelName(patient: string | null, day: number | null, receivedOn: string | null | undefined): string {
   const tube = patient || "this tube";
   if (day !== null) return `Print label of ${tube} day ${day}`;
-  return receivedOn ? `Print label of ${tube}, received ${receivedOn}` : `Print label of ${tube}, day pending`;
+  return receivedOn ? `Print label of ${tube}, received ${receivedOn}` : `Print label of ${tube}, ${patient && donorWithoutDay(patient, day) ? "no day" : "day pending"}`;
 }
 
 // The label sizes of the desktop label printers in use, in millimetres (width x height); 57 x 32 by default.

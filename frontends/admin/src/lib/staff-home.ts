@@ -4,6 +4,7 @@ import { requestNotice } from "./order-request";
 import { dayWithin, emptyFilters, focusCounts, receivedWithin, releasedWithin } from "./pipeline-filters";
 import { versionTurn, type DatasetStatus, type LabPerson, type ReleasePolicy, type SignatureLike } from "./release";
 import { plural } from "./samples";
+import { dayPending } from "./study-intake";
 import { patientHref } from "./study-view";
 
 // La portada del personal del laboratorio (A3-16, auditoría del 2026-12-04): qué espera a quien entra y qué llegó esta
@@ -53,8 +54,9 @@ export function staffHome({ orders, clients, now, checkins, signatures, tubes }:
     waiting.push({ key: "signatures", count: signatures.length, label: `${plural(signatures.length, "version")} waiting for your signature`,
       href: `/release/${encodeURIComponent(first.id)}`, detail: `${first.orderCode} v${first.version} · ${first.clientName}` });
   }
-  // La línea abre al paciente en ese tubo (#visit-<id>), como la página de la muestra.
-  const pending = tubes.flatMap(item => (item.draws ?? []).filter(draw => draw.day === null).map(draw => ({ client: item.client, code: draw.code, visitId: draw.visitId })));
+  // La línea abre al paciente en ese tubo (#visit-<id>), como la página de la muestra. A3-18: el tubo de un donante no
+  // tiene día y no cuenta como pendiente.
+  const pending = tubes.flatMap(item => (item.draws ?? []).filter(draw => dayPending(draw.code, draw.day)).map(draw => ({ client: item.client, code: draw.code, visitId: draw.visitId })));
   if (pending.length) {
     const first = pending[0];
     waiting.push({ key: "day-pending", count: pending.length, label: `${plural(pending.length, "tube")} with day pending`,

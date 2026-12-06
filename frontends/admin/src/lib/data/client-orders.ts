@@ -5,6 +5,7 @@ import { applyDemoState } from "../samples-demo";
 import { readDemoState } from "./demo-store";
 import { getEnvironment } from "../environment";
 import type { Order } from "../models";
+import { currentReleased } from "../release";
 import { dbStages, DataError } from "../samples";
 import { createAdminClient } from "../supabase/server";
 
@@ -46,7 +47,8 @@ export function clientOrderFromRow(row: ClientOrderRow, names: Map<string, strin
   const receipt = (row.shipment ?? []).filter(item => !item.archived_at && item.receipt_confirmed_at)
     .sort((a, b) => b.receipt_confirmed_at!.localeCompare(a.receipt_confirmed_at!))[0];
   const datasets = row.dataset ?? [];
-  const current = datasets.find(item => item.status === "released" && !item.archived_at);
+  // A3-17, revisión u21 (hallazgo 5): la versión vigente es la de Files y la del lab (currentReleased).
+  const current = currentReleased(datasets);
   const retired = datasets.filter(item => retiredStatus(item.status)).sort((a, b) => b.version - a.version)[0];
   const shown = current ?? (row.stage === "released" ? retired : undefined);
   const panel = Array.isArray(row.panel) ? row.panel[0] : row.panel;
@@ -68,8 +70,9 @@ export function clientOrderFromRow(row: ClientOrderRow, names: Map<string, strin
   };
 }
 
-// Demo mode: the example orders (with this browser's recorded work laid over them), told the same way.
-function fromDemo(order: Order): ClientOrder {
+// Demo mode: the example orders (with this browser's recorded work laid over them), told the same way. versions: los
+// registros de versiones del demo por id (revisión u21b, hallazgo 4: la versión que se muestra es la que abre el enlace).
+function fromDemo(order: Order, versions: Map<string, number> = new Map()): ClientOrder {
   const stage: DbStage = order.released ? "released" : dbStages[Math.min(order.stage, dbStages.length - 2)];
   const reached = order.stage >= 1 || order.released;
   const dates = [...order.history.map(event => event.date), ...(reached && order.received ? [order.received] : [])].sort();
@@ -86,14 +89,19 @@ function fromDemo(order: Order): ClientOrder {
     requestedAt, receivedAt: reached ? order.received || null : null,
     receipt: order.receipt ?? null,
     release: order.released ? {
-      version: order.retired?.version ?? 1, releasedAt: order.releasedAt ?? null, datasetId: order.retired ? null : order.currentDatasetId ?? null,
+      // Sin registro, la versión de ejemplo sembrada es la v1 (como target() en data/deliverables.ts).
+      version: order.retired?.version ?? versions.get(order.currentDatasetId ?? "") ?? 1, releasedAt: order.releasedAt ?? null, datasetId: order.retired ? null : order.currentDatasetId ?? null,
       ...(order.retired ? { retired: { status: order.retired.status, reason: order.retired.reason, at: order.retired.at } } : {}),
     } : null,
   };
 }
 
 // listOrders (the lab's) leaves declined requests out, as archived; the client still reads them.
-const demoOrdersWithDeclined = async () => applyDemoState(demoOrders, await readDemoState());
+const demoOrdersWithDeclined = async () => {
+  const state = await readDemoState();
+  const versions = new Map((state.datasets ?? []).map(item => [item.id, item.version]));
+  return applyDemoState(demoOrders, state).map(order => fromDemo(order, versions));
+};
 const liveOrDeclined = "archived_at.is.null,review.eq.declined";
 
 async function db() {
@@ -112,7 +120,7 @@ async function memberNames(clientId: string, userIds: string[]): Promise<Map<str
 // The selected client's open orders, newest first.
 export async function listClientOrders(clientId: string): Promise<ClientOrder[]> {
   if (getEnvironment().mock) {
-    return (await demoOrdersWithDeclined()).filter(order => order.clientId === clientId).map(fromDemo).sort((a, b) => b.code.localeCompare(a.code));
+    return (await demoOrdersWithDeclined()).filter(order => order.clientId === clientId).sort((a, b) => b.code.localeCompare(a.code));
   }
   const { data, error } = await (await db()).from("order").select(select)
     .eq("client_id", clientId).or(liveOrDeclined).order("order_number", { ascending: false });
@@ -124,8 +132,7 @@ export async function listClientOrders(clientId: string): Promise<ClientOrder[]>
 export async function getClientOrder(code: string, clientIds: string[]): Promise<ClientOrder | null> {
   if (!clientIds.length) return null;
   if (getEnvironment().mock) {
-    const order = (await demoOrdersWithDeclined()).find(item => item.code === code && clientIds.includes(item.clientId));
-    return order ? fromDemo(order) : null;
+    return (await demoOrdersWithDeclined()).find(item => item.code === code && clientIds.includes(item.clientId)) ?? null;
   }
   const { data, error } = await (await db()).from("order").select(select)
     .eq("code", code).in("client_id", clientIds).or(liveOrDeclined).maybeSingle();

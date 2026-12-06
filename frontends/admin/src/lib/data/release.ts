@@ -6,13 +6,16 @@ import { demoClients, demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { stages } from "../models";
 import {
-  datasetPaths, defaultPolicy, describeHeaders, isLabStaff, matchSamples, ownSamplesProblem,
+  clientNexoLink, datasetPaths, defaultPolicy, describeHeaders, isLabStaff, matchSamples, ownSamplesProblem,
   type DatasetStatus, type LabPerson, type LabRole, type ReleasePolicy, type RegistryEntry, type SampleMatch, type SignerRole,
 } from "../release";
 import { ANALYSIS_SHEETS, COMPANION_SHEETS, DATASET_SHEETS, buildDatasetFiles, digest, sourceTextOf, unknownSampleNames, type BuiltFile } from "../release-build";
 import {
-  demoLabStaff, demoPolicy, demoSourceText, recordBuild, recordRelease, recordSignature, recordSupersede, recordWithdrawal, setDemoPolicy, type DemoDataset,
+  demoLabStaff, demoPolicy, demoSourceText, demoWorkbookShareRefused, recordBuild, recordRelease, recordSignature, recordSupersede, recordWithdrawal, setDemoPolicy, type DemoDataset,
 } from "../release-demo";
+import { checkUpload, clientMaySee, type Deliverable } from "../deliverables";
+import { clientNexoAccess } from "./clients";
+import { addDeliverable, listOrderDeliverables, retireDeliverable } from "./deliverables";
 import { exclusionsAt, type Exclusion, type RecordedExclusion } from "../qc-review";
 import { DataError, stageFromDb } from "../samples";
 import { applyDemoState, demoOrderSamples, type DemoState } from "../samples-demo";
@@ -432,6 +435,8 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
       headerMode: match.headerMode, matched: match.matched, samples: built.counts.samples, lipids: built.counts.lipids, sciexOsVersion, processingMethod,
     });
     storeDemoWorkbook(built.full.sha256, built.full.bytes);
+    // A3-17, revisión u21: también el archivo de análisis, el que se deja en Files for the client si el cliente no abre Nexo.
+    storeDemoWorkbook(built.analysis.sha256, built.analysis.bytes);
     await writeDemoState(result.state);
     if (pseudonyms.changed()) await writeDemoStudies(pseudonyms.save(studies));
     return { datasetId: result.dataset.id, version: result.dataset.version };
@@ -545,6 +550,21 @@ export async function readDatasetWorkbook(dataset: Pick<DatasetRecord, "orderCod
   return { bytes, fileName };
 }
 
+// A3-17, revisión u21 (hallazgo 2): el archivo de análisis guardado de una versión (Abundance + Metadata, lo que abre Nexo),
+// exactamente sus bytes y solo si coinciden con el SHA-256 y el tamaño registrados al construirla; si no, falla cerrado.
+// Nunca el libro completo del lab (Internal_Standards, QC_Injections y Provenance se quedan en Admin).
+export async function readAnalysisWorkbook(dataset: Pick<DatasetRecord, "orderCode" | "version" | "analysis">): Promise<{ bytes: Buffer; fileName: string }> {
+  await staffSession();
+  const fileName = `${dataset.orderCode}_analysis_v${dataset.version}.xlsx`;
+  const { sha256, sizeBytes, path } = dataset.analysis;
+  let bytes: Buffer | undefined;
+  if (!live()) bytes = readDemoWorkbook(sha256);
+  else if (path) bytes = await download("admin-files", path);
+  if (!bytes) throw new DataError("The analysis file of this version is not available.");
+  if (!sha256 || digest(bytes) !== sha256 || bytes.byteLength !== sizeBytes) throw new DataError("The stored analysis file does not match the digest recorded when this version was built.");
+  return { bytes: Buffer.from(bytes), fileName };
+}
+
 // Every dataset version the signed-in person may see, by order and version.
 export async function listDatasets(): Promise<DatasetRecord[]> {
   await staffSession();
@@ -629,18 +649,151 @@ export async function releaseDataset(input: { datasetId: string; actorId?: strin
   });
 }
 
+// ---------------------------------------------------------------- A3-17: el libro de análisis en Files for the client
+
+// A3-17 (auditoría 2026-12-04, revisión u21): si el cliente no puede abrir Nexo (la regla del portal del cliente,
+// clientNexoLink: la URL de Nexo, la puerta del entorno para clientes y el interruptor del lab para ese cliente), publicar
+// una versión añade su archivo de análisis guardado (readAnalysisWorkbook) como archivo de esa versión exacta en el pedido:
+// oculto y sin confirmar, con la fila, el almacenamiento y las reglas de addDeliverable. Alguien del lab lo confirma y lo
+// muestra con los controles de 0059. Nunca lanza: la publicación queda hecha pase lo que pase aquí, y la página de la
+// versión lee lo que de verdad hay en Files.
+export async function clientOpensNexo(dataset: Pick<DatasetRecord, "id" | "clientId">): Promise<boolean> {
+  return clientNexoLink(dataset.id, await clientNexoAccess(dataset.clientId)) !== null;
+}
+const workbookTitle = (version: number) => `Analysis workbook, dataset v${version}`;
+// El libro de análisis de una versión en Files: vivo, de esa versión y con el digest de su archivo de análisis. Un archivo
+// del pedido con los mismos bytes no lo es.
+const isVersionWorkbook = (item: Deliverable, version: number, analysisSha256: string) =>
+  !item.retiredAt && item.datasetVersion === version && item.sha256 === analysisSha256;
+
+// Las versiones del pedido de una versión, con el digest de su archivo de análisis.
+type OrderVersion = { id: string; version: number; status: DatasetStatus; archivedAt: string | null; orderCode: string; analysisSha256: string };
+async function orderVersions(datasetId: string): Promise<OrderVersion[]> {
+  if (!live()) {
+    const datasets = (await readDemoState()).datasets ?? [];
+    const self = datasets.find(item => item.id === datasetId);
+    return datasets.filter(item => self && item.orderCode === self.orderCode).map(item => ({
+      id: item.id, version: item.version, status: item.status, archivedAt: item.archivedAt, orderCode: item.orderCode, analysisSha256: item.analysis.sha256 }));
+  }
+  const db = (await client()).schema("admin");
+  const self = await db.from("dataset").select("id, order_id").eq("id", datasetId).maybeSingle();
+  if (self.error) throw refusal(self.error);
+  const orderId = (self.data as { order_id: string } | null)?.order_id;
+  if (!orderId) return [];
+  const rows = await db.from("dataset").select("id, version, status, archived_at, analysis_sha256, order:order(code)").eq("order_id", orderId);
+  if (rows.error) throw refusal(rows.error);
+  type Row = { id: string; version: number; status: DatasetStatus; archived_at: string | null; analysis_sha256: string | null; order: { code: string } | { code: string }[] | null };
+  return ((rows.data ?? []) as unknown as Row[]).map(row => {
+    const order = Array.isArray(row.order) ? row.order[0] : row.order;
+    return { id: row.id, version: row.version, status: row.status, archivedAt: row.archived_at, orderCode: order?.code ?? "", analysisSha256: row.analysis_sha256 ?? "" };
+  });
+}
+
+// Revisión u21 (hallazgo 3): el libro de análisis de una versión retirada, sustituida o que ya no es la vigente deja de verse
+// y de descargarse: se retira (retire_deliverable, con su motivo; el lab conserva la fila y el archivo). Solo ese libro;
+// ningún otro archivo cambia. Nunca lanza: si no se puede (por ejemplo, quien firma no es Operator, Admin ni Owner), la
+// página de la versión lo dice leyendo Files.
+async function retireWorkbooks(versions: OrderVersion[], reason: (version: OrderVersion) => string): Promise<void> {
+  if (!versions.length) return;
+  try {
+    const { items } = await listOrderDeliverables(versions[0].orderCode);
+    for (const version of versions) {
+      for (const item of items.filter(file => isVersionWorkbook(file, version.version, version.analysisSha256))) await retireDeliverable(item.id, reason(version));
+    }
+  } catch {
+    // Solo la cuenta: el mensaje puede nombrar la carpeta del cliente.
+    console.warn("release: an analysis workbook of a pulled version was not retired");
+  }
+}
+async function retirePulledWorkbook(datasetId: string, reason: (version: OrderVersion) => string): Promise<void> {
+  const versions = await orderVersions(datasetId).catch(() => []);
+  await retireWorkbooks(versions.filter(item => item.id === datasetId), reason);
+}
+
+export async function shareReleasedWorkbook(datasetId: string): Promise<"nexo" | "added" | "failed"> {
+  try {
+    const view = await getDataset(datasetId);
+    const dataset = view?.dataset;
+    if (!dataset || dataset.status !== "released" || dataset.archivedAt) return "failed";
+    // Publicar una versión nueva deja de ofrecer el libro de las anteriores aún publicadas.
+    const older = (await orderVersions(dataset.id)).filter(item => item.status === "released" && !item.archivedAt && item.version < dataset.version);
+    await retireWorkbooks(older, item => `Dataset v${item.version} was replaced by v${dataset.version}.`);
+    if (await clientOpensNexo(dataset)) return "nexo";
+    if (!live() && demoWorkbookShareRefused.has(dataset.orderCode)) return "failed";
+    const { bytes, fileName } = await readAnalysisWorkbook(dataset);
+    const upload = checkUpload({ title: workbookTitle(dataset.version), kind: "table", fileName, bytes: new Uint8Array(bytes), visible: false, attach: "dataset", datasetId: dataset.id, checked: false });
+    if (!upload.ok) return "failed";
+    const result = await addDeliverable(dataset.orderCode, upload.value, { ownVersion: true });
+    if (result === "added") return "added";
+    // "duplicate": ya está solo si la fila es de esta versión (una segunda vuelta o un alta a mano del mismo archivo); un
+    // archivo del pedido con los mismos bytes no cuenta.
+    if (result !== "duplicate") return "failed";
+    const { items } = await listOrderDeliverables(dataset.orderCode);
+    return items.some(item => isVersionWorkbook(item, dataset.version, dataset.analysis.sha256)) ? "added" : "failed";
+  } catch {
+    // Solo la cuenta: el mensaje puede nombrar la carpeta del cliente.
+    console.warn("release: the analysis workbook was not added to the order's files");
+    return "failed";
+  }
+}
+
+// Revisión u21 (hallazgo 6): la respuesta de Release espera la copia como mucho WORKBOOK_SHARE_WAIT_MS; después sigue sin
+// esperarla ("late") y la página cuenta lo que haya en Files (si aún no está: que no se pudo añadir, con el enlace para
+// añadirlo a mano).
+export const WORKBOOK_SHARE_WAIT_MS = 10_000;
+export async function shareReleasedWorkbookWithin(datasetId: string, ms = WORKBOOK_SHARE_WAIT_MS): Promise<"nexo" | "added" | "failed" | "late"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">(resolve => { timer = setTimeout(() => resolve("late"), ms); });
+  try {
+    return await Promise.race([shareReleasedWorkbook(datasetId), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Lo que la página de una versión dice de su libro de análisis, leído de Files. Versión publicada vigente cuyo cliente no
+// abre Nexo: "waiting" (está y el cliente aún no lo ve), "shown" (el cliente lo ve), "missing" (no está), "unknown" (Files
+// no se pudo leer). Versión retirada, sustituida o que ya no es la vigente: "kept" si su libro sigue vivo en Files (no se
+// pudo retirar), si no null. null también cuando el cliente abre la versión en Nexo.
+export type WorkbookShare = "waiting" | "shown" | "missing" | "unknown" | "kept";
+export function workbookShare(items: Deliverable[] | null, version: number, analysisSha256: string): WorkbookShare {
+  if (!items) return "unknown";
+  const file = items.find(item => isVersionWorkbook(item, version, analysisSha256));
+  if (!file) return "missing";
+  return clientMaySee(file) ? "shown" : "waiting";
+}
+export async function releasedWorkbookShare(dataset: Pick<DatasetRecord, "orderCode" | "status" | "archivedAt" | "version" | "analysis">, current: boolean, opensNexo: boolean): Promise<WorkbookShare | null> {
+  if (dataset.status === "built") return null;
+  const items = await listOrderDeliverables(dataset.orderCode).then(files => files.items, error => { if (error instanceof DataError) return null; throw error; });
+  if (dataset.status !== "released" || dataset.archivedAt || !current) {
+    return items?.some(item => isVersionWorkbook(item, dataset.version, dataset.analysis.sha256)) ? "kept" : null;
+  }
+  if (opensNexo) return null;
+  return workbookShare(items, dataset.version, dataset.analysis.sha256);
+}
+
 // admin.withdraw_dataset(p_dataset_id, p_reason)
 export async function withdrawDataset(input: { datasetId: string; reason: string; actorId?: string }): Promise<void> {
-  if (!live()) return demoWrite((state, actor) => ({ state: recordWithdrawal(state, { datasetId: input.datasetId, actor, reason: input.reason, now: new Date() }), result: undefined }), input.actorId);
-  await staffSession();
-  await rpc("withdraw_dataset", { p_dataset_id: input.datasetId, p_reason: input.reason.trim() });
+  if (!live()) await demoWrite((state, actor) => ({ state: recordWithdrawal(state, { datasetId: input.datasetId, actor, reason: input.reason, now: new Date() }), result: undefined }), input.actorId);
+  else {
+    await staffSession();
+    await rpc("withdraw_dataset", { p_dataset_id: input.datasetId, p_reason: input.reason.trim() });
+  }
+  // Revisión u21 (hallazgo 3): su libro de análisis en Files deja de verse y descargarse.
+  await retirePulledWorkbook(input.datasetId, version => `Dataset v${version.version} was withdrawn.`);
 }
 
 // admin.supersede_dataset(p_dataset_id, p_new_dataset_id)
 export async function supersedeDataset(input: { datasetId: string; newDatasetId: string; actorId?: string }): Promise<void> {
-  if (!live()) return demoWrite((state, actor) => ({ state: recordSupersede(state, { datasetId: input.datasetId, newDatasetId: input.newDatasetId, actor, now: new Date() }), result: undefined }), input.actorId);
-  await staffSession();
-  await rpc("supersede_dataset", { p_dataset_id: input.datasetId, p_new_dataset_id: input.newDatasetId });
+  if (!live()) await demoWrite((state, actor) => ({ state: recordSupersede(state, { datasetId: input.datasetId, newDatasetId: input.newDatasetId, actor, now: new Date() }), result: undefined }), input.actorId);
+  else {
+    await staffSession();
+    await rpc("supersede_dataset", { p_dataset_id: input.datasetId, p_new_dataset_id: input.newDatasetId });
+  }
+  // Revisión u21 (hallazgo 3): su libro de análisis en Files deja de verse y descargarse.
+  const versions = await orderVersions(input.datasetId).catch(() => []);
+  const newer = versions.find(item => item.id === input.newDatasetId)?.version;
+  await retireWorkbooks(versions.filter(item => item.id === input.datasetId), version => `Dataset v${version.version} was superseded${newer ? ` by v${newer}` : ""}.`);
 }
 
 // A3-14 (auditoría del 2026-12-04): las versiones que esperan la firma de quien entra, para la cuenta junto a Release en

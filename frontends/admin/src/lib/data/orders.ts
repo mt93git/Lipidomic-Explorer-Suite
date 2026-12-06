@@ -4,6 +4,7 @@ import { getEnvironment } from "../environment";
 import { LAB_TIME_ZONE } from "../lab-time";
 import type { Client, Gate, HistoryEvent, Order, Retirement, ShipmentReceipt } from "../models";
 import { recordOrder, type OrderInput, type Panel } from "../new-order";
+import { currentReleased } from "../release";
 import { pendingGates } from "../order-request";
 import { conditionLabels, DataError, plural, stageFromDb, type Condition } from "../samples";
 import { applyDemoState } from "../samples-demo";
@@ -162,7 +163,8 @@ export function toOrder(row: OrderRow, names: Names): Order {
   const result = newest(results.filter(item => item.status === "accepted"), item => item.accepted_at);
   // Retired versions stay (status and reason); a build archived before release was discarded and is not shown.
   const datasets = (row.dataset ?? []).filter(dataset => !dataset.archived_at || isRetired(dataset));
-  const releasedDataset = datasets.find(dataset => dataset.status === "released");
+  // A3-17, revisión u21 (hallazgo 5): la versión vigente es la de Files y la del cliente (currentReleased).
+  const releasedDataset = currentReleased(datasets);
   const lastRetired = newest(datasets.filter(isRetired), dataset => dataset.archived_at);
   const retired: Retirement | undefined = released && !releasedDataset && lastRetired
     ? { version: lastRetired.version, status: lastRetired.status as Retirement["status"], reason: lastRetired.archived_reason ?? "", at: lastRetired.archived_at! }

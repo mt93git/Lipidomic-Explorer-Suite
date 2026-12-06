@@ -11,7 +11,7 @@ vi.mock("server-only", () => ({}));
 const { headerValues, setCookie } = vi.hoisted(() => ({ headerValues: new Map<string, string>(), setCookie: vi.fn() }));
 vi.mock("next/headers", () => ({
   headers: vi.fn(async () => ({ get: (name: string) => headerValues.get(name) ?? null })),
-  cookies: vi.fn(async () => ({ set: setCookie })),
+  cookies: vi.fn(async () => ({ set: setCookie, getAll: () => [] })),
 }));
 let environment = { mock: false, url: "https://example.test", anonKey: "anon-example" };
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn(() => environment) }));
@@ -129,7 +129,8 @@ describe("Reset password", () => {
   });
   it("checks the token on POST, changes the password, signs out everywhere and redirects", async () => {
     const auth = fakeAuth();
-    await expect(resetPasswordAction({}, resetForm())).rejects.toThrow("redirect:/sign-in?reset=done");
+    // A3-19: GoTrue gives no email here, so there is no automatic sign-in: sign in with the notice (live).
+    await expect(resetPasswordAction({}, resetForm())).rejects.toThrow("redirect:/sign-in?password=set");
     expect(auth.verifyOtp).toHaveBeenCalledWith({ token_hash: TOKEN, type: "recovery" });
     expect(auth.updateUser).toHaveBeenCalledWith({ password: "correct horse battery" });
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "global" });
@@ -162,7 +163,7 @@ describe("Reset password", () => {
     expect(auth.updateUser).not.toHaveBeenCalled();
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "local" });
     auth = fakeAuth({ mfa: true });
-    await expect(resetPasswordAction({}, resetForm({ code: "123456" }))).rejects.toThrow("redirect:/sign-in?reset=done");
+    await expect(resetPasswordAction({}, resetForm({ code: "123456" }))).rejects.toThrow("redirect:/sign-in?password=set");
     expect(auth.mfa.challengeAndVerify).toHaveBeenCalledWith({ factorId: "example-factor", code: "123456" });
     expect(auth.mfa.challengeAndVerify.mock.invocationCallOrder[0]).toBeLessThan(auth.updateUser.mock.invocationCallOrder[0]);
   });
@@ -201,7 +202,7 @@ describe("Activate", () => {
   });
   it("on POST: the reset steps (verify, update, sign out everywhere), then sign-in says what comes next", async () => {
     const auth = fakeAuth();
-    await expect(resetPasswordAction({}, resetForm({ purpose: "activate" }))).rejects.toThrow("redirect:/sign-in?activated=done");
+    await expect(resetPasswordAction({}, resetForm({ purpose: "activate" }))).rejects.toThrow("redirect:/sign-in?password=set");
     expect(auth.verifyOtp).toHaveBeenCalledWith({ token_hash: TOKEN, type: "recovery" });
     expect(auth.updateUser).toHaveBeenCalledWith({ password: "correct horse battery" });
     expect(auth.signOut).toHaveBeenCalledWith({ scope: "global" });

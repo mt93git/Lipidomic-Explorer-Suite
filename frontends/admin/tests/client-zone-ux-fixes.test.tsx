@@ -76,7 +76,7 @@ describe("2 · Released with Nexo off says how the results arrive", () => {
     expect(screen.queryByText(/files below|preparing your files/)).toBeNull();
   });
 
-  it("Client home: the Released tile says Results released by the lab while Nexo is off, and a Datasets row counts its files", async () => {
+  it("Client home: the Released tile says Results released by the lab while Nexo is off, a Datasets row counts its files, and Datasets you can open follows clientNexoLink (u21b finding 4)", async () => {
     const { default: ClientHomePage } = await import("@/app/(workspace)/client/home/page");
     vi.mocked(requireWorkspace).mockResolvedValue(clientSession as never);
     vi.mocked(listClientOrders).mockResolvedValue([released, clientOrder({ code: "ORD041", title: "Second release", stage: "released", review: "accepted", release: { version: 1, releasedAt: null, datasetId: "d" } })]);
@@ -90,10 +90,45 @@ describe("2 · Released with Nexo off says how the results arrive", () => {
     expect(rows[0]).toHaveTextContent("· 2 files");
     expect(rows[1]).not.toHaveTextContent(/file/);
     unmount();
+    vi.stubEnv("NEXT_PUBLIC_NEXO_URL", "https://lab.example/nexo/");
     vi.stubEnv("NEXT_PUBLIC_NEXO_CLIENT_ACCESS", "1");
     vi.mocked(clientNexoAccess).mockResolvedValue(true);
-    render(await ClientHomePage({ searchParams: Promise.resolve({}) }));
+    const opened = render(await ClientHomePage({ searchParams: Promise.resolve({}) }));
     expect(screen.getByText("Datasets you can open")).toBeVisible();
+    opened.unmount();
+
+    // Comprobación final de 0062 (hallazgo 5): si no todos los datasets publicados se abren en Nexo, el rótulo general.
+    vi.mocked(listClientOrders).mockResolvedValue([
+      clientOrder({ code: "ORD041", title: "Second release", stage: "released", review: "accepted", release: { version: 1, releasedAt: null, datasetId: "d" } }),
+      clientOrder({ code: "ORD042", title: "Withdrawn release", stage: "released", review: "accepted", release: { version: 1, releasedAt: null, datasetId: null } }),
+    ]);
+    const mixed = render(await ClientHomePage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByText("Results released by the lab")).toBeVisible();
+    expect(screen.queryByText("Datasets you can open")).toBeNull();
+    mixed.unmount();
+
+    // Revisión u21b (hallazgo 4): "Datasets you can open" y sus enlaces siguen clientNexoLink; sin URL de Nexo, ninguno.
+    vi.mocked(listClientOrders).mockResolvedValue([released]);
+    vi.mocked(clientNexoAccess).mockResolvedValue(true);
+    vi.mocked(countClientDeliverables).mockResolvedValue(new Map());
+    vi.mocked(getClientContact).mockResolvedValue(null);
+    vi.stubEnv("NEXT_PUBLIC_NEXO_CLIENT_ACCESS", "1");
+    vi.stubEnv("NEXT_PUBLIC_NEXO_URL", "");
+    const blank = render(await ClientHomePage({ searchParams: Promise.resolve({}) }));
+    expect(screen.queryByText("Datasets you can open")).toBeNull();
+    expect(screen.getByText("Results released by the lab")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Open in Nexo" })).toBeNull();
+    blank.unmount();
+    vi.stubEnv("NEXT_PUBLIC_NEXO_URL", "https://lab.example/nexo/");
+    const withUrl = render(await ClientHomePage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByText("Datasets you can open")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open in Nexo" })).toHaveAttribute("href", "https://lab.example/nexo/?dataset=44444444-4444-4444-8444-444444444444");
+    withUrl.unmount();
+    // Con el interruptor del lab apagado para este cliente: ni lo uno ni lo otro, aunque haya URL.
+    vi.mocked(clientNexoAccess).mockResolvedValue(false);
+    render(await ClientHomePage({ searchParams: Promise.resolve({}) }));
+    expect(screen.queryByText("Datasets you can open")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open in Nexo" })).toBeNull();
   });
 });
 

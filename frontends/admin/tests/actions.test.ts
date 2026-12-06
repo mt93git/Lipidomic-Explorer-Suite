@@ -9,7 +9,7 @@ import { clientCookie, signedOutCookie } from "@/lib/auth-cookies";
 import { signInLimits } from "@/lib/app-sign-in";
 
 const { setCookie, requestHeaders } = vi.hoisted(() => ({ setCookie: vi.fn(), requestHeaders: { current: new Headers() } }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ set: setCookie }), headers: async () => requestHeaders.current }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ set: setCookie, getAll: () => [] }), headers: async () => requestHeaders.current }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
 vi.mock("@/lib/session", () => ({ getAppSession: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));

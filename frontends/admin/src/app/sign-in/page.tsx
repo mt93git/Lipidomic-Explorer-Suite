@@ -3,16 +3,16 @@ import Link from "@/components/app-link";
 import { Companion } from "@/components/companion/Companion";
 import { getEnvironment } from "@/lib/environment";
 import { DemoEntry, SignInForm } from "@/components/sign-in-form";
-import { ACTIVATE_DONE, RESET_DONE } from "@/lib/password-reset";
+import { ACTIVATE_DONE, PASSWORD_SET, RESET_DONE } from "@/lib/password-reset";
 import { nexoReturnPath, signInNext } from "@/lib/return-path";
 import { LabLogo } from "@/components/lab-logo";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Sign in" };
 
-export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string; reset?: string; activated?: string }> }) {
+export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string; reset?: string; activated?: string; password?: string }> }) {
   const { mock, adminMock } = getEnvironment();
-  const { error, next, reset, activated } = await searchParams;
+  const { error, next, reset, activated, password } = await searchParams;
   const returnTo = signInNext(next);
   const nexo = nexoReturnPath(returnTo);
   return <>
@@ -26,6 +26,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       {error === "sign-out" && <p className="error" role="alert">Sign-out could not be completed. Your session may still be active; return to the workspace and try again.</p>}
       {reset === "done" && <p className="notice success" role="status">{RESET_DONE}</p>}
       {activated === "done" && <p className="notice success" role="status">{ACTIVATE_DONE}</p>}
+      {password === "set" && <p className="notice success" role="status">{PASSWORD_SET}</p>}
       {returnTo && !nexo && <p className="notice">Sign in with the invited email address; you will return to the invitation to accept it.</p>}
       {nexo && <p className="notice">Sign in with your lab account; you will return to Nexo.</p>}
       <SignInForm mock={mock} next={returnTo} />

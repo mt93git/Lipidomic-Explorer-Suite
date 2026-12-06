@@ -2,9 +2,10 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { demoOrders } from "../demo";
 import {
-  addResult, clientMaySee, deliverablePath, downloadDecision, forClient, type CheckedUpload, type ClientDeliverable, type Deliverable, type DeliverableKind,
+  addResult, clientMaySee, deliverablePath, demoVersionLive, downloadDecision, forClient, type CheckedUpload, type ClientDeliverable, type Deliverable, type DeliverableKind,
 } from "../deliverables";
 import { getEnvironment } from "../environment";
+import { currentReleased } from "../release";
 import { labRoleKey } from "../roles";
 import { applyDemoState } from "../samples-demo";
 import { DataError } from "../samples";
@@ -44,16 +45,26 @@ const fromRow = (row: Row, orderCode: string, versions: Map<string, number>, pse
 });
 
 // The order a deliverable is added to: its id, client, whether it takes files, and its current released dataset (with
-// whether it was built with pseudonyms, 0058); pseudonymised: every version of the order built with them.
-type Target = { id: string; clientId: string; code: string; open: boolean; dataset: { id: string; version: number; pseudonymised: boolean } | null; versions: Map<string, number>; pseudonymised: Set<string> };
+// whether it was built with pseudonyms, 0058); pseudonymised: every version of the order built with them. released
+// (revisión u21, hallazgo 5): cada versión publicada y no archivada del pedido, por id, para la copia automática que nombra
+// su propia versión.
+type Version = { id: string; version: number; pseudonymised: boolean };
+type Target = { id: string; clientId: string; code: string; open: boolean; dataset: Version | null; versions: Map<string, number>; pseudonymised: Set<string>; released: Map<string, Version> };
 async function target(code: string): Promise<Target | null> {
   if (!live()) {
-    const order = applyDemoState(demoOrders, await readDemoState()).find(item => item.code === code);
+    const state = await readDemoState();
+    const order = applyDemoState(demoOrders, state).find(item => item.code === code);
     if (!order) return null;
-    // The demo's versions are built with pseudonyms.
-    const dataset = order.released && !order.retired && order.currentDatasetId ? { id: order.currentDatasetId, version: 1, pseudonymised: true } : null;
+    // The demo's versions are built with pseudonyms. A3-17: el número de la versión vigente sale del registro del demo
+    // (las versiones de ejemplo sembradas, sin registro, son la v1).
+    const current = order.released && !order.retired ? order.currentDatasetId : undefined;
+    const version = (state.datasets ?? []).find(item => item.id === current)?.version ?? 1;
+    const dataset = current ? { id: current, version, pseudonymised: true } : null;
+    const live = (state.datasets ?? []).filter(item => item.orderCode === code && item.status === "released" && !item.archivedAt)
+      .map(item => ({ id: item.id, version: item.version, pseudonymised: true }));
+    const released = new Map([...(dataset ? [dataset] : []), ...live].map(item => [item.id, item]));
     return { id: order.code, clientId: order.clientId, code: order.code, open: (order.request?.status ?? "accepted") === "accepted", dataset,
-      versions: new Map(dataset ? [[dataset.id, dataset.version]] : []), pseudonymised: new Set(dataset ? [dataset.id] : []) };
+      versions: new Map(dataset ? [[dataset.id, dataset.version]] : []), pseudonymised: new Set(dataset ? [dataset.id] : []), released };
   }
   const { data, error } = await (await db()).schema("admin").from("order")
     .select("id, client_id, code, review, archived_at, dataset(id, version, status, archived_at)").eq("code", code).maybeSingle();
@@ -61,12 +72,16 @@ async function target(code: string): Promise<Target | null> {
   if (!data) return null;
   const row = data as unknown as { id: string; client_id: string; code: string; review: string; archived_at: string | null; dataset: { id: string; version: number; status: string; archived_at: string | null }[] | null };
   const datasets = row.dataset ?? [];
-  const current = datasets.find(item => item.status === "released" && !item.archived_at);
+  // A3-17: con dos versiones publicadas a la vez (antes de marcar la anterior como superseded), la vigente es la última
+  // (revisión u21: la misma regla que las fichas del pedido, currentReleased).
+  const current = currentReleased(datasets);
   const privacy = datasets.length ? await (await db()).schema("admin").from("dataset_privacy").select("dataset_id, pseudonymised").in("dataset_id", datasets.map(item => item.id)) : { data: [], error: null };
   if (privacy.error) throw new DataError(`The order could not be read: ${privacy.error.message}`);
   const pseudonymised = new Set(((privacy.data ?? []) as { dataset_id: string; pseudonymised: boolean }[]).filter(item => item.pseudonymised).map(item => item.dataset_id));
+  const version = (item: { id: string; version: number }): Version => ({ id: item.id, version: item.version, pseudonymised: pseudonymised.has(item.id) });
   return { id: row.id, clientId: row.client_id, code: row.code, open: !row.archived_at && row.review === "accepted",
-    dataset: current ? { id: current.id, version: current.version, pseudonymised: pseudonymised.has(current.id) } : null, versions: new Map(datasets.map(item => [item.id, item.version])), pseudonymised };
+    dataset: current ? version(current) : null, versions: new Map(datasets.map(item => [item.id, item.version])), pseudonymised,
+    released: new Map(datasets.filter(item => item.status === "released" && !item.archived_at).map(item => [item.id, version(item)])) };
 }
 
 async function requireLabWriter() {
@@ -77,6 +92,13 @@ async function requireLabWriter() {
 }
 
 // ---------------------------------------------------------------- reads
+
+// 0062 en el demo: los archivos del demo con versionLive puesto (demoVersionLive), para las lecturas del cliente.
+async function demoClientItems(): Promise<DemoDeliverable[]> {
+  const state = await readDemoState();
+  const orders = new Map(applyDemoState(demoOrders, state).map(order => [order.code, order]));
+  return ((await readDemoDeliverables()) ?? []).map(item => ({ ...item, versionLive: demoVersionLive(item, state.datasets ?? [], orders.get(item.orderCode)) }));
+}
 
 const withoutBytes = (item: DemoDeliverable): Deliverable => {
   const copy: Partial<DemoDeliverable> = { ...item };
@@ -105,7 +127,7 @@ export async function listOrderDeliverables(code: string): Promise<{ items: Deli
 export async function listClientDeliverables(code: string, clientIds: string[]): Promise<ClientDeliverable[]> {
   if (!clientIds.length) return [];
   if (!live()) {
-    return ((await readDemoDeliverables()) ?? []).filter(item => item.orderCode === code && clientIds.includes(item.clientId) && clientMaySee(item))
+    return (await demoClientItems()).filter(item => item.orderCode === code && clientIds.includes(item.clientId) && clientMaySee(item))
       .sort((a, b) => b.addedAt.localeCompare(a.addedAt)).map(forClient);
   }
   const client = (await db()).schema("admin");
@@ -124,7 +146,7 @@ export async function countClientDeliverables(clientId: string): Promise<Map<str
   const counts = new Map<string, number>();
   const add = (code: string) => counts.set(code, (counts.get(code) ?? 0) + 1);
   if (!live()) {
-    for (const item of (await readDemoDeliverables()) ?? []) if (item.clientId === clientId && clientMaySee(item)) add(item.orderCode);
+    for (const item of await demoClientItems()) if (item.clientId === clientId && clientMaySee(item)) add(item.orderCode);
     return counts;
   }
   const client = (await db()).schema("admin");
@@ -170,14 +192,18 @@ export type AddResult = "added" | "added-visible" | "added-unchecked" | "added-o
 // the client can see now, never more. A version file names the version the form offered (file.datasetId): unless it is
 // still the order's current released version, nothing is added ("stale-version"), never an order file instead;
 // add_deliverable refuses a version that stopped being current in between too (0021).
-export async function addDeliverable(code: string, file: CheckedUpload): Promise<AddResult> {
+// ownVersion (A3-17, revisión u21, hallazgo 5): la copia automática del libro de análisis nombra la versión exacta que se
+// acaba de publicar; vale mientras esa versión siga publicada y sin archivar en este pedido, aunque otra más nueva ya sea la
+// vigente (add_deliverable comprueba lo mismo: esa versión, ese pedido, publicada y no archivada).
+export async function addDeliverable(code: string, file: CheckedUpload, options: { ownVersion?: boolean } = {}): Promise<AddResult> {
   const session = await requireLabWriter();
   const order = await target(code);
   if (!order) return "not-found";
   if (!order.open) return "closed";
-  if (file.attach === "dataset" && (!order.dataset || !file.datasetId || file.datasetId !== order.dataset.id)) return "stale-version";
+  const named = !file.datasetId ? null : options.ownVersion ? order.released.get(file.datasetId) ?? null : order.dataset?.id === file.datasetId ? order.dataset : null;
+  if (file.attach === "dataset" && !named) return "stale-version";
   if (order.dataset && !file.attach) return "attach";
-  const version = file.attach === "dataset" ? order.dataset : null;
+  const version = file.attach === "dataset" ? named : null;
   const checked = Boolean(version && file.checked);
   const digest = sha256(file.bytes);
   const path = deliverablePath(order.clientId, order.code, digest, file.fileName);
@@ -293,7 +319,7 @@ export async function deliverableDownload(id: string): Promise<{ item: Deliverab
   const session = await getAppSession();
   if (!session) return { status: 401 };
   if (!live()) {
-    const item = ((await readDemoDeliverables()) ?? []).find(entry => entry.id === id) ?? null;
+    const item = (await demoClientItems()).find(entry => entry.id === id) ?? null;
     const decision = downloadDecision(session, item);
     if (!decision.ok) return { status: decision.status };
     return { item: withoutBytes(item!), bytes: new Uint8Array(Buffer.from(item!.data, "base64")) };
