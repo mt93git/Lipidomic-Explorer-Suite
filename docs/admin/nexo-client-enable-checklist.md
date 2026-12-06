@@ -2,8 +2,7 @@
 
 Items of the independent review of 2026-12-05 (third round, on migration 0058) that were deferred, and their closure.
 All eight are closed in code with tests (migrations 0059 and 0060); a second independent check re-ran its own
-synthetic reproductions and confirmed each one. What remains before `nexo_access` is turned on for a client is the
-operational step at the end. Paths are relative to the repository root.
+synthetic reproductions and confirmed each one. The operational step at the end is in place too. Paths are relative to the repository root.
 
 ## Closed
 
@@ -36,10 +35,12 @@ operational step at the end. Paths are relative to the repository root.
 - [x] **Quick check 6 — a cached staff allow could survive a downgrade.** Collab and R allow or cache an answer only if
   its user, view and client scope match the current caller.
 
-## Still to do when enabling a client (operational)
+## Operational step (done)
 
-- [ ] Run the client-facing Nexo API with `LIPIDOMIC_ADMIN_REQUIRE_USER=1` (scoped mode). Without it the public
-  checkpoint routes keep shared mode and the per-caller checks above do not apply.
+- [x] Run the client-facing Nexo API with `LIPIDOMIC_ADMIN_REQUIRE_USER=1` (scoped mode). Without it the public
+  checkpoint routes keep shared mode and the per-caller checks above do not apply. Checked on 2026-12-05 on the lab
+  server: the environment files of the production API (`lipidomic-api.service`) and the staging API
+  (`nexo-admin-staging.service`) set it, and both running processes carry it. Keep it set in any new deployment.
 
 ## Known limits (accepted, fail closed)
 
