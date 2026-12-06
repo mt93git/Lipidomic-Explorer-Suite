@@ -2,6 +2,7 @@
 // la barra lateral izquierda"). 20 × 20, 1.6 px strokes in the text colour; the label names the link, so the icon is
 // hidden from screen readers. The path data is kept as strings so each drawing is one value.
 export const NAV_ICONS: Record<string, string> = {
+  "/home": "M3 9.5 10 3.5l7 6M5 8v8.5h10V8M8.5 16.5v-4h3v4M13 5.2V3.5h2v3.4",
   "/pipeline": "M3 4h4v12H3zM8 4h4v8H8zM13 4h4v5h-4z",
   "/new-order": "M5 2.5h7l3 3V17a.5.5 0 0 1-.5.5h-9.5a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5ZM12 2.5V6h3M10 9v5M7.5 11.5h5",
   "/receive-shipment": "M3 6.5 10 3l7 3.5v7L10 17l-7-3.5zM3 6.5 10 10l7-3.5M10 10v7M6.5 4.8l7 3.5",

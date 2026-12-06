@@ -24,6 +24,7 @@ import { assignLivePseudonyms, demoClientPseudonyms, visitPatients } from "./pse
 import { recordCheckedWorkbook } from "./checked-workbook";
 import { identifierHits, identifierProblem } from "../identifier-check";
 import { demoStudyState, readPaged } from "./study-intake";
+import { waitingForSignature, type SignatureWaiting } from "../staff-home";
 
 export { DataError };
 
@@ -639,6 +640,36 @@ export async function supersedeDataset(input: { datasetId: string; newDatasetId:
   if (!live()) return demoWrite((state, actor) => ({ state: recordSupersede(state, { datasetId: input.datasetId, newDatasetId: input.newDatasetId, actor, now: new Date() }), result: undefined }), input.actorId);
   await staffSession();
   await rpc("supersede_dataset", { p_dataset_id: input.datasetId, p_new_dataset_id: input.newDatasetId });
+}
+
+// A3-14 (auditoría del 2026-12-04): las versiones que esperan la firma de quien entra, para la cuenta junto a Release en
+// el menú y la portada. Solo lee: versiones construidas y vigentes de pedidos no archivados, sus firmas vivas, el personal
+// y la política, con la misma regla que la tarjeta "Your turn" (waitingForSignature). La más antigua primero.
+type WaitingRow = { id: string; version: number; status: DatasetStatus; archived_at: string | null; order: { code: string } | { code: string }[] | null; client: { name: string } | { name: string }[] | null };
+export async function listSignaturesWaiting(): Promise<SignatureWaiting[]> {
+  const session = await staffSession();
+  if (!live()) {
+    const { state, datasets } = await demoDatasets();
+    const oldest = [...datasets].sort((a, b) => a.builtAt.localeCompare(b.builtAt));
+    return waitingForSignature(oldest, demoPolicy(state), demoLabStaff, demoActor(session))
+      .map(dataset => ({ id: dataset.id, orderCode: dataset.orderCode, version: dataset.version, clientName: clientName(dataset.clientId) }));
+  }
+  const db = (await client()).schema("admin");
+  const [rows, people, policy] = await Promise.all([
+    db.from("dataset").select("id, version, status, archived_at, order!inner(code, archived_at), client(name)")
+      .eq("status", "built").is("archived_at", null).is("order.archived_at", null).order("created_at"),
+    liveStaff(db), livePolicy(db),
+  ]);
+  if (rows.error) throw refusal(rows.error);
+  const built = (rows.data ?? []) as unknown as WaitingRow[];
+  const me = liveMe(session, people);
+  if (!built.length || !me) return [];
+  const signed = await db.from("signature").select("dataset_id, user_id").in("dataset_id", built.map(row => row.id)).is("archived_at", null);
+  if (signed.error) throw refusal(signed.error);
+  const signatures = (signed.data ?? []) as unknown as { dataset_id: string; user_id: string }[];
+  const first = <T>(value: T | T[] | null) => (Array.isArray(value) ? value[0] : value) ?? null;
+  return waitingForSignature(built.map(row => ({ ...row, archivedAt: row.archived_at, signatures: signatures.filter(item => item.dataset_id === row.id).map(item => ({ userId: item.user_id })) })), policy, people, me)
+    .map(row => ({ id: row.id, orderCode: first(row.order)?.code ?? shortId(row.id), version: row.version, clientName: first(row.client)?.name ?? "Client" }));
 }
 
 export async function getReleasePolicy(): Promise<PolicyView> {

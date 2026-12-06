@@ -33,7 +33,7 @@ const hrefs = (role: string, view: "staff" | "client" = "staff") => sidebarNavig
 describe("A1-09: the menu in three groups", () => {
   it("lab staff see Lab work, Clients and Settings, with every role the same list", () => {
     const expected = [
-      ["LAB WORK", ["/pipeline", "/receive-shipment", "/receive", "/sample-registry", "/storage", "/batch-run", "/ingest-results", "/qc-review", "/release"]],
+      ["LAB WORK", ["/home", "/pipeline", "/receive-shipment", "/receive", "/sample-registry", "/storage", "/batch-run", "/ingest-results", "/qc-review", "/release"]],
       ["CLIENTS", ["/clients", "/patients", "/studies", "/people"]],
       ["SETTINGS", ["/instruments-panels", "/shipping-instructions", "/notifications", "/audit-log"]],
     ];

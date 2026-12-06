@@ -12,6 +12,7 @@ import { requestNotice } from "@/lib/order-request";
 import { OrderCard } from "./order-card";
 import { Spot } from "./spot";
 import { PipelineBoard } from "./pipeline-board";
+import styles from "./pipeline.module.css";
 
 type Props = {
   // Already restricted to what this audience may see (scopeToAudience): a client user never receives other clients' records.
@@ -100,7 +101,7 @@ export function Pipeline({ data, filters, onChange, now = new Date(), declined =
 
     <section aria-labelledby="needs-title" className="summary-block">
       <div className="section-heading"><h2 id="needs-title" className="section-title">What needs you now</h2><span className="as-of">as of <time dateTime={now.toISOString()}>{formatClock(now)}</time></span></div>
-      <div className="summary" role="group" aria-label="Attention states">
+      <div className={`summary ${styles.tiles}`} role="group" aria-label="Attention states">
         {focusKeys.map(key => <button key={key} type="button" className={`summary-tile ${key}`} aria-pressed={filters.focus === key}
           onClick={() => onChange({ ...filters, focus: filters.focus === key ? null : key })}>
           <span className="metric-title">{focusLabels[key].label}</span><span className="number">{counts[key]}</span><small>{focusLabels[key].note}</small>

@@ -1,3 +1,4 @@
+import { labToday } from "./lab-time";
 import { gateStatus, stages, type Client, type Order, type View } from "./models";
 
 // Pure filter model for the global overview. The URL query is the single source of truth:
@@ -5,7 +6,7 @@ import { gateStatus, stages, type Client, type Order, type View } from "./models
 // Multi-value dimensions use repeated keys so values may contain commas. `q` is one scalar kept exactly as typed.
 // `client` and `stage` ids are slugs, so their legacy comma form (client=a,b) is still accepted on input.
 
-export const focusKeys = ["blocked", "ready", "waiting", "instrument", "results", "released"] as const;
+export const focusKeys = ["blocked", "ready", "waiting", "instrument", "results", "received", "released"] as const;
 export type FocusKey = typeof focusKeys[number];
 export type GroupBy = "stage" | "client";
 export type PipelineFilters = {
@@ -28,6 +29,7 @@ export const focusLabels: Record<FocusKey, { label: string; note: string }> = {
   waiting: { label: "Awaiting checks", note: "Checks still pending at this gate" },
   instrument: { label: "On the instrument", note: "Sequence exported, acquisition running" },
   results: { label: "Waiting for results", note: "Acquired, results file not yet accepted" },
+  received: { label: "Received this week", note: "Samples that arrived in the last 7 days" },
   released: { label: "Released this week", note: "Signed datasets from the last 7 days" },
 };
 
@@ -110,8 +112,21 @@ export function releasedWithin(order: Order, now: Date, windowMs = WEEK_MS): boo
   return age >= 0 && age <= windowMs;
 }
 
+// A3-09 (auditoría del 2026-12-04): la llegada de un pedido es un día del laboratorio (Order.received, AAAA-MM-DD, la
+// del envío más reciente), sin hora. Cuenta si ese día toca la misma ventana móvil de 7 × 24 h que "Released this week":
+// desde el día de laboratorio de hace 7 días hasta hoy, ambos incluidos; un día futuro no cuenta.
+export function dayWithin(day: string, now: Date, windowMs = WEEK_MS): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  return day >= labToday(new Date(now.getTime() - windowMs)) && day <= labToday(now);
+}
+export function receivedWithin(order: Order, now: Date, windowMs = WEEK_MS): boolean {
+  return dayWithin(order.received, now, windowMs);
+}
+
 export function matchesFocus(order: Order, focus: FocusKey, now: Date): boolean {
   if (focus === "released") return releasedWithin(order, now);
+  // Recibido esta semana, liberado o no (como Released, no excluye por etapa).
+  if (focus === "received") return receivedWithin(order, now);
   if (order.released) return false;
   const status = gateStatus(order.gates);
   switch (focus) {

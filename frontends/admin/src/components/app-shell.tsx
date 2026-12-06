@@ -17,7 +17,7 @@ import { clientScreen } from "./companion/model";
 import { LabLogo } from "@/components/lab-logo";
 import { NavIcon } from "./nav-icon";
 
-const countLabels: Record<string, string> = { "/people": "access requests waiting" };
+const countLabels: Record<string, string> = { "/people": "access requests waiting", "/release": "versions waiting for your signature" };
 
 // counts: waiting items per sidebar href (only numbers above zero are shown). nexoApiBase: where the client view's
 // companion asks its questions (NEXO_API_BASE, read by the workspace layout).
@@ -74,7 +74,7 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
   return <>
     <a className="skip-link" href="#main-content" inert={menuOpen || undefined}>Skip to content</a>
     <header className="topbar">
-      <Link className="brand" href={staff ? "/pipeline" : "/client/home"} inert={menuOpen || undefined}>
+      <Link className="brand" href={staff ? "/home" : "/client/home"} inert={menuOpen || undefined}>
         <LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">{staff ? "ADMIN" : "CLIENT PORTAL"}</span>
       </Link>
       {/* A client has few orders, all on Client home: no search box until client search exists. */}

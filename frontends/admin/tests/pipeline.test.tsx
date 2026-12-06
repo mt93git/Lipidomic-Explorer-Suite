@@ -130,12 +130,12 @@ describe("pipeline cards", () => {
 });
 
 describe("global overview", () => {
-  it("opens on every client with ten columns, six attention tiles and one row per client", () => {
+  it("opens on every client with ten columns, seven attention tiles and one row per client", () => {
     render(<Harness />);
     expect(screen.getByText("Lab work / All clients")).toBeVisible();
     expect(within(board()).getAllByRole("region")).toHaveLength(10);
     expect(cards()).toHaveLength(demoOrders.filter(o => !o.released).length);
-    expect(within(screen.getByRole("group", { name: "Attention states" })).getAllByRole("button")).toHaveLength(6);
+    expect(within(screen.getByRole("group", { name: "Attention states" })).getAllByRole("button")).toHaveLength(7);
     const strip = screen.getByRole("group", { name: "Filter by client" });
     expect(within(strip).getAllByRole("button")).toHaveLength(demoClients.length + 1);
     expect(within(strip).getByRole("button", { name: /^All clients/ })).toHaveAttribute("aria-pressed", "true");
