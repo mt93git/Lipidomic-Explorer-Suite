@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "@/components/app-link";
-import { gateStatus, stages, type Client, type Order, type View } from "@/lib/models";
+import { gateStatus, shownStage, shownStages, type Client, type Order, type View } from "@/lib/models";
 import { mayOpenInNexo, nexoDatasetLink } from "@/lib/release";
 import { OrderStepper } from "./order-stepper";
 import { GateChecklist } from "./gate-checklist";
@@ -24,7 +24,8 @@ export function OrderDetail({ order, client, audience = "staff", example = true,
   const staff = audience === "staff";
   const pending = staff && order.request?.status === "pending";
   const status = gateStatus(order.gates);
-  const nextStage = stages[order.stage + 1] ?? "Released";
+  // A3-20: la siguiente etapa que se muestra; Extracted no se muestra (de Registered se pasa a In batch).
+  const nextStage = shownStages.find(item => item.index > shownStage(order.stage))?.label ?? "Released";
   const reviewHref = order.stage >= 9 ? "/release" : order.stage >= 7 ? `/qc-review?order=${order.code}` : order.stage >= 4 ? "/batch-run" : "/sample-registry";
   // Released once, but the released version was withdrawn: not a current release (a stage never moves back).
   const retired = order.released ? order.retired : undefined;

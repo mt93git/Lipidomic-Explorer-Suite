@@ -8,5 +8,5 @@ export default async function PlaceholderPage({ params }: { params: Promise<{ pa
   const route = findRoute(`/${path.join("/")}`);
   if (!route) notFound();
   const session = await requireWorkspace(route.audience);
-  return <Placeholder title={route.label} phase={route.phase} description={route.description} homeHref={session.view === "staff" ? "/pipeline" : "/client/home"} />;
+  return <Placeholder title={route.label} phase={route.phase} description={route.description} homeHref={session.view === "staff" ? "/home" : "/client/home"} />;
 }

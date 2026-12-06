@@ -3,7 +3,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "@/components/app-link";
 import { formatClock, formatLabDay } from "@/lib/lab-time";
-import { gateStatus, stages, type Client, type Order } from "@/lib/models";
+import { gateStatus, shownStage, shownStages, type Client, type Order } from "@/lib/models";
+
+// A3-20: la etiqueta de carril usa la etapa mostrada y su número en el tablero (nueve, sin Extracted).
+const laneLabel = (stage: number) => {
+  const position = shownStages.findIndex(item => item.index === shownStage(stage));
+  return `${String(position + 1).padStart(2, "0")} · ${shownStages[position].label}`;
+};
 import {
   applyFilters, batchNote, clientBreakdown, describeFilters, emptyFilters, focusCounts, focusKeys, focusLabels,
   scopeLabel, toggleValue, type AudienceData, type PipelineFilters,
@@ -126,7 +132,7 @@ export function Pipeline({ data, filters, onChange, now = new Date(), declined =
       <label className="inline-search"><span className="sr-only">Search orders in the overview</span>
         <input ref={searchRef} type="search" value={filters.query} placeholder="Order code, description, sample code…" onChange={event => onChange({ ...filters, query: event.target.value })} /></label>
       <FilterMenu label="Stage" selected={filters.stages.length}>
-        {stages.map((stage, index) => <label key={stage} className="menu-option"><input type="checkbox" checked={filters.stages.includes(index)} onChange={() => onChange({ ...filters, stages: toggleValue(filters.stages, index) })} /><span className="column-index">{String(index + 1).padStart(2, "0")}</span>{stage}<span className="menu-count">{facet("stages", order => order.stage === index)}</span></label>)}
+        {shownStages.map(({ label: stage, index }, position) => <label key={stage} className="menu-option"><input type="checkbox" checked={filters.stages.includes(index)} onChange={() => onChange({ ...filters, stages: toggleValue(filters.stages, index) })} /><span className="column-index">{String(position + 1).padStart(2, "0")}</span>{stage}<span className="menu-count">{facet("stages", order => shownStage(order.stage) === index)}</span></label>)}
       </FilterMenu>
       <FilterMenu label="Panel" selected={filters.panels.length}>
         {panels.map(panel => <label key={panel} className="menu-option"><input type="checkbox" checked={filters.panels.includes(panel)} onChange={() => onChange({ ...filters, panels: toggleValue(filters.panels, panel) })} />{panel}<span className="menu-count">{facet("panels", order => order.panel === panel)}</span></label>)}
@@ -159,7 +165,7 @@ export function Pipeline({ data, filters, onChange, now = new Date(), declined =
         const lane = active.filter(order => order.clientId === row.client.id).sort((a, b) => a.stage - b.stage);
         return <section className="lane" key={row.client.id} aria-label={row.client.name}>
           <div className="lane-heading"><h2><span className="color-square" data-color={row.client.color} aria-hidden="true" />{row.client.name}</h2><span className="lane-stats">{lane.length} open · <span className={lane.some(order => gateStatus(order.gates) === "fail") ? "blocked" : ""}>{lane.filter(order => gateStatus(order.gates) === "fail").length} blocked</span></span></div>
-          {lane.length ? <div className="lane-cards">{lane.map(order => card(order, `${String(order.stage + 1).padStart(2, "0")} · ${stages[order.stage]}`))}</div> : <p className="empty-column">No open orders in this scope</p>}
+          {lane.length ? <div className="lane-cards">{lane.map(order => card(order, laneLabel(order.stage)))}</div> : <p className="empty-column">No open orders in this scope</p>}
         </section>;
       })}
     </div>}

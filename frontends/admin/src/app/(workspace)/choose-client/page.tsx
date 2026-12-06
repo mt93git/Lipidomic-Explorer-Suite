@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Choose client" };
 export default async function ChooseClientPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const session = await requireSession();
   // Lab staff never choose a client: their home is the all-clients overview.
-  if (session.view === "staff") redirect("/pipeline");
+  if (session.view === "staff") redirect("/home");
   if (session.clients.length === 1) redirect("/client/home");
   const { error } = await searchParams;
   return <>

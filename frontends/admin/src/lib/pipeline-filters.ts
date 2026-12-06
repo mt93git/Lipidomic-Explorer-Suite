@@ -1,5 +1,5 @@
 import { labToday } from "./lab-time";
-import { gateStatus, stages, type Client, type Order, type View } from "./models";
+import { gateStatus, shownStage, stages, type Client, type Order, type View } from "./models";
 
 // Pure filter model for the global overview. The URL query is the single source of truth:
 // client=a&client=b  stage=in-batch&stage=acquired  focus=blocked  panel=…&panel=…  owner=…  q=…  group=client
@@ -143,7 +143,7 @@ export function applyFilters(orders: Order[], filters: PipelineFilters, { ignore
   const on = (key: keyof PipelineFilters) => !ignore.includes(key);
   return orders.filter(order =>
     (!on("clients") || !filters.clients.length || filters.clients.includes(order.clientId))
-    && (!on("stages") || !filters.stages.length || filters.stages.includes(order.stage))
+    && (!on("stages") || !filters.stages.length || filters.stages.includes(shownStage(order.stage)))
     && (!on("focus") || !filters.focus || matchesFocus(order, filters.focus, now))
     && (!on("panels") || !filters.panels.length || filters.panels.includes(order.panel))
     && (!on("owners") || !filters.owners.length || filters.owners.includes(order.owner))

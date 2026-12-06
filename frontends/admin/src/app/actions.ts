@@ -51,7 +51,7 @@ export async function switchView(form: FormData) {
   if (!await getAppSession()) return redirectAfterAction("/sign-in");
   const view = form.get("view") === "client" ? "client" : "staff";
   (await cookies()).set(viewCookie, view, preferenceCookieOptions);
-  return redirectAfterAction(view === "client" ? "/choose-client" : "/pipeline");
+  return redirectAfterAction(view === "client" ? "/choose-client" : "/home");
 }
 
 export async function chooseClient(form: FormData) {
