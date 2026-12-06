@@ -3,7 +3,7 @@
 // side is in data/release.ts. Refusals carry the same wording as the database functions they stand in for.
 import { stages, type Gate, type HistoryEvent, type Order, type Retirement } from "./models";
 import {
-  datasetPaths, datasetStatusLabels, isEligibleSigner, policyProblem, releaseProgress, signerRoleLabels,
+  currentReleased, datasetPaths, datasetStatusLabels, isEligibleSigner, policyProblem, releaseProgress, signerRoleLabels,
   type DatasetStatus, type HeaderMode, type LabPerson, type ReleasePolicy, type SignerRole,
 } from "./release";
 import { DataError } from "./samples";
@@ -160,7 +160,8 @@ export function applyReleaseState(order: Order, own: DemoDataset[], policy: Rele
   if (!own.length) return order;
   const sorted = [...own].sort((a, b) => a.version - b.version);
   const latest = sorted[sorted.length - 1];
-  const live = sorted.filter(dataset => dataset.status === "released").at(-1);
+  // Revisión u21 (hallazgo 5): la misma versión vigente que Files y las fichas en modo live (currentReleased).
+  const live = currentReleased(sorted);
   const history = sorted.flatMap(events).sort((a, b) => b.date.localeCompare(a.date));
   const base = { ...order, stage: Math.max(order.stage, EXCEL_BUILT), history: [...history, ...order.history] };
   if (live) return { ...base, released: true, releasedAt: live.releasedAt ?? undefined, currentDatasetId: live.id, completedSamples: order.sampleCount, gates: gates(live, policy) };

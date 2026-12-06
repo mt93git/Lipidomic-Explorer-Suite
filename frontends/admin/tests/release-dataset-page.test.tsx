@@ -5,7 +5,7 @@ import ExcelJS from "exceljs";
 import { render, screen, within } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import DatasetPage from "@/app/(workspace)/release/[id]/page";
-import { DataError, getDataset, readDatasetWorkbook, type DatasetRecord, type ReleaseView } from "@/lib/data/release";
+import { DataError, clientOpensNexo, getDataset, readDatasetWorkbook, type DatasetRecord, type ReleaseView } from "@/lib/data/release";
 import { defaultPolicy, type LabPerson } from "@/lib/release";
 import { demoSession } from "@/lib/demo";
 import { inScrollFrame, keepsTableRoles } from "./table-a11y";
@@ -14,7 +14,8 @@ vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn(async () => demoSessio
 vi.mock("@/lib/data/release", () => {
   class DataError extends Error {}
   // A3-17: null, el cliente abre la versión en Nexo (el libro en Files se prueba en release-workbook-files.test.tsx).
-  return { DataError, getDataset: vi.fn(), readDatasetWorkbook: vi.fn(), releasedWorkbookShare: vi.fn(async () => null) };
+  // Revisión u21 (hallazgo 4): clientOpensNexo, la regla del portal (URL de Nexo, puerta para clientes, interruptor del lab).
+  return { DataError, getDataset: vi.fn(), readDatasetWorkbook: vi.fn(), releasedWorkbookShare: vi.fn(async () => null), clientOpensNexo: vi.fn(async () => true) };
 });
 vi.mock("next/navigation", () => ({ notFound: vi.fn() }));
 vi.mock("@/app/(workspace)/release/actions", () => ({ signDatasetAction: vi.fn(), releaseDatasetAction: vi.fn(), withdrawDatasetAction: vi.fn(), supersedeDatasetAction: vi.fn() }));
@@ -96,6 +97,14 @@ describe("dataset version page (prototype a15)", () => {
     expect(screen.getByRole("button", { name: "Release dataset" })).toBeEnabled();
     expect(screen.getAllByRole("button", { name: "Release dataset" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Sign" })).not.toBeInTheDocument();
+    expect(signatures()).toHaveTextContent("Releasing freezes this version and lets the client's people open it in Nexo.");
+  });
+  it("count met, the client cannot open Nexo: the note says the analysis workbook will wait in Files (A3-17 review u21)", async () => {
+    vi.mocked(clientOpensNexo).mockResolvedValueOnce(false);
+    await show(ana, { signatures: [signature(ana), signature(ben)] });
+    expect(signatures()).toHaveTextContent("Releasing freezes this version. The client cannot open Nexo, so its analysis workbook will wait in Files for the client for your confirmation.");
+    expect(signatures()).not.toHaveTextContent("open it in Nexo.");
+    expect(clientOpensNexo).toHaveBeenCalledWith(expect.objectContaining({ id: "d-1", clientId: "c-1" }));
   });
   it("released: no Release button; Withdraw stays in its own panel", async () => {
     await show(ana, { status: "released", releasedAt: "2026-11-09T18:00:00Z", projectId: "p-1", projectName: "ORD900 Synthetic pilot", signatures: [signature(ana), signature(ben)] });

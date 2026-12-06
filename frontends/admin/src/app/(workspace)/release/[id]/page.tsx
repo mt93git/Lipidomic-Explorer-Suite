@@ -3,8 +3,8 @@ import Link from "@/components/app-link";
 import { Digest } from "@/components/digest";
 import { Moment } from "@/components/moment";
 import { notFound } from "next/navigation";
-import { DataError, getDataset, readDatasetWorkbook, releasedWorkbookShare, type DatasetFile, type DatasetRecord, type ReleaseView, type WorkbookShare } from "@/lib/data/release";
-import { FilesForClientLink, WorkbookWaitingNotice, workbookMissing, workbookWaiting } from "@/components/release-workbook-notice";
+import { DataError, clientOpensNexo, getDataset, readDatasetWorkbook, releasedWorkbookShare, type DatasetFile, type DatasetRecord, type ReleaseView, type WorkbookShare } from "@/lib/data/release";
+import { FilesForClientLink, WorkbookWaitingNotice, workbookKept, workbookMissing, workbookWaiting } from "@/components/release-workbook-notice";
 import { withBasePath } from "@/lib/base-path";
 import { formatLabInstant } from "@/lib/lab-time";
 import {
@@ -110,7 +110,10 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
     : "any lab Owner or Admin";
   const nexo = nexoDatasetLink(process.env.NEXT_PUBLIC_NEXO_URL, dataset, mayOpenInNexo(session.view));
   // A3-17: una versión publicada vigente cuyo cliente no abre Nexo dice dónde está su libro de análisis en Files.
-  const share = await releasedWorkbookShare(dataset);
+  // Revisión u21: la regla de Nexo del portal del cliente (hallazgo 4); una versión que ya no es la vigente dice si su
+  // libro sigue en Files (hallazgo 3).
+  const opensNexo = await clientOpensNexo(dataset);
+  const share = await releasedWorkbookShare(dataset, !newer.length, opensNexo);
   const sheet = previewSheetName(query.sheet);
   let preview: Preview | null = null;
   let stored: Buffer | null = null;
@@ -157,6 +160,7 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
     </div>
     <Banner query={query} view={view} met={progress.met} missing={progress.missing} share={share} />
     {share === "waiting" && !query.released && <WorkbookWaitingNotice orderCode={dataset.orderCode} />}
+    {share === "kept" && <WorkbookWaitingNotice orderCode={dataset.orderCode} text={workbookKept} />}
     {dataset.status === "withdrawn" && !query.withdrawn && <p className="notice error" role="status"><strong>Withdrawn{dataset.archivedAt ? ` ${formatLabInstant(dataset.archivedAt)}` : ""}.</strong>{dataset.archivedReason ? ` ${dataset.archivedReason}` : ""}</p>}
     {dataset.status === "superseded" && <p className="notice">{dataset.archivedReason ?? "Superseded"}{dataset.archivedAt ? ` · ${formatLabInstant(dataset.archivedAt)}` : ""}.</p>}
 
@@ -190,7 +194,8 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
               </li>)}
             </ul>
             {!dataset.signatures.length && !pending.length && <p className="muted">No signature yet.</p>}
-            {(!demoActors || dataset.status !== "built") && <p className={styles.turnNote}>{turn.reason}{turn.action === "release" && " Releasing freezes this version and lets the client's people open it in Nexo."}</p>}
+            {(!demoActors || dataset.status !== "built") && <p className={styles.turnNote}>{turn.reason}{turn.action === "release" && (opensNexo ? " Releasing freezes this version and lets the client's people open it in Nexo."
+              : " Releasing freezes this version. The client cannot open Nexo, so its analysis workbook will wait in Files for the client for your confirmation.")}</p>}
             <p className={styles.rule}>{signersRule(policy.requiredSignatures, dataset.version)}</p>
             <p className={styles.eligible}>Eligible under the current policy: {eligibleNames}.{demoActors ? " Example workspace: each Sign button acts as that demo person." : ""}</p>
           </div>

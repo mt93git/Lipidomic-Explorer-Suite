@@ -5,6 +5,7 @@ import { applyDemoState } from "../samples-demo";
 import { readDemoState } from "./demo-store";
 import { getEnvironment } from "../environment";
 import type { Order } from "../models";
+import { currentReleased } from "../release";
 import { dbStages, DataError } from "../samples";
 import { createAdminClient } from "../supabase/server";
 
@@ -46,7 +47,8 @@ export function clientOrderFromRow(row: ClientOrderRow, names: Map<string, strin
   const receipt = (row.shipment ?? []).filter(item => !item.archived_at && item.receipt_confirmed_at)
     .sort((a, b) => b.receipt_confirmed_at!.localeCompare(a.receipt_confirmed_at!))[0];
   const datasets = row.dataset ?? [];
-  const current = datasets.find(item => item.status === "released" && !item.archived_at);
+  // A3-17, revisión u21 (hallazgo 5): la versión vigente es la de Files y la del lab (currentReleased).
+  const current = currentReleased(datasets);
   const retired = datasets.filter(item => retiredStatus(item.status)).sort((a, b) => b.version - a.version)[0];
   const shown = current ?? (row.stage === "released" ? retired : undefined);
   const panel = Array.isArray(row.panel) ? row.panel[0] : row.panel;

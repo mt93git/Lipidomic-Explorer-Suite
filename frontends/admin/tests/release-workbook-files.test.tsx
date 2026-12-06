@@ -30,8 +30,12 @@ const { setClientNexoAccess } = await import("@/lib/data/clients");
 const WAITING = "The analysis workbook is in Files for the client, waiting for your confirmation.";
 const MISSING = "The analysis workbook could not be added to Files for the client. Add it by hand.";
 const nexoGate = process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS;
-beforeEach(() => { vi.clearAllMocks(); jar.clear(); env.current = { mock: true, adminMock: true, url: "", anonKey: "" }; delete process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS; document.body.innerHTML = ""; });
-afterEach(() => { if (nexoGate === undefined) delete process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS; else process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS = nexoGate; });
+const nexoUrl = process.env.NEXT_PUBLIC_NEXO_URL;
+beforeEach(() => { vi.clearAllMocks(); jar.clear(); env.current = { mock: true, adminMock: true, url: "", anonKey: "" }; delete process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS; delete process.env.NEXT_PUBLIC_NEXO_URL; document.body.innerHTML = ""; });
+afterEach(() => {
+  if (nexoGate === undefined) delete process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS; else process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS = nexoGate;
+  if (nexoUrl === undefined) delete process.env.NEXT_PUBLIC_NEXO_URL; else process.env.NEXT_PUBLIC_NEXO_URL = nexoUrl;
+});
 
 // Construye, firman los dos revisores de ejemplo y se publica por la acción de la página (como el botón Release).
 async function release(orderCode: string) {
@@ -57,7 +61,7 @@ describe("A3-17: the released workbook waits in Files for the client when the cl
     const { items } = await listOrderDeliverables("ORD048");
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
-      title: "Analysis workbook, dataset v1", kind: "table", fileName: "ORD048_dataset_v1.xlsx", sha256: dataset.full.sha256, datasetVersion: 1,
+      title: "Analysis workbook, dataset v1", kind: "table", fileName: "ORD048_analysis_v1.xlsx", sha256: dataset.analysis.sha256, datasetVersion: 1,
       visibleToClient: false, confirmedAt: null, retiredAt: null,
     });
     // El cliente no ve nada hasta que alguien del lab lo confirma y lo muestra.
@@ -86,6 +90,7 @@ describe("A3-17: the released workbook waits in Files for the client when the cl
     expect(filesLink()).toBeNull();
   });
 
+  // Revisión u21 (hallazgo 3): publicar la v2 retira el libro de la v1 (ya no es la vigente).
   it("a second run, a later version and a withdrawn version make no duplicate and never show a file by themselves", async () => {
     const v1 = await release("ORD053");
     expect(await shareReleasedWorkbook(v1.datasetId)).toBe("added"); // otra vez: la regla de duplicados de siempre
@@ -93,12 +98,12 @@ describe("A3-17: the released workbook waits in Files for the client when the cl
 
     const v2 = await release("ORD053");
     const files = (await listOrderDeliverables("ORD053")).items;
-    expect(files.map(item => [item.title, item.datasetVersion, item.visibleToClient, item.confirmedAt])).toEqual([
-      ["Analysis workbook, dataset v2", 2, false, null], ["Analysis workbook, dataset v1", 1, false, null],
+    expect(files.map(item => [item.title, item.datasetVersion, item.visibleToClient, item.confirmedAt, Boolean(item.retiredAt)])).toEqual([
+      ["Analysis workbook, dataset v2", 2, false, null, false], ["Analysis workbook, dataset v1", 1, false, null, true],
     ]);
 
     await withdrawDataset({ datasetId: v1.datasetId, reason: "Synthetic metadata fix", actorId: "example-reviewer-a" });
-    expect((await listOrderDeliverables("ORD053")).items.find(item => item.datasetVersion === 1)).toMatchObject({ visibleToClient: false, confirmedAt: null, retiredAt: null });
+    expect((await listOrderDeliverables("ORD053")).items.find(item => item.datasetVersion === 1)).toMatchObject({ visibleToClient: false, confirmedAt: null, retiredReason: "Dataset v1 was replaced by v2." });
     expect(await listClientDeliverables("ORD053", ["example-harbor"])).toEqual([]);
     await page(v1.datasetId);
     expect(screen.queryByText(WAITING)).toBeNull();
@@ -106,8 +111,10 @@ describe("A3-17: the released workbook waits in Files for the client when the cl
     expect(screen.getByText(WAITING)).toBeVisible();
   });
 
-  it("when the client can open Nexo (environment and the client's switch), nothing changes", async () => {
+  // Revisión u21 (hallazgo 4): la regla del portal, con la URL de Nexo.
+  it("when the client can open Nexo (Nexo URL, environment and the client's switch), nothing changes", async () => {
     process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS = "1";
+    process.env.NEXT_PUBLIC_NEXO_URL = "https://nexo.example.test";
     await setClientNexoAccess({ clientId: "example-atlas", enabled: true, actorId: "example-owner" });
     const built = await release("ORD048");
     expect((await listOrderDeliverables("ORD048")).items).toEqual([]);

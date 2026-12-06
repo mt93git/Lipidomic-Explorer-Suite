@@ -1,7 +1,7 @@
 "use server";
 
 import { redirectAfterAction } from "@/lib/action-redirect";
-import { DataError, buildDataset, releaseDataset, shareReleasedWorkbook, signDataset, supersedeDataset, withdrawDataset } from "@/lib/data/release";
+import { DataError, buildDataset, releaseDataset, shareReleasedWorkbookWithin, signDataset, supersedeDataset, withdrawDataset } from "@/lib/data/release";
 import { signerRoles, type SignerRole } from "@/lib/release";
 import { getAppSession } from "@/lib/session";
 
@@ -62,7 +62,8 @@ export async function releaseDatasetAction(_previous: ActionState, form: FormDat
     await releaseDataset({ datasetId, actorId: actor(form) });
     // A3-17: si el cliente no puede abrir Nexo, el libro de análisis queda en Files for the client esperando la
     // confirmación del lab. Nunca lanza: un fallo aquí no deshace ni bloquea la publicación; la página lo cuenta.
-    await shareReleasedWorkbook(datasetId);
+    // Revisión u21 (hallazgo 6): la respuesta la espera unos 10 s como mucho; la página lee lo que haya en Files.
+    await shareReleasedWorkbookWithin(datasetId);
     return `/release/${datasetId}?released=1`;
   });
 }

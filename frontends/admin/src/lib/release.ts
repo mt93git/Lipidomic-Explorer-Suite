@@ -154,6 +154,21 @@ export function nexoDatasetLink(base: string | undefined, dataset: NexoTarget | 
   return `${root}/?dataset=${encodeURIComponent(dataset.id)}`;
 }
 
+// A3-17, revisión u21 (hallazgo 4): Open in Nexo para la gente de un cliente, una sola regla para el portal del cliente y
+// para Release (el aviso y la copia del libro de análisis): la URL de Nexo, la puerta del entorno para clientes
+// (mayOpenInNexo) y el interruptor del lab para ese cliente (decisión 1).
+export function clientNexoLink(datasetId: string | null | undefined, nexoAccess: boolean, base: string | undefined = process.env.NEXT_PUBLIC_NEXO_URL): string | null {
+  return datasetId ? nexoDatasetLink(base, { id: datasetId, status: "released" }, mayOpenInNexo("client") && nexoAccess) : null;
+}
+
+// A3-17, revisión u21 (hallazgo 5): la versión vigente de un pedido, la misma en Files, en la ficha del pedido del lab y en
+// la del cliente: la publicada y no archivada de número más alto (antes de marcar la anterior como superseded puede haber
+// dos publicadas a la vez), sea cual sea el orden en que lleguen las filas.
+type VersionRow = { version: number; status: string; archived_at?: string | null; archivedAt?: string | null };
+export function currentReleased<T extends VersionRow>(datasets: readonly T[] | null | undefined): T | undefined {
+  return (datasets ?? []).filter(item => item.status === "released" && !item.archived_at && !item.archivedAt).sort((a, b) => b.version - a.version)[0];
+}
+
 // ---------------------------------------------------------------- SCIEX sample names → the registry
 
 export type RegistryEntry = { code: string; full_name: string; group1_term: string | null; group2_term: string | null; replicate_term: string | null; patient_term: string | null; time_point_term: string | null };
