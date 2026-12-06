@@ -63,11 +63,11 @@ test('a token and its issuance are unique, formatted and immutable, and the visi
 test('refuses a missing reception date and each kind of non-bridge code without issuing a token', async () => {
   await as(db, U.operator);
   await expect(request(legacyVisit)).rejects.toThrow(/reception date/i);
-  // 0061: a new D-92 is stored Donor-92 (the standard name), so the reserved D- prefix is a stored code here.
+  // 0064: a stored D-92 is a legacy donor sent as Donor-92; codes with no Atlas label at all are stored here.
   await as(db, null);
-  for (const code of ['D-92', 'd-93']) await db.query('INSERT INTO admin.patient(client_id, code) VALUES ($1, $2)', [C.A, code]);
+  for (const code of ['Donor:case-92', 'donor:case-93']) await db.query('INSERT INTO admin.patient(client_id, code) VALUES ($1, $2)', [C.A, code]);
   await as(db, U.operator);
-  for (const code of ['D-92', 'd-93', 'ABCDEFGHIJKLM-9', 'SYN-1234567']) {
+  for (const code of ['Donor:case-92', 'donor:case-93', 'ABCDEFGHIJKLM-9', 'SYN-1234567']) {
     const explanation = code.endsWith('1234567') ? /medical record number/i : /bridge code/i;
     await expect(receive(code, 7)).rejects.toThrow(explanation);
   }
@@ -104,7 +104,7 @@ test('patient codes may change to another bridge code but stay protected after a
   const draw = await receive('P-95', 7);
   await request(draw.visit_id, false);
   await as(db, null);
-  for (const code of ['D-95', 'P95', 'SYN-1234567']) {
+  for (const code of ['Donor:case-95', 'P95', 'SYN-1234567']) {
     await expect(db.query('UPDATE admin.patient SET code = $1 WHERE id = $2', [code, draw.patient_id]))
       .rejects.toThrow(/bridge code/i);
   }
@@ -260,11 +260,11 @@ test('a manual sample mark requests the visit and unmarking leaves the request i
 });
 
 test('the automatic path reports refusals and continues marking later eligible samples', async () => {
-  // 0061: a new D-103 would be stored Donor-103 (the standard name); the reserved D- prefix is a stored code here.
+  // 0064: a stored D-103 would be a legacy donor sent as Donor-103; a code with no Atlas label is stored here.
   await as(db, null);
-  await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'D-103')", [C.A]);
+  await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'Donor:case-103')", [C.A]);
   await as(db, U.operator);
-  const invalid = await receive('D-103', 7, { for: [] });
+  const invalid = await receive('Donor:case-103', 7, { for: [] });
   const eligible = await receive('P-103', 7, { for: [] });
   await as(db, null);
   const badCode = await newSample(invalid.visit_id, 'Synthetic automatic sample with reserved prefix');
@@ -526,7 +526,7 @@ test('R1: a client member reads no visit, so no token (0056: visits are read by 
 });
 
 test('R2: a token or an issue is never supplied by a writer, and every token satisfies point 1', async () => {
-  const reserved = await one("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'D-92') RETURNING id", [C.A]);
+  const reserved = await one("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'Donor:case-92') RETURNING id", [C.A]);
   const valid = await one("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'P-92') RETURNING id", [C.A]);
   const write = (sql, params) => db.query(sql, params);
   // An SQL load as the owner: token and issue chosen by the writer, no request, a reserved code.
@@ -696,7 +696,7 @@ test.each(['manually', 'automatically'])('R9: a plasma sample marked %s requests
 
 test.each([
   ['without a reception date', 'P-153', null],
-  ['with a donor code', 'D-153', date],
+  ['with a donor-like code that has no Atlas label', 'Donor:case-153', date],
   ['with a legacy non-bridge code', 'SYN153', date],
 ])('assign_order_visits moves a marked sample to a visit %s', async (_, code, receivedOn) => {
   await as(db, U.operator);
