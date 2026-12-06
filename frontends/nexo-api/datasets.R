@@ -410,16 +410,23 @@ api_admin_caller_cache <- new.env(parent = emptyenv())
 # Admin 0058 (second review of 2026-12-05, finding 3): whether the person with `authorization` may open Admin dataset
 # `id` now (admin.nexo_dataset_for_caller answers one row; a client gets none for a version without pseudonyms, lab
 # staff get every version). Cached 60 s per token and dataset, as the caller lookup; 401 and an Admin that cannot answer
-# fail as there.
+# fail as there. `caller`: the current caller (api_admin_caller's answer). Review U12, item 8: an answer allows, and is
+# cached, only when its user, view (staff or client) and client match that caller (a staff row for a client caller is a
+# denial); a cached answer is reused only for the same user and view.
 api_admin_dataset_allowed_cache <- new.env(parent = emptyenv())
-api_admin_dataset_allowed <- function(id, authorization) {
+api_admin_dataset_allowed <- function(id, authorization, caller = NULL) {
   if (!is.character(authorization) || length(authorization) != 1L || is.na(authorization) ||
       !grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)) api_dataset_admin_fail(401L, "admin_auth_required")
   now <- Sys.time()
   for (key in ls(api_admin_dataset_allowed_cache))
     if (difftime(now, api_admin_dataset_allowed_cache[[key]]$at, units = "secs") >= 60) rm(list = key, envir = api_admin_dataset_allowed_cache)
   key <- digest::digest(paste(authorization, tolower(id)), algo = "sha256", serialize = FALSE)
-  if (!is.null(api_admin_dataset_allowed_cache[[key]])) return(api_admin_dataset_allowed_cache[[key]]$allowed)
+  view <- if (isTRUE(caller$staff)) "staff" else "client"
+  scalar <- function(x) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)
+  user <- if (scalar(caller$userId)) caller$userId else NA_character_
+  cached <- api_admin_dataset_allowed_cache[[key]]
+  if (!is.null(cached) && identical(cached$userId, user) && identical(cached$view, view) &&
+      identical(cached$clients, sort(tolower(caller$clients %||% character())))) return(cached$allowed)
   fail <- function() api_dataset_admin_fail(503L, "admin_datasets_unavailable")
   config <- Sys.getenv(c("LIPIDOMIC_ADMIN_SUPABASE_URL", "LIPIDOMIC_ADMIN_ANON_KEY"))
   if (any(!nzchar(trimws(config)))) fail()
@@ -434,8 +441,14 @@ api_admin_dataset_allowed <- function(id, authorization) {
   if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
   rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
   if (!is.list(rows)) fail()
-  allowed <- length(rows) == 1L && is.list(rows[[1L]]) && identical(tolower(rows[[1L]]$dataset_id %||% ""), tolower(id))
-  api_admin_dataset_allowed_cache[[key]] <- list(at = now, allowed = allowed)
+  row <- if (length(rows) == 1L && is.list(rows[[1L]])) rows[[1L]] else NULL
+  # An answer for someone else (another user, view or client than the current caller's) is no allow and is not kept.
+  if (!is.null(row) && !(!is.na(user) && identical(row$caller, user) && identical(row$caller_view, view) &&
+      (view == "staff" || (scalar(row$client_id) && tolower(row$client_id) %in% tolower(caller$clients %||% character())))))
+    return(FALSE)
+  allowed <- !is.null(row) && identical(tolower(row$dataset_id %||% ""), tolower(id))
+  api_admin_dataset_allowed_cache[[key]] <- list(at = now, allowed = allowed, userId = user, view = view,
+    clients = sort(tolower(caller$clients %||% character())))
   allowed
 }
 

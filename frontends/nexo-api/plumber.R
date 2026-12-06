@@ -133,6 +133,10 @@ function(id, req, res) {
   res
 }
 
+#* The source dataset recorded for a stored checkpoint (the collaboration sidecar only)
+#* @get /api/v1/checkpoints/<id>/source
+function(id, req, res) api_handle(res, api_checkpoint_source_answer(id, api_service_caller(req)))
+
 #* Delete a stored checkpoint (legacy folder files are read-only)
 #* @delete /api/v1/checkpoints/<id>
 function(id, req, res) api_exclusive(res, api_checkpoint_delete(id, api_checkpoint_caller(req), req$argsQuery$workspace))

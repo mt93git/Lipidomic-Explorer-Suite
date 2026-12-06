@@ -166,6 +166,17 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     }
   }
   return {
+    /** Review U12, item 2: the source dataset R recorded for checkpoint `checkpointId` of `workspace` (GET
+     *  /checkpoints/<id>/source with a service identity for the project about to be made, `actor` the person asking),
+     *  or null: none recorded, not found there, or R could not answer. */
+    async checkpointSource({ workspace, project, actor, checkpointId }) {
+      try {
+        const response = await fetch(`${base.href.replace(/\/$/, '')}/api/v1/checkpoints/${encodeURIComponent(checkpointId)}/source`, {
+          signal: AbortSignal.timeout(10_000), headers: { 'X-Nexo-Service-Token': serviceToken({ workspace, project, actor, secret }) } });
+        const value = response.ok ? await response.json() : null;
+        return typeof value?.source === 'string' && value.source ? value.source : null;
+      } catch { return null; }
+    },
     /** `allowed(datasetId, workspace)`: whether the person connecting may have that Admin dataset on a board of that
      *  workspace; `key` names the connection (disconnect(project, key) forgets it); `staff()`: whether that person is lab
      *  staff now (Quick check 2: a rebuild of the board's dataset session for them uses the staff reopen read). */

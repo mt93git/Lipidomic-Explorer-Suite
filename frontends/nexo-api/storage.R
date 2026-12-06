@@ -48,7 +48,7 @@ api_checkpoint_source_allowed <- function(x, caller) {
 api_checkpoint_caller <- function(req) {
   authorization <- api_admin_authorization(req)
   caller <- api_admin_caller(authorization)
-  if (api_caller_member(caller)) caller$sourceAllowed <- function(id) api_admin_dataset_allowed(id, authorization)
+  if (api_caller_member(caller)) caller$sourceAllowed <- function(id) api_admin_dataset_allowed(id, authorization, caller)
   caller
 }
 api_checkpoint_record <- function(x, source = "store") c(list(id = x$id, name = x$name,
@@ -118,6 +118,13 @@ api_checkpoint_delete <- function(id, caller = NULL, workspace = NULL) {
   api_store()$delete(x$workspace, id)
   list(ok = TRUE)
 }
+# GET /checkpoints/<id>/source (Review U12, item 2): the source R recorded for a checkpoint of the service identity's
+# workspace, for the collaboration sidecar's project creation when its own version row is gone (it then authorises the
+# person against this source). The sidecar only; NULL when none was recorded; outside the workspace: not found.
+api_checkpoint_source_answer <- function(id, service) {
+  if (!isTRUE(service$service)) api_abort("api_forbidden_scope", "Checkpoint sources are for the collaboration sidecar.")
+  list(checkpointId = id, source = api_checkpoint_resolve(id, service, service$workspaces)$source)
+}
 # POST /sessions with checkpointId. Switch on, the session keeps the workspace it came from; a clean session of
 # another workspace with the same bytes is left to its tab (marked dirty, so the open below starts a fresh one).
 api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab = NULL) {
@@ -131,6 +138,7 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
     s <- if (is.null(collab)) api_session_for_checkpoint(x$path) else api_session_for_checkpoint(x$path, collab)
     s$lineage <- id
     if (!is.null(x$source)) s$checkpointSource <- x$source
+    if (is.null(collab)) s$restored <- TRUE
     return(s)
   }
   sha <- digest::digest(file = x$path, algo = "sha256")
@@ -142,6 +150,8 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
   s$workspace <- x$workspace
   s$lineage <- id
   if (!is.null(x$source)) s$checkpointSource <- x$source
+  # Review U12, item 2: every later request on this session checks the recorded source again (session.R api_session_get).
+  s$restored <- TRUE
   s
 }
 # Team's validated board with the cards only Nexo draws back in place (nexo_store.R api_canvas_split).

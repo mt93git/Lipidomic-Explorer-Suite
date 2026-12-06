@@ -156,3 +156,23 @@ test('a cached staff allow does not survive a downgrade to client member', async
   assert.equal(await checker.dataset('token-moving', legacy, workspace), false);
   assert.equal(await checker.boardAllowed('token-moving', legacy, workspace), false);
 });
+
+// Quick check 6 (review U12, item 8): an answer is allowed, and cached, only when its user, its view (staff or client)
+// and its client match the CURRENT caller. A fresh 'staff' row for a client caller is a denial and is not cached; so is
+// a client row for a client the caller is not a member of.
+test('a fresh staff row for a client caller, or a row of another client, is a denial and is not cached', async t => {
+  const dataset = 'd8000000-0000-4000-8000-0000000000d8';
+  const row = { dataset_id: dataset, order_code: 'SYN008', version: 1, client_id: clientA, storage_path: 'x.xlsx', sha256: '0'.repeat(64), members_prepare: true };
+  let tamper = rows => rows.map(r => ({ ...r, caller_view: 'staff' }));
+  const fake = await fakePostgrest(callers, { datasets: [row], tamper: rows => tamper(rows) });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {} });
+  const workspace = `nexo-client-${clientA}`, origin = { adminDatasetId: dataset };
+  assert.equal(await checker.dataset('token-a', dataset, workspace), false);
+  assert.equal(await checker.sourceAllowed('token-a', { project: projectA, workspace, origin }), false);
+  tamper = rows => rows.map(r => ({ ...r, client_id: clientB }));
+  assert.equal(await checker.dataset('token-a', dataset, `nexo-client-${clientB}`), false); // not a member of B
+  tamper = rows => rows;
+  assert.equal(await checker.dataset('token-a', dataset, workspace), true); // the denials above were not cached
+  assert.equal(fake.calls.filter(c => c.url === '/rpc/nexo_dataset_for_caller').length, 4);
+});

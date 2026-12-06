@@ -12,7 +12,9 @@ export function interpretDatasetResponse(status: number, body: unknown): Dataset
   if (status >= 200 && status < 300) return { status: 'ready', session: value as unknown as DatasetSession };
   if (status === 401) throw new AdminSignInRequired();
   if (status === 422 && value.reason === 'preparation_choices_required') return { status: 'choices', choices: value as unknown as PreparationChoices };
-  throw new Error((value.error !== undefined ? byCode[value.error] : undefined) ?? byStatus[status] ?? value.message ?? `Request failed (${status})`);
+  // The code goes with the sentence: Start opens an existing board whose source was retired on its shared session (main.tsx).
+  throw Object.assign(new Error((value.error !== undefined ? byCode[value.error] : undefined) ?? byStatus[status] ?? value.message ?? `Request failed (${status})`),
+    typeof value.error === 'string' ? { code: value.error } : {});
 }
 /** The Prepare page's live counts (POST /datasets/preview), or null when they cannot be had (no route, signed out, any failure):
  *  the page then shows its settings without counts and never waits on them. */

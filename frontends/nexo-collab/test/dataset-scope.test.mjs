@@ -207,3 +207,21 @@ test('a project made from a checkpoint without a known source is lab staff\'s on
   await assert.rejects(s.connect(projectId, 'a-prepares'), /dataset_not_found|permission-denied|Unauthorized/);
   assert.equal((await s.get('staff', `/${projectId}`)).status, 200);
 });
+
+// Review U12, item 2: a checkpoint whose Collab version row is gone, but whose source R recorded, makes a project with
+// R's source: a client member for whom that source passes may create it (the source is recorded on the new board); one
+// for whom it does not may not; lab staff may.
+test('a project made from a checkpoint whose version row is gone authorises with the source R recorded', { timeout: 20_000 }, async t => {
+  const s = await setup(t);
+  s.r.sources.set('chk-pruned-a', ofA); s.r.sources.set('chk-pruned-legacy', legacyOfA);
+  const made = await s.createFrom('a-prepares', workspaceA, 'chk-pruned-a');
+  assert.equal(made.status, 201);
+  const { projectId } = await made.json();
+  assert.equal((await s.get('a-prepares', `/${projectId}`)).status, 200);
+  const asks = s.r.calls.filter(c => c.method === 'GET' && c.path === '/api/v1/checkpoints/chk-pruned-a/source');
+  assert.equal(asks.length, 1);
+  assert.ok(asks[0].token, 'asked with the service identity');
+  const refused = await s.createFrom('a-prepares', workspaceA, 'chk-pruned-legacy');
+  assert.deepEqual([refused.status, await refused.json()], [404, { error: 'dataset_not_found' }]);
+  assert.equal((await s.createFrom('staff', workspaceA, 'chk-pruned-legacy')).status, 201);
+});

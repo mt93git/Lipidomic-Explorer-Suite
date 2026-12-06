@@ -116,13 +116,15 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     if (cached && cached.userId === who.userId && cached.view === view) return cached.allowed;
     let exp = Infinity;
     try { const { exp: s } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); if (Number.isFinite(s)) exp = s * 1000; } catch { /* not a JWT */ }
-    const { allowed, view: answered } = await ask(token, id, workspace, who);
-    answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view: answered ?? view });
+    const { allowed, matches } = await ask(token, id, workspace, who, view);
+    if (matches) answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view });
     return allowed;
   }
   // An allow names the dataset asked about and the person the token belongs to (third review of 2026-12-05, finding
-  // 3); a row naming anything else is no answer (admin_unavailable), never cached.
-  async function ask(token, id, workspace, who) {
+  // 3); a row naming anything else is no answer (admin_unavailable), never cached. Review U12, item 8: a row whose view
+  // (staff or client) or client is not the current caller's (a 'staff' row for a client caller, a client the caller is
+  // not a member of) is a denial, not cached (`matches` false); no row is a denial kept for this caller's scope.
+  async function ask(token, id, workspace, who, view) {
     let response;
     try {
       response = await fetch(`${restUrl.replace(/\/+$/, '')}/rpc/nexo_dataset_for_caller`, {
@@ -137,8 +139,10 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     const client = /^nexo-client-(.+)$/.exec(workspace)?.[1];
     if (rows.length && (rows.length !== 1 || typeof rows[0]?.dataset_id !== 'string' || rows[0].dataset_id.toLowerCase() !== id.toLowerCase() ||
         !who.userId || rows[0].caller !== who.userId || !['staff', 'client'].includes(rows[0].caller_view))) throw refused('admin_unavailable');
-    return { view: rows[0]?.caller_view, allowed: rows.length === 1 && typeof rows[0]?.client_id === 'string' &&
-      (client ? rows[0].client_id.toLowerCase() === client : rows[0].caller_view === 'staff') };
+    if (!rows.length) return { allowed: false, matches: true };
+    const answered = typeof rows[0].client_id === 'string' ? rows[0].client_id.toLowerCase() : null;
+    if (rows[0].caller_view !== view || (view === 'client' && !who.clients.includes(answered))) return { allowed: false, matches: false };
+    return { matches: true, allowed: !!answered && (client ? answered === client : view === 'staff') };
   }
 
   // Whether the token's person may keep an EXISTING board (or saved version) of this source dataset in its workspace.

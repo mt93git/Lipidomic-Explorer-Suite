@@ -106,7 +106,7 @@ cat("PASS a collab open names the recorded source or gets 409 checkpoint_source 
 
 # --- The request's caller: a member's carries the client rule with its own token.
 api_admin_caller <- function(authorization, required = TRUE) list(staff = FALSE, clients = client_a)
-api_admin_dataset_allowed <- function(id, authorization) { asked <<- c(asked, paste(authorization, id)); TRUE }
+api_admin_dataset_allowed <- function(id, authorization, caller = NULL) { asked <<- c(asked, paste(authorization, id)); TRUE }
 from_req <- api_checkpoint_caller(list(HTTP_AUTHORIZATION = "Bearer token-member"))
 stopifnot(isTRUE(from_req$sourceAllowed(admin_a)), tail(asked, 1L) == paste("Bearer token-member", admin_a))
 api_admin_caller <- function(authorization, required = TRUE) list(staff = TRUE, clients = character())
@@ -133,4 +133,58 @@ stopifnot(grepl("/rpc/nexo_dataset$", rpc_of(service)$url),
   grepl("/rpc/nexo_dataset$", rpc_of(modifyList(service, list(actor = "staff")), reopen = TRUE)$url))
 options(lipidomic.admin.http_fetcher = NULL)
 cat("PASS a staff rebuild reads with nexo_dataset_reopen naming its actor; fresh loads and odd actors keep nexo_dataset\n")
+
+# --- Review U12, item 2: every later request on a restored session checks its recorded source against the caller with
+# the list/download/restore rule (session.R api_session_get), so a member cannot keep a session whose source is denied.
+Sys.setenv(LIPIDOMIC_ADMIN_REQUIRE_USER = "1")
+for (e in parse("frontends/nexo-api/session.R")) if (is.call(e) && identical(e[[1L]], as.name("<-")) &&
+    identical(as.character(e[[2L]]), "api_session_get")) eval(e)
+live <- new.env()
+api_session_find <- function(id) { if (!exists(id, live, inherits = FALSE)) api_abort("api_not_found", "Unknown session."); live[[id]] }
+api_sessions <- new.env()
+live$mine <- api_checkpoint_session(with_source$id, member)            # restored while its source passed
+live$staffs <- api_checkpoint_session(refused_rec$id, staff_scope, workspace_a) # a staff restore of a refused source
+live$fresh <- local({ s <- new.env(); s$workspace <- workspace_a; s$dataset <- list(adminDatasetId = legacy_a); s }) # a fresh load
+withdrawn <- list(staff = FALSE, clients = client_a, sourceAllowed = function(id) FALSE) # the same member once Admin refuses it
+read <- function(id, caller) api_session_get(id, caller)
+stopifnot(identical(read("mine", member), live$mine), fails(read("mine", withdrawn), "api_not_found"),
+  fails(read("staffs", member), "api_not_found"), identical(read("staffs", staff_scope), live$staffs),
+  identical(read("fresh", withdrawn), live$fresh),
+  identical(read("mine", c(service, list(sessionRead = TRUE))), live$mine))
+cat("PASS a restored session's later requests follow its recorded source: a denied member gets 404, staff keep it, fresh loads unchanged\n")
+
+# --- Review U12, item 2: the collaboration sidecar asks R for a checkpoint's recorded source when its own version row is
+# gone (GET /checkpoints/<id>/source, service identity only, within its workspace).
+stopifnot(identical(api_checkpoint_source_answer(refused_rec$id, service)$source, legacy_a),
+  is.null(api_checkpoint_source_answer(none_rec$id, service)$source),
+  fails(api_checkpoint_source_answer(refused_rec$id, member), "api_forbidden_scope"),
+  fails(api_checkpoint_source_answer(refused_rec$id, modifyList(service, list(workspaces = "nexo-client-other"))), "api_not_found"),
+  any(grepl("@get /api/v1/checkpoints/<id>/source", readLines("frontends/nexo-api/plumber.R"), fixed = TRUE)))
+cat("PASS the sidecar reads a checkpoint's recorded source with its service identity, in its workspace only\n")
+Sys.unsetenv("LIPIDOMIC_ADMIN_REQUIRE_USER")
+
+# --- Review U12, item 8: R allows (and caches) a nexo_dataset_for_caller answer only when its user, view and client
+# match the current caller; a staff row for a client caller is a denial.
+source("frontends/nexo-api/datasets.R")
+person <- "11111111-0000-4000-8000-000000000001"
+client_b <- "dddddddd-0000-4000-8000-00000000000d"
+member_now <- list(staff = FALSE, clients = client_a, userId = person)
+answer <- list(dataset_id = admin_a, caller = person, caller_view = "client", client_id = client_a)
+asks <- 0L
+options(lipidomic.admin.http_fetcher = function(method, url, headers, body = NULL) {
+  asks <<- asks + 1L; list(status = 200L, body = charToRaw(jsonlite::toJSON(list(answer), auto_unbox = TRUE, null = "null")))
+})
+allowed <- function(token, caller = member_now) api_admin_dataset_allowed(admin_a, paste("Bearer", token), caller)
+answer$caller_view <- "staff"
+stopifnot(!allowed("token-u12-a"), asks == 1L)
+answer$caller_view <- "client"; answer$caller <- "99999999-0000-4000-8000-000000000009"
+stopifnot(!allowed("token-u12-a"), asks == 2L)
+answer$caller <- person; answer$client_id <- client_b
+stopifnot(!allowed("token-u12-a"), asks == 3L)
+answer$client_id <- client_a
+stopifnot(allowed("token-u12-a"), asks == 4L, allowed("token-u12-a"), asks == 4L) # a matching allow is cached
+moved <- list(staff = FALSE, clients = client_b, userId = person)        # the same token, now a member of another client
+stopifnot(!allowed("token-u12-a", moved), asks == 5L)
+options(lipidomic.admin.http_fetcher = NULL)
+cat("PASS R allows and caches an Admin answer only for the current caller's user, view and client\n")
 unlink(root, recursive = TRUE)

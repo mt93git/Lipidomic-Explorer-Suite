@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 const edge = vi.hoisted(() => ({
   openSession: vi.fn(), openDatasetSession: vi.fn(), replace: vi.fn(), fetch: vi.fn(), adminHeaders: vi.fn(), view: 'staff',
   listDatasets: vi.fn(), membersPrepare: false, role: null as string | null, follow: null as null | ((settings: unknown) => void), roleListener: null as null | (() => void),
-  SignInRequired: class extends Error {}, confirmDesign: vi.fn(), readOnly: false,
+  SignInRequired: class extends Error {}, confirmDesign: vi.fn(), readOnly: false, openShared: vi.fn(),
 }));
 // React's hooks as plain state kept across renders; each effect runs once (the boot effect has no dependencies).
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], refs: [] as unknown[], ran: new Set<number>(), cursor: 0, refCursor: 0, effectCursor: 0, root: null as null | (() => unknown) }));
@@ -32,7 +32,7 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./api/adminToken', () => ({ adminHeaders: edge.adminHeaders, adminUserId: () => 'synthetic-user', adminDisplayName: () => 'Synthetic Person' }));
 vi.mock('./api/datasetsList', () => ({ listDatasets: edge.listDatasets, knownMembersPrepare: () => edge.membersPrepare }));
-vi.mock('./collab/session', () => ({ followSettings: (listener: (settings: unknown) => void) => { edge.follow = listener; return () => {}; } }));
+vi.mock('./collab/session', () => ({ openSharedBoard: edge.openShared, followSettings: (listener: (settings: unknown) => void) => { edge.follow = listener; return () => {}; } }));
 vi.mock('./collab/roles', () => ({ currentRole: () => edge.role && { role: edge.role, canShare: false }, subscribeRole: (listener: () => void) => { edge.roleListener = listener; return () => {}; } }));
 beforeEach(() => { edge.readOnly = false; edge.view = 'staff'; edge.membersPrepare = false; edge.role = null; edge.follow = null; edge.roleListener = null; hooks.values = []; hooks.refs = []; hooks.ran = new Set(); hooks.root = null; edge.adminHeaders.mockImplementation(async () => ({ 'X-Nexo-Admin-Token': 'synthetic-user' })); });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.clearAllMocks(); vi.resetModules(); });
@@ -615,4 +615,52 @@ test('a reopened checkpoint names the board with its dataset', async () => {
   await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
   expect(shown(screens.App)!.props.title).toBe('ORD058 · v1');
   expect(title.value).toBe('ORD058 · v1');
+});
+
+// Review U12, item 6: an EXISTING board does not depend on the released-only standalone open. For lab staff, a board
+// whose source was retired (the standalone open answers dataset_not_found) opens on the project's shared Collab session,
+// which the sidecar authorises and rebuilds with the staff reopen read. A client member keeps the refusal; a fresh load
+// keeps the released-only check.
+const retired = () => Object.assign(new Error('No released dataset has this id.'), { code: 'dataset_not_found' });
+const sharedSession = { sessionId: 'synthetic-shared', workspace: 'nexo-client-synthetic', inputs: {}, samples: 6, lipids: 40, preparation: { revision: 1 },
+  dataset: { adminDatasetId: 'synthetic-dataset', orderCode: 'ORD041', version: 1 } };
+function existingBoard() {
+  page('?project=0a000000-0000-4000-8000-000000000021');
+  edge.fetch.mockImplementation(async () => new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000021', workspace: 'nexo-client-synthetic',
+    origin: { kind: 'dataset', id: 'synthetic-dataset' }, settings: prepared }), { status: 200 }));
+  edge.openDatasetSession.mockRejectedValue(retired());
+  edge.openShared.mockResolvedValue(structuredClone(sharedSession));
+}
+
+test('lab staff: an existing board whose source was retired opens on the project\'s shared session', async () => {
+  existingBoard();
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(edge.openShared).toHaveBeenCalledWith({ url: 'wss://synthetic.invalid/collab', project: '0a000000-0000-4000-8000-000000000021' }, expect.any(AbortSignal));
+  expect(shown(screens.App)?.props.session.sessionId).toBe('synthetic-shared');
+  expect(shown(screens.BoardNotice)?.props).toMatchObject({ settings: prepared, projectId: '0a000000-0000-4000-8000-000000000021' });
+  expect(posts()).toEqual([]);
+});
+
+test('a client member on an existing board whose source was retired keeps the refusal', async () => {
+  edge.view = 'client';
+  existingBoard();
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(view().some(e => e.props?.role === 'alert')).toBe(true));
+  expect(edge.openShared).not.toHaveBeenCalled();
+  expect(shown(screens.App)).toBeUndefined();
+});
+
+test('a fresh load of a retired dataset keeps the released-only refusal, even for lab staff', async () => {
+  page('?dataset=synthetic-dataset');
+  edge.fetch.mockImplementation(async () => new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+  edge.openDatasetSession.mockRejectedValue(retired());
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(view().some(e => e.props?.role === 'alert')).toBe(true));
+  expect(edge.openShared).not.toHaveBeenCalled();
+  expect(shown(screens.App)).toBeUndefined();
+  expect(posts()).toEqual([]);
 });

@@ -13,3 +13,12 @@ export function initCollab(env = { url: import.meta.env.VITE_COLLAB_URL as strin
   decision = decideCollab(env);
 }
 export const collab = (): Collab | null => decision;
+
+/** Review U12, item 6: whether a dataset open the released-only standalone route refused opens on the project's shared
+ *  session instead (collab/session.ts openSharedBoard): only an EXISTING board (`board`, the page's project), only for
+ *  lab staff (who keep their boards whatever their source became; the sidecar authorises the connection and rebuilds the
+ *  session with the staff reopen read), and only for a source no longer released (dataset_not_found). A fresh load
+ *  keeps the released-only check; a client member keeps the refusal (the sidecar would refuse them too). */
+export function opensOnSharedBoard({ board, view, error }: { board: Collab | null; view: string | null; error: unknown }): boolean {
+  return !!board && view === 'staff' && (error as { code?: unknown } | null)?.code === 'dataset_not_found';
+}

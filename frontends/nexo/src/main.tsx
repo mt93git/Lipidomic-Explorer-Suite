@@ -25,7 +25,7 @@ import { mountUpdateBar } from './ui/UpdateBar';
 import { liveMember, unpackCharts } from './followUpCharts/checkpoint';
 import { fromCanvasV1 } from './state/serialize';
 import { initReadOnly, isReadOnly } from './state/readonly';
-import { collab, initCollab } from './collab/mode';
+import { collab, initCollab, opensOnSharedBoard } from './collab/mode';
 import { starterOpen, type StarterOpen } from './ui/starterCanvas';
 import { currentRole, subscribeRole } from './collab/roles';
 import './tokens.css';
@@ -194,7 +194,12 @@ function Boot() {
     const attempt = begin({ kind: 'dataset', id }, settings && !opened ? d.preparing : d.opening);
     setJoining(by && settings ? { settings, by } : undefined);
     try {
-      const result = opened ? { status: 'ready' as const, session: opened } : await openDatasetSession(id, settings, attempt.controller.signal); if (!attempt.current()) return;
+      // An existing board does not depend on the released-only open (review U12, item 6): lab staff whose board's source
+      // was retired open it on the project's shared session; a fresh load and a client member keep the refusal.
+      const result = opened ? { status: 'ready' as const, session: opened } : await openDatasetSession(id, settings, attempt.controller.signal).catch(async (error: unknown) => {
+        if (!attempt.current() || !opensOnSharedBoard({ board: collab(), view: knownAdminView(), error })) throw error;
+        return { status: 'ready' as const, session: await import('./collab/session').then(m => m.openSharedBoard(collab()!, attempt.controller.signal)) };
+      }); if (!attempt.current()) return;
       if (result.status === 'choices') {
         const { orderCode, version } = result.choices;
         setScreen({ name: 'prepare', id, choices: result.choices, ...(orderCode && version !== undefined && { row: { orderCode, version } }) });
