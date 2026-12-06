@@ -2,25 +2,30 @@
 
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { getRequesters, receiveTube } from "@/lib/data/study-intake";
-import { receptionProblem } from "@/lib/atlas-request";
+import { isUuid, receptionProblem } from "@/lib/atlas-request";
 import { getEnvironment } from "@/lib/environment";
 import { labelVisionEnabled, MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
 import type { PatientKind } from "@/lib/sample-label";
-import { CodeTakenError, NOT_A_PATIENT_ID, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
+import { CodeTakenError, NewPersonConfirmError, NOT_A_PATIENT_ID, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { getAppSession } from "@/lib/session";
 
 // tube: what the page shows after saving (the token and its file name, or a second reception's notice). suggested: a
 // suggested code was used meanwhile (create-only), and this is the next free one, offered on the page.
-export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string };
+// confirmNew (refusal): a live patient of the client is stored only as the bare number; the page offers Confirm a new
+// person (review_u16 item 4).
+export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string; confirmNew?: true };
 // 0051: who asked for the tube, what it is for (behaviour_atlas, partner_centre and its recipient), its reception date.
 // createOnly: the code is the page's suggestion, so it must still be new for the client when saved (U2's review).
 // kind: Patient or Donor as chosen on the page, for a patient ID that is a bare number (2026-12-04). chosen: the stored
-// person picked in "Which person is this tube?" (only that step sends it, second review).
+// person picked in "Which person is this tube?" (only that step sends it, second review). requestKey: the confirmation's
+// idempotency key (a UUID; anything else is dropped): the database records a repeat of it only once (0061). confirmNew:
+// the operator confirmed a new person beside a patient stored only as the bare number (only true counts, item 4).
 export type ReceiveTubeInput = {
   client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind | null; chosen?: string | null;
   requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null; createOnly?: boolean;
+  requestKey?: string | null; confirmNew?: boolean;
 };
 const ORDER = /^ORD\d{3,}$/;
 
@@ -64,10 +69,12 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
     if (requests.requestedBy !== null && !(await getRequesters(input.client)).some(person => person.userId === requests.requestedBy)) {
       return { ok: false, error: "Choose who asked for the tube from the list." };
     }
-    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}) });
+    const requestKey = isUuid(input.requestKey) ? input.requestKey : null;
+    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}) });
     return { ok: true, message: tubeMessage(tube), tube };
   } catch (error) {
     if (error instanceof CodeTakenError) return { ok: false, error: error.message, ...(error.next ? { suggested: error.next } : {}) };
+    if (error instanceof NewPersonConfirmError) return { ok: false, error: error.message, confirmNew: true };
     if (error instanceof DataError) return { ok: false, error: error.message };
     throw error;
   }

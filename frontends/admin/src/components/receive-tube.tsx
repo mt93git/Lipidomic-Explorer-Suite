@@ -25,13 +25,18 @@ const LATE_REFUSAL = "A tube confirmed earlier was not recorded. Look at the pat
 const LATE_UNCONFIRMED = "The save of a tube confirmed earlier could not be confirmed. Look at the patients list before receiving it again.";
 
 // suggested: the suggested code was used meanwhile (create-only) and this is the next free one, offered at the review.
-export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string };
+// confirmNew: refused because a live patient of the client is stored only as the bare number; the page offers Confirm
+// a new person, which sends the same tube again with confirmNew (review_u16 item 4).
+export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string; confirmNew?: true };
 // createOnly: only when the code is the page's suggestion; the server records it only if it is still new.
 // kind: Patient or Donor as chosen, sent with the label (a bare number is read with it again on the server). chosen: the
-// stored person picked in "Which person is this tube?", only from that step (second review).
+// stored person picked in "Which person is this tube?", only from that step (second review). requestKey: this
+// confirmation's idempotency key (0061): the same tube confirmed again after a lost answer sends the same key, so the
+// database records it once; the next tube gets a new one.
 export type ReceiveInput = {
   client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind; chosen?: string;
   requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null; createOnly?: boolean;
+  requestKey?: string; confirmNew?: true;
 };
 type Props = {
   client: { id: string; name: string };
@@ -99,6 +104,10 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
   // The tube on screen: each Confirm and each label read takes a new number, so an answer for an earlier tube never
   // shows its receipt or file name next to another tube (review A3).
   const current = useRef(0);
+  // The idempotency key of the confirmation not yet saved, with what it sent (0061).
+  const pendingKey = useRef<{ payload: string; key: string } | null>(null);
+  // The label of the last Confirm, for Confirm a new person after a bare-number refusal (review_u16 item 4).
+  const lastLabel = useRef<ConfirmedLabel | null>(null);
   const gap = usualGap(patients);
   // Where "Ready to save" goes: beside the form, except on a phone (Confirm stays in the bar under the thumb).
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -120,18 +129,24 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     requestedBy: requestedBy || null, requestedFor, receivedOn: receivedOn || null,
     partnerRecipient: requestedFor.includes("partner_centre") ? recipient.trim() || null : null,
   };
-  async function confirm(label: ConfirmedLabel) {
+  async function confirm(label: ConfirmedLabel, confirmNew = false) {
     // One tube at a time: a second Confirm before the answer records nothing.
     if (inFlight.current) return;
     const problem = receptionProblem(requests);
     if (problem) { setResult({ ok: false, error: problem }); setRequestOpen(true); return; }
     inFlight.current = true;
+    lastLabel.current = label;
     const ticket = ++current.current;
     setSaving(count => count + 1);
     setResult(null);
     setLateError(null);
     try {
-      const outcome = await receive({ client: client.id, order: order || null, patient: label.patient, day: label.day, ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}) });
+      const input = { client: client.id, order: order || null, patient: label.patient, day: label.day, ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}), ...(confirmNew ? { confirmNew: true as const } : {}) };
+      // The same confirmation as the last unanswered or refused one keeps its key; any other gets a new one.
+      const payload = JSON.stringify(input);
+      if (pendingKey.current?.payload !== payload) pendingKey.current = typeof crypto?.randomUUID === "function" ? { payload, key: crypto.randomUUID() } : null;
+      const outcome = await receive({ ...input, ...(pendingKey.current ? { requestKey: pendingKey.current.key } : {}) });
+      if (outcome.ok) pendingKey.current = null;
       if (ticket === current.current) setResult(outcome);
       else if (!outcome.ok) setLateError(LATE_REFUSAL);
       if (!outcome.ok && outcome.suggested) setTaken(list => [...list, label.patient]);
@@ -261,6 +276,8 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       />}
       {busy && <p className="field-hint" role="status">Recording the tube…</p>}
       {result && !result.ok && <p className="field-error" role="alert">{result.error}</p>}
+      {result && !result.ok && result.confirmNew && !busy
+        && <button type="button" className="button secondary" onClick={() => { if (lastLabel.current) void confirm(lastLabel.current, true); }}>Confirm a new person</button>}
       {lateError && <p className="field-error" role="alert">{lateError}</p>}
     </section>
     <div className={styles.receiveSide}>

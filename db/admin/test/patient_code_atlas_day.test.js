@@ -57,13 +57,15 @@ test('visit assignment reports MRN-shaped terms under without_patient and links 
       JOIN admin.patient p ON p.id = v.patient_id
      WHERE x.order_id = $1 ORDER BY x.sample_number
   `, [order]);
-  expect(rows.map(({ code }) => code)).toEqual(validCodes);
+  // 0061: a person created by assignment gets the canonical spelling (P-<n>, Donor-<n>); a study's code is unchanged.
+  expect(rows.map(({ code }) => code)).toEqual(['Yale-012', 'P-19', 'SYN-002', 'Donor-24']);
 });
 
 test('tube intake accepts short codes and keeps its existing normalization', async () => {
   db = await freshDb();
   await as(db, U.operator);
-  for (const [input, expected] of [['Yale-012', 'Yale-012'], ['P19', 'P-19'], ['SYN-002', 'SYN-002'], ['D24', 'D-24']]) {
+  // 0061: a new donor is stored Donor-<n> (the standard name), never D-<n>.
+  for (const [input, expected] of [['Yale-012', 'Yale-012'], ['P19', 'P-19'], ['SYN-002', 'SYN-002'], ['D24', 'Donor-24']]) {
     const { rows: [{ tube }] } = await receive(input);
     const { rows } = await db.query('SELECT code FROM admin.patient WHERE id = $1', [tube.patient_id]);
     expect(rows).toEqual([{ code: expected }]);

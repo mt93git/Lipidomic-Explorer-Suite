@@ -42,13 +42,14 @@ export const ALL_TABLES = [
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
-  'client_pseudonym', 'checked_workbook', 'dataset_privacy',
+  'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
 // Internal state updated by triggers and covered by its own tests; visit_comment (0054): the lab's comment on a tube,
-// kept out of the audit trail on purpose (its own comment_by and comment_at say who and when).
-export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment'];
+// kept out of the audit trail on purpose (its own comment_by and comment_at say who and when); reception_request (0061):
+// a reception's idempotency key and first answer, written by admin.receive_tube beside the audited visit.
+export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 
@@ -148,6 +149,11 @@ export async function seedAll(db) {
       await q('INSERT INTO admin.client_pseudonym(id, client_id, patient_id, number) VALUES ($1, $2, $3, 1)', [id(k * 100 + 23), c, id(k * 100 + 16)]);
       await q("INSERT INTO admin.client_pseudonym(id, client_id, term_key, number) VALUES ($1, $2, 'patient:7', 2)", [id(k * 100 + 24), c]);
     }
+  }
+  // 0061: one reception's idempotency key and its first answer (synthetic digest); a database stopped before 0061 has no
+  // such table.
+  if ((await q("SELECT to_regclass('admin.reception_request') IS NOT NULL AS present")).rows[0].present) {
+    await q("INSERT INTO admin.reception_request(request_key, actor, fingerprint, result) VALUES ($1, $2, md5('synthetic'), '{}')", [id(990), U.operator]);
   }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);

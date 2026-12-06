@@ -28,7 +28,10 @@ export type ClientIntake = {
 // suggested one ("Use suggested: X"): it must still be new for the client when the tube is saved, else nothing is
 // recorded (two tabs, two people). kind: Patient or Donor as chosen, for a patient written as a bare number. chosen: the
 // stored person picked in "Which person is this tube?" (second review): only it picks one among several stored people.
-export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null } & Partial<RequestInput>;
+// requestKey: the confirmation's idempotency key (0061): the database records a repeat of it (a lost answer) only once.
+// confirmNew: the operator confirmed a new person although a live patient of the client is stored only as the bare
+// number (review_u16 item 4).
+export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null; requestKey?: string | null; confirmNew?: boolean } & Partial<RequestInput>;
 // comment: the tube's comment as stored (0054), read back with the rest; a second reception shows the one already there.
 // patient: the code as stored, read back after saving; null when it could not be read (the receipt then names no code,
 // never the typed one: review round 2, A4). visitCreated false: a second reception of the same
@@ -234,6 +237,9 @@ export class PersonChoiceError extends DataError {
     this.choices = choices;
   }
 }
+// A new P-<n> or Donor-<n> refused because a live patient of the client is stored only as the bare number <n>
+// (admin.receive_tube, hint person_bare_number, review_u16 item 4): choose that person, or confirm a new one.
+export class NewPersonConfirmError extends DataError {}
 export function storedPatientCode(input: Pick<TubeInput, "patient" | "kind" | "chosen">, codes: readonly string[]): string {
   const found = findStoredPerson(input.patient, codes, input.kind ?? null, input.chosen ?? null);
   if (!found) throw new DataError(NOT_A_PATIENT_ID);
