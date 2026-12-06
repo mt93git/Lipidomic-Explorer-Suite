@@ -50,6 +50,7 @@ export async function identityFromDatabase(client: Db, user: User): Promise<{ se
     mock: false,
     clients: labRole ? ((readable.data ?? []) as { id: string; name: string }[]).map((row, index) => ({ id: row.id, name: row.name, color: palette[index % palette.length] })) : clients,
     selectedClient: null,
+    ...(own?.role === "member" ? { labMember: true as const } : {}),
   };
   return { session, labRole: own?.role ?? null };
 }

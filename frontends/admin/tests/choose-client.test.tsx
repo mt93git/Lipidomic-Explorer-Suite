@@ -12,8 +12,8 @@ beforeEach(() => vi.mocked(requireSession).mockResolvedValue(demoSession));
 const props = () => ({ searchParams: Promise.resolve({}) });
 
 describe("client chooser", () => {
-  it("sends lab staff to the all-clients overview instead of asking for a client", async () => {
-    await expect(ChooseClientPage(props())).rejects.toThrow("redirect:/pipeline");
+  it("sends lab staff to their home instead of asking for a client", async () => {
+    await expect(ChooseClientPage(props())).rejects.toThrow("redirect:/home");
   });
   it("shows all memberships to a client user with several clients", async () => {
     vi.mocked(requireSession).mockResolvedValue({ ...demoSession, view: "client", role: "Client admin" });
@@ -28,7 +28,7 @@ describe("client chooser", () => {
   });
   it("allows lab staff without client memberships to use their lab workspace", async () => {
     vi.mocked(requireSession).mockResolvedValue({ ...demoSession, clients: [], selectedClient: null });
-    await expect(ChooseClientPage(props())).rejects.toThrow("redirect:/pipeline");
+    await expect(ChooseClientPage(props())).rejects.toThrow("redirect:/home");
   });
   it("explains missing memberships to a client with no access", async () => {
     vi.mocked(requireSession).mockResolvedValue({ ...demoSession, view: "client", clients: [], selectedClient: null });

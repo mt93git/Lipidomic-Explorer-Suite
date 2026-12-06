@@ -33,7 +33,7 @@ const hrefs = (role: string, view: "staff" | "client" = "staff") => sidebarNavig
 describe("A1-09: the menu in three groups", () => {
   it("lab staff see Lab work, Clients and Settings, with every role the same list", () => {
     const expected = [
-      ["LAB WORK", ["/pipeline", "/receive-shipment", "/receive", "/sample-registry", "/storage", "/batch-run", "/ingest-results", "/qc-review", "/release"]],
+      ["LAB WORK", ["/home", "/pipeline", "/receive-shipment", "/receive", "/sample-registry", "/storage", "/batch-run", "/ingest-results", "/qc-review", "/release"]],
       ["CLIENTS", ["/clients", "/patients", "/studies", "/people"]],
       ["SETTINGS", ["/instruments-panels", "/shipping-instructions", "/notifications", "/audit-log"]],
     ];
@@ -153,7 +153,7 @@ describe("A1-23: the stage jump", () => {
     const board = screen.getByRole("region", { name: "Order pipeline" });
     const column = within(board).getByRole("region", { name: "Excel built" });
     column.scrollIntoView = vi.fn();
-    screen.getByRole("button", { name: /^Stage 10 Excel built,/ }).focus();
+    screen.getByRole("button", { name: /^Stage 09 Excel built,/ }).focus();
     await user.keyboard("{Enter}");
     expect(column.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
     expect(within(column).getByRole("heading", { level: 2, name: "Excel built" })).toHaveFocus();

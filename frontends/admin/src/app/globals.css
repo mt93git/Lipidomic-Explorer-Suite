@@ -201,7 +201,7 @@ progress::-webkit-progress-value { background: var(--blue); }
 .empty-column { font-size: var(--text-xs); color: var(--muted); border: 1px dashed var(--line); border-radius: 5px; padding: 20px 8px; text-align: center; }
 .empty-state { background: var(--surface); border: 1px dashed var(--field-line); border-radius: var(--radius); padding: 28px; margin: 20px 0; color: var(--muted); }
 .stepper-scroll { overflow-x: auto; max-width: 100%; margin-bottom: 26px; padding: 4px 2px 12px; }
-.stepper { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(10, minmax(100px,1fr)); gap: 0; min-width: 1000px; }
+.stepper { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(9, minmax(100px,1fr)); gap: 0; min-width: 900px; }
 .step { position: relative; padding: 0 8px 0 0; font-size: var(--text-xs); color: var(--muted); }
 .step::before { content: ""; position: absolute; height: 1px; background: #cbd7e0; left: 30px; right: 0; top: 14px; }
 .step:last-child::before { display: none; }

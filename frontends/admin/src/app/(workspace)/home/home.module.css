@@ -1,0 +1,13 @@
+/* La portada del personal (A3-16): solo el espaciado propio y el cambio de la acción llena; el resto son las clases de
+   siempre (page-heading, section-title, inline-search, order-list compact, order-choice, empty-state, button). */
+.search { margin-bottom: 22px; }
+.searchRow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.block { margin-bottom: 22px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+:global(.empty-state) .actions { justify-content: center; }
+
+/* Por debajo de 768 px Receive a tube se ve llena y New order secundaria; desde 768 px, al revés (el marcado). */
+@media (max-width: 767.98px) {
+  :global(.button.secondary).fillNarrow { background: var(--blue); color: var(--on-accent); border-color: var(--blue); }
+  :global(.button).fillWide { background: var(--surface); color: var(--blue); border-color: var(--field-line); }
+}

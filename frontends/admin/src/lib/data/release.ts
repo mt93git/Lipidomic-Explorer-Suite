@@ -1,6 +1,7 @@
 import "server-only";
 import { uploadThenRecord as recordUploads } from "./upload-then-record";
 import { randomUUID } from "node:crypto";
+import { cache } from "react";
 import { demoClients, demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { stages } from "../models";
@@ -24,6 +25,7 @@ import { assignLivePseudonyms, demoClientPseudonyms, visitPatients } from "./pse
 import { recordCheckedWorkbook } from "./checked-workbook";
 import { identifierHits, identifierProblem } from "../identifier-check";
 import { demoStudyState, readPaged } from "./study-intake";
+import { waitingForSignature, type SignatureWaiting } from "../staff-home";
 
 export { DataError };
 
@@ -640,6 +642,42 @@ export async function supersedeDataset(input: { datasetId: string; newDatasetId:
   await staffSession();
   await rpc("supersede_dataset", { p_dataset_id: input.datasetId, p_new_dataset_id: input.newDatasetId });
 }
+
+// A3-14 (auditoría del 2026-12-04): las versiones que esperan la firma de quien entra, para la cuenta junto a Release en
+// el menú y la portada. Solo lee: versiones construidas y vigentes de pedidos no archivados, sus firmas vivas, el personal
+// y la política, con la misma regla que la página de la versión (versionTurn, por waitingForSignature) y, en el demo, las
+// mismas personas de ejemplo. La más antigua primero.
+// Revisión u20: una sola lectura por petición (cache de React: el layout y la portada la comparten), las versiones página
+// a página y sus firmas en tandas de 100 ids, también página a página: el tope de filas no esconde ninguna y ninguna URL
+// lleva todos los ids.
+type WaitingRow = { id: string; version: number; status: DatasetStatus; archived_at: string | null; order: { code: string } | { code: string }[] | null; client: { name: string } | { name: string }[] | null };
+const SIGNATURE_BATCH = 100;
+export const listSignaturesWaiting = cache(async (): Promise<SignatureWaiting[]> => {
+  const session = await staffSession();
+  if (!live()) {
+    const { state, datasets } = await demoDatasets();
+    const oldest = [...datasets].sort((a, b) => a.builtAt.localeCompare(b.builtAt));
+    return waitingForSignature(oldest, demoPolicy(state), demoLabStaff, demoActor(session), demoLabStaff)
+      .map(dataset => ({ id: dataset.id, orderCode: dataset.orderCode, version: dataset.version, clientName: clientName(dataset.clientId) }));
+  }
+  const db = (await client()).schema("admin");
+  const [built, people, policy] = await Promise.all([
+    readPaged<WaitingRow>(() => db.from("dataset").select("id, version, status, archived_at, order!inner(code, archived_at), client(name)")
+      .eq("status", "built").is("archived_at", null).is("order.archived_at", null).order("created_at").order("id")),
+    liveStaff(db), livePolicy(db),
+  ]);
+  const me = liveMe(session, people);
+  if (!built.length || !me) return [];
+  const signatures: { id: string; dataset_id: string; user_id: string }[] = [];
+  for (let i = 0; i < built.length; i += SIGNATURE_BATCH) {
+    const ids = built.slice(i, i + SIGNATURE_BATCH).map(row => row.id);
+    signatures.push(...await readPaged<{ id: string; dataset_id: string; user_id: string }>(() =>
+      db.from("signature").select("id, dataset_id, user_id").in("dataset_id", ids).is("archived_at", null).order("id")));
+  }
+  const first = <T>(value: T | T[] | null) => (Array.isArray(value) ? value[0] : value) ?? null;
+  return waitingForSignature(built.map(row => ({ ...row, archivedAt: row.archived_at, signatures: signatures.filter(item => item.dataset_id === row.id).map(item => ({ userId: item.user_id })) })), policy, people, me)
+    .map(row => ({ id: row.id, orderCode: first(row.order)?.code ?? shortId(row.id), version: row.version, clientName: first(row.client)?.name ?? "Client" }));
+});
 
 export async function getReleasePolicy(): Promise<PolicyView> {
   const session = await staffSession();

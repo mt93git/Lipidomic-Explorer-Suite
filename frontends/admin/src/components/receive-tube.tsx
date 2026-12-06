@@ -103,6 +103,9 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
   // A failure of a tube whose answer came after the next label was read: one line that names neither that tube nor its
   // error, so nothing of one tube shows next to another (review round 2, A24).
   const [lateError, setLateError] = useState<string | null>(null);
+  // A1-15 (auditoría 2026-12-04): el código escrito cuyo guardado no se pudo confirmar; "Find patient" abre la lista de
+  // pacientes del cliente filtrada a ese código, para mirar antes de recibir el tubo otra vez.
+  const [unsure, setUnsure] = useState<string | null>(null);
   const [saving, setSaving] = useState(0);
   // The tube on screen: each Confirm and each label read takes a new number, so an answer for an earlier tube never
   // shows its receipt or file name next to another tube (review A3).
@@ -160,8 +163,11 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       if (pendingKey.current?.payload !== payload) pendingKey.current = typeof crypto?.randomUUID === "function" ? { payload, key: crypto.randomUUID() } : null;
       const outcome = await receive({ ...input, ...(pendingKey.current ? { requestKey: pendingKey.current.key } : {}) });
       if (outcome.ok) pendingKey.current = null;
+      // A1-15 (revisión u20): un guardado incierto devuelto (no solo uno que rechaza) también ofrece "Find patient".
+      const unconfirmed = !outcome.ok && outcome.error === SAVE_NOT_CONFIRMED;
+      if (unconfirmed) setUnsure(label.patient);
       if (ticket === current.current) setResult(outcome);
-      else if (!outcome.ok) setLateError(LATE_REFUSAL);
+      else if (!outcome.ok) setLateError(unconfirmed ? LATE_UNCONFIRMED : LATE_REFUSAL);
       if (!outcome.ok && outcome.suggested) setTaken(list => [...list, label.patient]);
       if (outcome.ok) setDraws(list => [...list, { code: outcome.tube?.storedCode ?? label.patient, day: label.day, receivedOn: outcome.tube?.receivedOn ?? requests.receivedOn ?? labToday() }]);
       // A second reception of the same draw adds no tube to the patient's count.
@@ -173,6 +179,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       });
     } catch {
       // The answer was lost: the tube may be saved, so the page never says it was not (review round 2, A28).
+      setUnsure(label.patient);
       if (ticket === current.current) setResult({ ok: false, error: SAVE_NOT_CONFIRMED });
       else setLateError(LATE_UNCONFIRMED);
     } finally {
@@ -182,6 +189,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     }
   }
   const busy = saving > 0;
+  const findPatient = unsure && <Link href={`/patients?client=${encodeURIComponent(client.id)}&q=${encodeURIComponent(unsure)}`}>Find patient</Link>;
   const done = result?.ok ? result : null;
   // The result is the step's end: focus moves to it.
   useEffect(() => { if (done) doneHeading.current?.focus(); }, [done]);
@@ -289,9 +297,11 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       />}
       {busy && <p className="field-hint" role="status">Recording the tube…</p>}
       {result && !result.ok && <p ref={errorLine} tabIndex={-1} className="field-error" role="alert">{result.error}</p>}
+      {result && !result.ok && result.error === SAVE_NOT_CONFIRMED && findPatient && <p className="field-hint">{findPatient}</p>}
       {result && !result.ok && result.confirmNew && !busy
         && <button type="button" className="button secondary" onClick={() => { if (lastLabel.current) void confirm(lastLabel.current, true); }}>Confirm a new person</button>}
       {lateError && <p className="field-error" role="alert">{lateError}</p>}
+      {lateError === LATE_UNCONFIRMED && findPatient && <p className="field-hint">{findPatient}</p>}
     </section>
     <div className={styles.receiveSide}>
       <div ref={setSlot} className={styles.readySlot} />

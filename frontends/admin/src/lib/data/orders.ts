@@ -178,6 +178,7 @@ export function toOrder(row: OrderRow, names: Names): Order {
     // The schema has no target date or assignee yet; the detail shows them as not set.
     due: "", owner: "Unassigned",
     received: arrival?.received_at ? labDay.format(new Date(arrival.received_at)) : "",
+    ...(arrival?.received_at ? { receivedAt: arrival.received_at } : {}),
     batch: result ? one(result.batch)?.name : undefined,
     gates: row.review === "pending" ? pendingGates : gatesFor(stage, Boolean(released && releasedDataset), { arrival, samples: samples.length, result, dataset }, names),
     history: historyFor(row, arrivals, samples, results, datasets, names),

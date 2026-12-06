@@ -59,6 +59,27 @@ export function personTurn({ status, policy, signatures, people, person }:
   return { action: "sign", reason: "You are eligible under the current policy. Signing freezes the three digests of the manifest." };
 }
 
+// A3-14 (revisión u20): de quién es el turno en una versión, una sola regla para su página y para la cuenta junto a
+// Release en el menú. Una versión construida y archivada (descartada) no es turno de nadie. En vivo actúa quien entra
+// (me); en el demo (demoActors) firma cualquier persona de ejemplo pendiente y libera la última que firmó (o la primera
+// que puede). pending: quienes aún firman, para la lista; signers: quienes pueden firmar ahora; releaser: quien actúa
+// en el demo al liberar o retirar.
+export type VersionTurn = { progress: ReleaseProgress; turn: PersonTurn; pending: LabPerson[]; signers: LabPerson[]; releaser: LabPerson | undefined };
+export function versionTurn({ status, archivedAt, policy, signatures, people, me, demoActors }: {
+  status: DatasetStatus; archivedAt?: string | null; policy: ReleasePolicy; signatures: SignatureLike[]; people: LabPerson[]; me: LabPerson | null; demoActors: LabPerson[] | null;
+}): VersionTurn {
+  const progress = releaseProgress(policy, signatures, people);
+  const eligible = (person: LabPerson | undefined) => isEligibleSigner(policy, person);
+  const lastSigner = [...signatures].reverse().map(item => demoActors?.find(person => person.userId === item.userId)).find(eligible);
+  const releaser = lastSigner ?? demoActors?.find(eligible) ?? demoActors?.[0];
+  if (status === "built" && archivedAt) return { progress, turn: { action: "none", reason: "Discarded. Nothing left to sign or release." }, pending: [], signers: [], releaser };
+  const pending = status === "built" && !progress.met ? pendingSigners(policy, signatures, people) : [];
+  const demoPending = demoActors ? pendingSigners(policy, signatures, demoActors) : [];
+  const turn = personTurn({ status, policy, signatures, people, person: demoActors ? (progress.met ? releaser : demoPending[0] ?? releaser) : me });
+  const signers = turn.action !== "sign" ? [] : demoActors ? demoPending : me ? [me] : [];
+  return { progress, turn, pending, signers, releaser };
+}
+
 // ---------------------------------------------------------------- the release page's wording
 
 const ordinal = (n: number) => {

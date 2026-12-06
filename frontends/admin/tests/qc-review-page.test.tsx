@@ -45,10 +45,10 @@ describe("QC review list", () => {
     const [first, second] = within(table).getAllByRole("row").slice(1);
     expect(first).toHaveTextContent("ORD048");
     expect(first).toHaveTextContent("Example Atlas");
-    expect(first).toHaveTextContent("08 · Processed");
+    expect(first).toHaveTextContent("07 · Processed"); // A3-20: el número del tablero, sin Extracted
     expect(first).toHaveTextContent(`SHA-256 ${"a".repeat(12)}…`);
     expect(within(first).getAllByRole("cell").map(cell => cell.textContent).slice(4, 6)).toEqual(["3", "2"]);
-    expect(second).toHaveTextContent("09 · QC reviewed");
+    expect(second).toHaveTextContent("08 · QC reviewed");
     expect(second).toHaveTextContent("Example file");
     expect(within(second).getAllByRole("cell")[5]).toHaveTextContent("None");
     expect(within(first).getByRole("link", { name: "Open ORD048" })).toHaveAttribute("href", "/qc-review?order=ORD048");

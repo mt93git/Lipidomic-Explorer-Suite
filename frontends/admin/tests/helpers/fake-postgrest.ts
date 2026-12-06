@@ -42,6 +42,29 @@ class Query implements PromiseLike<Result> {
   eq(column: string, value: unknown) { return this.where(column, found => found === value); }
   is(column: string, value: null) { return this.where(column, found => nil(found) === value); }
   in(column: string, values: unknown[]) { this.filters.push(row => values.includes(row[column])); return this; }
+  gte(column: string, value: string | number) { return this.where(column, found => found !== null && found !== undefined && (found as string | number) >= value); }
+  // or("day.is.null,received_on.gte.2099-03-03"): one of the simple clauses (is.null, eq, gte) holds; any other clause
+  // (and(...), ->> paths) matches nothing here.
+  or(expression: string) {
+    const clauses: string[] = [];
+    let depth = 0, start = 0;
+    for (let i = 0; i <= expression.length; i++) {
+      const char = expression[i];
+      if (char === "(") depth++;
+      else if (char === ")") depth--;
+      else if ((char === "," && depth === 0) || i === expression.length) { clauses.push(expression.slice(start, i)); start = i + 1; }
+    }
+    const tests = clauses.map(clause => /^(\w+)\.(is|eq|gte)\.(.*)$/.exec(clause)).map(match => (row: Row) => {
+      if (!match) return false;
+      const [, column, operator, value] = match;
+      const found = nil(row[column]);
+      if (operator === "is") return value === "null" && found === null;
+      if (operator === "eq") return found !== null && String(found) === value;
+      return found !== null && String(found) >= value;
+    });
+    this.filters.push(row => tests.some(test => test(row)));
+    return this;
+  }
   not(column: string, operator: string, value: null) {
     if (operator !== "is") throw new Error(`fake-postgrest: not.${operator} is not implemented`);
     this.filters.push(row => nil(row[column]) !== value);

@@ -85,3 +85,13 @@
   .help { flex-direction: column; }
   .minimap { gap: 2px; }
 }
+
+/* A3-09 (auditoría del 2026-12-04): siete tarjetas de atención con "Received this week"; una fila en pantalla ancha,
+   4 + 3 en una mediana; el teléfono conserva las dos columnas de globals.css. */
+:global(.summary).tiles { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+@media (max-width: 1200px) {
+  :global(.summary).tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  :global(.summary).tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

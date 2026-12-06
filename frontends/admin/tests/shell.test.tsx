@@ -23,7 +23,7 @@ describe("app shell", () => {
     expect(screen.getByRole("searchbox", { name: "Search orders" })).toBeVisible();
     // A1-09 (auditoría del 2026-12-04): tres grupos; New order, Batch builder, Name dictionary, Datasets, Release policy y
     // Roles & permissions quedan a un clic dentro de su pantalla de tarea (tests/audit-1204-menu.test.tsx).
-    expect(groupLinks("LAB WORK")).toEqual(["/pipeline", "/receive-shipment", "/receive", "/sample-registry", "/storage", "/batch-run", "/ingest-results", "/qc-review", "/release"]);
+    expect(groupLinks("LAB WORK")).toEqual(["/home", "/pipeline", "/receive-shipment", "/receive", "/sample-registry", "/storage", "/batch-run", "/ingest-results", "/qc-review", "/release"]);
     expect(groupLinks("CLIENTS")).toEqual(["/clients", "/patients", "/studies", "/people"]);
     expect(groupLinks("SETTINGS")).toEqual(["/instruments-panels", "/shipping-instructions", "/notifications", "/audit-log"]);
     for (const name of ["Pipeline", "Receive shipment", "Sample registry", "Ingest results", "Release", "Audit log"]) expect(within(nav()).getByRole("link", { name })).toBeVisible();

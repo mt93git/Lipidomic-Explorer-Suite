@@ -3,7 +3,7 @@ import Link from "@/components/app-link";
 import { Spot } from "@/components/spot";
 import { getQcOrder, listQcOrders } from "@/lib/data/qc-review";
 import { formatLabInstant } from "@/lib/lab-time";
-import { stages } from "@/lib/models";
+import { stageNumber, stages } from "@/lib/models";
 import { PROCESSED, QC_REVIEWED, qcOpen, type QcOrder, type QcSample } from "@/lib/qc-review";
 import { allows, labRoleKey } from "@/lib/roles";
 import { plural } from "@/lib/samples";
@@ -16,7 +16,8 @@ import qc from "./qc-review.module.css";
 export const metadata: Metadata = { title: "QC review" };
 type Query = { order?: string; excluded?: string; withdrawn?: string; reviewed?: string };
 
-const stageIndex = (stage: number) => String(stage + 1).padStart(2, "0");
+// A3-20 (revisión u20): el número de la etapa es su lugar en el tablero (stageNumber), no el índice guardado.
+const stageIndex = stageNumber;
 const StageTag = ({ stage }: { stage: number }) => <span className={styles.state} data-status="stage">{stageIndex(stage)} · {stages[stage] ?? "Released"}</span>;
 const resultLine = (order: QcOrder) => !order.resultFile ? "None accepted"
   : `${order.resultFile.sha256 ? `SHA-256 ${order.resultFile.sha256.slice(0, 12)}…` : "Example file"}${order.resultFile.acceptedAt ? ` · ${formatLabInstant(order.resultFile.acceptedAt)}` : ""}`;

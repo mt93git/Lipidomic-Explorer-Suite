@@ -12,6 +12,8 @@ export type NavGroup = { title: string; audience: "all" | "staff" | "client"; it
 // ajuste o paso relacionado vive dentro de su pantalla de tarea, que ya lo enlaza (lo comprueba audit-1204-menu.test.tsx).
 export const navigation: NavGroup[] = [
   { title: "LAB WORK", audience: "staff", items: [
+    // A3-16 (auditoría del 2026-12-04): la portada del personal, primera entrada; el Pipeline sigue a un clic como tablero.
+    { label: "Home", href: "/home", phase: "Phase 1 · Wave 1", description: "What is waiting for you, what came in this week, and where to start.", ready: true },
     { label: "Pipeline", href: "/pipeline", phase: "Phase 1 · Wave 1", description: "Every client's orders, what needs you now, and each order's next gate.", ready: true },
     { label: "New order", href: "/new-order", phase: "Phase 1 · Wave 2", description: "Create an order and define its requested panel.", ready: true, inside: "/pipeline" },
     { label: "Receive shipment", href: "/receive-shipment", phase: "Phase 1 · Wave 2", description: "Record arrival, condition, and shipment contents.", ready: true },

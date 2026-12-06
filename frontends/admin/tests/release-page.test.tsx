@@ -42,7 +42,7 @@ describe("release list", () => {
     expect(pill).toHaveTextContent("Released");
     expect(row("ORD040")).toHaveTextContent(/Nov 5/);
     expect(within(row("ORD040")).getByRole("button", { name: "Build v2" })).toHaveClass("secondary");
-    expect(row("ORD041").querySelector("[data-status]")).toHaveTextContent("08 · Processed");
+    expect(row("ORD041").querySelector("[data-status]")).toHaveTextContent("07 · Processed"); // A3-20: el número del tablero, sin Extracted
     expect(row("ORD039").querySelector("[data-status='released']")).toHaveTextContent(/Released · Nov 6/);
     expect(within(row("ORD039")).getByRole("button", { name: "Build v1" })).toHaveClass("secondary");
   });

@@ -332,9 +332,15 @@ export async function getStudyOverview(code: string): Promise<StudyOverview | nu
 export async function getPatientOverview(client: { id: string; name: string }, pseudonym: string): Promise<PatientOverview | null> {
   if (!live()) return demoPatientOverview(await demoState(), client, pseudonym, await demoPool());
   const db = await admin();
-  const found = await db.from("patient").select(PATIENT_COLUMNS).eq("client_id", client.id).is("archived_at", null);
-  if (found.error) throw refusal(found.error);
-  const row = ((found.data ?? []) as PatientRow[]).find(item => item.code.toLowerCase() === pseudonym.trim().toLowerCase());
+  // A3-11 (revisión u20): el código pedido dentro del cliente, no la primera página de su lista (el tope de filas de
+  // PostgREST dejaba fuera a los pacientes siguientes). Primero el código exacto; si no, el mismo en otras mayúsculas,
+  // página a página.
+  const wanted = pseudonym.trim();
+  const exact = await db.from("patient").select(PATIENT_COLUMNS).eq("client_id", client.id).eq("code", wanted).is("archived_at", null).limit(1);
+  if (exact.error) throw refusal(exact.error);
+  const row = ((exact.data ?? []) as PatientRow[])[0]
+    ?? (await readPaged<PatientRow>(() => db.from("patient").select(PATIENT_COLUMNS).eq("client_id", client.id).is("archived_at", null).order("id")))
+      .find(item => item.code.toLowerCase() === wanted.toLowerCase());
   if (!row) return null;
   const visitRows = await db.from("visit").select(PATIENT_VISIT_COLUMNS).eq("patient_id", row.id).is("archived_at", null);
   if (visitRows.error) throw refusal(visitRows.error);

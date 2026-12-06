@@ -137,8 +137,8 @@ describe("released this week (P2-5)", () => {
 
 describe("counts", () => {
   it("counts each focus over the current scope, ignoring the focus itself", () => {
-    expect(focusCounts(orders, filters({ focus: "blocked" }), now)).toEqual({ blocked: 1, ready: 2, waiting: 2, instrument: 2, results: 1, released: 1 });
-    expect(focusCounts(orders, filters({ clients: ["cedar"] }), now)).toEqual({ blocked: 0, ready: 1, waiting: 1, instrument: 1, results: 0, released: 0 });
+    expect(focusCounts(orders, filters({ focus: "blocked" }), now)).toEqual({ blocked: 1, ready: 2, waiting: 2, instrument: 2, results: 1, received: 7, released: 1 });
+    expect(focusCounts(orders, filters({ clients: ["cedar"] }), now)).toEqual({ blocked: 0, ready: 1, waiting: 1, instrument: 1, results: 0, received: 3, released: 0 });
   });
   it("breaks open and blocked orders down per client, ignoring the client filter", () => {
     const rows = clientBreakdown(orders, clients, filters({ clients: ["atlas"] }), now);

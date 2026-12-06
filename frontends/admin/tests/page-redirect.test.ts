@@ -9,6 +9,6 @@ vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error
 describe("RSC redirects", () => {
   it("gives Next an app-relative route so /admin is applied only once", async () => {
     vi.mocked(requireWorkspace).mockResolvedValue(demoSession);
-    await expect(Home()).rejects.toThrow("redirect:/pipeline");
+    await expect(Home()).rejects.toThrow("redirect:/home");
   });
 });

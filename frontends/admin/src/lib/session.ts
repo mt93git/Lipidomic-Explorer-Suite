@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "./supabase/server";
 import { getEnvironment } from "./environment";
-import { demoClientSession, demoSession } from "./demo";
+import { demoClientSession, demoLabMemberSession, demoSession } from "./demo";
 import { clientCookie, signedOutCookie, viewCookie } from "./auth-cookies";
 import { selectClient, workspaceRedirect, type Audience } from "./session-model";
 import { identityFromDatabase } from "./supabase/memberships";
@@ -34,10 +34,13 @@ const liveAuth = cache(async (): Promise<{ session: AppSession | null; enroll: b
 });
 
 export const getAppSession = cache(async (): Promise<AppSession | null> => {
-  if (getEnvironment().mock) {
+  const environment = getEnvironment();
+  if (environment.mock) {
     const store = await cookies();
     if (store.get(signedOutCookie)?.value === "1") return null;
     // Staff work across all clients (the overview filters by URL); only the example client user carries a selected client.
+    // A3-12 (revisión u20): el Member de ejemplo solo con ADMIN_MOCK=1, nunca en el demo de respaldo.
+    if (store.get(viewCookie)?.value === "member" && environment.adminMock) return demoLabMemberSession;
     if (store.get(viewCookie)?.value !== "client") return demoSession;
     const { clients } = demoClientSession;
     const selectedClient = selectClient(clients, store.get(clientCookie)?.value) ?? (clients.length === 1 ? clients[0] : null);
