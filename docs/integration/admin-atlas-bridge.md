@@ -26,8 +26,9 @@ BRIDGE CODE; otherwise none. A legacy donor is therefore sent to the Atlas with 
 `admin.atlas_expectations()` and in the file name's ID) while its stored code and its person stay as they are. The label
 has the same shape as the code of any donor received as `Donor-<n>` since 0061. The request is refused, with no token,
 when that derived label differs from the stored code and another live patient of the same client has that code or the
-same derived label (ignoring case). The Atlas side was not checked: its reader is not in this repository, and no
-checkout of it on the machine used for this change contains it.
+same derived label (ignoring case). The Atlas needs no change: its reader keeps any label that is a BRIDGE CODE with an
+optional `-D<day>` (`guardLabel` in the Atlas's `app/lib/core/registry.ts`), and it already credits a label whose
+letters are `Donor` as a donor tube.
 
 ## Contract
 1. **The token.** `admin.visit.tube_token text UNIQUE`, CHECK of its format: `T-` plus five characters from
