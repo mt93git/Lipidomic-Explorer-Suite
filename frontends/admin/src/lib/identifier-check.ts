@@ -43,11 +43,12 @@ export const keysOf = (texts: Iterable<string | null | undefined>) => new Set([.
 // The normalisation a free-form term is compared under: NFKC, any dash as "-", runs of spaces as one, lower case.
 const folded = (text: string) => text.normalize("NFKC").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim().toLowerCase();
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// The free-form keys (not one person's kind and number) as one word-bounded pattern, once per set of keys.
+// The free-form keys (not one person's kind and number, the personKey shape kind:number; a free-form code may itself
+// contain a colon, such as "Site: Cedar") as one word-bounded pattern, once per set of keys.
 const freeForms = new WeakMap<Set<string>, RegExp | null>();
 function freeFormPattern(keys: Set<string>): RegExp | null {
   if (!freeForms.has(keys)) {
-    const terms = [...new Set([...keys].filter(key => !key.includes(":")).map(folded).filter(Boolean))].sort((a, b) => b.length - a.length);
+    const terms = [...new Set([...keys].filter(key => !/^[a-z]+:\d+$/.test(key)).map(folded).filter(Boolean))].sort((a, b) => b.length - a.length);
     freeForms.set(keys, terms.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${terms.map(escape).join("|")})(?![\\p{L}\\p{N}])`, "u") : null);
   }
   return freeForms.get(keys)!;

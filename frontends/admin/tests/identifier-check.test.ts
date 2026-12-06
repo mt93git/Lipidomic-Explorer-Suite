@@ -66,4 +66,11 @@ describe("the shared identifier check", () => {
     const bytes = await orderDataset([{ group1_term: "pool  Mouse Alpha 2" }, { group1_term: "mouse alphabet" }]);
     expect(await identifierHits(bytes, { texts: ["mouse alpha"], orderCodes: ["ORD961"] })).toEqual([{ sheet: "Metadata", column: "Group1Term", sample: "ORD961-S001" }]);
   });
+
+  // Quick check of round 2 (2026-12-05): a free-form code with a colon ("Site: Cedar") was skipped by the embedded matcher,
+  // which took any key with a colon for a structured person key (patient:31). Only kind:number keys are structured.
+  it("finds a free-form code that contains a colon inside longer free text", async () => {
+    const bytes = await orderDataset([{ group1_term: "cohort Site: Cedar plasma" }, { group1_term: "Site: Cedarwood" }]);
+    expect(await identifierHits(bytes, { texts: ["Site: Cedar"], orderCodes: ["ORD961"] })).toEqual([{ sheet: "Metadata", column: "Group1Term", sample: "ORD961-S001" }]);
+  });
 });
