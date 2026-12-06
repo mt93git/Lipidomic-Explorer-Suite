@@ -9,6 +9,7 @@ import { moveAliquotAction, placeAliquotAction } from "@/app/(workspace)/storage
 import { listBox, listBoxes, listUnplaced, searchAliquots, storageAccess } from "@/lib/data/storage";
 import { requireWorkspace } from "@/lib/session";
 import type { StoredAliquot } from "@/lib/storage";
+import { inScrollFrame, keepsTableRoles } from "./table-a11y";
 
 vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn(async () => ({ view: "staff", role: "Operator" })) }));
 vi.mock("@/app/(workspace)/storage/actions", () => ({ placeAliquotAction: vi.fn(), moveAliquotAction: vi.fn(), removeAliquotAction: vi.fn() }));
@@ -159,5 +160,15 @@ describe("aliquot form", () => {
     expect(screen.getByRole("textbox", { name: "Reason" })).toBeRequired();
     expect(screen.queryByRole("textbox", { name: "Box" })).toBeNull();
     expect(screen.getByRole("button", { name: "Remove" })).toHaveClass("secondary");
+  });
+});
+
+// Audit 2026-12-04, A1-11: the aliquot tables stack on a phone; their headings stay for assistive tech.
+describe("phone tables (A1-11)", () => {
+  it("each aliquot table writes out its table roles", async () => {
+    await page({ box: "F1-R1-B02" });
+    const tables = screen.getAllByRole("table").filter(table => table.querySelector("thead th[scope='col']") && !table.getAttribute("aria-label")?.endsWith(" map"));
+    expect(tables.length).toBeGreaterThan(0);
+    tables.forEach(keepsTableRoles);
   });
 });

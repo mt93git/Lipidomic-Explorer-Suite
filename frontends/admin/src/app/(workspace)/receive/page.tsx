@@ -38,7 +38,7 @@ export default async function ReceivePage({ searchParams }: { searchParams: Prom
       {clients.length
         // A select with a search (the project owner, 2026-12-05: buttons do not scale to thousands of clients).
         ? <ClientPicker clients={clients.map(item => ({ id: item.id, name: item.name }))} hrefPrefix="/receive?client=" />
-        : <p className="empty-state">No client yet: add one in Clients first.</p>}
+        : <p className="empty-state">No client yet: add one in <Link href="/clients">Clients</Link> first.</p>}
     </section>}
     {intake && <ReceiveTubePanel intake={intake} patient={one(params.patient) || undefined} />}
   </>;

@@ -35,14 +35,14 @@ export default async function ReceiveShipmentPage({ searchParams }: { searchPara
     {elsewhere && <p className="notice" role="status">
       {elsewhere.order.code} is already {stages[elsewhere.order.stage]}{elsewhere.shipment?.receivedAt ? `, received ${formatLabInstant(elsewhere.shipment.receivedAt)}` : ""}. <Link href={`/sample-registry?order=${elsewhere.order.code}`}>Open its sample registry</Link>.
     </p>}
-    {code && !selected && !elsewhere && <p className="notice" role="status">No order {code} is waiting to arrive. Choose one below.</p>}
+    {code && !selected && !elsewhere && <p className="notice" role="status">No order {code} is waiting to arrive.{orders.length ? " Choose one below." : ""}</p>}
     <div className="detail-grid">
       <section className="panel" aria-labelledby="arrival-title">
         <div className="eyebrow">Arrival record</div>
         <h2 id="arrival-title">What arrived</h2>
         {orders.length
           ? <ReceiveShipmentForm orders={orders} selected={selected?.code ?? null} />
-          : <p className="empty-state">No orders are waiting to arrive. Orders appear here as soon as they are requested.</p>}
+          : <p className="empty-state">No orders are waiting to arrive. Orders appear here as soon as they are requested. <Link href="/pipeline">See orders in Pipeline</Link></p>}
       </section>
       <div>
         <section className="panel" aria-labelledby="order-title">

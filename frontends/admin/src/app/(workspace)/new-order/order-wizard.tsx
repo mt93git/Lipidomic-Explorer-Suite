@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState, useTransition, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ChangeEvent, type ReactNode } from "react";
 import Link from "@/components/app-link";
+import { ErrorSummary } from "@/components/error-summary";
 import type { Client } from "@/lib/models";
 import {
   approxRunTime, billingMethods, checkSampleList, controlsText, estimateOrder, formatMoney, matrices, metadataColumns, nextLabel, sampleCount,
@@ -23,6 +24,11 @@ type Status = { tone: "success" | "error"; text: string } | null;
 // The step each field is entered on, to send the person back to it when the last step finds a problem.
 const fieldStep: Record<WizardField, WizardStep> = {
   clientId: 1, title: 1, panelId: 2, matrix: 2, expectedSamples: 2, studyDesign: 2, billingMethod: 2, billingRef: 2, notes: 2, sampleList: 3,
+};
+// The name of each field in the error summary (its label on the step).
+const fieldLabel: Record<WizardField, string> = {
+  clientId: "Client", title: "Order title", panelId: "Panel", matrix: "Sample matrix", expectedSamples: "Number of samples", studyDesign: "Study design",
+  billingMethod: "Billing", billingRef: "Billing reference", notes: "Notes for the lab", sampleList: "Sample list",
 };
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
 
@@ -51,6 +57,13 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
   const count = sampleCount(data);
   const estimate = estimateOrder(count, panel?.rate ?? null, rules?.values);
   const list = useMemo(() => data.sampleList.trim() ? checkSampleList(data.sampleList) : null, [data.sampleList]);
+  // A1-14 (auditoría 2026-12-04): tras un cambio de paso válido el foco va al encabezado del paso nuevo, y tras guardar
+  // o colocar, al mensaje del resultado; los errores llevan el foco al primer campo (showErrors).
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const statusLine = useRef<HTMLParagraphElement>(null);
+  const moved = useRef(false);
+  useEffect(() => { if (moved.current) { moved.current = false; stepHeading.current?.focus(); } }, [step]);
+  useEffect(() => { if (status) statusLine.current?.focus(); }, [status]);
 
   const set = (field: WizardField) => (event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const value = event.target.value;
@@ -76,6 +89,7 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
       }
     }
     setErrors({});
+    moved.current = target !== step;
     setStep(target);
   }
 
@@ -131,7 +145,12 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
       </div>
     </div>
     {children}
-    {status && <p className={`notice ${status.tone}`} role={status.tone === "error" ? "alert" : "status"}>{status.text}</p>}
+    {status && <p ref={statusLine} tabIndex={-1} className={`notice ${status.tone}`} role={status.tone === "error" ? "alert" : "status"}>{status.text}</p>}
+    {/* Los errores del paso a la vista, cada uno enlazado a su campo; el client se pide en los pasos 1 y 2. */}
+    <ErrorSummary focusFirst={false} fields={(Object.keys(errors) as WizardField[])
+      .filter(name => errors[name] && (fieldStep[name] === step || (name === "clientId" && step === 2)))
+      .sort((a, b) => fieldStep[a] - fieldStep[b])
+      .map(name => ({ id: `wizard-${name}`, label: fieldLabel[name] }))} />
 
     <nav aria-label="New order steps">
       <ol className={styles.steps}>
@@ -147,7 +166,7 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
     </nav>
 
     {step === 1 && <section className={styles.card} aria-labelledby="step-title">
-      <h2 id="step-title" className={styles.cardHead}>Client</h2>
+      <h2 id="step-title" ref={stepHeading} tabIndex={-1} className={styles.cardHead}>Client</h2>
       <div className={`${styles.cardBody} ${styles.grid}`}>
         {clientSelect}
         <div className={`field ${styles.span2}`}>
@@ -165,7 +184,7 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
     </section>}
 
     {step === 2 && <section className={styles.card} aria-labelledby="step-title">
-      <h2 id="step-title" className={styles.cardHead}>Service</h2>
+      <h2 id="step-title" ref={stepHeading} tabIndex={-1} className={styles.cardHead}>Service</h2>
       <div className={`${styles.cardBody} ${styles.grid}`}>
         {clientSelect}
         <div className="field">
@@ -215,7 +234,7 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
     </section>}
 
     {step === 3 && <section className={styles.card} aria-labelledby="step-title">
-      <h2 id="step-title" className={styles.cardHead}>Sample list</h2>
+      <h2 id="step-title" ref={stepHeading} tabIndex={-1} className={styles.cardHead}>Sample list</h2>
       <div className={styles.cardBody}>
         <p className="muted">Optional now. The client fills the template: the six metadata columns Nexo reads ({metadataColumns.join(", ")}), then their tube label, matrix and volume. Paste it here to check the names and count the samples; the registry records the samples when the shipment arrives.</p>
         <div className={styles.tools}>
@@ -233,7 +252,7 @@ export function OrderWizard({ clients, panels, placedBy, initial, children, rule
     </section>}
 
     {step === 4 && <section className={styles.card} aria-labelledby="step-title">
-      <h2 id="step-title" className={styles.cardHead}>Review &amp; quote</h2>
+      <h2 id="step-title" ref={stepHeading} tabIndex={-1} className={styles.cardHead}>Review &amp; quote</h2>
       <div className={styles.cardBody}>
         <dl className={styles.review}>
           <Row label="Client" value={client?.name} edit={() => go(1)} />

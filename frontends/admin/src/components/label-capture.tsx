@@ -270,6 +270,11 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   // is 14) or, without one, go to Other; Enter confirms once a day is picked. Scan, day, Enter: three actions a tube.
   const dayGroup = useRef<HTMLFieldSetElement>(null);
   const typedDay = useRef({ text: "", at: 0 });
+  // A1-04 (auditoría 2026-12-04): "Type it" quita la revisión; el foco va al campo del código, que vuelve con el texto.
+  const typeAgain = useRef(false);
+  useEffect(() => {
+    if (!review && typeAgain.current) { typeAgain.current = false; textInput.current?.focus(); }
+  }, [review]);
   useEffect(() => {
     if (!review) return;
     const radios = [...(dayGroup.current?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? [])];
@@ -363,7 +368,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
             {asRead !== shown && <small className="field-hint">Label text: <span className={`mono ${styles.wrap}`}>{review.raw}</span></small>}
             <div className={styles.labelActions}>
               {readPhoto && <button type="button" className="link-button" disabled={saving || reading} onClick={() => photoInput.current?.click()}>{reading ? "Reading photo…" : "Retake"}</button>}
-              <button type="button" className="link-button" disabled={saving} onClick={() => { supersede(); setText(review.raw); setReview(null); }}>Type it</button>
+              <button type="button" className="link-button" disabled={saving} onClick={() => { supersede(); setText(review.raw); typeAgain.current = true; setReview(null); }}>Type it</button>
             </div>
           </div>
         </div>

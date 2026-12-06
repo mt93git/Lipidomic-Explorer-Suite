@@ -8,6 +8,7 @@ import { getQcOrder, listQcOrders } from "@/lib/data/qc-review";
 import { demoSession } from "@/lib/demo";
 import type { QcDetail, QcOrder } from "@/lib/qc-review";
 import { requireWorkspace } from "@/lib/session";
+import { inScrollFrame, keepsTableRoles } from "./table-a11y";
 
 vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn() }));
 vi.mock("@/lib/data/qc-review", () => ({ listQcOrders: vi.fn(), getQcOrder: vi.fn() }));
@@ -125,5 +126,20 @@ describe("QC review of one order", () => {
     await show({ order: "ORD999" });
     expect(screen.getByRole("status")).toHaveTextContent("No order ORD999 was found. Choose one below.");
     expect(screen.getByRole("table", { name: "Orders at Processed or QC reviewed" })).toBeInTheDocument();
+  });
+});
+
+// Audit 2026-12-04: the orders table scrolls in a labelled frame (A1-13); the samples table stacks on a phone and keeps
+// its headings for assistive tech (A1-11).
+describe("tables on a phone (A1-11, A1-13)", () => {
+  it("Orders to review is in a labelled, focusable scroll frame", async () => {
+    await show();
+    inScrollFrame(screen.getByRole("table", { name: "Orders at Processed or QC reviewed" }), "Orders to review (scrolls)");
+  });
+  it("the samples table writes out its table roles, in its scroll frame", async () => {
+    await show({ order: "ORD048" });
+    const table = screen.getByRole("table", { name: "Samples of ORD048" });
+    keepsTableRoles(table);
+    inScrollFrame(table, "Samples of ORD048 (scrolls)");
   });
 });

@@ -20,7 +20,11 @@ export const metadata: Metadata = { title: "Your orders" };
 export default async function ClientHomePage({ searchParams }: { searchParams: Promise<{ requested?: string }> }) {
   const session = await requireWorkspace("client");
   const client = session.selectedClient;
-  if (!client) return <p className="empty-state">No client memberships are assigned. Ask the lab to add your client access.</p>;
+  // A1-22 (auditoría 2026-12-04): sin membresía, la página conserva su encabezado principal.
+  if (!client) return <>
+    <div className="page-heading"><div><h1>Your orders</h1></div></div>
+    <p className="empty-state">No client memberships are assigned. Ask the lab to add your client access.</p>
+  </>;
   const { requested } = await searchParams;
   const sent = requested && /^ORD\d{3,}$/.test(requested) ? requested : null;
   const [orders, nexoAccess, fileCounts, contact] = await Promise.all([listClientOrders(client.id), clientNexoAccess(client.id), countClientDeliverables(client.id), getClientContact()]);

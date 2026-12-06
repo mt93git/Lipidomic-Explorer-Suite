@@ -56,7 +56,8 @@ export default async function ReleasePage() {
       <h2 id="build-title">Build a dataset</h2>
       <p className="muted">The server builds the dataset v1 workbook, splits it into the analysis file (Abundance, Metadata) and the companion (Internal_Standards, QC_Injections, Provenance), and records each file&apos;s SHA-256 and size. Raw peak areas are copied, never changed.</p>
       {orders.length
-        ? <div className={styles.scroll}><table className={styles.orders} aria-label="Orders with an accepted results file">
+        // A1-13 (auditoría 2026-12-04): más ancha que un teléfono; un marco con nombre que el teclado alcanza.
+        ? <div className={styles.scroll} role="region" aria-label="Orders with an accepted results file (scrolls)" tabIndex={0}><table className={styles.orders} aria-label="Orders with an accepted results file">
           <thead><tr><th scope="col">Order</th><th scope="col">Client</th><th scope="col">Stage</th><th scope="col">Results accepted</th><th scope="col">Versions</th><th scope="col"><span className="sr-only">Build</span></th></tr></thead>
           <tbody>{orders.map(({ order, need }) => {
             // One filled button on the page (P3 of the visual proposal, 2026-12-04): the first order waiting for its

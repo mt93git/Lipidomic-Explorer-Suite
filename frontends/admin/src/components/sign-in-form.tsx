@@ -3,6 +3,7 @@
 import { useActionState, useEffect, useId, useState } from "react";
 import { enterDemo, signIn } from "@/app/actions";
 import Link from "@/components/app-link";
+import { FormAlert } from "@/components/error-summary";
 import { leaveApp } from "@/lib/leave-app";
 import { nexoReturnPath } from "@/lib/return-path";
 
@@ -17,7 +18,8 @@ export function SignInForm({ mock, next }: { mock: boolean; next?: string }) {
   useEffect(() => { if (state.next) leaveApp(state.next); }, [state.next]);
   const forgot = nexoReturnPath(next);
   return <form action={action}>
-    {state.error && <p className="error" role="alert">{state.error}</p>}
+    {/* A1-27: la negativa toma el foco; se monta de nuevo tras cada intento, así cada negativa vuelve a enfocarse. */}
+    {state.error && !pending && <FormAlert>{state.error}</FormAlert>}
     {state.next && <p className="notice success" role="status">Signed in. <a href={state.next}>Continue to Nexo →</a></p>}
     {next && <input type="hidden" name="next" value={next} />}
     <label className="field"><span className="field-label">Email</span><input name="email" type="email" autoComplete="username" placeholder="you@example.invalid" required disabled={mock || pending} /></label>
