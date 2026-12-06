@@ -25,9 +25,10 @@ export function PipelineBoard({ orders, renderOrder }: { orders: Order[]; render
   return <div className={styles.board}>
     <p className={styles.help} id="board-help">Stages · select to jump <span>Empty stages collapse</span></p>
     <span className="sr-only" id="pipeline-blocked-hint">Contains blocked orders</span>
-    <div className={styles.minimap} role="group" aria-label="Pipeline stages">
-      {columns.map(({ label, index, count, blocked }) => {
-        const number = String(index + 1).padStart(2, "0");
+    {/* A3-20: un botón por etapa mostrada (nueve); la rejilla de diez columnas del módulo no se toca aquí. */}
+    <div className={styles.minimap} role="group" aria-label="Pipeline stages" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
+      {columns.map(({ label, index, position, count, blocked }) => {
+        const number = String(position + 1).padStart(2, "0");
         const name = `Stage ${number} ${label}, ${count} ${count === 1 ? "order" : "orders"}`;
         return <button key={label} type="button" aria-label={name} title={name}
           aria-describedby={blocked ? "pipeline-blocked-hint" : undefined} aria-controls={`pipeline-stage-${index}`}
@@ -43,9 +44,9 @@ export function PipelineBoard({ orders, renderOrder }: { orders: Order[]; render
       })}
     </div>
     <div ref={scrollRef} className="kanban-scroll" role="region" aria-label="Order pipeline" aria-describedby="board-help" tabIndex={0}>
-      <div className="kanban">{columns.map(({ label, index, orders, count, collapsed }) =>
+      <div className="kanban">{columns.map(({ label, index, position, orders, count, collapsed }) =>
         <section className={`kanban-column ${styles.column}`} key={label} id={`pipeline-stage-${index}`} data-stage={index} data-collapsed={collapsed} aria-label={label}>
-          <div className="column-heading"><div><span className="column-index">{String(index + 1).padStart(2, "0")}</span><h2 tabIndex={-1}>{label}</h2></div><span className="column-count">{count}</span></div>
+          <div className="column-heading"><div><span className="column-index">{String(position + 1).padStart(2, "0")}</span><h2 tabIndex={-1}>{label}</h2></div><span className="column-count">{count}</span></div>
           {orders.map(order => renderOrder(order))}
           {collapsed && <p className="sr-only">No orders at this stage</p>}
         </section>)}

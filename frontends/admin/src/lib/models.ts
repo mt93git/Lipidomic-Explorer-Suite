@@ -10,7 +10,11 @@ export type AppSession = {
   clients: Client[];
   // Client users with several memberships pick one; lab staff work across all clients and never select one.
   selectedClient: Client | null;
+  // A3-12 (auditoría 2026-12-04): un Member del lab (admin.lab_staff, rol member), usuario de vista cliente que es del lab.
+  labMember?: true;
 };
+// A3-12: lo que lee un Member del lab sin acceso a ningún cliente donde irían los pedidos de un cliente.
+export const LAB_MEMBER_NO_ACCESS = "Your lab account has no client access yet. A lab Owner gives it in People.";
 export type Gate = { label: string; status: GateStatus };
 export type HistoryEvent = { date: string; title: string; actor: string };
 export type Order = {
@@ -61,6 +65,14 @@ export type Retirement = { version: number; status: "withdrawn" | "superseded"; 
 
 // Ten working states; Released is the terminal outcome of the tenth gate.
 export const stages = ["Request", "Received", "Registered", "Extracted", "In batch", "Sequence exported", "Acquired", "Processed", "QC reviewed", "Excel built"] as const;
+// A3-20 (auditoría 2026-12-04): ninguna función ni pantalla lleva un pedido a 'extracted' (de Registered pasa a In batch al
+// guardar un lote). El tablero y el stepper lo funden con Registered; la lista guardada (stages, sus índices) no cambia.
+const EXTRACTED = stages.indexOf("Extracted");
+const REGISTERED = stages.indexOf("Registered");
+// La etapa en la que se muestra un pedido: uno guardado en Extracted (antiguo) se muestra en Registered.
+export const shownStage = (stage: number) => stage === EXTRACTED ? REGISTERED : stage;
+// Las etapas que muestran el tablero y el stepper, cada una con su índice guardado: nueve, sin Extracted.
+export const shownStages = stages.flatMap((label, index) => index === EXTRACTED ? [] : [{ label, index }]);
 
 export function gateStatus(gates: Gate[]): GateStatus {
   if (gates.some(gate => gate.status === "fail")) return "fail";

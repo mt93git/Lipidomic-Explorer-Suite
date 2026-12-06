@@ -36,10 +36,10 @@ export function SignInForm({ mock, next }: { mock: boolean; next?: string }) {
   </form>;
 }
 
-// The demo's two entries, quiet, in a dashed box at the end of the card (only in the demo).
+// The demo's entries, quiet, in a dashed box at the end of the card (only in the demo).
 export function DemoEntry() {
   return <form action={enterDemo} className="auth-demo" aria-label="Demo access">
-    <p>Demo only: <button className="link-button">Enter example workspace</button> or <button className="link-button" name="view" value="client">Enter as an example client</button>.</p>
+    <p>Demo only: <button className="link-button">Enter example workspace</button> or <button className="link-button" name="view" value="client">Enter as an example client</button> or <button className="link-button" name="view" value="member">Enter as a lab member</button>.</p>
     <p className="sso-note">Demo access needs no email, password, or backend.</p>
   </form>;
 }

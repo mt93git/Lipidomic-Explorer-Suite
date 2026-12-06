@@ -5,7 +5,7 @@ import type { Order } from "../models";
 import {
   DataError, registryClosedProblem, stageFromDb, type Condition, type OrderSummary, type RegisteredSample, type RegistryDetail, type SampleInput, type ShipmentInput, type ShipmentRecord,
 } from "../samples";
-import { sampleHistory, type SampleAliquot, type SampleDetail, type SampleInjection } from "../sample-detail";
+import { openableVisit, sampleHistory, type SampleAliquot, type SampleDetail, type SampleInjection, type SampleVisit } from "../sample-detail";
 import { applyDemoState, recordSamples, recordShipment, type DemoSample, type DemoShipment } from "../samples-demo";
 import { getAppSession, requireWorkspace } from "../session";
 import { createAdminClient } from "../supabase/server";
@@ -13,6 +13,7 @@ import { demoEvents, liveContext } from "./audit";
 import { readDemoState, writeDemoState } from "./demo-store";
 import { notifyShipment } from "./notifications";
 import { demoPseudonyms, readLivePseudonyms, samplePseudonyms, visitPatients } from "./pseudonyms";
+import { demoStudyDrawsWithoutDay, demoStudySamples, type DemoStudyState } from "../study";
 import { demoStudyState } from "./study-intake";
 
 export { DataError };
@@ -128,16 +129,29 @@ export const SAMPLE_EVENT_LIMIT = 200;
 const EVENT_LIMIT = SAMPLE_EVENT_LIMIT;
 type EventRow = { id: number; created_at: string; actor: string | null; entity: string; entity_id: string | null; action: "INSERT" | "UPDATE"; before: Record<string, unknown> | null; after: Record<string, unknown> | null };
 
-async function liveSampleDetail(code: string, session: { userId: string; displayName: string }): Promise<SampleDetail | null> {
+// A3-11: el tubo (visita) de la muestra y su paciente. RLS (0056) solo deja leer admin.visit y admin.patient al personal
+// del lab: cualquier otro no lee ninguna fila y no recibe enlace; un tubo o paciente archivado tampoco lo da.
+type SampleVisitRow = { id: string; client_id: string; day: number | null; patient: { code: string } | { code: string }[] | null };
+async function liveSampleVisit(db: Awaited<ReturnType<typeof admin>>, visitId: string | null | undefined): Promise<SampleVisit | null> {
+  if (!visitId) return null;
+  const found = await db.from("visit").select("id, client_id, day, patient!inner(code, archived_at)").eq("id", visitId).is("archived_at", null).is("patient.archived_at", null).maybeSingle();
+  if (found.error) throw refusal(found.error);
+  const row = found.data as SampleVisitRow | null;
+  const patient = row ? one(row.patient) : null;
+  return row && patient ? { visitId: row.id, clientId: row.client_id, patient: patient.code, day: row.day } : null;
+}
+
+async function liveSampleDetail(code: string, session: { userId: string; displayName: string; clients: readonly { id: string }[] }): Promise<SampleDetail | null> {
   const db = await admin();
-  const found = await db.from("sample").select(`${sampleSelect}, order_id, shipment_id, archived_reason`).eq("sample_code", code).maybeSingle();
+  const found = await db.from("sample").select(`${sampleSelect}, order_id, shipment_id, archived_reason, visit_id`).eq("sample_code", code).maybeSingle();
   if (found.error) throw refusal(found.error);
   if (!found.data) return null;
   const row = found.data as unknown as SampleRow & { order_id: string; shipment_id: string | null; archived_reason: string | null };
-  const [order, shipment, aliquots] = await Promise.all([
+  const [order, shipment, aliquots, visit] = await Promise.all([
     db.from("order").select(orderSelect).eq("id", row.order_id).maybeSingle(),
     row.shipment_id ? db.from("shipment").select(shipmentSelect).eq("id", row.shipment_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     db.from("aliquot").select("id, volume_ul, extracted_at, extracted_by, archived_at").eq("sample_id", row.id).order("created_at"),
+    liveSampleVisit(db, row.visit_id),
   ]);
   for (const result of [order, shipment, aliquots]) if (result.error) throw refusal(result.error);
   const aliquotRows = (aliquots.data ?? []) as unknown as AliquotRow[];
@@ -172,6 +186,7 @@ async function liveSampleDetail(code: string, session: { userId: string; display
       return { id: item.id, seq: item.seq, name: item.sample_name, batch: one(version?.batch ?? null)?.name ?? null, version: version?.version ?? null, status: item.status, plate: item.plate, vial: item.vial };
     }).sort((a, b) => (a.batch ?? "").localeCompare(b.batch ?? "") || (a.version ?? 0) - (b.version ?? 0) || a.seq - b.seq),
     history: sampleHistory(audit, ctx, { id: row.id, code, aliquotIds }),
+    visit: openableVisit(visit, session.clients),
   };
 }
 
@@ -233,17 +248,36 @@ export async function getSampleDetail(code: string): Promise<SampleDetail | null
   const session = await requireWorkspace("staff");
   if (live()) return liveSampleDetail(code, session);
   const state = await readDemoState();
-  const found = state.samples.find(item => item.code === code);
+  const studies = await demoStudyState();
+  // Una muestra de los estudios de ejemplo (ORD044-S001…) que nadie registró en este navegador también abre su página,
+  // como la enlaza la página del paciente.
+  const found = state.samples.find(item => item.code === code) ?? exampleStudySample(code);
   if (!found) return null;
   const order = applyDemoState(demoOrders, state).find(item => item.code === found.orderCode);
   const shipment = state.shipments.find(item => item.id === found.shipmentId);
   const { events, ctx } = demoEvents(state);
   return {
+    visit: openableVisit(demoSampleVisit(studies, code), session.clients),
     sample: { ...demoSample(found), archivedReason: null },
     order: order ? demoSummary(order) : null,
     shipment: shipment ? demoShipment(shipment) : null,
     aliquots: [], injections: [],
     history: sampleHistory(events, ctx, { id: found.id, code, aliquotIds: [] }),
+  };
+}
+
+function demoSampleVisit(studies: DemoStudyState, code: string): SampleVisit | null {
+  const visit = studies.visits.find(item => item.id === studies.sampleVisit[code]);
+  const patient = visit && studies.patients.find(item => item.id === visit.patientId);
+  return visit && patient ? { visitId: visit.id, clientId: patient.clientId, patient: patient.code, day: visit.day } : null;
+}
+function exampleStudySample(code: string): DemoSample | undefined {
+  const item = [...Object.values(demoStudySamples).flat(), ...demoStudyDrawsWithoutDay].find(sample => sample.code === code);
+  return item && {
+    id: item.code, code: item.code, orderCode: item.code.split("-")[0], shipmentId: null, sampleNumber: item.sampleNumber,
+    full_name: `Sample_${String(item.sampleNumber).padStart(3, "0")}`, client_sample_id: null, group1_term: null, group2_term: null, replicate_term: null,
+    patient_term: item.patient_term, time_point_term: item.time_point_term, matrix: item.matrix, volume_ul: null,
+    createdAt: "2099-03-01T15:00:00.000Z", registeredBy: demoActor,
   };
 }
 

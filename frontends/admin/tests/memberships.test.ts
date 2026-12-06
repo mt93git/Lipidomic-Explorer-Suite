@@ -43,6 +43,14 @@ describe("live session from the database memberships", () => {
     ]);
   });
 
+  // A3-12 (auditoría 2026-12-04): un Member del lab es un usuario de cliente, pero la sesión dice que es del lab.
+  it("marks a lab Member with no client access as a lab member", async () => {
+    const member = await sessionFromDatabase(client({ lab_staff: [{ user_id: "user-1", role: "member", display_name: "Lab Member", archived_at: null }], client_member: [] }), { id: "user-1" });
+    expect(member).toMatchObject({ view: "client", clients: [], labMember: true });
+    const outsider = await sessionFromDatabase(client({ lab_staff: [], client_member: [] }), { id: "user-1" });
+    expect(outsider).not.toHaveProperty("labMember");
+  });
+
   it("gives an account without memberships no access", async () => {
     const session = await sessionFromDatabase(client({ lab_staff: [], client_member: [] }), { id: "user-1" });
     expect(session).toMatchObject({ view: "client", role: "Viewer", clients: [], displayName: "Admin user" });

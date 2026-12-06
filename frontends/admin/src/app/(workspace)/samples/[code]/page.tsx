@@ -6,6 +6,7 @@ import { getSampleDetail, SAMPLE_EVENT_LIMIT } from "@/lib/data/samples";
 import { formatLabInstant } from "@/lib/lab-time";
 import { stages } from "@/lib/models";
 import { columns, conditionLabels, plural } from "@/lib/samples";
+import { dayHeading, patientHref } from "@/lib/study-view";
 
 type Props = { params: Promise<{ code: string }> };
 const CODE = /^ORD\d{3,}-S\d{3,}$/;
@@ -26,13 +27,15 @@ export default async function SamplePage({ params }: Props) {
   const { code } = await params;
   const detail = CODE.test(code) ? await getSampleDetail(code) : null;
   if (!detail) notFound();
-  const { sample, order, shipment, aliquots, injections, history } = detail;
+  const { sample, order, shipment, aliquots, injections, history, visit } = detail;
+  // A3-11 (auditoría 2026-12-04): una muestra de un tubo enlaza a su paciente y a su día en la página del paciente.
+  const patientLink = visit ? patientHref(visit.clientId, visit.patient) : null;
   return <>
     <div className="page-heading">
       <div>
         <div className="eyebrow">Lab work / {order ? <Link href={`/sample-registry?order=${order.code}`}>Sample registry</Link> : <Link href="/sample-registry">Sample registry</Link>} / Sample</div>
         <h1 className="mono">{sample.code}</h1>
-        <p>{sample.full_name}{order ? ` · ${order.clientName}` : ""}</p>
+        <p>{sample.full_name}{order ? ` · ${order.clientName}` : ""}{visit && patientLink && <> · Tube of <Link className="mono" href={patientLink}>{visit.patient}</Link>, <Link href={`${patientLink}#visit-${encodeURIComponent(visit.visitId)}`}>{dayHeading(visit.day)}</Link></>}</p>
       </div>
       <div className="heading-actions">
         {order && <Link className="button secondary" href={`/sample-registry?order=${order.code}`}>Sample registry</Link>}

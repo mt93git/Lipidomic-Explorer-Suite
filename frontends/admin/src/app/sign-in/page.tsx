@@ -22,7 +22,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       <div className="auth-art"><p className="auth-tagline"><strong>Lipidomic Explorer</strong>Orders, tubes and results of the lipidomics service, in one place.</p></div>
       <section className="auth-card" aria-labelledby="sign-in-title">
       <div className="eyebrow">Libreros Lab · Lipidomics service</div>{mock && <span className="example-label">Example data</span>}
-      <h1 id="sign-in-title">Welcome back.</h1><p className="muted">Sign in to follow your orders or to work in the lab.</p>
+      <h1 id="sign-in-title">Sign in</h1><p className="muted">Sign in to follow your orders or to work in the lab.</p>
       {error === "sign-out" && <p className="error" role="alert">Sign-out could not be completed. Your session may still be active; return to the workspace and try again.</p>}
       {reset === "done" && <p className="notice success" role="status">{RESET_DONE}</p>}
       {activated === "done" && <p className="notice success" role="status">{ACTIVATE_DONE}</p>}

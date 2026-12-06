@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Pipeline } from "@/components/pipeline";
 import { OrderCard } from "@/components/order-card";
 import { demoClients, demoOrders } from "@/lib/demo";
-import { gateStatus, stages, type View } from "@/lib/models";
+import { gateStatus, shownStage, shownStages, type View } from "@/lib/models";
 import { emptyFilters, scopeToAudience, type PipelineFilters } from "@/lib/pipeline-filters";
 
 const now = new Date("2026-11-07T12:00:00Z");
@@ -22,10 +22,11 @@ describe("stage minimap", () => {
   it("shows a warning before blocked counts without adding it to the accessible name", () => {
     render(<Harness />);
     const minimap = screen.getByRole("group", { name: "Pipeline stages" });
-    stages.forEach((label, index) => {
-      const orders = demoOrders.filter(order => !order.released && order.stage === index);
+    // A3-20: nueve etapas mostradas; un pedido guardado en Extracted cuenta en Registered.
+    shownStages.forEach(({ label, index }, position) => {
+      const orders = demoOrders.filter(order => !order.released && shownStage(order.stage) === index);
       const blocked = orders.some(order => gateStatus(order.gates) === "fail");
-      const name = `Stage ${String(index + 1).padStart(2, "0")} ${label}, ${orders.length} ${orders.length === 1 ? "order" : "orders"}`;
+      const name = `Stage ${String(position + 1).padStart(2, "0")} ${label}, ${orders.length} ${orders.length === 1 ? "order" : "orders"}`;
       const button = within(minimap).getByRole("button", { name });
       const warning = within(button).queryByText("⚠");
       expect(button.querySelector(".column-count")?.textContent).toBe(`${blocked ? "⚠ " : ""}${orders.length}`);
@@ -41,13 +42,13 @@ describe("stage minimap", () => {
     expect(within(minimap).queryAllByText("⚠")).toHaveLength(0);
   });
 
-  it("exposes all ten scoped counts and blocked states with accessible jump buttons", () => {
+  it("exposes all nine scoped counts and blocked states with accessible jump buttons", () => {
     render(<Harness />);
     const minimap = screen.getByRole("group", { name: "Pipeline stages" });
-    expect(within(minimap).getAllByRole("button")).toHaveLength(10);
-    stages.forEach((label, index) => {
-      const orders = demoOrders.filter(order => !order.released && order.stage === index);
-      const name = `Stage ${String(index + 1).padStart(2, "0")} ${label}, ${orders.length} ${orders.length === 1 ? "order" : "orders"}`;
+    expect(within(minimap).getAllByRole("button")).toHaveLength(9);
+    shownStages.forEach(({ label, index }, position) => {
+      const orders = demoOrders.filter(order => !order.released && shownStage(order.stage) === index);
+      const name = `Stage ${String(position + 1).padStart(2, "0")} ${label}, ${orders.length} ${orders.length === 1 ? "order" : "orders"}`;
       const button = within(minimap).getByRole("button", { name });
       expect(button.querySelector(".column-count")).toHaveAttribute("data-blocked", String(orders.some(order => gateStatus(order.gates) === "fail")));
       expect(button.querySelector(".column-count")).toHaveAttribute("data-empty", String(orders.length === 0));
@@ -72,7 +73,7 @@ describe("stage minimap", () => {
     render(<Harness />);
     const column = within(board()).getByRole("region", { name: "Excel built" });
     column.scrollIntoView = vi.fn();
-    const jump = screen.getByRole("button", { name: /^Stage 10 Excel built,/ });
+    const jump = screen.getByRole("button", { name: /^Stage 09 Excel built,/ });
     jump.focus();
     await user.keyboard("{Enter}");
     expect(column.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
@@ -92,15 +93,15 @@ describe("stage minimap", () => {
     try {
       const { unmount } = render(<Harness />);
       const columns = within(board()).getAllByRole("region");
-      expect(observe).toHaveBeenCalledTimes(10);
+      expect(observe).toHaveBeenCalledTimes(9);
       const update = (entries: { target: Element; isIntersecting: boolean }[]) => act(() => notify(entries as IntersectionObserverEntry[], {} as IntersectionObserver));
       update([{ target: columns[0], isIntersecting: true }, { target: columns[1], isIntersecting: true }]);
       expect(screen.getByRole("button", { name: /^Stage 01 / })).toHaveAttribute("data-visible", "true");
       expect(screen.getByRole("button", { name: /^Stage 02 / })).toHaveAttribute("data-visible", "true");
-      expect(screen.getByRole("button", { name: /^Stage 10 / })).toHaveAttribute("data-visible", "false");
-      update([{ target: columns[0], isIntersecting: false }, { target: columns[9], isIntersecting: true }]);
+      expect(screen.getByRole("button", { name: /^Stage 09 / })).toHaveAttribute("data-visible", "false");
+      update([{ target: columns[0], isIntersecting: false }, { target: columns[8], isIntersecting: true }]);
       expect(screen.getByRole("button", { name: /^Stage 01 / })).toHaveAttribute("data-visible", "false");
-      expect(screen.getByRole("button", { name: /^Stage 10 / })).toHaveAttribute("data-visible", "true");
+      expect(screen.getByRole("button", { name: /^Stage 09 / })).toHaveAttribute("data-visible", "true");
       unmount();
       expect(disconnect).toHaveBeenCalledOnce();
     } finally {
@@ -130,10 +131,10 @@ describe("pipeline cards", () => {
 });
 
 describe("global overview", () => {
-  it("opens on every client with ten columns, seven attention tiles and one row per client", () => {
+  it("opens on every client with nine columns, seven attention tiles and one row per client", () => {
     render(<Harness />);
     expect(screen.getByText("Lab work / All clients")).toBeVisible();
-    expect(within(board()).getAllByRole("region")).toHaveLength(10);
+    expect(within(board()).getAllByRole("region")).toHaveLength(9);
     expect(cards()).toHaveLength(demoOrders.filter(o => !o.released).length);
     expect(within(screen.getByRole("group", { name: "Attention states" })).getAllByRole("button")).toHaveLength(7);
     const strip = screen.getByRole("group", { name: "Filter by client" });

@@ -8,6 +8,9 @@ export type SampleAliquot = { id: string; volumeUl: number | null; extractedAt: 
 // batch and version are null only when the batch row is not readable.
 export type SampleInjection = { id: string; seq: number; name: string; batch: string | null; version: number | null; status: string; plate: string | null; vial: string | null };
 export type HistoryRow = { id: number; at: string; who: string; summary: string; changes: AuditChange[] };
+// A3-11 (auditoría 2026-12-04): el tubo (visita) del que sale la muestra, con su paciente y su día, para los enlaces de la
+// página al paciente. Null si la muestra no está en ningún tubo o quien mira no puede abrir a ese paciente.
+export type SampleVisit = { visitId: string; clientId: string; patient: string; day: number | null };
 export type SampleDetail = {
   sample: RegisteredSample & { archivedReason: string | null };
   order: OrderSummary | null;
@@ -15,9 +18,14 @@ export type SampleDetail = {
   aliquots: SampleAliquot[];
   injections: SampleInjection[];
   history: HistoryRow[];
+  visit: SampleVisit | null;
 };
 // What identifies the sample in the audit trail: its own row, its aliquots (and through them its injections).
 export type HistorySubject = { id: string; code: string; aliquotIds: string[] };
+
+// Solo quien puede abrir al paciente recibe el enlace: su cliente está en la sesión, como exige la página del paciente.
+export const openableVisit = (visit: SampleVisit | null, clients: readonly { id: string }[]): SampleVisit | null =>
+  visit && clients.some(client => client.id === visit.clientId) ? visit : null;
 
 const text = (value: unknown) => typeof value === "string" && value ? value : null;
 const touched = (event: AuditEvent, key: string) => event.action === "UPDATE" && JSON.stringify(event.before?.[key]) !== JSON.stringify(event.after?.[key]);

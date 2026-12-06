@@ -25,6 +25,12 @@ export const demoClientSession: AppSession = {
   clients: [demoClients[1], { ...demoClients[3], role: "Viewer" }], selectedClient: null,
 };
 
+// A3-12 (auditoría 2026-12-04): un Member del lab aún sin acceso a clientes, desde la caja demo de la página de entrada.
+export const demoLabMemberSession: AppSession = {
+  userId: "example-lab-member", displayName: "Demo Lab Member", role: "Viewer", view: "client", mock: true,
+  clients: [], selectedClient: null, labMember: true,
+};
+
 const ready: Gate[] = [
   { label: "Order information reviewed", status: "ok" },
   { label: "Sample identifiers verified", status: "ok" },

@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createAdminClient } from "./supabase/server";
 import { getEnvironment } from "./environment";
-import { demoClientSession, demoSession } from "./demo";
+import { demoClientSession, demoLabMemberSession, demoSession } from "./demo";
 import { clientCookie, signedOutCookie, viewCookie } from "./auth-cookies";
 import { selectClient, workspaceRedirect, type Audience } from "./session-model";
 import { identityFromDatabase } from "./supabase/memberships";
@@ -38,6 +38,7 @@ export const getAppSession = cache(async (): Promise<AppSession | null> => {
     const store = await cookies();
     if (store.get(signedOutCookie)?.value === "1") return null;
     // Staff work across all clients (the overview filters by URL); only the example client user carries a selected client.
+    if (store.get(viewCookie)?.value === "member") return demoLabMemberSession;
     if (store.get(viewCookie)?.value !== "client") return demoSession;
     const { clients } = demoClientSession;
     const selectedClient = selectClient(clients, store.get(clientCookie)?.value) ?? (clients.length === 1 ? clients[0] : null);

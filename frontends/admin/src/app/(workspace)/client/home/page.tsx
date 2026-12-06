@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { clientDay, clientStepLabels, declined, homeCounts, reachedOn, samplePhrase, stepOf, stepPhrase, type ClientOrder } from "@/lib/client-portal";
+import { LAB_MEMBER_NO_ACCESS } from "@/lib/models";
 import { mayRequestOrders } from "@/lib/order-request";
 import { listClientOrders } from "@/lib/data/client-orders";
 import { clientNexoAccess } from "@/lib/data/clients";
@@ -23,7 +24,7 @@ export default async function ClientHomePage({ searchParams }: { searchParams: P
   // A1-22 (auditoría 2026-12-04): sin membresía, la página conserva su encabezado principal.
   if (!client) return <>
     <div className="page-heading"><div><h1>Your orders</h1></div></div>
-    <p className="empty-state">No client memberships are assigned. Ask the lab to add your client access.</p>
+    <p className="empty-state">{session.labMember && !session.clients.length ? LAB_MEMBER_NO_ACCESS : "No client memberships are assigned. Ask the lab to add your client access."}</p>
   </>;
   const { requested } = await searchParams;
   const sent = requested && /^ORD\d{3,}$/.test(requested) ? requested : null;
