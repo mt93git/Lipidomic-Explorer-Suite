@@ -1,7 +1,7 @@
 import "server-only";
 import { cleanNote, excludeDemoVisit, exclusionProblem, isExclusionReason, type AtlasExclusion, type ExclusionInput } from "../atlas-exclusion";
 import { atlasSkips, goesToAtlasByMatrix, type AtlasSkip } from "../atlas-matrix";
-import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
+import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, otherPatientCodes, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
 import { isCalendarDate } from "../atlas-file-name";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
@@ -182,7 +182,8 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
     if (!visit || visit.day === null || visit.day < 0 || (visit.requestClearedAt && !isAtlasRequested(visit))) continue;
     const patient = result.state.patients.find(item => item.id === visit.patientId);
     try {
-      visits[index] = requestDemoAtlas(visit, patient?.code ?? "", { id: () => crypto.randomUUID(), taken: takenTokens(visits.filter(item => item.id !== visit.id)) });
+      visits[index] = requestDemoAtlas(visit, patient?.code ?? "", { id: () => crypto.randomUUID(), taken: takenTokens(visits.filter(item => item.id !== visit.id)),
+        others: patient ? otherPatientCodes(result.state.patients, patient) : [] });
       atlas.add(sample.code);
     } catch (error) {
       if (!(error instanceof DataError)) throw error;
@@ -463,7 +464,8 @@ export async function setVisitAtlasRequest(clientId: string, patientCode: string
   }
   const state = await demoState();
   const { visit, patient } = demoVisit(state, clientId, patientCode, visitId);
-  const next = on ? requestDemoAtlas(visit, patient.code, { id: () => crypto.randomUUID(), taken: takenTokens(state.visits.filter(item => item.id !== visitId)) }) : clearDemoAtlasRequest(visit);
+  const next = on ? requestDemoAtlas(visit, patient.code, { id: () => crypto.randomUUID(), taken: takenTokens(state.visits.filter(item => item.id !== visitId)),
+    others: otherPatientCodes(state.patients, patient) }) : clearDemoAtlasRequest(visit);
   await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? next : item) });
 }
 

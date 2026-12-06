@@ -1,6 +1,6 @@
 // Client deliverables (F4, 0021_deliverables.sql): the files the lab gives a client for an order. Pure rules shared by
 // the upload route, the download route, the screens and the demo, so the tests read the same code. The database
-// checks every rule again (add_deliverable, the read policies and Storage's admin_files_client_deliverable_read).
+// checks every rule again (add_deliverable and the read policies; 0063: a client reads no Storage object directly).
 import type { AppSession } from "./models";
 
 export const DELIVERABLE_MAX_BYTES = 50 * 1024 * 1024;

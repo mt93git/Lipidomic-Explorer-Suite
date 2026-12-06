@@ -3,8 +3,8 @@
 // each with its derived samples grouped by study and order. Pure functions over a StudyOverview or a PatientOverview;
 // the data layer (data/studies.ts) reads them from the database or the demo store. The Atlas mark is
 // admin.sample_destination (0044).
-import { isAtlasBridgeCode, looksLikeRecordNumber } from "./atlas-file-name";
-import { requestDemoAtlas, takenTokens } from "./atlas-request";
+import { atlasLabel, looksLikeRecordNumber } from "./atlas-file-name";
+import { otherPatientCodes, requestDemoAtlas, takenTokens } from "./atlas-request";
 import { DataError } from "./samples";
 import { pseudonymOf } from "./pseudonym";
 import { dayPending, donorWithoutDay } from "./study-intake";
@@ -37,12 +37,15 @@ export function atlasCode(pseudonym: string | null | undefined, day: number | nu
   if (!name) return { code: null, error: "No patient pseudonym: the sample is not linked to a visit." };
   if (day === null || day === undefined || !Number.isInteger(day)) return { code: null, error: "No study day: the sample is not linked to a visit." };
   if (looksLikeRecordNumber(name)) return { code: null, error: "The patient code looks like a record number, so the draw has no Atlas code." };
-  const code = `${name}-D${day}`;
+  // 0064: el código del Atlas usa la etiqueta (un donante antiguo D-7 sale como Donor-7-D<día>); sin etiqueta, el código.
+  // Revisión 0063/0064: la etiqueta sale del código guardado tal cual, como en la base de datos (un código con espacios
+  // alrededor no se convierte antes en otro código de puente); el recorte solo sirve para ver si está vacío.
+  const code = `${atlasLabel(pseudonym) ?? name}-D${day}`;
   if (day < 0) return { code, error: `The Atlas has no days before 0 (${code}).` };
   if (!ATLAS_PATTERN.test(code)) return { code, error: `The pseudonym ${name} is not letters then digits (as Yale-012), so ${code} is not an Atlas code.` };
   // 0051: only a BRIDGE CODE is ever sent to the Atlas (never the donor prefix D, a code without its hyphen or one that
   // looks like a record number), with a day from 0 to 999; the database refuses the request otherwise.
-  if (!isAtlasBridgeCode(name)) return { code: null, error: `The patient code ${name} is not an Atlas bridge code (letters, a hyphen and digits; not the donor prefix D), so the draw has no Atlas code.` };
+  if (atlasLabel(name) === null) return { code: null, error: `The patient code ${name} is not an Atlas bridge code (letters, a hyphen and digits; not the donor prefix D), so the draw has no Atlas code.` };
   if (day > 999) return { code: null, error: "The Atlas visit day must be between 0 and 999." };
   return { code, error: null };
 }
@@ -221,7 +224,8 @@ export function markDemoAtlas(state: DemoStudyState, sampleCode: string, on: boo
     if (atlas.error !== null) return { error: atlas.error };
     const patient = state.patients.find(item => item.id === visit!.patientId);
     try {
-      const requested = requestDemoAtlas(visit!, patient?.code ?? "", { id: nextId, taken: takenTokens(state.visits.filter(item => item.id !== visit!.id)) });
+      const requested = requestDemoAtlas(visit!, patient?.code ?? "", { id: nextId, taken: takenTokens(state.visits.filter(item => item.id !== visit!.id)),
+        others: patient ? otherPatientCodes(state.patients, patient) : [] });
       visits = state.visits.map(item => item.id === requested.id ? requested : item);
     } catch (error) {
       if (error instanceof DataError) return { error: error.message };

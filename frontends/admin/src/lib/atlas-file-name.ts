@@ -1,9 +1,12 @@
-// The Behaviour Atlas bridge (docs/integration/admin-atlas-bridge.md, contract v1.5). Pure functions shared by
-// "Receive a tube" and the patient page: the BRIDGE CODE (as admin.is_atlas_bridge_code, 0051), a record-number-like
-// text (as admin.looks_like_mrn, 0050) and the movie's file name of point 6:
+// The Behaviour Atlas bridge (docs/integration/admin-atlas-bridge.md, contract v1.6). Pure functions shared by
+// "Receive a tube" and the patient page: the BRIDGE CODE (as admin.is_atlas_bridge_code, 0051), the Atlas label of a
+// patient code (as admin.atlas_label, 0064), a record-number-like text (as admin.looks_like_mrn, 0050) and the movie's
+// file name of point 6:
 //   YYYYMMDD_<ID>_<assay>_<conditions>_<token>.nd2   (synthetic: 20990301_P91_Behaviour_Vehicle_TL0259_T-7K3QF.nd2)
 // The name is offered only when the Atlas's reader would store the same patient; otherwise the page says why and shows
 // only the token, which always ends the name. The name never carries the study day (a pending day changes nothing).
+
+import { standardName } from "./sample-label";
 
 export const ATLAS_TOKEN = /^T-[BCDFGHJKLMNPQRSTVWXZ23456789]{5}$/;
 export const ATLAS_ASSAYS = ["Behaviour", "Phago"] as const;
@@ -27,16 +30,47 @@ export function isAtlasBridgeCode(code: string | null | undefined): boolean {
   return /^[A-Za-z]{1,12}-[0-9]{1,6}$/.test(code) && !/^[Dd]-/.test(code) && !looksLikeRecordNumber(code);
 }
 
+// admin.atlas_label (0064): UNA etiqueta por código de paciente, la que el puente usa en lugar del código. El propio
+// código cuando ya es un código de puente (como hasta ahora); si no, para un donante guardado con una grafía antigua
+// (D-7, Donor_008, donor 9), su nombre estándar Donor-<n> (standardName, la única regla de personas de la app) cuando
+// ese nombre es a su vez un código de puente; si no, null. El código guardado y la persona no cambian nunca.
+export function atlasLabel(code: string | null | undefined): string | null {
+  if (typeof code !== "string") return null;
+  if (isAtlasBridgeCode(code)) return code;
+  const standard = standardName(code);
+  return standard?.kind === "donor" && isAtlasBridgeCode(standard.code) ? standard.code : null;
+}
+
+// admin.atlas_label_collision (0064): la etiqueta derivada cuando difiere del código guardado y otro paciente vivo del
+// mismo cliente (others: sus códigos) tiene ese código o la misma etiqueta derivada, sin distinguir mayúsculas; si no,
+// null. Un paciente cuyo código guardado ya es su etiqueta nunca se rechaza por esto.
+export function atlasLabelCollision(code: string, others: readonly string[]): string | null {
+  const label = atlasLabel(code);
+  if (label === null || label === code) return null;
+  const key = label.toLowerCase();
+  return others.some(other => other.toLowerCase() === key || atlasLabel(other)?.toLowerCase() === key) ? label : null;
+}
+
+// Una línea corta para un código que se envía con otra grafía: "Sent to the Atlas as Donor-7 (stored as D-7)."; si no,
+// null. Un código con etiqueta nunca parece un número de historia (standardName los rechaza): se pueden mostrar ambos.
+export function atlasLabelNote(code: string): string | null {
+  const label = atlasLabel(code);
+  return label !== null && label !== code ? `Sent to the Atlas as ${label} (stored as ${code}).` : null;
+}
+
 // <ID>: the code without its hyphen for P plus a number (P-91 → P91), as stored for a prefix of two or more letters.
+// 0064: se construye con la etiqueta del Atlas (D-7 → Donor-7); para un código de puente la etiqueta es el código, así
+// que nada más cambia.
 export function atlasFileId(code: string, max = ATLAS_MAX_ID): { ok: true; id: string } | { ok: false; reason: string } {
-  if (!isAtlasBridgeCode(code)) return { ok: false, reason: `The patient code ${quoted(code, "of this patient")} is not an Atlas bridge code.` };
-  const [prefix, digits] = code.split("-");
+  const label = atlasLabel(code);
+  if (label === null) return { ok: false, reason: `The patient code ${quoted(code, "of this patient")} is not an Atlas bridge code.` };
+  const [prefix, digits] = label.split("-");
   let id: string;
   if (prefix.length === 1) {
-    if (prefix !== "P") return { ok: false, reason: `The patient code ${code} starts with a single letter other than P: the Atlas would not store this patient under that ID.` };
-    if (digits.length > 1 && digits.startsWith("0")) return { ok: false, reason: `The patient code ${code} has a leading zero: the Atlas would store it as P${Number(digits)}.` };
+    if (prefix !== "P") return { ok: false, reason: `The patient code ${label} starts with a single letter other than P: the Atlas would not store this patient under that ID.` };
+    if (digits.length > 1 && digits.startsWith("0")) return { ok: false, reason: `The patient code ${label} has a leading zero: the Atlas would store it as P${Number(digits)}.` };
     id = `P${digits}`;
-  } else id = code;
+  } else id = label;
   if (id.length > max) return { ok: false, reason: `The ID ${id} is longer than ${max} characters.` };
   return { ok: true, id };
 }

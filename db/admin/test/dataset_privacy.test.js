@@ -253,8 +253,8 @@ describe('0058: a version without pseudonyms is closed to clients on every read 
       return name;
     };
     const linked = await add(7001, ds2), unlinked = await add(7002, null);
-    expect(await reads(U.aAdmin, ds2, id(7001), [linked, pathsOf(o, M).full])).toEqual({ dataset: 1, manifest: 1, listed: 1, deliverable: 1, objects: 1 });
-    expect(await reads(U.aAdmin, legacy[1].ds, id(7002), [unlinked])).toEqual({ dataset: 0, manifest: 0, listed: 0, deliverable: 1, objects: 1 });
+    expect(await reads(U.aAdmin, ds2, id(7001), [linked, pathsOf(o, M).full])).toEqual({ dataset: 1, manifest: 1, listed: 1, deliverable: 1, objects: 0 }); // 0063: rows only; the route serves bytes
+    expect(await reads(U.aAdmin, legacy[1].ds, id(7002), [unlinked])).toEqual({ dataset: 0, manifest: 0, listed: 0, deliverable: 1, objects: 0 });
     expect(await reads(U.aAdmin, legacy[1].ds, legacy[1].dv, legacy[1].names)).toEqual(none);
     // Client B learns nothing of client A's new version.
     expect(await reads(U.bReq, ds2, id(7001), [linked])).toEqual(none);

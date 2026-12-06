@@ -35,7 +35,8 @@ describe("the file name's ID", () => {
     expect(atlasFileId("P-091")).toEqual({ ok: false, reason: expect.stringMatching(/leading zero/) });
     expect(atlasFileId("P-00")).toEqual({ ok: false, reason: expect.stringMatching(/leading zero/) });
     for (const code of ["Q-12", "p-91", "x-7"]) expect(atlasFileId(code)).toEqual({ ok: false, reason: expect.stringMatching(/single letter other than P/) });
-    for (const code of ["D-92", "SYN-1234567", "P1_A", "SYN001"]) expect(atlasFileId(code)).toEqual({ ok: false, reason: expect.stringMatching(/not an Atlas bridge code/) });
+    // 0064: un donante guardado como D-92 tiene etiqueta (Donor-92): legacy-donor-atlas-label.test.tsx.
+    for (const code of ["Donor:case-92", "SYN-1234567", "P1_A", "SYN001"]) expect(atlasFileId(code)).toEqual({ ok: false, reason: expect.stringMatching(/not an Atlas bridge code/) });
   });
 });
 
@@ -62,7 +63,7 @@ describe("Atlas file name", () => {
   it("refuses each case that the Atlas's reader would store differently, and still gives the token", () => {
     refused({ patientCode: "P-091" }, /leading zero/);
     refused({ patientCode: "Q-12" }, /single letter other than P/);
-    refused({ patientCode: "D-92" }, /not an Atlas bridge code/);
+    refused({ patientCode: "Donor:case-92" }, /not an Atlas bridge code/); // 0064: D-92 se envía como Donor-92
     refused({ patientCode: "SYN-1234567" }, /not an Atlas bridge code/);
     refused({ patientCode: "P1_A" }, /not an Atlas bridge code/);
     refused({ assay: "Migration" }, /assay is Behaviour or Phago/);

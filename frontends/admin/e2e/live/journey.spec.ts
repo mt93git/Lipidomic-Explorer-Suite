@@ -556,7 +556,13 @@ test("14 · Dana signs in and sees the released order, its dataset and its files
   await shot(page, "client-home-released", client("Dana's home: the dataset is released to her"));
   await page.goto(at(`/orders/${code}`));
   await expect(page.getByRole("heading", { level: 2, name: "Released" })).toBeVisible(slow);
-  await expect(page.getByRole("link", { name: `Download ${deliverableTitle}` })).toBeVisible();
+  const fileLink = page.getByRole("link", { name: `Download ${deliverableTitle}` });
+  await expect(fileLink).toBeVisible();
+  // 0063: the client gets the file's bytes through the Admin's download route (never from Storage directly).
+  const file = await page.request.get(new URL((await fileLink.getAttribute("href"))!, page.url()).toString());
+  expect(file.status()).toBe(200);
+  expect(file.headers()["content-disposition"]).toMatch(/^attachment/);
+  expect((await file.body()).byteLength).toBeGreaterThan(0);
   await shot(page, "client-order-released", client("The released order: dataset v1 and the files to download"));
 });
 

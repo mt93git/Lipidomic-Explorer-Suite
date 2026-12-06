@@ -2,9 +2,9 @@
 // Behaviour Atlas, a partner centre and its recipient) and its reception date; the Atlas token is issued the first time
 // the visit is requested for the Atlas. Pure functions: the checks "Receive a tube" makes before the store, the labels
 // the pages show, and the demo's stand-ins for admin.guard_atlas_visit with the same refusals.
-import { isAtlasBridgeCode, isCalendarDate, looksLikeRecordNumber } from "./atlas-file-name";
+import { atlasLabel, atlasLabelCollision, isCalendarDate, looksLikeRecordNumber } from "./atlas-file-name";
 import { DataError } from "./samples";
-import type { Visit } from "./study";
+import type { Patient, Visit } from "./study";
 
 // lipidomics (0055, U3): the tube is wanted for Lipidomics; it only records the request (the derived samples are still
 // registered in an order through the Sample registry).
@@ -101,8 +101,12 @@ export function newAtlasToken(): string {
 
 // taken: the tokens other visits already hold (the database's UNIQUE retries on a collision; so does the demo).
 // author: the signed-in user, who the database stamps as the Lipidomics requester (auth.uid(), 0055).
-export type DemoIssuance = { token?: () => string; id: () => string; now?: string; taken?: ReadonlySet<string>; author?: string | null };
+// others (0064): los códigos de los demás pacientes del cliente del paciente (otherPatientCodes), para el choque de etiquetas.
+export type DemoIssuance = { token?: () => string; id: () => string; now?: string; taken?: ReadonlySet<string>; author?: string | null; others?: readonly string[] };
 export const takenTokens = (visits: readonly Pick<Visit, "tubeToken">[]): Set<string> => new Set(visits.flatMap(visit => visit.tubeToken ? [visit.tubeToken] : []));
+// Los códigos de los demás pacientes del mismo cliente (el demo no archiva pacientes: todos están vivos).
+export const otherPatientCodes = (patients: readonly Pick<Patient, "id" | "clientId" | "code">[], patient: Pick<Patient, "id" | "clientId">): string[] =>
+  patients.filter(item => item.clientId === patient.clientId && item.id !== patient.id).map(item => item.code);
 
 function freshToken(issuance: DemoIssuance): string {
   for (let attempt = 0; attempt < 1000; attempt++) {
@@ -114,9 +118,13 @@ function freshToken(issuance: DemoIssuance): string {
 
 // Request the visit for the Atlas: a token and its issue the first time (refused, with the database's words, for a
 // patient code that is not a bridge code, a visit without a reception date or a day outside 0 to 999).
+// 0064: decide la etiqueta del Atlas (un donante antiguo D-7 se envía como Donor-7), y se rechaza, como en la base de
+// datos, cuando otro paciente vivo del cliente ya se envía con esa etiqueta.
 export function requestDemoAtlas(visit: Visit, patientCode: string, issuance: DemoIssuance): Visit {
   if (isAtlasRequested(visit)) return visit;
-  if (!isAtlasBridgeCode(patientCode)) throw new DataError("The patient code is not an Atlas bridge code");
+  if (atlasLabel(patientCode) === null) throw new DataError("The patient code is not an Atlas bridge code");
+  const clash = atlasLabelCollision(patientCode, issuance.others ?? []);
+  if (clash) throw new DataError(`Another patient of this client is sent to the Atlas as ${clash}`);
   if (!isCalendarDate(visit.receivedOn)) throw new DataError("Enter a valid reception date before requesting the Atlas");
   if (visit.day !== null && (visit.day < 0 || visit.day > 999)) throw new DataError("The Atlas visit day must be between 0 and 999");
   const fresh = !visit.tubeToken;

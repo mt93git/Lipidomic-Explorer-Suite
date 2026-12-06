@@ -3,7 +3,7 @@
 // (pending_clinical) and the visit (the mother sample) for that day, as admin.receive_tube does. The samples derived from
 // the tube later go to orders of any of the client's studies. Pure functions; the data layer is data/study-intake.ts.
 import { looksLikeRecordNumber } from "./atlas-file-name";
-import { mergeDemoRequests, takenTokens, type Requester, type RequestInput } from "./atlas-request";
+import { mergeDemoRequests, otherPatientCodes, takenTokens, type Requester, type RequestInput } from "./atlas-request";
 import { DataError, plural } from "./samples";
 import { labToday } from "./lab-time";
 import { findStoredPerson, personKey, personParts, prefixKind, readSampleLabel, STANDARD_PREFIX, standardName, type PatientKind } from "./sample-label";
@@ -130,7 +130,8 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
     : visits[index];
   const merged = mergeDemoRequests(visit, patient.code,
     { requestedBy: input.requestedBy ?? null, requestedFor: input.requestedFor ?? [], partnerRecipient: input.partnerRecipient ?? null },
-    { id: nextId, token: options.token, taken: takenTokens(visits.filter(other => other.id !== visit.id)), author: options.author ?? null });
+    { id: nextId, token: options.token, taken: takenTokens(visits.filter(other => other.id !== visit.id)), author: options.author ?? null,
+      others: otherPatientCodes(patients, patient) });
   if (visitCreated) visits.push(merged); else visits[index] = merged;
   return {
     state: { ...state, patients, visits },

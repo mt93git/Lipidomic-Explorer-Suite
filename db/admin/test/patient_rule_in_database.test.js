@@ -252,7 +252,8 @@ test('Atlas eligibility is unchanged: a new Donor-<n> reception gets a token as 
   await refusals(7);
   await as(db, null);
   const registry = (await one('SELECT admin.atlas_expectations() AS r')).r;
-  await applyMigrations(db, '0061');
+  // Hasta antes de 0064: aquí se prueba que 0061 sola no cambia quién recibe token (0064 tiene su propia prueba).
+  await applyMigrations(db, '0061', '0064');
   expect((await one('SELECT admin.atlas_expectations() AS r')).r).toEqual(registry);
   await as(db, U.operator);
 

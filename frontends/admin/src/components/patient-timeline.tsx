@@ -6,7 +6,7 @@ import { AtlasToggle } from "@/components/atlas-toggle";
 import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { Spot } from "@/components/spot";
 import { RemoveAtlasRequest, VisitAtlasActions } from "@/components/visit-atlas-actions";
-import { isAtlasBridgeCode } from "@/lib/atlas-file-name";
+import { atlasLabel } from "@/lib/atlas-file-name";
 import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
 import { formatLabInstant } from "@/lib/lab-time";
 import { donorWithoutDay, NO_DAY_DONOR, tubeComment } from "@/lib/study-intake";
@@ -92,7 +92,7 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
               history={visit.atlasExclusions ?? []} names={names} save={saveExclusion}
               quiet={requested ? <RemoveAtlasRequest client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} /> : null}
               edit={<VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
-                requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={isAtlasBridgeCode(patient.code)} lipidomics={lipidomics} />} />
+                requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={atlasLabel(patient.code) !== null} lipidomics={lipidomics} />} />
             {/* Print label (2026-12-04): on the tube, not behind Edit; the label page opens in a new tab. */}
             <Link className={styles.quietLink} href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer" aria-label={printLabelName(patient.code, visit.day, visit.receivedOn)}>Print label</Link>
             </div>

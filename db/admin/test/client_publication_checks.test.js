@@ -295,7 +295,8 @@ describe('Review 9: signatures and lab files follow what the client may see', ()
     expect(seen.rows).toContain(orderFile);
     expect(seen.rows).not.toContain(attached);
     expect(seen.objects.some((n) => n.endsWith('/fig.png'))).toBe(false);
-    expect(seen.objects.some((n) => n.endsWith('/quote.pdf'))).toBe(true);
+    // 0063: a client reads no Storage object directly; the download route serves the rows it may read.
+    expect(seen.objects).toEqual([]);
     // Only a lab writer confirms, through the function; a client, a lab member or a direct UPDATE cannot.
     for (const u of [U.aAdmin, U.member]) {
       await as(db, u);
@@ -311,7 +312,7 @@ describe('Review 9: signatures and lab files follow what the client may see', ()
     await expect(db.query('UPDATE admin.deliverable SET confirmed_at = NULL, confirmed_by = NULL WHERE id = $1', [attached])).rejects.toThrow(/never change|confirmed/);
     seen = await clientFiles(U.aView);
     expect(seen.rows).toContain(attached);
-    expect(seen.objects.some((n) => n.endsWith('/fig.png'))).toBe(true);
+    expect(seen.objects).toEqual([]); // 0063: the row is enough, the route serves its bytes
     // Confirmed but on a version without pseudonyms: still nothing for the client.
     const legacy = await version2({ status: 'released', pseudonymised: false });
     const onLegacy = (await db.query("INSERT INTO admin.deliverable(client_id, order_id, dataset_id, title, kind, file_name, content_type, size_bytes, sha256, storage_path, visible_to_client, added_by, confirmed_by, confirmed_at) VALUES ($1, $2, $3, 'Old table', 'table', 'old.csv', 'text/csv', 10, $4, $5, true, $6, $6, now()) RETURNING id",
