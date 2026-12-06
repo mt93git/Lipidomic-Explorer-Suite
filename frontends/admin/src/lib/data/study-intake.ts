@@ -8,7 +8,7 @@ import { demoPeopleSeed } from "../people";
 import { personKey } from "../sample-label";
 import { getAppSession } from "../session";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { CodeTakenError, intakeDraws, intakePatients, NewPersonConfirmError, PersonChoiceError, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
+import { CodeTakenError, intakeDraws, intakePatients, NewPersonConfirmError, patientKind, PersonChoiceError, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -215,11 +215,14 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     const readPeople = () => clientPatients(db, clientId);
     const rows = input.createOnly ? [] : await readPeople();
     const patientCode = storedPatientCode(input, rows.map(row => row.code));
+    // A3-18 (revisión u21): el tubo de un donante no tiene día, sea cual sea el día enviado; se decide con la persona ya
+    // resuelta (su ortografía guardada, D-7 incluido).
+    const day = patientKind(patientCode) === "donor" ? null : input.day;
     const patientId = input.createOnly || !input.chosen || input.chosen !== patientCode ? null : rows.find(row => row.code === patientCode)?.id ?? null;
     let answer: { data: unknown; error: (DbError & { hint?: string | null }) | null };
     try {
       answer = await db.rpc("receive_tube", {
-        p_client_id: clientId, p_code: patientCode, p_day: input.day, p_order_id: orderId,
+        p_client_id: clientId, p_code: patientCode, p_day: day, p_order_id: orderId,
         p_requested_by: input.requestedBy ?? null, p_requested_for: input.requestedFor ?? [], p_partner_recipient: input.partnerRecipient ?? null,
         p_received_on: input.receivedOn ?? null, p_patient_id: patientId, p_create_only: input.createOnly === true,
         p_request_key: input.requestKey && isUuid(input.requestKey) ? input.requestKey : null,
@@ -262,7 +265,7 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
       ? { receivedOn: text(stored.received_on), token: text(stored.tube_token), issue: text(stored.tube_issue) }
       : { receivedOn: row.received_on ?? null, token: row.tube_token ?? null, issue: row.tube_issue ?? null };
     return {
-      patient: readBack ? storedCode : null, day: input.day, patientCreated: row.patient_created, visitCreated: row.visit_created,
+      patient: readBack ? storedCode : null, day, patientCreated: row.patient_created, visitCreated: row.visit_created,
       visitId: row.visit_id, ...source, requestedFor: readBack ? requestedFor : null, readBack, storedCode: readBack ? storedCode : null,
       comment: readBack && note ? tubeComment({ comment: text(note.comment), commentBy: text(note.comment_by), commentAt: text(note.comment_at) }) : null,
     };

@@ -7,12 +7,14 @@ import styles from "./study.module.css";
 // with one of them), one column per day seen in the study; a cell lists the
 // visit's derived samples by matrix, with a green dot on those going to the Behaviour Atlas; a visit with none is
 // "Tube received · not split yet" (a link to its order's registry); an empty cell is no visit. Under it, the visits
-// received with day pending (no column until the clinical workbook gives their day), the samples whose time point
+// received with day pending (no column until the clinical workbook gives their day), a donor's visits (no day, A3-18), the samples whose time point
 // has no day (they are on no visit), and the client's other patients' tubes received without an order and not split yet.
 // Next to a patient's code, its client pseudonym (every published workbook of the client) once a build gave one (0058).
 export function StudyMatrix({ overview }: { overview: StudyOverview }) {
-  const { days, rows, withoutDay, pending } = coverage(overview);
+  const { days, rows, withoutDay, pending, noDay: donors } = coverage(overview);
   const pendingVisits = pending.reduce((sum, item) => sum + item.visits, 0);
+  // A3-18: las visitas de un donante no tienen día y no están pendientes.
+  const donorVisits = donors.reduce((sum, item) => sum + item.visits, 0);
   const linked = overview.samples.filter(item => item.visitId).length;
   const atlas = overview.samples.filter(item => item.atlas).length;
   const noDay = withoutDay.reduce((sum, draw) => sum + draw.samples.length, 0);
@@ -23,6 +25,7 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
       (<span className={styles.legend}><span className={styles.atlas} aria-hidden="true" /> goes to the Atlas</span>)
       {pendingVisits > 0 && <>{" · "}<strong>{plural(pendingVisits, "visit")} with day pending</strong></>}
       {noDay > 0 && <>{" · "}{plural(noDay, "sample")} whose time point has no day</>}
+      {donorVisits > 0 && <>{" · "}{plural(donorVisits, "donor visit")} with no day</>}
     </p>
     {rows.length === 0
       ? <p className="empty-state">No patient yet: save the samples of an order in this study in the registry to link them to the client&apos;s tubes.</p>
@@ -59,6 +62,12 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
       <summary>{plural(pendingVisits, "visit")} with day pending</summary>
       <ul aria-label="Visits with day pending">{pending.map(({ patient, visits }) => <li key={patient.id}>
         <Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link> · {plural(visits, "visit")} with day pending
+      </li>)}</ul>
+    </details>}
+    {donorVisits > 0 && <details>
+      <summary>{plural(donorVisits, "donor visit")} with no day</summary>
+      <ul aria-label="Donor visits with no day">{donors.map(({ patient, visits }) => <li key={patient.id}>
+        <Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link> · {plural(visits, "visit")}, no day (donor)
       </li>)}</ul>
     </details>}
   </>;

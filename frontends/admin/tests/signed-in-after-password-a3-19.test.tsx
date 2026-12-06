@@ -13,7 +13,7 @@ const { headerValues, setCookie, acceptInvitation, leaveApp } = vi.hoisted(() =>
 }));
 vi.mock("next/headers", () => ({
   headers: vi.fn(async () => ({ get: (name: string) => headerValues.get(name) ?? null, has: () => false })),
-  cookies: vi.fn(async () => ({ set: setCookie })),
+  cookies: vi.fn(async () => ({ set: setCookie, getAll: () => [] })),
 }));
 let environment = { mock: false, url: "https://example.test", anonKey: "anon-example" };
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn(() => environment) }));

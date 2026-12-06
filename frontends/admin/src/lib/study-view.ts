@@ -7,6 +7,7 @@ import { isAtlasBridgeCode, looksLikeRecordNumber } from "./atlas-file-name";
 import { requestDemoAtlas, takenTokens } from "./atlas-request";
 import { DataError } from "./samples";
 import { pseudonymOf } from "./pseudonym";
+import { dayPending, donorWithoutDay } from "./study-intake";
 import { demoStudyDrawsWithoutDay, demoStudySamples, visitDay, type DemoStudyState, type Patient, type Study, type Visit } from "./study";
 
 // One derived sample (plasma, neutrophils...) of an order, the visit (tube) it came from, and its order's study.
@@ -93,7 +94,9 @@ export type CoverageCell = { day: number; visit: Visit | null; samples: DerivedS
 // A draw whose time point gives no day: its samples are in the study's orders but on no visit.
 export type DrawWithoutDay = { patientTerm: string | null; timePointTerm: string | null; samples: string[] };
 // pending: the visits received with "Day pending" (0045), by patient; they have no column until the workbook dates them.
-export type Coverage = { days: number[]; rows: { patient: Patient; cells: CoverageCell[] }[]; withoutDay: DrawWithoutDay[]; pending: { patient: Patient; visits: number }[] };
+// noDay (A3-18): a donor's visits, which have no day and are never pending, by donor.
+export type Coverage = { days: number[]; rows: { patient: Patient; cells: CoverageCell[] }[]; withoutDay: DrawWithoutDay[]; pending: { patient: Patient; visits: number }[];
+  noDay: { patient: Patient; visits: number }[] };
 
 // Rows = patients, columns = the days seen in the study, cell = the visit's derived samples (empty: no draw).
 export function coverage(overview: StudyOverview): Coverage {
@@ -115,10 +118,10 @@ export function coverage(overview: StudyOverview): Coverage {
     draw.samples.push(item.code);
     draws.set(key, draw);
   }
-  const pending = [...overview.patients].sort(byCode)
-    .map(patient => ({ patient, visits: visits.filter(item => item.patientId === patient.id && item.day === null).length }))
+  const byPatient = (test: (code: string, day: number | null) => boolean) => [...overview.patients].sort(byCode)
+    .map(patient => ({ patient, visits: visits.filter(item => item.patientId === patient.id && test(patient.code, item.day)).length }))
     .filter(item => item.visits > 0);
-  return { days, rows, withoutDay: [...draws.values()], pending };
+  return { days, rows, withoutDay: [...draws.values()], pending: byPatient(dayPending), noDay: byPatient(donorWithoutDay) };
 }
 
 // A tube received without an order and not split yet (no derived sample in any order) is tied to no study yet. tubes:

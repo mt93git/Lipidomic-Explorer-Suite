@@ -113,6 +113,8 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   if (input.createOnly) refuseTakenCode(input, own.map(code => ({ code, archived: false })));
   // The standard name again, on the stored person if there is one (its stored spelling), as the live data layer does.
   const code = storedPatientCode(input, own);
+  // A3-18 (revisión u21): el tubo de un donante no tiene día, sea cual sea el día enviado, como en vivo.
+  const day = patientKind(code) === "donor" ? null : input.day;
   let patient = patients.find(item => item.clientId === clientId && item.code.toLowerCase() === code.toLowerCase());
   const patientCreated = !patient;
   if (!patient) {
@@ -121,10 +123,10 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   }
   const receivedOn = input.receivedOn ?? options.today ?? labToday();
   const index = visits.findIndex(visit => visit.patientId === patient.id
-    && (input.day === null ? visit.day === null && visit.receivedOn === receivedOn : visit.day === input.day));
+    && (day === null ? visit.day === null && visit.receivedOn === receivedOn : visit.day === day));
   const visitCreated = index < 0;
   const visit: Visit = visitCreated
-    ? { id: nextId(), patientId: patient.id, day: input.day, label: null, orderCode: input.orderCode, receivedOn, requestedFor: [] }
+    ? { id: nextId(), patientId: patient.id, day, label: null, orderCode: input.orderCode, receivedOn, requestedFor: [] }
     : visits[index];
   const merged = mergeDemoRequests(visit, patient.code,
     { requestedBy: input.requestedBy ?? null, requestedFor: input.requestedFor ?? [], partnerRecipient: input.partnerRecipient ?? null },
@@ -133,7 +135,7 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   return {
     state: { ...state, patients, visits },
     result: {
-      patient: patient.code, day: input.day, patientCreated, visitCreated, visitId: merged.id, receivedOn: merged.receivedOn ?? null,
+      patient: patient.code, day, patientCreated, visitCreated, visitId: merged.id, receivedOn: merged.receivedOn ?? null,
       token: merged.tubeToken ?? null, issue: merged.tubeIssue ?? null, requestedFor: merged.requestedFor ?? [], readBack: true, storedCode: patient.code,
       comment: tubeComment(merged),
     },

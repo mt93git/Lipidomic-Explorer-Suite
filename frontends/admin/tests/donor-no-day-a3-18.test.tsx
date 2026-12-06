@@ -8,12 +8,14 @@ import { describe, expect, it, vi } from "vitest";
 import { LabelCapture } from "@/components/label-capture";
 import { PatientRoster, type RosterRow } from "@/components/patient-roster";
 import { PatientTimeline } from "@/components/patient-timeline";
+import { StudyMatrix } from "@/components/study-matrix";
+import { printLabelName } from "@/app/(workspace)/receive/label/label-layout";
 import { ReceiveTube } from "@/components/receive-tube";
 import { snapshotOf } from "@/lib/data/clinical-import";
 import { staffHome } from "@/lib/staff-home";
 import { seedDemoStudies } from "@/lib/study";
 import { tubeMessage, tubeSummary, type TubeResult } from "@/lib/study-intake";
-import { demoPatientOverview, demoStudyPool } from "@/lib/study-view";
+import { coverage, demoOverview, demoPatientOverview, demoStudyPool } from "@/lib/study-view";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/receive", useSearchParams: () => new URLSearchParams() }));
@@ -116,5 +118,33 @@ describe("A3-18: donor tubes are never counted as day pending", () => {
     const tubes = screen.getByRole("list", { name: "Tubes" });
     expect(within(tubes).getByRole("heading", { level: 3 })).toHaveTextContent("No day (donor)");
     expect(tubes).not.toHaveTextContent(/pending/i);
+    expect(within(tubes).getByText("No Atlas code: a donor's tube has no day.")).toBeVisible();
+    expect(tubes).not.toHaveTextContent(/movies|healthy donor/);
+    // Print label of a donor's tube: no day, never "day pending".
+    expect(within(tubes).getByRole("link", { name: /^Print label of Donor-6/ })).toBeInTheDocument();
+  });
+
+  it("the study matrix lists a donor's visits as with no day, not with day pending", () => {
+    const base = demoOverview(seedDemoStudies(), "STD001", demoStudyPool())!;
+    const [syn1, syn2] = base.patients;
+    const donor = { ...syn2, code: "Donor-6" };
+    const first = (patientId: string) => base.visits.find(visit => visit.patientId === patientId)!;
+    const overview = { ...base, patients: base.patients.map(patient => patient.id === syn2.id ? donor : patient),
+      visits: [{ ...first(syn1.id), id: "pending-1", day: null, label: null }, { ...first(syn2.id), id: "donor-1", day: null, label: null },
+        { ...first(syn2.id), id: "donor-2", day: null, label: null }, ...base.visits] };
+    const { pending, noDay } = coverage(overview);
+    expect(pending.map(item => [item.patient.code, item.visits])).toEqual([[syn1.code, 1]]);
+    expect(noDay.map(item => [item.patient.code, item.visits])).toEqual([["Donor-6", 2]]);
+    render(<StudyMatrix overview={overview} />);
+    expect(screen.getByText("1 visit with day pending", { selector: "strong" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Visits with day pending" })).not.toHaveTextContent("Donor-6");
+    expect(screen.getByText("2 donor visits with no day", { selector: "summary" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Donor visits with no day" })).toHaveTextContent("Donor-6 · 2 visits, no day (donor)");
+  });
+
+  it("the Print label name of a donor's tube says no day, never day pending", () => {
+    expect(printLabelName("Donor-6", null, null)).toBe("Print label of Donor-6, no day");
+    expect(printLabelName("D-7", null, "2099-03-01")).toBe("Print label of D-7, received 2099-03-01");
+    expect(printLabelName("SYN-001", null, null)).toBe("Print label of SYN-001, day pending");
   });
 });

@@ -8,7 +8,7 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import type { DemoStudyState, Patient } from "../study";
 import { readDemoState, writeDemoStudies } from "./demo-store";
-import { dayPending } from "../study-intake";
+import { dayPending, patientKind } from "../study-intake";
 import { adminDb, demoStudyState, refusal } from "./study-intake";
 
 // The clinical workbook import (0045, per client since 0047) for /clients/[id]/clinical and the hourly sync
@@ -174,7 +174,9 @@ function applyInDemo(state: DemoStudyState, clientId: string, rows: ApplyRow[]):
 }
 
 export async function applyClinical(client: ClinicalClient, input: unknown, workbookSha: string | null): Promise<ApplyResult> {
-  const rows = applyRowsFrom(input);
+  // A3-18 (revisión u21): un donante no tiene día. Una fila de un donante (el código, como lo resuelve apply_clinical sin
+  // mayúsculas) nunca lleva día para su visita, aunque la preparara una vista previa de antes o venga a mano.
+  const rows = applyRowsFrom(input)?.map(row => patientKind(row.patient) === "donor" ? { ...row, visit_days: [] } : row);
   if (!rows) throw new DataError("The preview is not valid any more. Preview the workbook again.");
   const sha = workbookSha && /^[0-9a-f]{64}$/.test(workbookSha) ? workbookSha : null;
   if (live()) {

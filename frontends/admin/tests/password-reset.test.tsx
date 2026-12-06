@@ -11,7 +11,7 @@ vi.mock("server-only", () => ({}));
 const { headerValues, setCookie } = vi.hoisted(() => ({ headerValues: new Map<string, string>(), setCookie: vi.fn() }));
 vi.mock("next/headers", () => ({
   headers: vi.fn(async () => ({ get: (name: string) => headerValues.get(name) ?? null })),
-  cookies: vi.fn(async () => ({ set: setCookie })),
+  cookies: vi.fn(async () => ({ set: setCookie, getAll: () => [] })),
 }));
 let environment = { mock: false, url: "https://example.test", anonKey: "anon-example" };
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn(() => environment) }));
