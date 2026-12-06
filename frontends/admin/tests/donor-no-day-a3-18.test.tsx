@@ -118,8 +118,7 @@ describe("A3-18: donor tubes are never counted as day pending", () => {
     const tubes = screen.getByRole("list", { name: "Tubes" });
     expect(within(tubes).getByRole("heading", { level: 3 })).toHaveTextContent("No day (donor)");
     expect(tubes).not.toHaveTextContent(/pending/i);
-    expect(within(tubes).getByText("No Atlas code: a donor's tube has no day.")).toBeVisible();
-    expect(tubes).not.toHaveTextContent(/movies|healthy donor/);
+    expect(within(tubes).getByText("No day code: a donor's movies go to the Atlas as a healthy donor.")).toBeVisible();
     // Print label of a donor's tube: no day, never "day pending".
     expect(within(tubes).getByRole("link", { name: /^Print label of Donor-6/ })).toBeInTheDocument();
   });

@@ -62,7 +62,7 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
             <h3 className={styles.dayBadge} data-pending={visit.day === null && !noDay ? "true" : undefined}>{noDay ? heading : visit.day === null ? <>Day<small> pending</small></> : heading}{visit.label && <small><span className="sr-only"> · </span>{visit.label}</small>}</h3>
             <div className={styles.tubeBody}>
             <p className={styles.tubeTitle}>{visit.receivedOn ? `Received ${showDay(visit.receivedOn)}` : "Reception date not recorded"}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</p>
-            {noDay ? <p className={styles.code}>No Atlas code: a donor&apos;s tube has no day.</p> : visit.day === null
+            {noDay ? <p className={styles.code}>No day code: a donor&apos;s movies go to the Atlas as a healthy donor.</p> : visit.day === null
               ? <p className={styles.code}>No Atlas code yet: the day is pending.</p>
               : <p className={styles.code} data-error={code.error !== null}>
                 {code.error === null ? <>Atlas code <span className="mono">{code.code}</span></> : <>No Atlas code: {code.error}</>}
