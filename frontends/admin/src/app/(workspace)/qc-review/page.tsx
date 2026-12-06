@@ -22,7 +22,8 @@ const resultLine = (order: QcOrder) => !order.resultFile ? "None accepted"
   : `${order.resultFile.sha256 ? `SHA-256 ${order.resultFile.sha256.slice(0, 12)}…` : "Example file"}${order.resultFile.acceptedAt ? ` · ${formatLabInstant(order.resultFile.acceptedAt)}` : ""}`;
 
 function OrderTable({ orders }: { orders: QcOrder[] }) {
-  return <div className={qc.scroll}><table className={styles.orders} aria-label="Orders at Processed or QC reviewed">
+  // A1-13 (auditoría 2026-12-04): la tabla ancha en un marco con nombre que el teclado alcanza, como el del registro.
+  return <div className={qc.scroll} role="region" aria-label="Orders to review (scrolls)" tabIndex={0}><table className={styles.orders} aria-label="Orders at Processed or QC reviewed">
     <thead><tr><th scope="col">Order</th><th scope="col">Client</th><th scope="col">Stage</th><th scope="col">Results file</th><th scope="col" className="num">Samples</th><th scope="col" className="num">Exclusions</th><th scope="col"><span className="sr-only">Open</span></th></tr></thead>
     <tbody>{orders.map(order => <tr key={order.id}>
       <td><Link className="order-code" href={`/qc-review?order=${order.code}`}>{order.code}</Link><br /><small>{order.title}</small></td>
@@ -39,13 +40,13 @@ function OrderTable({ orders }: { orders: QcOrder[] }) {
 // One row per sample: included, or excluded with the recorded decision; a writer excludes or withdraws with a reason.
 function SampleRow({ sample, orderCode, canWrite }: { sample: QcSample; orderCode: string; canWrite: boolean }) {
   const excluded = sample.exclusion;
-  return <tr className={qc.row} data-excluded={excluded ? "true" : undefined}>
-    <td className={`mono ${qc.code}`}>{sample.code}</td>
-    <td className="mono">{sample.fullName}</td>
-    <td>{excluded
+  return <tr role="row" className={qc.row} data-excluded={excluded ? "true" : undefined}>
+    <td role="cell" className={`mono ${qc.code}`}>{sample.code}</td>
+    <td role="cell" className="mono">{sample.fullName}</td>
+    <td role="cell">{excluded
       ? <><span className={qc.excluded}>Excluded</span> {excluded.reason}<br /><small className="muted">{excluded.decidedBy ?? "Lab staff"} · {formatLabInstant(excluded.decidedAt)}</small></>
       : <span className="muted">Included</span>}</td>
-    {canWrite && <td className={qc.act}>{excluded
+    {canWrite && <td role="cell" className={qc.act}>{excluded
       ? <details className={qc.decide}><summary>Withdraw<span className="sr-only"> the exclusion of {sample.code}</span></summary>
         <ActionForm action={withdrawExclusionAction} submit="Withdraw exclusion" pendingLabel="Withdrawing…" secondary keepValues className={styles.form}>
           <input type="hidden" name="orderCode" value={orderCode} /><input type="hidden" name="exclusionId" value={excluded.id} />
@@ -132,9 +133,10 @@ export default async function QcReviewPage({ searchParams }: { searchParams: Pro
         <div className="eyebrow">Samples</div>
         <h2 id="samples-title">{plural(detail.samples.length, "sample")} · {excluded} excluded</h2>
         {detail.samples.length
-          ? <div className={qc.scroll}><table className={`${styles.orders} ${qc.samples}`} aria-label={`Samples of ${order.code}`}>
-            <thead><tr><th scope="col">Code</th><th scope="col">FullName</th><th scope="col">Decision</th>{canWrite && open && <th scope="col"><span className="sr-only">Action</span></th>}</tr></thead>
-            <tbody>{detail.samples.map(sample => <SampleRow key={sample.id} sample={sample} orderCode={order.code} canWrite={canWrite && open} />)}</tbody>
+          // A1-11 y A1-13: apilada en el teléfono con sus roles escritos, en un marco con nombre.
+          ? <div className={qc.scroll} role="region" aria-label={`Samples of ${order.code} (scrolls)`} tabIndex={0}><table role="table" className={`${styles.orders} ${qc.samples}`} aria-label={`Samples of ${order.code}`}>
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Code</th><th role="columnheader" scope="col">FullName</th><th role="columnheader" scope="col">Decision</th>{canWrite && open && <th role="columnheader" scope="col"><span className="sr-only">Action</span></th>}</tr></thead>
+            <tbody role="rowgroup">{detail.samples.map(sample => <SampleRow key={sample.id} sample={sample} orderCode={order.code} canWrite={canWrite && open} />)}</tbody>
           </table></div>
           : <p className="empty-state">No live samples are registered for this order.</p>}
       </section>

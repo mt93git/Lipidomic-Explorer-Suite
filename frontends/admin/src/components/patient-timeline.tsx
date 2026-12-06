@@ -50,7 +50,7 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
       <p className="field-hint">By day of the draw; a tube whose day is pending comes last.</p>
       {atlas?.notice && <p className="notice warning" role="status">{atlas.notice}</p>}
       {tubes.length === 0
-        ? <div className="empty-state"><Spot name="empty" /><p>No tube yet.</p></div>
+        ? <div className="empty-state"><Spot name="empty" /><p>No tube yet. <Link href={`/receive?client=${encodeURIComponent(overview.clientId)}&patient=${encodeURIComponent(patient.code)}`}>Receive a tube for {patient.code}</Link></p></div>
         : <ol className={styles.tubes} aria-label="Tubes">{tubes.map(({ visit, atlas: code, groups }) => {
           const heading = dayHeading(visit.day);
           const requested = isAtlasRequested(visit);

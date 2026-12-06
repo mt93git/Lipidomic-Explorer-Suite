@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import Link from "@/components/app-link";
 import { PatientRoster, PatientsEmpty, type RosterRow } from "@/components/patient-roster";
 import { getPatientRoster } from "@/lib/data/study-intake";
 import { parseFilters } from "@/lib/pipeline-filters";
+import { personKey, personParts } from "@/lib/sample-label";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
 import { kindLabel, patientKind } from "@/lib/study-intake";
@@ -31,6 +32,13 @@ export default async function PatientsPage({ searchParams }: { searchParams: Pro
     client: item.client, days: [...patient.days].sort((a, b) => a - b), pending: patient.pending, lastReceived: patient.lastReceived,
     status: statusLabel(patient.status), complete: patient.status === "complete",
   })));
+  // A3-06 (auditoría del 2026-12-04): ?q= llega desde "Find patient" del Pipeline. Un código que nombra a un solo paciente
+  // de los clientes en vista abre ese paciente; si no, la lista se abre con la búsqueda ya escrita (como la escribe la lista:
+  // el código sin distinguir mayúsculas, o la misma persona escrita de otra forma, P-31 por P-031).
+  const query = ([params.q ?? []].flat()[0] ?? "").trim().slice(0, 200);
+  const key = query && personParts(query) ? personKey(query) : null;
+  const named = query ? rows.filter(row => row.code.toLowerCase() === query.toLowerCase() || (key !== null && personKey(row.code) === key)) : [];
+  if (named.length === 1) redirect(named[0].href);
   const only = scope.length === 1 && chosen.length ? scope[0] : null;
   const receive = only ? `/receive?client=${encodeURIComponent(only.id)}` : "/receive";
 
@@ -42,6 +50,6 @@ export default async function PatientsPage({ searchParams }: { searchParams: Pro
       </div>
       <div className="heading-actions"><Link className="button" href={receive}>Receive a tube</Link></div>
     </div>
-    {rows.length ? <PatientRoster rows={rows} clients={roster.map(item => item.client)} /> : <PatientsEmpty clientId={only?.id} action={false} />}
+    {rows.length ? <PatientRoster rows={rows} clients={roster.map(item => item.client)} initialQuery={query} /> : <PatientsEmpty clientId={only?.id} action={false} />}
   </>;
 }

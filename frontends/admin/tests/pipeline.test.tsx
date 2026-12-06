@@ -67,7 +67,7 @@ describe("stage minimap", () => {
     expect(within(request).getByRole("article", { name: "ORD042" })).toBeVisible();
   });
 
-  it("scrolls the chosen stage into view without changing filters", async () => {
+  it("scrolls the chosen stage into view and focuses its heading, without changing filters", async () => {
     const user = userEvent.setup();
     render(<Harness />);
     const column = within(board()).getByRole("region", { name: "Excel built" });
@@ -76,7 +76,7 @@ describe("stage minimap", () => {
     jump.focus();
     await user.keyboard("{Enter}");
     expect(column.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
-    expect(jump).toHaveFocus();
+    expect(within(column).getByRole("heading", { level: 2, name: "Excel built" })).toHaveFocus();
     expect(screen.queryByRole("list", { name: "Active filters" })).not.toBeInTheDocument();
   });
 
@@ -182,7 +182,7 @@ describe("global overview", () => {
   it("explains an empty result without hiding the stage headings", () => {
     render(<Harness initial={{ ...emptyFilters, query: "nonexistent order" }} />);
     expect(screen.getByRole("status")).toHaveTextContent("No orders match these filters.");
-    expect(screen.getByRole("status")).toHaveTextContent("Nothing contains “nonexistent order”");
+    expect(screen.getByRole("status")).toHaveTextContent("No orders match “nonexistent order”. Clear filters or try an order code.");
     expect(screen.getByRole("region", { name: "Request" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

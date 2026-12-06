@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { builderDefaults } from "@/lib/batch-builder";
+import { clientPermissions } from "@/lib/data/clients";
 import { activeBuilderDefaults } from "@/lib/data/instrument-profiles";
+import { catalogPermissions } from "@/lib/data/instruments-panels";
 import { getOpenDraft, listOpenDrafts, listWizardPanels } from "@/lib/data/order-drafts";
 import { listClients } from "@/lib/data/orders";
 import { emptyWizard, wizardSteps } from "@/lib/order-wizard";
@@ -42,11 +44,19 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
     {resumed && <p className="notice" role="status">Resuming a saved draft{drafts.find(draft => draft.id === resumed.id) ? `, last saved by ${drafts.find(draft => draft.id === resumed.id)!.updatedBy}` : ""}. Save draft keeps your changes; Place order on the last step creates the order.</p>}
   </>;
 
-  if (!clients.length || !panels.length) return <>
-    <div className="page-heading"><div><h1>New order</h1><p>Orders are placed here by lab staff; a client&apos;s Requester uses Request an order.</p></div></div>
-    {notices}
-    <p className="empty-state">{clients.length ? "No active panel exists yet." : "No active client exists yet."} An order needs both.</p>
-  </>;
+  // A1-21 (auditoría 2026-12-04): sin cliente o sin panel, el enlace para crearlo a quien puede (Owner o Admin), y a
+  // los demás a quién pedírselo.
+  if (!clients.length || !panels.length) {
+    const canAdd = clients.length ? (await catalogPermissions()).canEdit : (await clientPermissions()).canEdit;
+    return <>
+      <div className="page-heading"><div><h1>New order</h1><p>Orders are placed here by lab staff; a client&apos;s Requester uses Request an order.</p></div></div>
+      {notices}
+      <p className="empty-state">{clients.length ? "No active panel exists yet." : "No active client exists yet."} An order needs both.{" "}
+        {canAdd
+          ? clients.length ? <Link href="/instruments-panels">Add a panel in Instruments &amp; panels</Link> : <Link href="/clients/new">Add a client in Clients</Link>
+          : "Ask a lab Owner or Admin to set one up."}</p>
+    </>;
+  }
 
   return <>
     <OrderWizard key={code ?? "wizard"} clients={clients} panels={panels} placedBy={session.displayName} rules={rules}

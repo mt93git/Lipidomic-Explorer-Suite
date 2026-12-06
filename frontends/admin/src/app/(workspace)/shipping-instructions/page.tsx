@@ -19,7 +19,7 @@ export default async function ShippingInstructionsPage({ searchParams }: { searc
   return <>
     <div className="page-heading">
       <div>
-          <div className="eyebrow">Organization / Shipping instructions</div>
+          <div className="eyebrow">Settings / Shipping instructions</div>
           <h1>Shipping instructions</h1>
           <p>What a client reads once the lab accepts their request: how and when to ship the samples. One text for every client, and below it how clients reach the lab.</p>
       </div>
@@ -31,9 +31,10 @@ export default async function ShippingInstructionsPage({ searchParams }: { searc
     <div className="detail-grid">
       <div>
         <section className="panel" aria-labelledby="shipping-title">
+          {/* A1-22 (auditoría 2026-12-04): el encabezado nombra la sección; el estado va debajo. */}
           <div className="eyebrow">Current text</div>
-          <h2 id="shipping-title">{current ? "Set" : "Not set"}</h2>
-          {current && <p className="muted"><small>Saved {formatLabInstant(current.setAt)}{session.mock ? ` by ${current.setBy}` : ""}.</small></p>}
+          <h2 id="shipping-title">Shipping instructions</h2>
+          <p className="muted"><small>{current ? <>Set. Saved {formatLabInstant(current.setAt)}{session.mock ? ` by ${current.setBy}` : ""}.</> : "Not set."}</small></p>
           {canEdit ? <ShippingForm text={current?.text ?? ""} />
             : <>
               {current ? <p style={{ whiteSpace: "pre-line" }}>{current.text}</p> : <p className="muted">Clients read “Write the order code on every box and ship as agreed with the lab”.</p>}
@@ -41,9 +42,9 @@ export default async function ShippingInstructionsPage({ searchParams }: { searc
             </>}
         </section>
         <section className="panel" aria-labelledby="contact-title">
-          <div className="eyebrow">Contact for clients</div>
-          <h2 id="contact-title">{contact ? "Set" : "Not set"}</h2>
-          {contact && <p className="muted"><small>Saved {formatLabInstant(contact.setAt)}{session.mock ? ` by ${contact.setBy}` : ""}.</small></p>}
+          <div className="eyebrow">How clients reach the lab</div>
+          <h2 id="contact-title">Contact for clients</h2>
+          <p className="muted"><small>{contact ? <>Set. Saved {formatLabInstant(contact.setAt)}{session.mock ? ` by ${contact.setBy}` : ""}.</> : "Not set."}</small></p>
           {canEdit ? <ContactForm text={contact?.text ?? ""} />
             : <>
               {contact ? <p style={{ whiteSpace: "pre-line" }}>{contact.text}</p> : <p className="muted">Clients see no contact line.</p>}

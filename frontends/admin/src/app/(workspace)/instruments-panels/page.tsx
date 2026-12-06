@@ -221,7 +221,7 @@ export default async function InstrumentsPanelsPage({ searchParams }: { searchPa
 
   return <>
     <div className="page-heading">
-      <div><div className="eyebrow">Organization / Instruments &amp; panels</div><h1>Instruments &amp; panels</h1>
+      <div><div className="eyebrow">Settings / Instruments &amp; panels</div><h1>Instruments &amp; panels</h1>
         <p>Everything instrument-specific lives here, so a second instrument is a new profile, not a new app.</p></div>
       <div className="heading-actions">
         {(showArchived || archivedCount > 0) && <Link className="button secondary" href={href({ archived: !showArchived })}>

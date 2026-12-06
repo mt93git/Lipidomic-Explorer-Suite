@@ -13,7 +13,11 @@ export const metadata: Metadata = { title: "Request an order" };
 export default async function RequestOrderPage() {
   const session = await requireWorkspace("client");
   const client = session.selectedClient;
-  if (!client) return <p className="empty-state">No client memberships are assigned. Ask the lab to add your client access.</p>;
+  // A1-22 (auditoría 2026-12-04): sin membresía, la página conserva su encabezado principal.
+  if (!client) return <>
+    <div className="page-heading"><div><h1>Request an order</h1></div></div>
+    <p className="empty-state">No client memberships are assigned. Ask the lab to add your client access.</p>
+  </>;
   const allowed = mayRequestOrders(client.role);
   const panels = allowed ? await listPanels() : [];
   return <>

@@ -79,13 +79,14 @@ export function ClinicalImport({ client, preview, apply }: Props) {
         {ready.preview.timesSet ? `${ready.preview.timesSet} collection ${ready.preview.timesSet === 1 ? "time is" : "times are"} set. ` : ""}
         Conflicts are not applied: what is stored stays as it is.
       </p>
-      {ready.preview.conflicts.length > 0 && <table className="registry-table">
+      {/* A1-13 (auditoría 2026-12-04): el marco de desplazamiento del registro, con nombre y alcanzable con el teclado. */}
+      {ready.preview.conflicts.length > 0 && <div className="grid-frame"><div className="grid-scroll" role="region" aria-label="Workbook conflicts (scrolls)" tabIndex={0}><table className="registry-table">
         <caption>Conflicts</caption>
         <thead><tr><th scope="col">Patient</th><th scope="col">Field</th><th scope="col">Values</th><th scope="col">Why</th></tr></thead>
         <tbody>{ready.preview.conflicts.map((conflict, index) => <tr key={`${conflict.patient}-${conflict.field}-${index}`}>
           <td className="mono">{conflict.patient}</td><td>{fieldName(conflict.field)}</td><td>{conflict.values?.join(" / ") ?? "—"}</td><td>{conflict.message}</td>
         </tr>)}</tbody>
-      </table>}
+      </table></div></div>}
       {ready.preview.conflicts.length > 0 && <p className="field-hint">Fix it in the hospital workbook; the next sync picks it up.</p>}
       {ready.preview.unknownPatients.length > 0 && <p className="field-hint">Not a patient of this client (nothing is created from the workbook): {ready.preview.unknownPatients.join(", ")}.</p>}
       {ready.preview.dateColumns.length > 0 && <p className="field-hint">Dates used only to count days, never kept: {ready.preview.dateColumns.join(", ")}.</p>}

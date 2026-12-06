@@ -71,7 +71,7 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow"><Link href="/pipeline">Lab work / Pipeline</Link> / Batch builder</div>
+        <div className="eyebrow">Lab work / <Link href="/batch-run">Batch run</Link> / Batch builder</div>
         <h1>Batch builder</h1>
         <p>Pick registered samples, set the blanks, pooled QC and seed, and preview the sequence and plate map. Saving plans the batch; the sequence is exported from the batch page.</p>
       </div>

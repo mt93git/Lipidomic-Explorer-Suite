@@ -17,7 +17,8 @@
   /* Phone: one block per sample (code and FullName, then the decision and its action), so an open reason form gets
      the row's width instead of pushing the table sideways. */
   .samples, .samples tbody { display: block; }
-  .samples thead { display: none; }
+  /* A1-11 (auditoría 2026-12-04): los encabezados se ocultan a la vista, no al lector de pantalla (la tabla escribe sus roles). */
+  .samples thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .samples .row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 8px 0 2px; border-bottom: 1px solid var(--line); }
   .scroll .samples .row td { display: block; padding: 0; border: 0; }
   .scroll .samples .row .act { flex: 1 1 200px; min-width: 0; }

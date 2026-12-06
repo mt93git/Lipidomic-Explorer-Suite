@@ -33,7 +33,7 @@
 .state[data-status="built"] { background: var(--warning-tint); color: var(--warning); }
 .state[data-status="withdrawn"] { background: var(--danger-tint); color: var(--danger); }
 /* position: relative keeps the cells screen-reader text inside the box (P8 of the visual proposal, 2026-12-04). */
-.scroll { position: relative; overflow-x: auto; }
+.scroll { position: relative; max-width: 100%; overflow-x: auto; }
 .subhead { font-size: var(--text-sm); margin: 18px 0 6px; }
 .exclusions { list-style: none; margin: 4px 0 0; padding: 0; }
 /* Dataset page: where the version is (three steps) and the one action of the person looking at it. */
@@ -53,7 +53,8 @@
   .steps { grid-template-columns: 1fr; gap: 6px; }
   .signatures li { grid-template-columns: 1fr; }
   /* Phone: each file as a stacked block instead of a four-column table that wraps digests into 4-character lines. */
-  .files thead { display: none; }
+  /* A1-11 (auditoría 2026-12-04): los encabezados se ocultan a la vista, no al lector de pantalla (la tabla escribe sus roles). */
+  .files thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .files tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .files td { display: block; padding: 2px 0; border: 0; }
   .files td:first-child { font-weight: 700; }

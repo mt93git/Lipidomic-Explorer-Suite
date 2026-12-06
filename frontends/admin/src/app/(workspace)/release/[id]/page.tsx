@@ -55,7 +55,7 @@ function ExclusionList({ exclusions }: { exclusions: DatasetRecord["exclusions"]
 }
 
 function FileRow({ file }: { file: DatasetFile }) {
-  return <tr><td>{file.label}</td><td className={styles.sheets}>{file.sheets.join(", ")}</td><td><Digest sha={file.sha256} label={file.label} /></td><td>{file.sizeBytes ? formatBytes(file.sizeBytes) : "—"}</td></tr>;
+  return <tr role="row"><td role="cell">{file.label}</td><td role="cell" className={styles.sheets}>{file.sheets.join(", ")}</td><td role="cell"><Digest sha={file.sha256} label={file.label} /></td><td role="cell">{file.sizeBytes ? formatBytes(file.sizeBytes) : "—"}</td></tr>;
 }
 
 type Preview = { sheet: SheetPreview } | { problem: string };
@@ -213,9 +213,10 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
         <div className="eyebrow">Manifest</div>
         <h2 id="manifest-title">Files of this version</h2>
         <p className="muted">The analysis file is what Nexo opens; the companion stays in Admin. Signatures freeze all three digests; the release publishes exactly the recorded analysis file.</p>
-        <div className={styles.scroll}><table className={styles.files} aria-label="Files of this version">
-          <thead><tr><th scope="col">File</th><th scope="col">Sheets</th><th scope="col">SHA-256</th><th scope="col">Size</th></tr></thead>
-          <tbody><FileRow file={dataset.full} /><FileRow file={dataset.analysis} /><FileRow file={dataset.companion} /></tbody>
+        {/* A1-11 y A1-13 (auditoría 2026-12-04): apilada en el teléfono con sus roles escritos, en un marco con nombre. */}
+        <div className={styles.scroll} role="region" aria-label="Files of this version (scrolls)" tabIndex={0}><table role="table" className={styles.files} aria-label="Files of this version">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">File</th><th role="columnheader" scope="col">Sheets</th><th role="columnheader" scope="col">SHA-256</th><th role="columnheader" scope="col">Size</th></tr></thead>
+          <tbody role="rowgroup"><FileRow file={dataset.full} /><FileRow file={dataset.analysis} /><FileRow file={dataset.companion} /></tbody>
         </table></div>
         <dl className="facts">{facts.map(([label, value]) => <div className="fact-row" key={label}><dt>{label}</dt><dd>{label === "Source TXT" && dataset.provenance.sourceSha256 ? <Digest sha={value} label="Source TXT" /> : value}</dd></div>)}</dl>
         <h3 className={styles.subhead} id="exclusions-title">Sample exclusions</h3>

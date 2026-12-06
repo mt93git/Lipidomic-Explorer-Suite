@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { signOut, switchView } from "@/app/actions";
 import type { AppSession } from "@/lib/models";
 import { initials } from "@/lib/initials";
-import { sidebarNavigation, waveTag } from "@/lib/navigation";
+import { navLocation, sidebarNavigation, waveTag } from "@/lib/navigation";
 import type { Theme } from "@/lib/theme";
 import { GlobalSearch } from "./global-search";
 import { ThemeSwitch } from "./theme-switch";
@@ -41,7 +41,8 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
     // Step 5 of the prototype plan (2026-12-05): the screens come first and the account band sits at the bottom, so focus
     // goes to the current screen (else the first one) and Tab follows that order: Menu, the screens, the account band.
     const screens = [...document.querySelectorAll<HTMLElement>("#admin-nav a[href]")];
-    (screens.find(item => item.getAttribute("aria-current") === "page") ?? screens[0])?.focus();
+    // A1-16: en una página de detalle, la pantalla de tarea marcada con "location".
+    (screens.find(item => item.hasAttribute("aria-current")) ?? screens[0])?.focus();
     // Tab and Shift+Tab cycle inside the dialog (a modal never lets focus out).
     const cycle = () => [menuButton.current, ...(document.querySelectorAll<HTMLElement>("#admin-nav a[href], #admin-nav summary")),
       ...(document.querySelectorAll<HTMLElement>("#topbar-menu button, #topbar-menu a[href], #topbar-menu summary, #topbar-menu input:not([type=hidden]), #topbar-menu select"))]
@@ -66,8 +67,10 @@ export function AppShell({ session, children, counts = {}, nexoApiBase, theme = 
     return () => { document.removeEventListener("keydown", onKey); wide?.removeEventListener("change", onWide); };
   }, [menuOpen]);
   const { groups, comingNext } = sidebarNavigation(session.view, session.role);
-  // Order pages are reached from cards and tables; the sidebar marks their home.
-  const current = (href: string) => pathname === href || (href === (staff ? "/pipeline" : "/client/home") && pathname.startsWith("/orders/")) ? "page" as const : undefined;
+  // A1-16: la entrada exacta lleva aria-current="page"; una página de detalle o una pantalla que vive dentro de otra marca su
+  // pantalla de tarea con "location" (navLocation en lib/navigation.ts).
+  const place = navLocation(pathname, session.view, session.role);
+  const current = (href: string) => place?.href === href ? place.current : undefined;
   return <>
     <a className="skip-link" href="#main-content" inert={menuOpen || undefined}>Skip to content</a>
     <header className="topbar">

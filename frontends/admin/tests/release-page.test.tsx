@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import ReleasePage from "@/app/(workspace)/release/page";
 import { listReleaseOrders, type ReleaseOrder } from "@/lib/data/release";
 import { demoSession } from "@/lib/demo";
+import { inScrollFrame, keepsTableRoles } from "./table-a11y";
 
 vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn(async () => demoSession) }));
 vi.mock("@/lib/data/release", () => ({ listReleaseOrders: vi.fn() }));
@@ -52,5 +53,13 @@ describe("release list", () => {
     document.body.innerHTML = "";
     render(await ReleasePage());
     expect(screen.queryByRole("heading", { name: /Built versions/ })).not.toBeInTheDocument();
+  });
+});
+
+// Audit 2026-12-04, A1-13: the release list is wider than a phone; it scrolls in a labelled frame a keyboard reaches.
+describe("release list on a phone (A1-13)", () => {
+  it("sits in a labelled, focusable scroll frame", async () => {
+    render(await ReleasePage());
+    inScrollFrame(screen.getByRole("table", { name: "Orders with an accepted results file" }), "Orders with an accepted results file (scrolls)");
   });
 });

@@ -266,6 +266,15 @@ const toSample = (row: SampleRow, orders: Map<string, OrderRef>, marked: Set<str
   patientTerm: row.patient_term, timePointTerm: row.time_point_term, atlas: marked.has(row.id), studyId: orders.get(row.order_id)?.study_id ?? null,
 });
 
+// Índice de estudios (A1-08, auditoría del 2026-12-04): los estudios no archivados, por código. En vivo se leen con el
+// token del usuario (RLS deja solo los clientes que puede leer), página a página; en demo, los del almacén demo.
+export async function listStudies(): Promise<Study[]> {
+  if (!live()) return [...(await demoState()).studies].sort((a, b) => a.code.localeCompare(b.code));
+  const db = await admin();
+  const rows = await readPaged<StudyRow>(() => db.from("study").select("id, client_id, code, title").is("archived_at", null).order("code"));
+  return rows.map(toStudy);
+}
+
 export async function getStudyOverview(code: string): Promise<StudyOverview | null> {
   if (!live()) return demoOverview(await demoState(), code, await demoPool());
   const db = await admin();

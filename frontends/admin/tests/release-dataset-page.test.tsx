@@ -8,6 +8,7 @@ import DatasetPage from "@/app/(workspace)/release/[id]/page";
 import { DataError, getDataset, readDatasetWorkbook, type DatasetRecord, type ReleaseView } from "@/lib/data/release";
 import { defaultPolicy, type LabPerson } from "@/lib/release";
 import { demoSession } from "@/lib/demo";
+import { inScrollFrame, keepsTableRoles } from "./table-a11y";
 
 vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn(async () => demoSession) }));
 vi.mock("@/lib/data/release", () => {
@@ -158,5 +159,16 @@ describe("dataset version page (prototype a15)", () => {
     expect(manifest).toHaveTextContent("They are not applied to the files: every sample's data is in this version.");
     await show(ana);
     expect(within(screen.getByRole("region", { name: "Files of this version" })).getByText("None recorded when this version was built.")).toBeInTheDocument();
+  });
+});
+
+// Audit 2026-12-04: the files table stacks on a phone and keeps its headings for assistive tech (A1-11), in a labelled
+// scroll frame (A1-13).
+describe("files table on a phone (A1-11, A1-13)", () => {
+  it("writes out its table roles, in its scroll frame", async () => {
+    await show(ana);
+    const table = screen.getByRole("table", { name: "Files of this version" });
+    keepsTableRoles(table);
+    inScrollFrame(table, "Files of this version (scrolls)");
   });
 });

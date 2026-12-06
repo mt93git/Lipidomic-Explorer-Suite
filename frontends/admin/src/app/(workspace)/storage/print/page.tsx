@@ -28,7 +28,8 @@ export default async function PrintBoxPage({ searchParams }: { searchParams: Pro
     <Link className="button secondary" href={back}>{box ? `← Back to box ${box}` : "← Back to storage"}</Link>
     {box && <PrintButton />}
   </div>;
-  if (!box) return <div className={`${styles.sheet} paper`}>{toolbar}<p className="empty-state">Choose a box in Storage first.</p></div>;
+  // A1-22 (auditoría 2026-12-04): sin caja, la página conserva su encabezado principal.
+  if (!box) return <div className={`${styles.sheet} paper`}>{toolbar}<h1 className={styles.title}>Print box map</h1><p className="empty-state">Choose a box in Storage first.</p></div>;
 
   const [slots, catalog] = await Promise.all([listBox(box), freezerCatalog()]);
   const place = placeOf(catalog, box);

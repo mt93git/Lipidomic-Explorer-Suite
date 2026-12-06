@@ -34,22 +34,22 @@ function AliquotLinks({ item, params }: { item: StoredAliquot; params: Params })
 // columns: what the table shows besides the aliquot; links only for a lab writer.
 type Column = "position" | "location" | "placed";
 function AliquotTable({ items, label, columns, params, canWrite }: { items: StoredAliquot[]; label: string; columns: Column[]; params: Params; canWrite: boolean }) {
-  return <div className={styles.scroll} role="region" aria-label={label} tabIndex={0}><table className={styles.table} aria-label={label}>
-    <thead><tr>
-      {columns.includes("position") && <th scope="col">Position</th>}
-      <th scope="col">Aliquot</th><th scope="col">Client</th><th scope="col">Order</th>
-      {columns.includes("location") && <th scope="col">Location</th>}
-      {columns.includes("placed") && <th scope="col">Placed</th>}
-      {canWrite && <th scope="col" className={styles.actions}><span className="sr-only">Actions</span></th>}
+  return <div className={styles.scroll} role="region" aria-label={label} tabIndex={0}><table role="table" className={styles.table} aria-label={label}>
+    <thead role="rowgroup"><tr role="row">
+      {columns.includes("position") && <th role="columnheader" scope="col">Position</th>}
+      <th role="columnheader" scope="col">Aliquot</th><th role="columnheader" scope="col">Client</th><th role="columnheader" scope="col">Order</th>
+      {columns.includes("location") && <th role="columnheader" scope="col">Location</th>}
+      {columns.includes("placed") && <th role="columnheader" scope="col">Placed</th>}
+      {canWrite && <th role="columnheader" scope="col" className={styles.actions}><span className="sr-only">Actions</span></th>}
     </tr></thead>
-    <tbody>{items.map(item => <tr key={item.id}>
-      {columns.includes("position") && <td className="mono">{item.location?.position}</td>}
-      <td className="mono">{item.code}{item.archivedReason && <small className={styles.archived}>Archived: {item.archivedReason}</small>}</td>
-      <td className={styles.more}>{item.clientName}</td>
-      <td className={styles.more}><Link className="mono" href={`/orders/${item.orderCode}`}>{item.orderCode}</Link></td>
-      {columns.includes("location") && <td className={styles.more}>{item.location ? <Link href={href({}, { box: item.location.box })}>{item.location.box}</Link> : "Not in a box"}{item.location ? ` · ${item.location.position}` : ""}</td>}
-      {columns.includes("placed") && <td className={styles.more}>{item.location ? formatLabInstant(item.location.placedAt) : ""}</td>}
-      {canWrite && <td className={styles.actions}><AliquotLinks item={item} params={params} /></td>}
+    <tbody role="rowgroup">{items.map(item => <tr role="row" key={item.id}>
+      {columns.includes("position") && <td role="cell" className="mono">{item.location?.position}</td>}
+      <td role="cell" className="mono">{item.code}{item.archivedReason && <small className={styles.archived}>Archived: {item.archivedReason}</small>}</td>
+      <td role="cell" className={styles.more}>{item.clientName}</td>
+      <td role="cell" className={styles.more}><Link className="mono" href={`/orders/${item.orderCode}`}>{item.orderCode}</Link></td>
+      {columns.includes("location") && <td role="cell" className={styles.more}>{item.location ? <Link href={href({}, { box: item.location.box })}>{item.location.box}</Link> : "Not in a box"}{item.location ? ` · ${item.location.position}` : ""}</td>}
+      {columns.includes("placed") && <td role="cell" className={styles.more}>{item.location ? formatLabInstant(item.location.placedAt) : ""}</td>}
+      {canWrite && <td role="cell" className={styles.actions}><AliquotLinks item={item} params={params} /></td>}
     </tr>)}</tbody>
   </table></div>;
 }

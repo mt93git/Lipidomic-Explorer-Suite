@@ -22,6 +22,9 @@ const dayFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sho
 const showDay = (iso: string) => { const value = new Date(`${iso}T00:00:00Z`); return Number.isNaN(value.getTime()) ? iso : dayFormat.format(value); };
 
 const LATE_REFUSAL = "A tube confirmed earlier was not recorded. Look at the patients list before receiving it again.";
+// El campo de la petición que corrige cada negativa de receptionProblem (lib/atlas-request.ts); null: su mensaje.
+const requestField = (problem: string) => problem.startsWith("Choose who asked") ? "receive-tube-requested-by"
+  : problem.startsWith("Enter the reception date") ? "receive-tube-received-on" : /recipient/i.test(problem) ? "receive-tube-recipient" : null;
 const LATE_UNCONFIRMED = "The save of a tube confirmed earlier could not be confirmed. Look at the patients list before receiving it again.";
 
 // suggested: the suggested code was used meanwhile (create-only) and this is the next free one, offered at the review.
@@ -121,6 +124,16 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     return () => query.removeEventListener("change", update);
   }, []);
   const requestBox = useRef<HTMLDetailsElement>(null);
+  // A1-04 (auditoría 2026-12-04): una negativa lleva el foco a su mensaje, o al campo de la petición que hay que corregir
+  // cuando la página la rechaza antes de guardar (el botón Confirm se desactiva al guardar y el foco se perdía).
+  const errorLine = useRef<HTMLParagraphElement>(null);
+  const fixField = useRef<string | null>(null);
+  useEffect(() => {
+    if (!result || result.ok) return;
+    const field = fixField.current ? document.getElementById(fixField.current) : null;
+    fixField.current = null;
+    (field ?? errorLine.current)?.focus();
+  }, [result]);
   // The last Patient or Donor chosen for this client in this browser (the project owner, 2026-12-05: "Remember last
   // choice"); none: the kind of the client's last reception, as before.
   const remembered = useSyncExternalStore(subscribeKind, () => rememberedKind(client.id), () => null);
@@ -133,7 +146,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     // One tube at a time: a second Confirm before the answer records nothing.
     if (inFlight.current) return;
     const problem = receptionProblem(requests);
-    if (problem) { setResult({ ok: false, error: problem }); setRequestOpen(true); return; }
+    if (problem) { fixField.current = requestField(problem); setResult({ ok: false, error: problem }); setRequestOpen(true); return; }
     inFlight.current = true;
     lastLabel.current = label;
     const ticket = ++current.current;
@@ -275,7 +288,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
         onRead={() => { current.current++; setResult(null); }}
       />}
       {busy && <p className="field-hint" role="status">Recording the tube…</p>}
-      {result && !result.ok && <p className="field-error" role="alert">{result.error}</p>}
+      {result && !result.ok && <p ref={errorLine} tabIndex={-1} className="field-error" role="alert">{result.error}</p>}
       {result && !result.ok && result.confirmNew && !busy
         && <button type="button" className="button secondary" onClick={() => { if (lastLabel.current) void confirm(lastLabel.current, true); }}>Confirm a new person</button>}
       {lateError && <p className="field-error" role="alert">{lateError}</p>}

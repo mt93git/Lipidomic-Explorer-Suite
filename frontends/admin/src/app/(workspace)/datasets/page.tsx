@@ -64,7 +64,8 @@ export default async function DatasetsPage({ searchParams }: { searchParams: Pro
     </div>
     {orderFilter && <p className="notice" role="status">Showing {orderFilter} only · <Link href="/datasets">all orders</Link></p>}
     {rows.length
-      ? <div className={styles.card}><div className={styles.scroll}><table className={styles.table} aria-label="Dataset versions">
+      // A1-13 (auditoría 2026-12-04): la tabla ancha en un marco con nombre que el teclado alcanza, como el del registro.
+      ? <div className={styles.card}><div className={styles.scroll} role="region" aria-label="Dataset versions (scrolls)" tabIndex={0}><table className={styles.table} aria-label="Dataset versions">
         <thead><tr><th scope="col">Client</th><th scope="col">Order</th><th scope="col">Dataset</th><th scope="col">Panel</th>
           <th scope="col" className={styles.num}>Samples</th><th scope="col" className={styles.num}>Lipids</th><th scope="col">Status</th><th scope="col">Released</th></tr></thead>
         <tbody>{rows.map(row => {
@@ -88,6 +89,6 @@ export default async function DatasetsPage({ searchParams }: { searchParams: Pro
         })}</tbody>
       </table></div></div>
       // P1 of the sweep (2026-12-05): the empty rack when none is built, the plate and magnifier when nothing matches.
-      : <div className="empty-state"><Spot name={all.length || processing.length ? "nomatch" : "empty"} /><p>{all.length || processing.length ? "No dataset matches this filter." : <>No dataset has been built yet. <Link href="/release">Build one from Release</Link>.</>}</p></div>}
+      : <div className="empty-state"><Spot name={all.length || processing.length ? "nomatch" : "empty"} /><p>{all.length || processing.length ? <>No dataset matches this filter. <Link href="/datasets">Clear filters</Link></> : <>No dataset has been built yet. <Link href="/release">Build one from Release</Link>.</>}</p></div>}
   </>;
 }

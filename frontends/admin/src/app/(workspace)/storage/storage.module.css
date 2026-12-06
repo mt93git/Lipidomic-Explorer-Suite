@@ -35,7 +35,8 @@
    ::after ends it); client, order, where and when under it. */
 @media (max-width: 760px) {
   .table, .table tbody { display: block; }
-  .table thead { display: none; }
+  /* A1-11 (auditoría 2026-12-04): los encabezados se ocultan a la vista, no al lector de pantalla (la tabla escribe sus roles). */
+  .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
   .table tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .table tr::after { content: ""; order: 1; flex-basis: 100%; }
   .table td { padding: 0; border: 0; white-space: normal; }

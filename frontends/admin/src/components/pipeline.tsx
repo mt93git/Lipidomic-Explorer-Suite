@@ -58,8 +58,10 @@ export function Pipeline({ data, filters, onChange, now = new Date(), declined =
   // Facet counts describe exactly the population that option would leave on the page (board and released list), ignoring only its own dimension.
   const facet = (dimension: keyof PipelineFilters, match: (order: Order) => boolean) => applyFilters(orders, filters, { ignore: [dimension], now }).filter(match).length;
   const showBoard = filters.focus !== "released";
-  const emptyHint = filters.query.trim()
-    ? `Nothing contains “${filters.query.trim()}”. Check the order or sample code, or remove the search.`
+  // A1-07 y A3-06: la búsqueda es de pedidos; si ninguno coincide, se ofrece el paciente con ese código.
+  const query = filters.query.trim();
+  const emptyHint = query
+    ? `No orders match “${query}”. Clear filters or try an order code.`
     : filters.focus ? `No orders are ${focusLabels[filters.focus].label.toLowerCase()} in this scope. Remove that focus or widen the client selection.`
     : "Widen the client, stage, panel or owner selection.";
   const card = (order: Order, stageLabel?: string) => {
@@ -147,7 +149,7 @@ export function Pipeline({ data, filters, onChange, now = new Date(), declined =
       <li><button type="button" className="link-button" onClick={clearAll}>Clear all</button></li>
     </ul>}
 
-    {scoped.length === 0 && <div className="empty-state" role="status"><Spot name="nomatch" /><strong>No orders match these filters.</strong><p>{emptyHint}</p>{chips.length > 0 && <button type="button" className="button secondary" onClick={clearAll}>Clear all filters</button>}</div>}
+    {scoped.length === 0 && <div className="empty-state" role="status"><Spot name="nomatch" /><strong>No orders match these filters.</strong><p>{emptyHint}</p>{query && <p><Link href={`/patients?q=${encodeURIComponent(query)}`}>Find patient {query}</Link></p>}{chips.length > 0 && <button type="button" className="button secondary" onClick={clearAll}>Clear all filters</button>}</div>}
 
     {showBoard && filters.group === "stage" && <PipelineBoard orders={scoped} renderOrder={card} />}
 

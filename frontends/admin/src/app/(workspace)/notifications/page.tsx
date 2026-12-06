@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ResultNotice } from "@/components/error-summary";
 import { mayEditNotificationRules, mayReadNotificationLog, myNotificationSwitches, notificationMatrix, recentNotificationLog, LOG_ROWS } from "@/lib/data/notifications";
 import { formatLabInstant } from "@/lib/lab-time";
 import { eventLabel, isNotificationKind, kindInfo, logKindLabels, notifyConfig, type NotificationRule } from "@/lib/notifications";
@@ -39,7 +40,8 @@ export default async function NotificationsPage({ searchParams }: { searchParams
       </div>
     </div>
     {savedRule && <p className="notice success" role="status"><strong>{eventLabel(savedRule.kind, savedRule.days)}: saved.</strong> The next email for this event goes to these audiences.</p>}
-    {savedKind && isNotificationKind(savedKind) && <p className="notice success" role="status"><strong>{kindInfo[savedKind].label}: {savedOn ? "on" : "off"}.</strong> {savedOn ? "You get these emails again." : "You no longer get these emails."}</p>}
+    {/* A1-27: el botón del interruptor se desactiva mientras guarda y el foco se pierde; el resultado lo recibe. */}
+    {savedKind && isNotificationKind(savedKind) && <ResultNotice key={saved}><strong>{kindInfo[savedKind].label}: {savedOn ? "on" : "off"}.</strong> {savedOn ? "You get these emails again." : "You no longer get these emails."}</ResultNotice>}
     {staff && <>
       <div className={styles.matrixBox} role="region" aria-label="Who hears about what" tabIndex={0}>
         <table className={styles.matrix} aria-label="Who hears about what, by email">
@@ -69,14 +71,14 @@ export default async function NotificationsPage({ searchParams }: { searchParams
         ? "The example workspace sends nothing, so every row is skipped."
         : config.send ? `This server sends emails${config.allow ? `, only to ${config.allow.join(", ")} addresses` : ""}.` : "Sending is off on this server, so new rows are skipped."}</p>
       {log.length
-        ? <div className={styles.scroll} role="region" aria-label="Sent emails table" tabIndex={0}><table className={styles.table} aria-label="Recent sends">
-          <thead><tr><th scope="col">When</th><th scope="col">Kind</th><th scope="col">Recipient</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
-          <tbody>{log.map(row => <tr key={row.id}>
-            <td><time dateTime={row.at}>{formatLabInstant(row.at)}</time></td>
-            <td>{logKindLabels[row.kind] ?? row.kind}{row.reference && <small>{row.reference}</small>}</td>
-            <td>{row.email}</td>
-            <td><span className={`pill ${statusPill[row.status]}`}>{statusLabel[row.status]}</span></td>
-            <td className={row.error ? undefined : styles.none}>{row.error ?? <span className="muted">None</span>}</td>
+        ? <div className={styles.scroll} role="region" aria-label="Sent emails table" tabIndex={0}><table role="table" className={styles.table} aria-label="Recent sends">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">When</th><th role="columnheader" scope="col">Kind</th><th role="columnheader" scope="col">Recipient</th><th role="columnheader" scope="col">Status</th><th role="columnheader" scope="col">Detail</th></tr></thead>
+          <tbody role="rowgroup">{log.map(row => <tr role="row" key={row.id}>
+            <td role="cell"><time dateTime={row.at}>{formatLabInstant(row.at)}</time></td>
+            <td role="cell">{logKindLabels[row.kind] ?? row.kind}{row.reference && <small>{row.reference}</small>}</td>
+            <td role="cell">{row.email}</td>
+            <td role="cell"><span className={`pill ${statusPill[row.status]}`}>{statusLabel[row.status]}</span></td>
+            <td role="cell" className={row.error ? undefined : styles.none}>{row.error ?? <span className="muted">None</span>}</td>
           </tr>)}</tbody>
         </table></div>
         : <p className="empty-state">No emails yet.</p>}
