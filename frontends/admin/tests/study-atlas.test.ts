@@ -13,7 +13,9 @@ describe("Atlas code", () => {
   // Review A15: only a BRIDGE CODE gives an Atlas code (0051 refuses the request otherwise): never the donor prefix D,
   // a code without its hyphen, a record-number-like code, or a day above 999.
   it("is never presented for a code that is not a bridge code, or a day above 999", () => {
-    for (const code of ["D-92", "d-92", "Syn007", "ABCDEFGHIJKLM-1"]) {
+    // 0064: un donante guardado D-92 o d-92 se envía como Donor-92 (legacy-donor-atlas-label.test.tsx).
+    for (const code of ["D-92", "d-92"]) expect(atlasCode(code, 7)).toEqual({ code: "Donor-92-D7", error: null });
+    for (const code of ["Syn007", "ABCDEFGHIJKLM-1"]) {
       const result = atlasCode(code, 7);
       expect(result.error).toMatch(/not an Atlas bridge code/);
       expect(result.error).not.toBeNull();

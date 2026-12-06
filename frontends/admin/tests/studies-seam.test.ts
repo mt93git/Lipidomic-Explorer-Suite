@@ -66,9 +66,9 @@ describe("demo mode", () => {
       sample("donor_live", "D-005", "D7", "live PMN"), sample("syn_live", "SYN-003", "D7", "live PMN"),
     ] };
     expect(await redirected(registerSamplesAction({}, payload))).toEqual({
-      // D-005 is not a bridge code; SYN-003's day 7 visit is created by the link, without a reception date (0051
-      // gives assign_order_visits none), so the automatic path cannot request it either.
-      redirect: `/sample-registry?order=ORD043&saved=2&linked=2&visits=2&noday=0&nopatient=0&atlasskip=${encodeURIComponent("code.ORD043-S001,date.ORD043-S002")}`,
+      // Both day 7 visits are created by the link, without a reception date (0051 gives assign_order_visits none), so
+      // the automatic path cannot request them. 0064: D-005 has an Atlas label (Donor-5), so its reason is the date too.
+      redirect: `/sample-registry?order=ORD043&saved=2&linked=2&visits=2&noday=0&nopatient=0&atlasskip=${encodeURIComponent("date.ORD043-S001,date.ORD043-S002")}`,
     });
     const marks = (await getStudyOverview("STD003"))!.samples.map(item => [item.code, item.atlas]);
     expect(marks).toEqual([["ORD043-S001", false], ["ORD043-S002", false]]);
