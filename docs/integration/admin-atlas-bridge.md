@@ -1,4 +1,4 @@
-# Admin and Behaviour Atlas: the bridge (contract v1.5, Admin side)
+# Admin and Behaviour Atlas: the bridge (contract v1.6, Admin side)
 
 The Admin is the registry of clients, patients, visits and samples. The Behaviour Atlas (another app, another
 repository, an SQLite database) holds the neutrophil movies. This document is the part of the bridge contract that the
@@ -19,6 +19,15 @@ different reception dates.
 **BRIDGE CODE** = a patient code that matches `^[A-Za-z]{1,12}-[0-9]{1,6}$`, is not record-number-like
 (`admin.looks_like_mrn`, 0050) and whose prefix is not the single letter `D` in any case (the Atlas reads `D<n>` as a
 healthy donor). One definition, used for issuing a token, for the label sent to the Atlas and for the file name.
+Since v1.6 (migration 0064) the bridge uses ONE Atlas label per patient code (`admin.atlas_label`, mirrored by
+`atlasLabel` in `frontends/admin/src/lib/atlas-file-name.ts`): the code itself when it is a BRIDGE CODE; otherwise, for a
+donor stored with a legacy spelling (`D-7`, `Donor_008`, `donor 9`), its standard spelling `Donor-<n>` when that is a
+BRIDGE CODE; otherwise none. A legacy donor is therefore sent to the Atlas with its standard spelling (in the `label` of
+`admin.atlas_expectations()` and in the file name's ID) while its stored code and its person stay as they are. The label
+has the same shape as the code of any donor received as `Donor-<n>` since 0061. The request is refused, with no token,
+when that derived label differs from the stored code and another live patient of the same client has that code or the
+same derived label (ignoring case). The Atlas side was not checked: its reader is not in this repository, and no
+checkout of it on the machine used for this change contains it.
 
 ## Contract
 1. **The token.** `admin.visit.tube_token text UNIQUE`, CHECK of its format: `T-` plus five characters from
