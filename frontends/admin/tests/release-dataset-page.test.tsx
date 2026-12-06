@@ -13,7 +13,8 @@ import { inScrollFrame, keepsTableRoles } from "./table-a11y";
 vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn(async () => demoSession) }));
 vi.mock("@/lib/data/release", () => {
   class DataError extends Error {}
-  return { DataError, getDataset: vi.fn(), readDatasetWorkbook: vi.fn() };
+  // A3-17: null, el cliente abre la versión en Nexo (el libro en Files se prueba en release-workbook-files.test.tsx).
+  return { DataError, getDataset: vi.fn(), readDatasetWorkbook: vi.fn(), releasedWorkbookShare: vi.fn(async () => null) };
 });
 vi.mock("next/navigation", () => ({ notFound: vi.fn() }));
 vi.mock("@/app/(workspace)/release/actions", () => ({ signDatasetAction: vi.fn(), releaseDatasetAction: vi.fn(), withdrawDatasetAction: vi.fn(), supersedeDatasetAction: vi.fn() }));

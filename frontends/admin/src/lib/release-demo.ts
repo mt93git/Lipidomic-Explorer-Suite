@@ -34,6 +34,11 @@ export type DemoReleaseState = { datasets: DemoDataset[]; releasePolicy?: Releas
 const PROCESSED = 7;
 const EXCEL_BUILT = 9;
 
+// A3-17 (auditoría 2026-12-04): en el demo, publicar una versión de este pedido de ejemplo hace fallar el alta automática
+// del libro de análisis en Files for the client, para ver el aviso "could not be added" con datos sintéticos. La versión
+// queda publicada igual.
+export const demoWorkbookShareRefused: ReadonlySet<string> = new Set(["ORD056"]);
+
 export const demoPolicy = (state: DemoReleaseState): ReleasePolicy => state.releasePolicy ?? demoDefaultPolicy;
 const datasets = (state: DemoReleaseState) => state.datasets ?? [];
 

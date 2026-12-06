@@ -48,10 +48,14 @@ const fromRow = (row: Row, orderCode: string, versions: Map<string, number>, pse
 type Target = { id: string; clientId: string; code: string; open: boolean; dataset: { id: string; version: number; pseudonymised: boolean } | null; versions: Map<string, number>; pseudonymised: Set<string> };
 async function target(code: string): Promise<Target | null> {
   if (!live()) {
-    const order = applyDemoState(demoOrders, await readDemoState()).find(item => item.code === code);
+    const state = await readDemoState();
+    const order = applyDemoState(demoOrders, state).find(item => item.code === code);
     if (!order) return null;
-    // The demo's versions are built with pseudonyms.
-    const dataset = order.released && !order.retired && order.currentDatasetId ? { id: order.currentDatasetId, version: 1, pseudonymised: true } : null;
+    // The demo's versions are built with pseudonyms. A3-17: el número de la versión vigente sale del registro del demo
+    // (las versiones de ejemplo sembradas, sin registro, son la v1).
+    const current = order.released && !order.retired ? order.currentDatasetId : undefined;
+    const version = (state.datasets ?? []).find(item => item.id === current)?.version ?? 1;
+    const dataset = current ? { id: current, version, pseudonymised: true } : null;
     return { id: order.code, clientId: order.clientId, code: order.code, open: (order.request?.status ?? "accepted") === "accepted", dataset,
       versions: new Map(dataset ? [[dataset.id, dataset.version]] : []), pseudonymised: new Set(dataset ? [dataset.id] : []) };
   }
@@ -61,7 +65,8 @@ async function target(code: string): Promise<Target | null> {
   if (!data) return null;
   const row = data as unknown as { id: string; client_id: string; code: string; review: string; archived_at: string | null; dataset: { id: string; version: number; status: string; archived_at: string | null }[] | null };
   const datasets = row.dataset ?? [];
-  const current = datasets.find(item => item.status === "released" && !item.archived_at);
+  // A3-17: con dos versiones publicadas a la vez (antes de marcar la anterior como superseded), la vigente es la última.
+  const current = datasets.filter(item => item.status === "released" && !item.archived_at).sort((a, b) => b.version - a.version)[0];
   const privacy = datasets.length ? await (await db()).schema("admin").from("dataset_privacy").select("dataset_id, pseudonymised").in("dataset_id", datasets.map(item => item.id)) : { data: [], error: null };
   if (privacy.error) throw new DataError(`The order could not be read: ${privacy.error.message}`);
   const pseudonymised = new Set(((privacy.data ?? []) as { dataset_id: string; pseudonymised: boolean }[]).filter(item => item.pseudonymised).map(item => item.dataset_id));

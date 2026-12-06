@@ -6,13 +6,16 @@ import { demoClients, demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { stages } from "../models";
 import {
-  datasetPaths, defaultPolicy, describeHeaders, isLabStaff, matchSamples, ownSamplesProblem,
+  datasetPaths, defaultPolicy, describeHeaders, isLabStaff, matchSamples, mayOpenInNexo, ownSamplesProblem,
   type DatasetStatus, type LabPerson, type LabRole, type ReleasePolicy, type RegistryEntry, type SampleMatch, type SignerRole,
 } from "../release";
 import { ANALYSIS_SHEETS, COMPANION_SHEETS, DATASET_SHEETS, buildDatasetFiles, digest, sourceTextOf, unknownSampleNames, type BuiltFile } from "../release-build";
 import {
-  demoLabStaff, demoPolicy, demoSourceText, recordBuild, recordRelease, recordSignature, recordSupersede, recordWithdrawal, setDemoPolicy, type DemoDataset,
+  demoLabStaff, demoPolicy, demoSourceText, demoWorkbookShareRefused, recordBuild, recordRelease, recordSignature, recordSupersede, recordWithdrawal, setDemoPolicy, type DemoDataset,
 } from "../release-demo";
+import { checkUpload, clientMayOpenNexo, clientMaySee, type Deliverable } from "../deliverables";
+import { clientNexoAccess } from "./clients";
+import { addDeliverable, listOrderDeliverables } from "./deliverables";
 import { exclusionsAt, type Exclusion, type RecordedExclusion } from "../qc-review";
 import { DataError, stageFromDb } from "../samples";
 import { applyDemoState, demoOrderSamples, type DemoState } from "../samples-demo";
@@ -627,6 +630,55 @@ export async function releaseDataset(input: { datasetId: string; actorId?: strin
     kind: "dataset_released", datasetId: dataset.id, orderId: dataset.order_id, code, version: dataset.version, clientId: dataset.client_id,
     clientName: (owner.data as { name: string } | null)?.name ?? "your client", requestedBy: await requesterOf(dataset.order_id, "id"),
   });
+}
+
+// ---------------------------------------------------------------- A3-17: el libro de análisis en Files for the client
+
+// A3-17 (auditoría 2026-12-04): si el cliente no puede abrir Nexo (la misma regla que Open in Nexo en el portal del cliente:
+// el entorno, mayOpenInNexo, y el interruptor del lab para ese cliente), publicar una versión añade su libro (el mismo
+// archivo que sirve Download Excel, readDatasetWorkbook) como archivo de esa versión en el pedido: oculto y sin confirmar,
+// con la fila, el almacenamiento y las reglas de addDeliverable (lab writers, duplicados, versión vigente). Alguien del lab
+// lo confirma y lo muestra con los controles de 0059. Nunca lanza: la publicación queda hecha pase lo que pase aquí, y la
+// página de la versión lee lo que de verdad hay en Files.
+const clientOpensNexo = async (clientId: string) => clientMayOpenNexo(mayOpenInNexo("client"), await clientNexoAccess(clientId));
+const workbookTitle = (version: number) => `Analysis workbook, dataset v${version}`;
+
+export async function shareReleasedWorkbook(datasetId: string): Promise<"nexo" | "added" | "failed"> {
+  try {
+    const view = await getDataset(datasetId);
+    const dataset = view?.dataset;
+    if (!dataset || dataset.status !== "released" || dataset.archivedAt) return "failed";
+    if (await clientOpensNexo(dataset.clientId)) return "nexo";
+    if (!live() && demoWorkbookShareRefused.has(dataset.orderCode)) return "failed";
+    const { bytes, fileName } = await readDatasetWorkbook(dataset);
+    const upload = checkUpload({ title: workbookTitle(dataset.version), kind: "table", fileName, bytes: new Uint8Array(bytes), visible: false, attach: "dataset", datasetId: dataset.id, checked: false });
+    if (!upload.ok) return "failed";
+    // "duplicate": ya está (una segunda vuelta o un alta a mano con el mismo archivo); no se crea otro.
+    const result = await addDeliverable(dataset.orderCode, upload.value);
+    return result === "added" || result === "duplicate" ? "added" : "failed";
+  } catch {
+    // Solo la cuenta: el mensaje puede nombrar la carpeta del cliente.
+    console.warn("release: the analysis workbook was not added to the order's files");
+    return "failed";
+  }
+}
+
+// Lo que la página de una versión publicada dice de ese libro. null: el cliente abre la versión en Nexo, o no es una
+// versión publicada vigente (retirada o superseded: sus archivos siguen las reglas de siempre y no se anuncian).
+// "waiting": está en Files y el cliente aún no lo ve (sin confirmar u oculto); "shown": el cliente ya lo ve; "missing":
+// no está (el alta falló o se retiró); "unknown": Files no se pudo leer.
+export type WorkbookShare = "waiting" | "shown" | "missing" | "unknown";
+export function workbookShare(items: Deliverable[] | null, sha256: string): WorkbookShare {
+  if (!items) return "unknown";
+  const file = items.find(item => item.sha256 === sha256 && !item.retiredAt);
+  if (!file) return "missing";
+  return clientMaySee(file) ? "shown" : "waiting";
+}
+export async function releasedWorkbookShare(dataset: Pick<DatasetRecord, "clientId" | "orderCode" | "status" | "archivedAt" | "full">): Promise<WorkbookShare | null> {
+  if (dataset.status !== "released" || dataset.archivedAt) return null;
+  if (await clientOpensNexo(dataset.clientId)) return null;
+  const items = await listOrderDeliverables(dataset.orderCode).then(files => files.items, error => { if (error instanceof DataError) return null; throw error; });
+  return workbookShare(items, dataset.full.sha256);
 }
 
 // admin.withdraw_dataset(p_dataset_id, p_reason)
