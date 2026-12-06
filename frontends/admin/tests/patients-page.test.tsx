@@ -58,7 +58,7 @@ async function addPatients(clientId: string, n: number, prefix: string) {
 describe("Patients in the sidebar", () => {
   it("is a lab staff entry right after Clients; a client-zone user has none", () => {
     const clients = sidebarNavigation("staff", "Operator").groups.find(group => group.title === "CLIENTS")!;
-    expect(clients.items.map(item => [item.label, item.href])).toEqual([["Clients", "/clients"], ["Patients", "/patients"]]);
+    expect(clients.items.map(item => [item.label, item.href])).toEqual([["Clients", "/clients"], ["Patients", "/patients"], ["Studies", "/studies"], ["People", "/people"]]);
     for (const role of ["Client admin", "Requester", "Viewer"]) {
       expect(sidebarNavigation("client", role).groups.flatMap(group => group.items).some(item => item.href === "/patients")).toBe(false);
     }

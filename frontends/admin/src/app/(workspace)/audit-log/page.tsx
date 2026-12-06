@@ -40,7 +40,7 @@ export default async function AuditLogPage({ searchParams }: { searchParams: Pro
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow">Organization / Audit log</div>
+        <div className="eyebrow">Settings / Audit log</div>
         <h1>Audit log</h1>
         <p>Append-only. Nothing in Admin is hard-deleted. Who did what, and when (lab time).</p>
       </div>

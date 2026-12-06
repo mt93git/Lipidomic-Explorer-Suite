@@ -18,7 +18,7 @@ export default async function ReleasePolicyPage({ searchParams }: { searchParams
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow"><Link href="/pipeline">Lab work / Pipeline</Link> / <Link href="/release">Release</Link> / Release policy</div>
+        <div className="eyebrow">Lab work / <Link href="/release">Release</Link> / Release policy</div>
         <h1>Release policy</h1>
         <p>Two signatures by different people are always required. The Owner chooses who may sign and how many signatures a release needs.</p>
       </div>

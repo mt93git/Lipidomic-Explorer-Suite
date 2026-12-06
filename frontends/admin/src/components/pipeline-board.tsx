@@ -32,7 +32,12 @@ export function PipelineBoard({ orders, renderOrder }: { orders: Order[]; render
         return <button key={label} type="button" aria-label={name} title={name}
           aria-describedby={blocked ? "pipeline-blocked-hint" : undefined} aria-controls={`pipeline-stage-${index}`}
           data-visible={Boolean(visible[index])}
-          onClick={() => scrollRef.current?.querySelector<HTMLElement>(`[data-stage="${index}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" })}>
+          onClick={() => {
+            // A1-23: primero el desplazamiento, después el foco en el título de la etapa (sin volver a desplazar).
+            const column = scrollRef.current?.querySelector<HTMLElement>(`[data-stage="${index}"]`);
+            column?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            column?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+          }}>
           <span>{number}</span><span className={`column-count ${styles.count}`} data-blocked={blocked} data-empty={count === 0}>{blocked && <span aria-hidden="true">⚠ </span>}{count}</span>
         </button>;
       })}
@@ -40,7 +45,7 @@ export function PipelineBoard({ orders, renderOrder }: { orders: Order[]; render
     <div ref={scrollRef} className="kanban-scroll" role="region" aria-label="Order pipeline" aria-describedby="board-help" tabIndex={0}>
       <div className="kanban">{columns.map(({ label, index, orders, count, collapsed }) =>
         <section className={`kanban-column ${styles.column}`} key={label} id={`pipeline-stage-${index}`} data-stage={index} data-collapsed={collapsed} aria-label={label}>
-          <div className="column-heading"><div><span className="column-index">{String(index + 1).padStart(2, "0")}</span><h2>{label}</h2></div><span className="column-count">{count}</span></div>
+          <div className="column-heading"><div><span className="column-index">{String(index + 1).padStart(2, "0")}</span><h2 tabIndex={-1}>{label}</h2></div><span className="column-count">{count}</span></div>
           {orders.map(order => renderOrder(order))}
           {collapsed && <p className="sr-only">No orders at this stage</p>}
         </section>)}

@@ -34,7 +34,7 @@ export default async function PatientPage({ params, searchParams }: Props) {
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow"><Link href={`/clients/${encodeURIComponent(client.id)}`}>{client.name}</Link> / Patient</div>
+        <div className="eyebrow"><Link href="/patients">Patients</Link> / <Link href={`/patients?client=${encodeURIComponent(client.id)}`}>{client.name}</Link> / Patient</div>
         <h1 className={`mono ${styles.wrap}`}>{overview.patient.code}</h1>
         <p>{kindLabel(patientKind(overview.patient.code))} · {plural(overview.visits.filter(visit => visit.patientId === overview.patient.id).length, "tube")} · {overview.studies.length ? <>In {overview.studies.map((study, i) => <span key={study.id}>{i > 0 && ", "}<Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</span>)}</> : "In no study yet: no sample of its tubes is in an order of a study."}</p>
       </div>

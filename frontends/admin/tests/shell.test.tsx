@@ -21,11 +21,12 @@ describe("app shell", () => {
     expect(screen.getByText("Example data")).toBeVisible();
     expect(screen.getByText("Operator")).toBeVisible();
     expect(screen.getByRole("searchbox", { name: "Search orders" })).toBeVisible();
-    expect(groupLinks("LAB WORK")).toEqual(["/pipeline", "/new-order", "/receive-shipment", "/receive", "/sample-registry", "/batch-builder", "/storage", "/batch-run", "/ingest-results", "/name-dictionary", "/qc-review", "/release", "/datasets"]);
-    expect(groupLinks("CLIENTS")).toEqual(["/clients", "/patients"]);
-    expect(groupLinks("ORGANIZATION")).toEqual(["/people", "/roles-permissions", "/audit-log", "/release-policy", "/shipping-instructions", "/instruments-panels", "/notifications"]);
-    for (const name of ["Pipeline", "Receive shipment", "Sample registry", "Ingest results", "Name dictionary", "Release", "Datasets", "Audit log"]) expect(within(nav()).getByRole("link", { name })).toBeVisible();
-    expect(within(nav()).getByRole("link", { name: "Release policy" })).toHaveAttribute("href", "/release-policy");
+    // A1-09 (auditoría del 2026-12-04): tres grupos; New order, Batch builder, Name dictionary, Datasets, Release policy y
+    // Roles & permissions quedan a un clic dentro de su pantalla de tarea (tests/audit-1204-menu.test.tsx).
+    expect(groupLinks("LAB WORK")).toEqual(["/pipeline", "/receive-shipment", "/receive", "/sample-registry", "/storage", "/batch-run", "/ingest-results", "/qc-review", "/release"]);
+    expect(groupLinks("CLIENTS")).toEqual(["/clients", "/patients", "/studies", "/people"]);
+    expect(groupLinks("SETTINGS")).toEqual(["/instruments-panels", "/shipping-instructions", "/notifications", "/audit-log"]);
+    for (const name of ["Pipeline", "Receive shipment", "Sample registry", "Ingest results", "Release", "Audit log"]) expect(within(nav()).getByRole("link", { name })).toBeVisible();
     expect(within(nav()).getByRole("link", { name: "Pipeline" })).toHaveAttribute("aria-current", "page");
     for (const gone of ["Sign in", "Choose client", "Order detail", "Sample detail", "Client detail"]) expect(within(nav()).queryByRole("link", { name: gone })).not.toBeInTheDocument();
     expect(within(nav()).queryByText("ACCESS")).not.toBeInTheDocument();
@@ -50,9 +51,9 @@ describe("app shell", () => {
     expect(screen.getByRole("link", { name: /Example Atlas/ })).toHaveAttribute("href", "/choose-client");
     expect(screen.queryByRole("group", { name: "Client scope" })).not.toBeInTheDocument();
     expect(within(nav()).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["/client/home", "/client/request-order", "/notifications"]);
-    expect(within(nav()).getByRole("link", { name: "Home" })).toBeVisible();
+    expect(within(nav()).getByRole("link", { name: "Your orders" })).toBeVisible();
     expect(within(nav()).queryByText(/Coming next/)).not.toBeInTheDocument();
-    expect(screen.queryByText("ORGANIZATION")).not.toBeInTheDocument();
+    expect(screen.queryByText("SETTINGS")).not.toBeInTheDocument();
   });
   it("never offers the mock view switch or example label in live mode", () => {
     render(<AppShell session={{ ...demoSession, mock: false }}>Live</AppShell>);

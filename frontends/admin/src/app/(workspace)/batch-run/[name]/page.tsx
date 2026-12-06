@@ -54,7 +54,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow"><Link href="/pipeline">Lab work / Pipeline</Link> / <Link href="/batch-run">Batch run</Link> / {batch.name}</div>
+        <div className="eyebrow">Lab work / <Link href="/batch-run">Batch run</Link> / {batch.name}</div>
         <h1>Batch {batch.name}</h1>
         <p>{batch.panel} · version {batch.version} · {plural(batch.injections.length, "injection")}{minutes ? ` · about ${formatRunTime(batch.injections.length * minutes)} of run time` : ""}</p>
       </div>

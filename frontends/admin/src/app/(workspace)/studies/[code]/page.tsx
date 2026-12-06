@@ -39,7 +39,7 @@ export default async function StudyPage({ params, searchParams }: Props) {
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow"><Link href="/pipeline">Lab work / Pipeline</Link> / Study</div>
+        <div className="eyebrow">Clients / <Link href="/studies">Studies</Link> / {overview.study.code}</div>
         <h1 className="mono">{overview.study.code}</h1>
         <p>{overview.study.title}{orders.length > 0 && <> · Orders {orders.map((order, i) => <span key={order}>{i > 0 && ", "}<Link className="mono" href={`/orders/${order}`}>{order}</Link></span>)}</>}</p>
       </div>

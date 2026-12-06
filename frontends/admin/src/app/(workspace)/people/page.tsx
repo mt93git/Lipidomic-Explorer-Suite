@@ -62,7 +62,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
   const rows = groupPeople(view.people);
   const now = new Date();
   return <>
-    <div className="page-heading"><div><div className="eyebrow">Organization</div><h1>People</h1>
+    <div className="page-heading"><div><div className="eyebrow">Clients</div><h1>People</h1>
       <p>Lab staff and client users in one list. Invitations and activation emails are sent from {"“"}Lipidomics · Libreros Lab{"”"}.</p></div>
       <div className="heading-actions">
         <Link className="button secondary" href="/roles-permissions">Roles &amp; permissions</Link>

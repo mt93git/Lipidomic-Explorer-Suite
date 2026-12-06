@@ -15,7 +15,7 @@ const areas = [...new Set(permissions.map(permission => permission.area))];
 export default async function RolesPermissionsPage() {
   await requireWorkspace("staff");
   return <>
-    <div className="page-heading"><div><div className="eyebrow">Organization</div><h1>Roles &amp; permissions</h1>
+    <div className="page-heading"><div><div className="eyebrow">Clients / <Link href="/people">People</Link></div><h1>Roles &amp; permissions</h1>
       <p>What each role can do. Each person has one lab role at most and a client role in each client they belong to. Roles are given in People.</p></div>
       <div className="heading-actions"><Link className="button secondary" href="/people">People</Link></div>
     </div>

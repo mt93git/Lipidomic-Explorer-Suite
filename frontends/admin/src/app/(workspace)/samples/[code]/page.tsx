@@ -30,7 +30,7 @@ export default async function SamplePage({ params }: Props) {
   return <>
     <div className="page-heading">
       <div>
-        <div className="eyebrow"><Link href="/pipeline">Lab work / Pipeline</Link> / Sample</div>
+        <div className="eyebrow">Lab work / {order ? <Link href={`/sample-registry?order=${order.code}`}>Sample registry</Link> : <Link href="/sample-registry">Sample registry</Link>} / Sample</div>
         <h1 className="mono">{sample.code}</h1>
         <p>{sample.full_name}{order ? ` · ${order.clientName}` : ""}</p>
       </div>

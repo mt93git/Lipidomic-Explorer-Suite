@@ -34,8 +34,9 @@ const fold = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Rows drawn at a time: a broad search over thousands of patients never rebuilds them all on each keystroke.
 const PAGE = 100;
 
-export function PatientRoster({ rows, clients }: { rows: RosterRow[]; clients: { id: string; name: string }[] }) {
-  const [query, setQuery] = useState("");
+// initialQuery: la búsqueda con la que se abre la lista (?q= desde el Pipeline, A3-06).
+export function PatientRoster({ rows, clients, initialQuery = "" }: { rows: RosterRow[]; clients: { id: string; name: string }[]; initialQuery?: string }) {
+  const [query, setQuery] = useState(initialQuery);
   const [client, setClient] = useState<string | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const router = useRouter();

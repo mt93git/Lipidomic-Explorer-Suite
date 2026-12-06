@@ -69,7 +69,9 @@ test("build a dataset for an order at Processed, sign as two demo people, releas
   await expect(page.getByRole("region", { name: "Released", exact: true }).getByRole("link", { name: "ORD048" })).toBeVisible(slow);
   await expect(page.getByRole("region", { name: "Processed", exact: true }).getByRole("article", { name: "ORD048" })).toHaveCount(0);
 
-  await page.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Datasets" }).click();
+  // A1-09: Datasets vive dentro de Release (un clic desde su cabecera).
+  await page.getByRole("navigation", { name: "Admin navigation" }).getByRole("link", { name: "Release", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: "Datasets", exact: true }).click();
   await expect(page.getByRole("table", { name: "Dataset versions" })).toContainText("ORD048", slow);
   await expect(page.getByRole("table", { name: "Dataset versions" })).toContainText("Released");
   await expect(page.getByRole("row", { name: /ORD048/ }).getByRole("link", { name: "Open in Nexo" })).toHaveAttribute("href", nexoHref);
