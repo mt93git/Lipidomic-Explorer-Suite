@@ -2,8 +2,8 @@ import "server-only";
 import ExcelJS from "exceljs";
 import { buildDatasetV1, internalStandardKit, METADATA_COLUMNS, type Analyte, type ClassifiedSciex, type SampleMetadata } from "@lipidomic/admin-ingest";
 import { DATASET_SHEETS, digest } from "./release-build";
-import { collisionProblem, pseudonymCollisions } from "./pseudonym";
-import { personKey, personKeysIn } from "./sample-label";
+import { identifierHits, identifierProblem, keysOf, carriesCode, sampleCodePattern } from "./identifier-check";
+import { collisionProblem, patientTermsOf, pseudonymCollisions } from "./pseudonym";
 import { timePointOf } from "./study-dataset";
 
 // The study dataset build (0048). From the released order workbooks a study version combines, ONE workbook in the
@@ -28,7 +28,9 @@ import { timePointOf } from "./study-dataset";
 // - Provenance: dataset_format 1; dataset_version "<study> v<N>"; source_txt_sha256 is the digest of study_sources'
 //   text (the sources' own TXT digests are in their workbooks); study_code, study_version, study_sources, study_samples.
 
-export type StudySourceSample = { code: string; fullName: string; patientId: string | null; day: number | null; batch: string | null };
+// patientTerm: the sample's own patient term as the client registered it (never written; 0059, Review 7: it goes into
+// allocation with the visit's patient).
+export type StudySourceSample = { code: string; fullName: string; patientId: string | null; day: number | null; batch: string | null; patientTerm?: string | null };
 export type StudySource = {
   datasetId: string; orderCode: string; version: number; sha256: string; bytes: Buffer;
   // The order's registered samples with their visit (its patient's id, day) and Admin's batch code, if any.
@@ -140,63 +142,28 @@ function blockersOf(rows: StudySampleRow[], metas: Record<string, Cell>[], unpai
 
 // ---------------------------------------------------------------- patient codes
 
-// Review of 2026-12-05, findings 1 and 2. A person is found as the lab finds one (sample-label.ts personKeysIn and
-// personKey): any spelling the lab treats as the same person (Patient-31, P-031, P31D7, P–31 for P-31; D31, Donor-031
-// for Donor-31), never a longer number (P-3 is not P-31). Only text that can carry a person is read: the column headers
-// (FullName), the group and replicate terms, the batch names, the QC injection names and the free-text Provenance
-// values. Never a number, a lipid name, a generated sample code (<order>-S<nnn>, removed from the text before it is
-// read) or a pseudonym (PatientTerm and PatientNumber, which the build writes, are not read). A code that is a number
-// alone is no person and finds nothing.
-const keysOf = (codes: string[]) => new Set(codes.flatMap(code => {
-  const key = personKey(code.normalize("NFKC"));
-  return key && !/^\d+$/.test(key) ? [key] : [];
-}));
-function carriesCode(value: Cell | undefined, keys: Set<string>, sampleCodes: RegExp | null): boolean {
-  if (value === null || value === undefined || typeof value === "number" || !keys.size) return false;
-  const text = String(value).normalize("NFKC").replace(sampleCodes ?? /$^/, " ");
-  return personKeysIn(text).some(key => keys.has(key));
-}
-// The Provenance values the writer fills from free text a person may have typed (the processing method, the software,
-// the QC injection names): every other key is a number, a digest, lipid names or the per-sample fields read above.
-const PROVENANCE_TEXT = new Set(["sciex_os_version", "processing_method", "qc_injection_types"]);
+// Review of 2026-12-05, findings 1 and 2, and 0059 (Review 1). A person is found as the lab finds one (sample-label.ts
+// personKeysIn and personKey): any spelling the lab treats as the same person (Patient-31, P-031, P31D7, P–31 for P-31;
+// D31, Donor-031 for Donor-31), never a longer number (P-3 is not P-31). The FullName against the client's patient codes,
+// as before; every other client-readable cell (identifier-check.ts: sheet names, headers, Metadata, QC names, Provenance)
+// against the codes and the client's own patient terms. Never a number, a lipid name, a generated sample code
+// (<order>-S<nnn>, removed from the text before it is read) or a pseudonym (PatientTerm and PatientNumber, which the
+// build writes). A code that is a number alone is no person and finds nothing.
+// The keys and the reader are the shared identifier check's (identifier-check.ts keysOf / carriesCode).
 const WHY = "A study dataset goes to the client with pseudonyms (PX-01, PX-02 ...), never with patient codes";
-const joined = (items: string[]) => {
-  const head = items.slice(0, 5);
-  const more = items.length > 5 ? [`${items.length - 5} more`] : [];
-  const all = [...head, ...more];
-  return all.length <= 1 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`;
-};
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Where the built workbook would carry one of the client's patient codes, worded for the lab: first by sample (its
-// FullName, group terms, batch), then the QC injection names and the free-text Provenance values.
-async function codeBlockers(bytes: Buffer, rows: StudySampleRow[], metas: Record<string, Cell>[], ids: string[], codes: string[], orderCodes: string[]): Promise<string[]> {
+// Where the built workbook would carry one of the client's patient codes or patient terms, worded for the lab: the
+// FullName (the sample's column header) against the patient codes, by sample, as before (the agreed FullName behaviour);
+// then every other client-readable cell against codes and terms, the check the order build runs too (0059, Review 1:
+// identifier-check.ts).
+async function codeBlockers(bytes: Buffer, rows: StudySampleRow[], ids: string[], codes: string[], terms: (string | null)[], orderCodes: string[]): Promise<string[]> {
   const keys = keysOf(codes);
-  if (!keys.size) return [];
-  const sampleCodes = orderCodes.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${orderCodes.map(escape).join("|")})-S\\d+(?![\\p{L}\\p{N}])`, "giu") : null;
-  const fields: [string, (i: number) => Cell, string][] = [
-    ["the FullName (the sample's column header)", i => rows[i].FullName, "these FullNames are changed in the order's sample registry"],
-    ["Group1Term", i => metas[i].Group1Term, "these Group1Terms are changed in the order's sample registry"],
-    ["Group2Term", i => metas[i].Group2Term, "these Group2Terms are changed in the order's sample registry"],
-    ["ReplicateTerm", i => metas[i].ReplicateTerm, "these ReplicateTerms are changed in the order's sample registry"],
-    ["the batch name", i => rows[i].Batch, "these batches are renamed"],
-  ];
-  const out = fields.flatMap(([label, value, fix]) => {
-    const hit = rows.flatMap((_, i) => carriesCode(value(i), keys, sampleCodes) ? [ids[i]] : []);
-    return hit.length ? [`A patient code is in ${label} of ${hit.length} of ${rows.length} samples (${shown(hit)}). ${WHY}: it cannot be published until ${fix} and the order dataset is released again.`] : [];
-  });
-  const book = new ExcelJS.Workbook();
-  await book.xlsx.load(bytes as unknown as Parameters<typeof book.xlsx.load>[0]);
-  const cells: string[] = [];
-  book.getWorksheet("QC_Injections")?.getRow(1).eachCell((cell, c) => {
-    if (c > 1 && carriesCode(plain(cell.value), keys, sampleCodes)) cells.push(`QC_Injections ${cell.address}`);
-  });
-  book.getWorksheet("Provenance")?.eachRow((row, r) => {
-    const key = String(plain(row.getCell(1).value));
-    if (r > 1 && PROVENANCE_TEXT.has(key) && carriesCode(plain(row.getCell(2).value), keys, sampleCodes)) cells.push(`Provenance ${key}`);
-  });
-  if (cells.length) out.push(`A patient code is in ${joined(cells)}. ${WHY}: it cannot be published until those names are changed where they come from (the results file or the order's sample registry) and the order dataset is released again.`);
-  return out;
+  const sampleCodes = sampleCodePattern(orderCodes);
+  const hit = rows.flatMap((row, i) => carriesCode(row.FullName, keys, sampleCodes) ? [ids[i]] : []);
+  const out = hit.length ? [`A patient code is in the FullName (the sample's column header) of ${hit.length} of ${rows.length} samples (${shown(hit)}). ${WHY}: it cannot be published until these FullNames are changed in the order's sample registry and the order dataset is released again.`] : [];
+  const problem = identifierProblem(await identifierHits(bytes, { texts: [...codes, ...terms], orderCodes }), "A study dataset",
+    "it cannot be published until those names are changed where they come from (the results file or the order's sample registry) and the order dataset is released again.");
+  return problem ? [...out, problem] : out;
 }
 
 // The registered sample of a source column (third review of 2026-12-05, finding 4), by its immutable sample code only:
@@ -219,7 +186,7 @@ function pairedSample(samples: StudySourceSample[], sampleName: string, recorded
 // each patient's client pseudonym, for the patients of the matched samples (admin.assign_client_pseudonyms).
 export async function buildStudyWorkbook(input: {
   studyCode: string; version: number; sources: StudySource[];
-  patientCodes: string[]; clientTerms?: (string | null)[]; pseudonyms: (patientIds: string[]) => Promise<Map<string, string>>;
+  patientCodes: string[]; clientTerms?: (string | null)[]; pseudonyms: (patientIds: string[], patientTerms: [string, string][]) => Promise<Map<string, string>>;
 }): Promise<StudyBuild> {
   if (!input.sources.length) throw new Error(`${input.studyCode} has no released order dataset to combine.`);
   const parsed = await Promise.all(input.sources.map(readSource));
@@ -242,7 +209,9 @@ export async function buildStudyWorkbook(input: {
     });
   });
   const patientIds = [...new Set(matched.flatMap(item => item.sample?.patientId ? [item.sample.patientId] : []))];
-  const pseudonyms = patientIds.length ? await input.pseudonyms(patientIds) : new Map<string, string>();
+  // 0059 (Review 7): each linked sample's own term goes with its patient.
+  const patientTerms = patientTermsOf(matched.flatMap(item => item.sample ? [{ patientId: item.sample.patientId, term: item.sample.patientTerm }] : []));
+  const pseudonyms = patientIds.length ? await input.pseudonyms(patientIds, patientTerms) : new Map<string, string>();
   const missing = patientIds.filter(id => !pseudonyms.get(id));
   if (missing.length) throw new Error(`${missing.length} patient(s) of ${input.studyCode} have no pseudonym; nothing was built.`);
   const rows: StudySampleRow[] = [];
@@ -293,6 +262,6 @@ export async function buildStudyWorkbook(input: {
   const unpaired = matched.flatMap(item => item.sample || legacy.has(item.header) ? [] : [item.id]);
   const rebuild = [...byFullName].map(([source, headers]) => `${source.orderCode} v${source.version} does not record which sample each of its ${headers.length} sample columns is (${shown(headers)}); it was built before order builds recorded sample codes, and a FullName or injection name may have been changed or reused since. Rebuild the order dataset of ${source.orderCode} first (Release: build a new version and release it), then publish the study again.`);
   const collision = collisionProblem(pseudonymCollisions(rows.flatMap(row => row.PatientNumber ? [row.PatientNumber] : []), [...input.patientCodes, ...input.clientTerms ?? []]));
-  const blockers = [...rebuild, ...(collision ? [collision] : []), ...blockersOf(rows, metas, unpaired), ...await codeBlockers(bytes, rows, metas, matched.map(item => item.id), input.patientCodes, input.sources.map(source => source.orderCode))];
+  const blockers = [...rebuild, ...(collision ? [collision] : []), ...blockersOf(rows, metas, unpaired), ...await codeBlockers(bytes, rows, matched.map(item => item.id), input.patientCodes, input.clientTerms ?? [], input.sources.map(source => source.orderCode))];
   return { bytes, sha256: digest(bytes), sizeBytes: bytes.byteLength, samples: rows.length, lipids: lipids.length, rows, blockers };
 }

@@ -141,7 +141,8 @@ describe("order datasets carry client pseudonyms", () => {
       { code: "ORD941-S003", full_name: "Not run", group1_term: null, group2_term: null, replicate_term: null, patient_term: "P-3", time_point_term: null },
     ];
     const names = ["B_001_ORD941-S001", "B_002_ORD941-S002"];
-    expect(orderPseudonymRequest(names, registry)).toEqual({ patientIds: ["pat-2"], termKeys: ["patient:1"] });
+    // 0059 (Review 7): the visit-linked sample's own term goes with its patient.
+    expect(orderPseudonymRequest(names, registry)).toEqual({ patientIds: ["pat-2"], termKeys: ["patient:1"], patientTerms: [["pat-2", "patient:2"]] });
     // The sample not in the export goes nowhere; with its people named, the registry carries pseudonyms only.
     const named = withPseudonyms(names, registry, new Map([["term:patient:1", "PX-04"], ["patient:pat-2", "PX-05"]]));
     expect(named.map(entry => [entry.code, entry.patient_term, "patient_id" in entry])).toEqual([["ORD941-S001", "PX-04", false], ["ORD941-S002", "PX-05", false], ["ORD941-S003", null, false]]);
@@ -185,5 +186,45 @@ describe("one person, one pseudonym: a term and a patient with the same person k
   it("a second patient with the same key (a duplicate code) gets its own number; the term stays with the first", () => {
     const numbers = assignClientPseudonyms({}, { patientIds: ["pat-31", "pat-dup"], termKeys: ["patient:31"] }, rank, [], keyOf);
     expect(numbers).toEqual({ "patient:pat-31": 1, "term:patient:31": 1, "patient:pat-dup": 2 });
+  });
+});
+
+// Review 7 (docs/admin/nexo-client-enable-checklist.md; 0059 admin.assign_client_pseudonyms): when a visit links a sample to
+// a patient, the sample's own patient term goes into allocation with it, so one person never gets a second pseudonym.
+describe("one person, one pseudonym: a visit links a term already numbered to a patient with another code", () => {
+  const codes: Record<string, string> = { "pat-yale": "Yale-012", "pat-other": "Yale-099", "pat-50": "P-50" };
+  const keyOf = (id: string) => codes[id] ? termKeyOf(codes[id]) : null;
+  const rank = (id: string) => Object.keys(codes).indexOf(id);
+  it("asks with each visit-linked sample's own term", () => {
+    const registry: OrderRegistryEntry[] = [
+      { code: "ORD951-S001", full_name: "One", group1_term: null, group2_term: null, replicate_term: null, patient_term: "P-31", time_point_term: null, patient_id: "pat-yale" },
+      { code: "ORD951-S002", full_name: "Two", group1_term: null, group2_term: null, replicate_term: null, patient_term: "p031", time_point_term: null, patient_id: "pat-yale" },
+      { code: "ORD951-S003", full_name: "Three", group1_term: null, group2_term: null, replicate_term: null, patient_term: "Mouse A", time_point_term: null },
+    ];
+    expect(orderPseudonymRequest(["ORD951-S001", "ORD951-S002", "ORD951-S003"], registry))
+      .toEqual({ patientIds: ["pat-yale"], termKeys: ["mouse a"], patientTerms: [["pat-yale", "patient:31"]] });
+  });
+  it("the term first (a term-only order), then the visit: the patient reuses the term's number", () => {
+    let numbers = assignClientPseudonyms({}, { patientIds: [], termKeys: ["patient:31"] }, rank, [], keyOf);
+    numbers = assignClientPseudonyms(numbers, { patientIds: ["pat-yale"], termKeys: [], patientTerms: [["pat-yale", "patient:31"]] }, rank, [], keyOf);
+    expect(numbers["patient:pat-yale"]).toBe(1);
+    expect(Math.max(...Object.values(numbers))).toBe(1);
+  });
+  it("the patient and the term numbered apart, or the term another patient's: refused, nothing changes", () => {
+    const apart = { "patient:pat-yale": 1, "term:yale-012": 1, "term:patient:44": 2 };
+    expect(() => assignClientPseudonyms(apart, { patientIds: ["pat-yale"], termKeys: [], patientTerms: [["pat-yale", "patient:44"]] }, rank, [], keyOf))
+      .toThrow(/two pseudonyms.*PX-01.*PX-02/);
+    const other = { "patient:pat-50": 3, "term:patient:50": 3 };
+    expect(() => assignClientPseudonyms(other, { patientIds: ["pat-other"], termKeys: [], patientTerms: [["pat-other", "patient:50"]] }, rank, [], keyOf))
+      .toThrow(/two pseudonyms.*another person/);
+  });
+  // Review 7 follow-up (0059): inside one request, a visit-linked sample's unnumbered term is the patient's before any
+  // term-only entry is numbered.
+  it("one request: a linked and an unlinked sample with the same unnumbered term share the patient's number; two patients with that term are refused", () => {
+    const numbers = assignClientPseudonyms({}, { patientIds: ["pat-yale"], termKeys: ["patient:31"], patientTerms: [["pat-yale", "patient:31"]] }, rank, [], keyOf);
+    expect(numbers["term:patient:31"]).toBe(numbers["patient:pat-yale"]);
+    expect(Math.max(...Object.values(numbers))).toBe(1);
+    expect(() => assignClientPseudonyms({}, { patientIds: ["pat-yale", "pat-other"], termKeys: ["patient:60"], patientTerms: [["pat-yale", "patient:60"], ["pat-other", "patient:60"]] }, rank, [], keyOf))
+      .toThrow(/two pseudonyms.*another person/);
   });
 });

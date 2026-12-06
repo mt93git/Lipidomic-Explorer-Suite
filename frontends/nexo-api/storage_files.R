@@ -73,15 +73,19 @@ api_store_files <- function(root) {
     path
   })
   list(list = list_records,
-    save = function(project, path, label, lineage = NULL, collab = FALSE) api_storage_io({
+    # source: the Admin dataset (or Nexo upload) id the checkpoint's data comes from, kept next to the ZIP (Review 2 of
+    # docs/admin/nexo-client-enable-checklist.md); a save of existing bytes fills a missing one, never replaces it.
+    save = function(project, path, label, lineage = NULL, collab = FALSE, source = NULL) api_storage_io({
       dir <- project_dir(project); api_storage_label(label)
       api_storage_dir(file.path(root, "projects")); api_storage_dir(dir)
       id <- digest::digest(file = path, algo = "sha256")
       existing <- record(project, id)
       if (!is.null(existing)) {
         load_record(project, id)
-        if (isTRUE(collab) && !isTRUE(existing$collab)) {
-          existing$collab <- TRUE
+        fill <- !is.null(source) && is.null(existing$source_dataset_id)
+        if (fill) existing$source_dataset_id <- source
+        if ((isTRUE(collab) && !isTRUE(existing$collab)) || fill) {
+          if (isTRUE(collab)) existing$collab <- TRUE
           api_storage_atomic(file.path(dir, paste0(id, ".json")), function(tmp)
             jsonlite::write_json(existing, tmp, auto_unbox = TRUE, digits = NA))
         }
@@ -96,6 +100,7 @@ api_store_files <- function(root) {
         size_bytes = unname(file.info(zip)$size),
         created_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%OS6Z", tz = "UTC"))
       if (!is.null(lineage)) x$lineage <- lineage
+      if (!is.null(source)) x$source_dataset_id <- source
       # A record created by a collab save is a version of a live project (its Version history); the dedupe path above
       # only marks an existing checkpoint collab and never makes it a version.
       if (isTRUE(collab)) { x$collab <- TRUE; x$version <- TRUE }

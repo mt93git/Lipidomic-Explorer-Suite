@@ -271,3 +271,63 @@ test('a re-preparation is authorised by the person acting, not by the last conne
   await assert.rejects(engine.run('project', ({ reopen }) => reopen({ samples: ['s1'] }, { actor: 'refused', allowed: async () => false })), /dataset_not_found/);
   assert.equal(opens(), before + 1);
 });
+
+// Review 2 (docs/admin/nexo-client-enable-checklist.md): R records each new checkpoint's source and opens it for the
+// sidecar only with that source named. A board that did not know it (its Collab version row pruned, a checkpoint saved
+// outside Collab) learns it from R's 409, has the person the session is for authorised for it, and keeps it.
+const recorded = { status: 409, body: { error: 'checkpoint_source', source: 'ds-recorded' } };
+test('R names the source it recorded for a checkpoint the board did not know: authorised, then kept on the board', async t => {
+  const { r, doc, engine } = await setup(t, { checkpointId: 'chk-pruned' });
+  r.replies.push(recorded);
+  const asked = [];
+  await engine.connect(doc, 'staff', async id => { asked.push(id); return true; });
+  const opens = r.calls.filter(c => c.path === '/api/v1/sessions');
+  assert.deepEqual(opens.map(c => c.body.collab.source), [undefined, 'ds-recorded']);
+  assert.deepEqual(asked, ['ds-recorded']);
+  assert.deepEqual(doc.getMap('meta').get('origin'), { checkpointId: 'chk-pruned', sourceDatasetId: 'ds-recorded' });
+  assert.equal(doc.getMap('meta').get('engineStatus'), 'ready');
+});
+test('a person not allowed the source R recorded opens nothing and the board is unchanged', async t => {
+  const { r, doc, engine } = await setup(t, { checkpointId: 'chk-pruned' });
+  r.replies.push(recorded);
+  await assert.rejects(engine.connect(doc, 'client', async () => false), { code: 'dataset_not_found' });
+  assert.equal(r.calls.filter(c => c.path === '/api/v1/sessions').length, 1);
+  assert.deepEqual(doc.getMap('meta').get('origin'), { checkpointId: 'chk-pruned' });
+});
+test('a board whose known source R contradicts opens nothing', async t => {
+  const { r, doc, engine } = await setup(t, { checkpointId: 'chk-1', sourceDatasetId: 'ds-board' });
+  r.replies.push(recorded);
+  await assert.rejects(engine.connect(doc, 'staff', allowed), { code: 'dataset_not_found' });
+  assert.equal(r.calls.filter(c => c.path === '/api/v1/sessions').length, 1);
+  assert.deepEqual(doc.getMap('meta').get('origin'), { checkpointId: 'chk-1', sourceDatasetId: 'ds-board' });
+});
+
+// Quick check 2: rebuilding an EXISTING board's R session from its dataset (recovery without a checkpoint, a
+// re-preparation) asks R for the staff reopen read (Admin 0060) when the person it is for is lab staff, so a retired
+// source still opens for them; anyone else, and every checkpoint open, keeps the released-only reader.
+test('recovery and re-preparation for lab staff ask R for the staff reopen read; a first open and a client member do not', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'ds-retired', settings: { samples: ['s1'] } });
+  const opens = () => r.calls.filter(c => c.path === '/api/v1/datasets/sessions');
+  await engine.connect(doc, 'staff', allowed, 'socket-staff', async () => true);
+  assert.deepEqual(opens().at(-1).body.collab, { project: 'project', workspace: 'lab' }); // the project's first open: a fresh load
+  r.replies.push({ status: 409, body: { error: 'session_lost' } });
+  await engine.renew('project');
+  assert.equal(opens().length, 2);
+  assert.deepEqual(opens().at(-1).body.collab, { project: 'project', workspace: 'lab', reopen: 'staff' });
+  await engine.run('project', ({ reopen }) => reopen({ samples: ['s1'] }, { actor: 'client', allowed, staff: async () => false }));
+  assert.deepEqual(opens().at(-1).body.collab, { project: 'project', workspace: 'lab' });
+  await engine.run('project', ({ reopen }) => reopen({ samples: ['s1'] }, { actor: 'staff', allowed, staff: async () => true }));
+  assert.deepEqual(opens().at(-1).body.collab, { project: 'project', workspace: 'lab', reopen: 'staff' });
+  const member = await setup(t, { adminDatasetId: 'ds-current', settings: { samples: ['s1'] } });
+  await member.engine.connect(member.doc, 'client', allowed, 'socket-client', async () => false);
+  member.r.replies.push({ status: 409, body: { error: 'session_lost' } });
+  await member.engine.renew('project');
+  const memberOpens = member.r.calls.filter(c => c.path === '/api/v1/datasets/sessions');
+  assert.equal(memberOpens.length, 2);
+  assert.deepEqual(memberOpens.at(-1).body.collab, { project: 'project', workspace: 'lab' });
+});
+test('a checkpoint open never asks for the staff reopen read', async t => {
+  const { r, doc, engine } = await setup(t, { checkpointId: 'chk-1', sourceDatasetId: 'ds-retired' });
+  await engine.connect(doc, 'staff', allowed, 'socket-staff', async () => true);
+  assert.deepEqual(r.calls[0].body.collab, { project: 'project', workspace: 'lab', source: 'ds-retired' });
+});

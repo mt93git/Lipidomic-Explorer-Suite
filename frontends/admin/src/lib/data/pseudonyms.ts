@@ -23,7 +23,12 @@ export async function assignLivePseudonyms(db: Db, clientId: string, request: Ps
     for (const patient of await readPaged<{ id: string; code: string }>(() => db.from("patient").select("id, code").in("id", slice).order("id"))) codes.set(patient.id, patient.code);
   }
   const keys = request.patientIds.map(id => termKeyOf(codes.get(id)) ?? null);
-  const { data, error } = await db.rpc("assign_client_pseudonyms", { p_client_id: clientId, p_patient_ids: request.patientIds, p_patient_keys: keys, p_term_keys: request.termKeys });
+  // 0059 (Review 7): each patient again with each of its samples' own terms, after its code's key (admin.assign_client_
+  // pseudonyms reads a patient's first entry as its code's key and every later one as one of its samples' terms).
+  const terms = (request.patientTerms ?? []).filter(([id]) => request.patientIds.includes(id));
+  const { data, error } = await db.rpc("assign_client_pseudonyms", {
+    p_client_id: clientId, p_patient_ids: [...request.patientIds, ...terms.map(([id]) => id)], p_patient_keys: [...keys, ...terms.map(([, key]) => key)], p_term_keys: request.termKeys,
+  });
   if (error) throw refusal(error);
   return pseudonymAnswer(data);
 }

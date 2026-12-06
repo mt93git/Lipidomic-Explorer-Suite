@@ -456,6 +456,8 @@ async function seedDemo() {
         await kit.rest("rpc/record_checked_workbook", { method: "POST", body: {
           p_user: as.staff.userId, p_order_id: ctx.row.id, p_study_id: null, p_version: version,
           p_sha256: built.full.sha256, p_analysis_sha256: built.analysis.sha256, p_companion_sha256: built.companion.sha256,
+          // 0059: the pseudonyms the files carry, rechecked against the client's codes and terms.
+          p_pseudonyms: [...new Set(Object.values(given ?? {}))],
         } });
         return rpc(as.staff, "build_dataset", {
           p_order_id: ctx.row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,
@@ -484,10 +486,12 @@ async function seedDemo() {
       const item = demoDeliverable(ctx.plan);
       const bytes = Buffer.from(item.text, "utf8");
       const digest = sha256(bytes);
-      await uploadThenRecord(as.staff, [{ path: deliverablePath(ctx.row.client_id, ctx.row.code, digest, item.fileName), bytes, contentType: item.contentType }], () => rpc(as.staff, "add_deliverable", {
+      const id = await uploadThenRecord(as.staff, [{ path: deliverablePath(ctx.row.client_id, ctx.row.code, digest, item.fileName), bytes, contentType: item.contentType }], () => rpc(as.staff, "add_deliverable", {
         p_order_id: ctx.row.id, p_dataset_id: dataset?.id ?? null, p_title: item.title, p_kind: item.kind, p_file_name: item.fileName,
         p_content_type: item.contentType, p_size_bytes: bytes.byteLength, p_sha256: digest, p_visible: true,
       }));
+      // 0059: a file on a dataset version reaches the client once a lab writer confirmed it carries no patient codes.
+      if (dataset && id) await rpc(as.staff, "confirm_deliverable", { p_deliverable_id: id });
     },
   };
 

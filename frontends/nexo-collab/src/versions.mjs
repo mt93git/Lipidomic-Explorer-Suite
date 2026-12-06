@@ -37,8 +37,10 @@ export function createVersions({ db, engine, connected }) {
     const meta = doc.getMap('meta'), project = meta.get('project');
     const version = find.get(project, payload?.versionId ?? '');
     if (!version) throw Object.assign(new Error('unknown_version'), { reason: 'unknown_version' });
-    const beforeRestoreId = await save(doc, call, 'before-restore', null, identity);
     const source = originSource(meta.get('origin')); // Admin 0058: R checks a person's reads against it
+    // A board whose source is not known is lab staff's only (Review 2): missing ancestry never lets a client member restore.
+    if (!source && identity?.kind !== 'staff') throw Object.assign(new Error('dataset_not_found'), { reason: 'dataset_not_found' });
+    const beforeRestoreId = await save(doc, call, 'before-restore', null, identity);
     const opened = await unscoped('/sessions', { checkpointId: version.checkpoint_id, collab: { workspace: meta.get('workspace'), project, ...(source && { source }) } });
     if (!opened) throw Object.assign(new Error('engine_unavailable'), { reason: 'engine_unavailable' });
     await engine.transfer(project, opened.sessionId);

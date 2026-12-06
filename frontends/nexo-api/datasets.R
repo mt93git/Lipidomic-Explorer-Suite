@@ -296,7 +296,11 @@ api_dataset_admin_http <- function(method, url, headers, body = NULL) {
   list(status = response$status_code, path = path)
 }
 api_dataset_workbooks <- new.env(parent = emptyenv())
-api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE) {
+# reopen: the collaboration sidecar rebuilds an EXISTING project for a person it found to be lab staff (Quick check 2 of
+# docs/admin/nexo-client-enable-checklist.md): the reader asks admin.nexo_dataset_reopen (Admin 0060), which answers any
+# version that was released only while the service identity's actor is lab staff, and opens its Storage read. A person's
+# own token, a fresh load, or an actor that is not a user id keep the released-only admin.nexo_dataset.
+api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE, reopen = FALSE) {
   if (exists("api_upload_id", mode = "function") && api_upload_id(id)) return(api_upload_resolve(id, path, authorization, service, cache))
   caller <- is.character(authorization) && length(authorization) == 1L && !is.na(authorization) &&
     grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)
@@ -343,9 +347,11 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
     }
     invisible(NULL)
   }
-  rpc <- if (caller) "nexo_dataset_for_caller" else "nexo_dataset"
+  reopen <- isTRUE(reopen) && !caller && isTRUE(service$service) && is.character(service$actor) && length(service$actor) == 1L &&
+    !is.na(service$actor) && grepl("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", service$actor)
+  rpc <- if (caller) "nexo_dataset_for_caller" else if (reopen) "nexo_dataset_reopen" else "nexo_dataset"
   raw <- request("POST", paste0(base, "/rest/v1/rpc/", rpc),
-    jsonlite::toJSON(list(p_dataset_id = id), auto_unbox = TRUE), user_rpc = caller)
+    jsonlite::toJSON(c(list(p_dataset_id = id), if (reopen) list(p_actor = service$actor)), auto_unbox = TRUE), user_rpc = caller)
   rows <- tryCatch(jsonlite::fromJSON(rawToChar(raw), simplifyVector = FALSE), error = function(e) fail())
   if (identical(rows, list())) api_dataset_admin_fail(404L, "dataset_not_found")
   if (!is.list(rows) || length(rows) != 1L || !is.list(rows[[1L]])) fail()
@@ -404,16 +410,23 @@ api_admin_caller_cache <- new.env(parent = emptyenv())
 # Admin 0058 (second review of 2026-12-05, finding 3): whether the person with `authorization` may open Admin dataset
 # `id` now (admin.nexo_dataset_for_caller answers one row; a client gets none for a version without pseudonyms, lab
 # staff get every version). Cached 60 s per token and dataset, as the caller lookup; 401 and an Admin that cannot answer
-# fail as there.
+# fail as there. `caller`: the current caller (api_admin_caller's answer). Review U12, item 8: an answer allows, and is
+# cached, only when its user, view (staff or client) and client match that caller (a staff row for a client caller is a
+# denial); a cached answer is reused only for the same user and view.
 api_admin_dataset_allowed_cache <- new.env(parent = emptyenv())
-api_admin_dataset_allowed <- function(id, authorization) {
+api_admin_dataset_allowed <- function(id, authorization, caller = NULL) {
   if (!is.character(authorization) || length(authorization) != 1L || is.na(authorization) ||
       !grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)) api_dataset_admin_fail(401L, "admin_auth_required")
   now <- Sys.time()
   for (key in ls(api_admin_dataset_allowed_cache))
     if (difftime(now, api_admin_dataset_allowed_cache[[key]]$at, units = "secs") >= 60) rm(list = key, envir = api_admin_dataset_allowed_cache)
   key <- digest::digest(paste(authorization, tolower(id)), algo = "sha256", serialize = FALSE)
-  if (!is.null(api_admin_dataset_allowed_cache[[key]])) return(api_admin_dataset_allowed_cache[[key]]$allowed)
+  view <- if (isTRUE(caller$staff)) "staff" else "client"
+  scalar <- function(x) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)
+  user <- if (scalar(caller$userId)) caller$userId else NA_character_
+  cached <- api_admin_dataset_allowed_cache[[key]]
+  if (!is.null(cached) && identical(cached$userId, user) && identical(cached$view, view) &&
+      identical(cached$clients, sort(tolower(caller$clients %||% character())))) return(cached$allowed)
   fail <- function() api_dataset_admin_fail(503L, "admin_datasets_unavailable")
   config <- Sys.getenv(c("LIPIDOMIC_ADMIN_SUPABASE_URL", "LIPIDOMIC_ADMIN_ANON_KEY"))
   if (any(!nzchar(trimws(config)))) fail()
@@ -428,8 +441,14 @@ api_admin_dataset_allowed <- function(id, authorization) {
   if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
   rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
   if (!is.list(rows)) fail()
-  allowed <- length(rows) == 1L && is.list(rows[[1L]]) && identical(tolower(rows[[1L]]$dataset_id %||% ""), tolower(id))
-  api_admin_dataset_allowed_cache[[key]] <- list(at = now, allowed = allowed)
+  row <- if (length(rows) == 1L && is.list(rows[[1L]])) rows[[1L]] else NULL
+  # An answer for someone else (another user, view or client than the current caller's) is no allow and is not kept.
+  if (!is.null(row) && !(!is.na(user) && identical(row$caller, user) && identical(row$caller_view, view) &&
+      (view == "staff" || (scalar(row$client_id) && tolower(row$client_id) %in% tolower(caller$clients %||% character())))))
+    return(FALSE)
+  allowed <- !is.null(row) && identical(tolower(row$dataset_id %||% ""), tolower(id))
+  api_admin_dataset_allowed_cache[[key]] <- list(at = now, allowed = allowed, userId = user, view = view,
+    clients = sort(tolower(caller$clients %||% character())))
   allowed
 }
 
@@ -507,7 +526,9 @@ api_dataset_route <- function(req, res) tryCatch({
       if (!is.character(id) || length(id) != 1L || is.na(id) ||
           !(api_upload_id(id) || grepl("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$", id)) ||
           !is.null(body$datasetId)) api_abort("api_bad_request", "Expected one adminDatasetId (uuid).")
-      admin <- api_dataset_admin(id, tmp, api_admin_authorization(req), collab_caller)
+      # A staff rebuild of an existing collab project (engine.mjs open, Quick check 2): the staff reopen read.
+      admin <- api_dataset_admin(id, tmp, api_admin_authorization(req), collab_caller,
+        reopen = !is.null(collab_caller) && identical(collab$reopen, "staff"))
       name <- paste0(admin$orderCode, "-v", admin$version, ".xlsx")
     } else {
       if (is.null(collab_caller)) api_admin_staff_only(api_admin_authorization(req))

@@ -36,6 +36,9 @@ api_handle <- function(res, expr) {
     api_conflict = handler, api_unprocessable = handler, api_too_large = handler,
     api_unavailable = handler, api_method_not_allowed = handler, session_lost = handler,
     api_forbidden_scope = handler, api_staff_only = handler,
+    # Review 2 (storage.R api_checkpoint_session): the collab sidecar named no source, or another, for a checkpoint
+    # whose source R recorded; the answer names it so the sidecar can authorise the person for it.
+    api_checkpoint_source = function(e) { body <- api_error(res, 409L, "checkpoint_source", conditionMessage(e)); body$source <- e$source; body },
     # The Admin caller lookup (datasets.R): 401 admin_auth_required, 503 when Admin cannot answer.
     api_dataset_admin_error = function(e) api_error(res, e$status, e$error, e$error))
 }
@@ -106,7 +109,7 @@ function(req, res) api_handle(res, { api_admin_caller(api_admin_authorization(re
 # api_admin_caller() is NULL while it is off, and every route behaves as before.
 #* Available checkpoints
 #* @get /api/v1/checkpoints
-function(req, res) api_handle(res, api_checkpoint_list(api_admin_caller(api_admin_authorization(req))))
+function(req, res) api_handle(res, api_checkpoint_list(api_checkpoint_caller(req)))
 
 #* Upload a Team checkpoint ZIP
 #* @parser multi
@@ -117,7 +120,7 @@ function(req, res) api_exclusive(res, { api_admin_staff_only(api_admin_authoriza
 #* @get /api/v1/checkpoints/<id>/download
 function(id, req, res) {
   result <- api_exclusive(res, {
-    x <- api_checkpoint_resolve(id, api_admin_caller(api_admin_authorization(req)), req$argsQuery$workspace)
+    x <- api_checkpoint_resolve(id, api_checkpoint_caller(req), req$argsQuery$workspace)
     # Labels are display names, never paths; escape HTTP quoted-string delimiters.
     name <- gsub('["\\\\/]', "_", sub("[.]zip$", "", x$record$name))
     bytes <- readBin(x$path, "raw", n = file.info(x$path)$size)
@@ -130,9 +133,13 @@ function(id, req, res) {
   res
 }
 
+#* The source dataset recorded for a stored checkpoint (the collaboration sidecar only)
+#* @get /api/v1/checkpoints/<id>/source
+function(id, req, res) api_handle(res, api_checkpoint_source_answer(id, api_service_caller(req)))
+
 #* Delete a stored checkpoint (legacy folder files are read-only)
 #* @delete /api/v1/checkpoints/<id>
-function(id, req, res) api_exclusive(res, api_checkpoint_delete(id, api_admin_caller(api_admin_authorization(req)), req$argsQuery$workspace))
+function(id, req, res) api_exclusive(res, api_checkpoint_delete(id, api_checkpoint_caller(req), req$argsQuery$workspace))
 
 #* Validate and acknowledge a canvas using Team's observer
 #* @parser json list(simplifyVector = FALSE)
@@ -170,7 +177,7 @@ function(id, req, res) api_exclusive(res, id = id, {
 function(req, res) api_exclusive(res, {
   body <- api_body(req)
   caller <- api_collab_open(req, body$collab)
-  if (is.null(caller)) caller <- api_admin_caller(api_admin_authorization(req))
+  if (is.null(caller)) caller <- api_checkpoint_caller(req)
   s <- api_checkpoint_session(body$checkpointId, caller, body$workspace, body$collab)
   list(sessionId = s$sessionId, workspace = s$workspace, generation = api_session_generation, engineRevision = s$engineRevision %||% 0L, checkpointSha256 = s$sha256, near_limit = api_project_records_near_limit(s$project_records),
     preparation = list(revision = s$revision, check = s$receipt), samples = s$samples, lipids = s$lipids,

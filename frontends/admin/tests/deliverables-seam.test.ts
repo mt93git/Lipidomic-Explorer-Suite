@@ -8,7 +8,7 @@ import { cookies } from "next/headers";
 import { getEnvironment } from "@/lib/environment";
 import { POST as upload } from "@/app/(workspace)/orders/[code]/deliverables/route";
 import { GET as download } from "@/app/(workspace)/deliverables/[id]/route";
-import { countClientDeliverables, listClientDeliverables, listOrderDeliverables, retireDeliverable, setDeliverableVisibility } from "@/lib/data/deliverables";
+import { confirmDeliverable, countClientDeliverables, listClientDeliverables, listOrderDeliverables, retireDeliverable, setDeliverableVisibility } from "@/lib/data/deliverables";
 import { clientNexoAccess, setClientNexoAccess } from "@/lib/data/clients";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
@@ -43,6 +43,10 @@ async function post(code: string, file: { name: string; bytes: Uint8Array; type:
   form.set("title", fields.title ?? file.name);
   form.set("kind", fields.kind ?? "report");
   if (fields.visible) form.set("visible", "on");
+  // 0059: an order with a released version asks where the file goes (ORD040 has one); an order file unless told.
+  if (fields.attach !== "") form.set("attach", fields.attach ?? "order");
+  if (fields.checked) form.set("checked", "on");
+  if (fields.dataset !== undefined) form.set("dataset_id", fields.dataset);
   form.set("file", new File([file.bytes as BlobPart], file.name, { type: file.type }));
   const request = new NextRequest(`${ORIGIN}/admin/orders/${code}/deliverables`, { method: "POST", body: form, headers: { origin, host: "127.0.0.1:3110" } });
   const res = await upload(request, { params: Promise.resolve({ code }) });
@@ -160,5 +164,53 @@ describe("Client home's file counts (UX review top 2)", () => {
     await retireDeliverable(await idOf("Retired"), "Synthetic: wrong file");
     expect(Object.fromEntries(await countClientDeliverables("example-cedar"))).toEqual({ ORD040: 1 });
     expect((await countClientDeliverables("example-harbor")).size).toBe(0);
+  });
+});
+
+// Review 5 and Review 9 (deferred checklist, 0059), in demo mode: ORD040 has a released dataset v1.
+describe("0059: order file or version file, and the lab's own check of a version file", () => {
+  test("no choice made: nothing is added; an order file is shown as before; a version file waits for the check", async () => {
+    expect((await post("ORD040", { name: "r.pdf", bytes: PDF, type: "application/pdf" }, { title: "No choice", attach: "" })).location).toMatch(/deliverable=attach#/);
+    expect((await listOrderDeliverables("ORD040")).items).toEqual([]);
+    expect((await post("ORD040", { name: "quote.pdf", bytes: PDF, type: "application/pdf" }, { title: "Quote", visible: "1", attach: "order" })).location).toMatch(/deliverable=added-visible#/);
+    const current = (await listOrderDeliverables("ORD040")).dataset!.id;
+    expect((await post("ORD040", { name: "fig.png", bytes: PNG, type: "image/png" }, { title: "Figure", kind: "figure", visible: "1", attach: "dataset", dataset: current })).location).toMatch(/deliverable=added-unchecked#/);
+    const figure = (await listOrderDeliverables("ORD040")).items.find(item => item.title === "Figure")!;
+    expect(figure).toMatchObject({ datasetVersion: 1, visibleToClient: true, confirmedAt: null });
+    expect((await listOrderDeliverables("ORD040")).items.find(item => item.title === "Quote")).toMatchObject({ datasetVersion: null });
+    session = cedarClient;
+    expect((await listClientDeliverables("ORD040", ["example-cedar"])).map(item => item.title)).toEqual(["Quote"]);
+    expect((await get(figure.id)).status).toBe(404);
+    session = staff;
+    await confirmDeliverable(figure.id);
+    session = cedarClient;
+    expect((await listClientDeliverables("ORD040", ["example-cedar"])).map(item => item.title).sort()).toEqual(["Figure", "Quote"]);
+    expect((await get(figure.id)).status).toBe(200);
+    session = staff;
+    // Ticked at upload: confirmed and shown at once.
+    expect((await post("ORD040", { name: "t.csv", bytes: new TextEncoder().encode("a,b\n1,2\n"), type: "text/csv" }, { title: "Table", kind: "table", visible: "1", attach: "dataset", checked: "1", dataset: current })).location).toMatch(/deliverable=added-visible#/);
+    // An order file needs no check.
+    await expect(confirmDeliverable((await listOrderDeliverables("ORD040")).items.find(item => item.title === "Quote")!.id)).rejects.toThrow(/attached to a dataset version/);
+  });
+});
+
+// Review 5 follow-up (0059): a form loaded before its version was withdrawn or replaced never turns a version file into
+// an order file. The form sends the version it offered; anything but the current released one is refused.
+describe("0059: a stale upload form", () => {
+  test("attach=dataset with a version that is no longer current, or none, adds nothing and says why; an order file still works", async () => {
+    const current = (await listOrderDeliverables("ORD040")).dataset!.id;
+    for (const dataset of ["00000000-0000-4000-8000-000000000999", ""]) {
+      expect((await post("ORD040", { name: "fig.png", bytes: PNG, type: "image/png" }, { title: `Stale ${dataset}`, kind: "figure", visible: "1", attach: "dataset", checked: "1", dataset })).location).toMatch(/deliverable=stale-version#/);
+    }
+    expect((await post("ORD040", { name: "fig.png", bytes: PNG, type: "image/png" }, { title: "No id", kind: "figure", visible: "1", attach: "dataset", checked: "1" })).location).toMatch(/deliverable=stale-version#/);
+    // ORD041 has no released version at all (it was withdrawn before the form was sent): not an order file either.
+    expect((await post("ORD041", { name: "fig.png", bytes: PNG, type: "image/png" }, { title: "Withdrawn", kind: "figure", visible: "1", attach: "dataset", checked: "1", dataset: current })).location).toMatch(/deliverable=stale-version#/);
+    expect((await listOrderDeliverables("ORD040")).items).toEqual([]);
+    expect((await listOrderDeliverables("ORD041")).items).toEqual([]);
+    // The explicit order-file choice is kept, with or without a released version.
+    expect((await post("ORD041", { name: "quote.pdf", bytes: PDF, type: "application/pdf" }, { title: "Quote", visible: "1", attach: "order" })).location).toMatch(/deliverable=added-visible#/);
+    expect((await post("ORD040", { name: "fig.png", bytes: PNG, type: "image/png" }, { title: "Current", kind: "figure", attach: "dataset", dataset: current })).location).toMatch(/deliverable=added#/);
+    const { uploadNotices } = await import("@/lib/deliverables");
+    expect(uploadNotices["stale-version"]).toMatchObject({ tone: "error", text: expect.stringMatching(/no longer the current released version.*Nothing was added/) });
   });
 });

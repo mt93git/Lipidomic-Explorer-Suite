@@ -111,10 +111,14 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         // know, one the caller may not open and one of another client than the workspace's.
         if (origin.kind === 'dataset' && !await auth.dataset(token, origin.id, workspace)) fail(404, 'dataset_not_found');
         // A checkpoint a Collab project saved carries that project's source dataset (0058): asked the same way, and
-        // recorded on the new project (meta.origin.sourceDatasetId) for every later open.
-        const source = origin.kind === 'checkpoint' ? auth.checkpointSource(origin.id) : null;
-        // A saved version of a board: lab staff keep it whatever its source became (auth.mjs boardAllowed).
-        if (source && !await auth.boardAllowed(token, source, workspace)) fail(404, 'dataset_not_found');
+        // recorded on the new project (meta.origin.sourceDatasetId) for every later open. Review U12, item 2: when the
+        // version row that knew it is gone, the source R recorded next to the checkpoint (Review 2) is used instead.
+        const projectId = randomUUID();
+        const source = origin.kind !== 'checkpoint' ? null : auth.checkpointSource(origin.id) ??
+          (engine?.checkpointSource ? await engine.checkpointSource({ workspace, project: projectId, actor: who.userId ?? 'unknown', checkpointId: origin.id }) : null);
+        // A saved version of a board: lab staff keep it whatever its source became (auth.mjs boardAllowed). One whose
+        // source is not known here (saved outside Collab, its version row pruned: Review 2) is lab staff's only.
+        if (origin.kind === 'checkpoint' && !await auth.boardAllowed(token, source, workspace)) fail(404, 'dataset_not_found');
         const existing = origin.kind === 'dataset' && dataset.get(workspace, origin.id);
         if (existing) {
           response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ projectId: existing.id }));
@@ -122,7 +126,6 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         }
         if (origin.kind === 'dataset' && !prepares(who, workspace)) fail(403, 'lab_prepares');
         // These synchronous SQLite operations cannot interleave; the unique index also protects other processes.
-        const projectId = randomUUID();
         const created = db.prepare("INSERT INTO projects (id, workspace, origin_kind, origin_id, created_by, created_by_name) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
           .run(projectId, workspace, origin.kind, origin.id, who.userId, identity(who, token).displayName).changes;
         // The new document's meta, in the shape engine.mjs open() reads; a dataset's preparation settings live only here.
@@ -219,7 +222,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
           }, 'server');
           if (!engine || prepared(settings()) === prepared(decided(settings(), change, by))) write();
           // Re-prepared for the person deciding, with that person's own Admin answer (never the last connection's).
-          else await engine.run(id, async ({ reopen }) => { await reopen(decided(settings(), change, by), { actor: who.userId, allowed: (source, ws) => auth.boardAllowed(token, source, ws) }); write(true); })
+          else await engine.run(id, async ({ reopen }) => { await reopen(decided(settings(), change, by), { actor: who.userId, allowed: (source, ws) => auth.boardAllowed(token, source, ws), staff: async () => (await auth.caller(token)).staff }); write(true); })
             .catch(e => fail(503, e.code === 'engine_not_ready' ? e.code : 'engine_unavailable'));
           return { settings: settings() };
         });

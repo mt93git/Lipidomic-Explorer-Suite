@@ -7,7 +7,7 @@ import { ClientDeliverables, LabDeliverables } from "@/components/deliverables";
 import type { ClientOrder } from "@/lib/client-portal";
 import { uploadTarget } from "@/lib/deliverable-upload";
 import {
-  checkUpload, clientMayOpenNexo, contentMatches, DELIVERABLE_MAX_BYTES, deliverablePath, deliverableType, downloadDecision, downloadHeaders,
+  addResult, checkUpload, clientMaySee, clientMayOpenNexo, contentMatches, DELIVERABLE_MAX_BYTES, deliverablePath, deliverableType, downloadDecision, downloadHeaders,
   forClient, safeFileName, uploadNotices, type Deliverable,
 } from "@/lib/deliverables";
 
@@ -20,7 +20,8 @@ const SVG = bytes('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg
 const item = (over: Partial<Deliverable> = {}): Deliverable => ({
   id: "d-1", orderCode: "ORD040", clientId: "example-cedar", datasetVersion: 1, title: "Study report", kind: "report", fileName: "study-report.pdf",
   contentType: "application/pdf", sizeBytes: 2048, sha256: "a".repeat(64), storagePath: "x", visibleToClient: true, addedAt: "2026-11-09T15:00:00Z",
-  addedBy: "Demo Operator", retiredAt: null, retiredReason: null, ...over,
+  // 0059: a file on a dataset version reaches the client once a lab writer confirmed it carries no patient codes.
+  addedBy: "Demo Operator", retiredAt: null, retiredReason: null, confirmedAt: "2026-11-09T15:05:00Z", versionPseudonymised: true, ...over,
 });
 
 describe("the file rules (0021's, in the app)", () => {
@@ -191,5 +192,44 @@ describe("the screens", () => {
     expect(screen.getByText(/Files can be added once the order is accepted/)).toBeVisible();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+// Review 5 and Review 9 (deferred checklist, 0059): an upload never reports "added-visible" for a file the client cannot
+// list or download; a file on a dataset version needs its own check; the lab chooses order file or version file.
+describe("0059: honest upload states and the lab's own check of a file on a dataset version", () => {
+  it("what the upload reports, by where the file goes, the check box and the version", () => {
+    expect(addResult({ attach: "order", visible: true, checked: false, versionPseudonymised: null })).toBe("added-visible");
+    expect(addResult({ attach: "order", visible: false, checked: false, versionPseudonymised: null })).toBe("added");
+    expect(addResult({ attach: "dataset", visible: true, checked: true, versionPseudonymised: true })).toBe("added-visible");
+    expect(addResult({ attach: "dataset", visible: true, checked: false, versionPseudonymised: true })).toBe("added-unchecked");
+    expect(addResult({ attach: "dataset", visible: false, checked: false, versionPseudonymised: true })).toBe("added");
+    expect(addResult({ attach: "dataset", visible: true, checked: true, versionPseudonymised: false })).toBe("added-old-version");
+    for (const key of ["attach", "added-unchecked", "added-old-version", "confirmed", "stale-version"]) expect(uploadNotices[key], key).toBeDefined();
+  });
+  it("the client sees a version's file only once confirmed and on a version built with pseudonyms; an order file as before", () => {
+    expect(clientMaySee(item({ confirmedAt: null }))).toBe(false);
+    expect(clientMaySee(item({ versionPseudonymised: false }))).toBe(false);
+    expect(clientMaySee(item())).toBe(true);
+    expect(clientMaySee(item({ datasetVersion: null, confirmedAt: null, versionPseudonymised: null }))).toBe(true);
+  });
+  it("the form asks order file or this version, with the check box; an unconfirmed file waits for the lab's check", () => {
+    render(<LabDeliverables code="ORD040" open example={false} dataset={{ id: "ds", version: 2 }} items={[
+      item({ id: "d-9", title: "Unchecked figure", confirmedAt: null }),
+    ]} />);
+    const form = screen.getByRole("form", { name: "Add a deliverable" });
+    expect(within(form).getByRole("radio", { name: /Order file, independent of the dataset/ })).not.toBeChecked();
+    expect(within(form).getByRole("radio", { name: /Attach to dataset v2/ })).not.toBeChecked();
+    // Review 9 follow-up: the check covers the client's patient codes and its own patient names or terms.
+    expect(within(form).getByRole("checkbox", { name: "I checked this file carries no patient codes or patient names/terms used by the client" })).toBeVisible();
+    // Review 5 follow-up: the form sends the version it offered, so a version withdrawn meanwhile is refused.
+    expect(form.querySelector('input[type="hidden"][name="dataset_id"]')).toHaveValue("ds");
+    const row = within(screen.getByRole("list", { name: "Deliverables" })).getAllByRole("listitem")[0];
+    expect(within(row).getByText("Waiting for your check")).toBeVisible();
+    expect(within(row).getByRole("button", { name: "I checked: no patient codes or patient names/terms" })).toBeVisible();
+  });
+  it("without a released version there is no choice: every file is an order file", () => {
+    render(<LabDeliverables code="ORD041" open example={false} dataset={null} items={[]} />);
+    expect(screen.queryByRole("radio")).toBeNull();
   });
 });

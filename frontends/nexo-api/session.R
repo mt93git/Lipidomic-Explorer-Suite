@@ -682,6 +682,12 @@ api_session_get <- function(id, caller = NULL, touch = TRUE) {
     if (isTRUE(caller$service) && !isTRUE(caller$sessionRead))
       api_abort("api_forbidden_scope", "Service identity is only enabled for reads.")
     api_scope_allow(caller, s$workspace %||% api_workspace())
+    # Review U12, item 2: a restored session keeps following its recorded source with the rule list, download and
+    # restore use (storage.R api_checkpoint_source_allowed): a client member whose source Admin no longer allows (or a
+    # session restored without a recorded source) is refused as a session that does not exist. Lab staff and the
+    # sidecar keep it; a fresh dataset load keeps its own released-only gate.
+    if (isTRUE(s$restored) && !api_checkpoint_source_allowed(list(source_dataset_id = s$checkpointSource), caller))
+      api_abort("api_not_found", "Unknown session.")
   }
   if (touch) s$last_used <- Sys.time()
   s

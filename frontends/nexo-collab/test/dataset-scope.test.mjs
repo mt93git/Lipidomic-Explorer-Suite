@@ -192,3 +192,36 @@ test('lab staff keep listing and opening a board whose source version was supers
   assert.ok(!(await listed('a-prepares')).includes(board));
   assert.equal((await s.get('a-prepares', `/${board}`)).status, 404);
 });
+
+// Review 2 (docs/admin/nexo-client-enable-checklist.md): a checkpoint whose source the sidecar does not know (saved
+// outside Collab, or its autosave row pruned) makes a project for lab staff only; a client member cannot create or open it.
+test('a project made from a checkpoint without a known source is lab staff\'s only', { timeout: 20_000 }, async t => {
+  const s = await setup(t);
+  const refused = await s.createFrom('a-prepares', workspaceA, 'chk-unknown');
+  assert.deepEqual([refused.status, await refused.json()], [404, { error: 'dataset_not_found' }]);
+  const made = await s.createFrom('staff', workspaceA, 'chk-unknown');
+  assert.equal(made.status, 201);
+  const { projectId } = await made.json();
+  assert.equal((await s.get('a-prepares', `/${projectId}`)).status, 404);
+  assert.deepEqual((await (await s.get('a-prepares', '')).json()).projects.map(p => p.projectId), []);
+  await assert.rejects(s.connect(projectId, 'a-prepares'), /dataset_not_found|permission-denied|Unauthorized/);
+  assert.equal((await s.get('staff', `/${projectId}`)).status, 200);
+});
+
+// Review U12, item 2: a checkpoint whose Collab version row is gone, but whose source R recorded, makes a project with
+// R's source: a client member for whom that source passes may create it (the source is recorded on the new board); one
+// for whom it does not may not; lab staff may.
+test('a project made from a checkpoint whose version row is gone authorises with the source R recorded', { timeout: 20_000 }, async t => {
+  const s = await setup(t);
+  s.r.sources.set('chk-pruned-a', ofA); s.r.sources.set('chk-pruned-legacy', legacyOfA);
+  const made = await s.createFrom('a-prepares', workspaceA, 'chk-pruned-a');
+  assert.equal(made.status, 201);
+  const { projectId } = await made.json();
+  assert.equal((await s.get('a-prepares', `/${projectId}`)).status, 200);
+  const asks = s.r.calls.filter(c => c.method === 'GET' && c.path === '/api/v1/checkpoints/chk-pruned-a/source');
+  assert.equal(asks.length, 1);
+  assert.ok(asks[0].token, 'asked with the service identity');
+  const refused = await s.createFrom('a-prepares', workspaceA, 'chk-pruned-legacy');
+  assert.deepEqual([refused.status, await refused.json()], [404, { error: 'dataset_not_found' }]);
+  assert.equal((await s.createFrom('staff', workspaceA, 'chk-pruned-legacy')).status, 201);
+});

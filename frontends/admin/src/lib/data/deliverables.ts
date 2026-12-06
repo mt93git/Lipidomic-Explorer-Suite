@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { demoOrders } from "../demo";
 import {
-  clientMaySee, deliverablePath, downloadDecision, forClient, type CheckedUpload, type ClientDeliverable, type Deliverable, type DeliverableKind,
+  addResult, clientMaySee, deliverablePath, downloadDecision, forClient, type CheckedUpload, type ClientDeliverable, type Deliverable, type DeliverableKind,
 } from "../deliverables";
 import { getEnvironment } from "../environment";
 import { labRoleKey } from "../roles";
@@ -32,23 +32,28 @@ async function db() {
 type Row = {
   id: string; order_id: string; client_id: string; dataset_id: string | null; title: string; kind: DeliverableKind; file_name: string; content_type: string;
   size_bytes: number | string; sha256: string; storage_path: string; visible_to_client: boolean; added_at: string; added_by: string | null;
-  archived_at: string | null; archived_reason: string | null;
+  archived_at: string | null; archived_reason: string | null; confirmed_at?: string | null;
 };
-const rowSelect = "id, order_id, client_id, dataset_id, title, kind, file_name, content_type, size_bytes, sha256, storage_path, visible_to_client, added_at, added_by, archived_at, archived_reason";
-const fromRow = (row: Row, orderCode: string, versions: Map<string, number>): Deliverable => ({
+const rowSelect = "id, order_id, client_id, dataset_id, title, kind, file_name, content_type, size_bytes, sha256, storage_path, visible_to_client, added_at, added_by, archived_at, archived_reason, confirmed_at";
+// pseudonymised: the versions built with pseudonyms (0058's admin.dataset_privacy, lab staff read it); undefined: not known.
+const fromRow = (row: Row, orderCode: string, versions: Map<string, number>, pseudonymised?: Set<string>): Deliverable => ({
   id: row.id, orderCode, clientId: row.client_id, datasetVersion: row.dataset_id ? versions.get(row.dataset_id) ?? null : null, title: row.title, kind: row.kind,
   fileName: row.file_name, contentType: row.content_type, sizeBytes: Number(row.size_bytes), sha256: row.sha256, storagePath: row.storage_path,
   visibleToClient: row.visible_to_client, addedAt: row.added_at, addedBy: row.added_by, retiredAt: row.archived_at, retiredReason: row.archived_reason,
+  confirmedAt: row.confirmed_at ?? null, versionPseudonymised: row.dataset_id && pseudonymised ? pseudonymised.has(row.dataset_id) : null,
 });
 
-// The order a deliverable is added to: its id, client, whether it takes files, and its current released dataset.
-type Target = { id: string; clientId: string; code: string; open: boolean; dataset: { id: string; version: number } | null; versions: Map<string, number> };
+// The order a deliverable is added to: its id, client, whether it takes files, and its current released dataset (with
+// whether it was built with pseudonyms, 0058); pseudonymised: every version of the order built with them.
+type Target = { id: string; clientId: string; code: string; open: boolean; dataset: { id: string; version: number; pseudonymised: boolean } | null; versions: Map<string, number>; pseudonymised: Set<string> };
 async function target(code: string): Promise<Target | null> {
   if (!live()) {
     const order = applyDemoState(demoOrders, await readDemoState()).find(item => item.code === code);
     if (!order) return null;
-    const dataset = order.released && !order.retired && order.currentDatasetId ? { id: order.currentDatasetId, version: 1 } : null;
-    return { id: order.code, clientId: order.clientId, code: order.code, open: (order.request?.status ?? "accepted") === "accepted", dataset, versions: new Map(dataset ? [[dataset.id, dataset.version]] : []) };
+    // The demo's versions are built with pseudonyms.
+    const dataset = order.released && !order.retired && order.currentDatasetId ? { id: order.currentDatasetId, version: 1, pseudonymised: true } : null;
+    return { id: order.code, clientId: order.clientId, code: order.code, open: (order.request?.status ?? "accepted") === "accepted", dataset,
+      versions: new Map(dataset ? [[dataset.id, dataset.version]] : []), pseudonymised: new Set(dataset ? [dataset.id] : []) };
   }
   const { data, error } = await (await db()).schema("admin").from("order")
     .select("id, client_id, code, review, archived_at, dataset(id, version, status, archived_at)").eq("code", code).maybeSingle();
@@ -57,8 +62,11 @@ async function target(code: string): Promise<Target | null> {
   const row = data as unknown as { id: string; client_id: string; code: string; review: string; archived_at: string | null; dataset: { id: string; version: number; status: string; archived_at: string | null }[] | null };
   const datasets = row.dataset ?? [];
   const current = datasets.find(item => item.status === "released" && !item.archived_at);
+  const privacy = datasets.length ? await (await db()).schema("admin").from("dataset_privacy").select("dataset_id, pseudonymised").in("dataset_id", datasets.map(item => item.id)) : { data: [], error: null };
+  if (privacy.error) throw new DataError(`The order could not be read: ${privacy.error.message}`);
+  const pseudonymised = new Set(((privacy.data ?? []) as { dataset_id: string; pseudonymised: boolean }[]).filter(item => item.pseudonymised).map(item => item.dataset_id));
   return { id: row.id, clientId: row.client_id, code: row.code, open: !row.archived_at && row.review === "accepted",
-    dataset: current ? { id: current.id, version: current.version } : null, versions: new Map(datasets.map(item => [item.id, item.version])) };
+    dataset: current ? { id: current.id, version: current.version, pseudonymised: pseudonymised.has(current.id) } : null, versions: new Map(datasets.map(item => [item.id, item.version])), pseudonymised };
 }
 
 async function requireLabWriter() {
@@ -87,7 +95,7 @@ export async function listOrderDeliverables(code: string): Promise<{ items: Deli
   } else {
     const { data, error } = await (await db()).schema("admin").from("deliverable").select(rowSelect).eq("order_id", order.id).order("added_at", { ascending: false });
     if (error) throw new DataError(`Deliverables could not be read: ${error.message}`);
-    items = ((data ?? []) as unknown as Row[]).map(row => fromRow(row, code, order.versions));
+    items = ((data ?? []) as unknown as Row[]).map(row => fromRow(row, code, order.versions, order.pseudonymised));
   }
   items.sort((a, b) => Number(Boolean(a.retiredAt)) - Number(Boolean(b.retiredAt)) || b.addedAt.localeCompare(a.addedAt));
   return { items, dataset: order.dataset, open: order.open };
@@ -141,41 +149,55 @@ export async function listClientDocuments(clientId: string): Promise<ClientDocum
       .map(item => ({ id: item.id, orderCode: item.orderCode, title: item.title, kind: item.kind, visibleToClient: item.visibleToClient, addedAt: item.addedAt }))
       .sort((a, b) => b.addedAt.localeCompare(a.addedAt));
   }
-  const { data, error } = await (await db()).schema("admin").from("deliverable").select("id, title, kind, visible_to_client, added_at, order:order(code)")
+  const { data, error } = await (await db()).schema("admin").from("deliverable").select("id, title, kind, visible_to_client, added_at, dataset_id, confirmed_at, order:order(code)")
     .eq("client_id", clientId).is("archived_at", null).order("added_at", { ascending: false });
   if (error) throw new DataError(`Documents could not be read: ${error.message}`);
-  type DocumentRow = { id: string; title: string; kind: DeliverableKind; visible_to_client: boolean; added_at: string; order: { code: string } | { code: string }[] | null };
+  type DocumentRow = { id: string; title: string; kind: DeliverableKind; visible_to_client: boolean; added_at: string; dataset_id?: string | null; confirmed_at?: string | null; order: { code: string } | { code: string }[] | null };
   return ((data ?? []) as unknown as DocumentRow[]).map(row => {
     const order = Array.isArray(row.order) ? row.order[0] : row.order;
-    return { id: row.id, orderCode: order?.code ?? "", title: row.title, kind: row.kind, visibleToClient: row.visible_to_client, addedAt: row.added_at };
+    // 0059: a file on a version is readable once the lab confirmed it (and its version was built with pseudonyms; the
+    // database decides that part).
+    return { id: row.id, orderCode: order?.code ?? "", title: row.title, kind: row.kind, visibleToClient: row.visible_to_client && (!row.dataset_id || Boolean(row.confirmed_at)), addedAt: row.added_at };
   });
 }
 
 // ---------------------------------------------------------------- writes (lab writers)
 
-export type AddResult = "added" | "added-visible" | "duplicate" | "closed" | "failed" | "not-found" | "demo-size";
+export type AddResult = "added" | "added-visible" | "added-unchecked" | "added-old-version" | "attach" | "stale-version" | "duplicate" | "closed" | "failed" | "not-found" | "demo-size";
+// 0059 (Review 5 and 9): an order with a released version asks whether the file is the order's own (independent of the
+// dataset, shown as before) or that version's (the client sees it once a lab writer confirmed it carries no patient
+// codes or patient names/terms used by the client, and only on a version built with pseudonyms). The answer says what
+// the client can see now, never more. A version file names the version the form offered (file.datasetId): unless it is
+// still the order's current released version, nothing is added ("stale-version"), never an order file instead;
+// add_deliverable refuses a version that stopped being current in between too (0021).
 export async function addDeliverable(code: string, file: CheckedUpload): Promise<AddResult> {
   const session = await requireLabWriter();
   const order = await target(code);
   if (!order) return "not-found";
   if (!order.open) return "closed";
+  if (file.attach === "dataset" && (!order.dataset || !file.datasetId || file.datasetId !== order.dataset.id)) return "stale-version";
+  if (order.dataset && !file.attach) return "attach";
+  const version = file.attach === "dataset" ? order.dataset : null;
+  const checked = Boolean(version && file.checked);
   const digest = sha256(file.bytes);
   const path = deliverablePath(order.clientId, order.code, digest, file.fileName);
-  const ok: AddResult = file.visible ? "added-visible" : "added";
+  const ok: AddResult = addResult({ attach: version ? "dataset" : "order", visible: file.visible, checked, versionPseudonymised: version ? version.pseudonymised : null });
   if (!live()) {
     if (file.bytes.byteLength > DEMO_MAX_BYTES) return "demo-size";
     const stored = (await readDemoDeliverables()) ?? [];
     if (stored.some(item => item.storagePath === path && !item.retiredAt)) return "duplicate";
     const item: DemoDeliverable = {
-      id: crypto.randomUUID(), orderCode: order.code, clientId: order.clientId, datasetVersion: order.dataset?.version ?? null, title: file.title, kind: file.kind,
+      id: crypto.randomUUID(), orderCode: order.code, clientId: order.clientId, datasetVersion: version?.version ?? null, title: file.title, kind: file.kind,
       fileName: file.fileName, contentType: file.contentType, sizeBytes: file.bytes.byteLength, sha256: digest, storagePath: path, visibleToClient: file.visible,
       addedAt: new Date().toISOString(), addedBy: session.displayName, retiredAt: null, retiredReason: null, data: Buffer.from(file.bytes).toString("base64"),
+      confirmedAt: checked ? new Date().toISOString() : null, versionPseudonymised: version ? version.pseudonymised : null,
     };
     await writeDemoDeliverables([item, ...stored].slice(0, DEMO_MAX_FILES));
     return ok;
   }
   const client = await db();
   const bucket = client.storage.from(BUCKET);
+  let unconfirmed = false;
   try {
     await uploadThenRecord([{ path }], async () => {
       const { error } = await bucket.upload(path, file.bytes, { contentType: file.contentType, upsert: false });
@@ -186,21 +208,45 @@ export async function addDeliverable(code: string, file: CheckedUpload): Promise
       if (existing.error || !existing.data || sha256(new Uint8Array(await existing.data.arrayBuffer())) !== digest) throw new DataError("a different object holds this path");
       return false;
     }, paths => bucket.remove(paths), async () => {
-      const { error } = await client.schema("admin").rpc("add_deliverable", {
-        p_order_id: order.id, p_dataset_id: order.dataset?.id ?? null, p_title: file.title, p_kind: file.kind, p_file_name: file.fileName,
+      const { data, error } = await client.schema("admin").rpc("add_deliverable", {
+        p_order_id: order.id, p_dataset_id: version?.id ?? null, p_title: file.title, p_kind: file.kind, p_file_name: file.fileName,
         p_content_type: file.contentType, p_size_bytes: file.bytes.byteLength, p_sha256: digest, p_visible: file.visible,
       });
       if (error) throw Object.assign(new DataError(error.message), { code: error.code });
+      // The lab's check, ticked at upload (admin.confirm_deliverable, lab writers). If it fails the file stays added, waiting.
+      if (checked) {
+        const confirmed = await client.schema("admin").rpc("confirm_deliverable", { p_deliverable_id: data });
+        if (confirmed.error) unconfirmed = true;
+      }
     });
   } catch (error) {
     const sqlstate = (error as { code?: string }).code;
     if (sqlstate === "PT409") return "duplicate";
+    if (sqlstate === "55000" && version && /current released version/i.test((error as Error).message)) return "stale-version";
     if (sqlstate === "55000") return "closed";
     // Counts only: the message may name the client's folder.
     console.warn(`deliverables: add failed (${sqlstate ?? "storage"})`);
     return "failed";
   }
-  return ok;
+  return unconfirmed && ok === "added-visible" ? "added-unchecked" : ok;
+}
+
+// 0059 (Review 9): a lab writer confirms that a file on a dataset version carries no patient codes or patient names/terms
+// used by the client (admin.confirm_deliverable).
+export async function confirmDeliverable(id: string): Promise<void> {
+  await requireLabWriter();
+  if (live()) {
+    const { error } = await (await db()).schema("admin").rpc("confirm_deliverable", { p_deliverable_id: id });
+    if (error) throw refusal(error);
+    return;
+  }
+  const stored = (await readDemoDeliverables()) ?? [];
+  const item = stored.find(entry => entry.id === id);
+  if (!item) throw new DataError("File not found.");
+  if (item.retiredAt) throw new DataError("Someone retired this file already. Reload the page.");
+  if (item.datasetVersion === null) throw new DataError("Only a file attached to a dataset version needs this check; an order file is shown as it is.");
+  if (item.confirmedAt) return;
+  await writeDemoDeliverables(stored.map(entry => entry.id === id ? { ...entry, confirmedAt: new Date().toISOString() } : entry));
 }
 
 function refusal(error: { message: string; code?: string }): DataError {

@@ -228,8 +228,9 @@ describe("study dataset builder", () => {
       "Patient is missing for 1 of 5 samples (ORD902-S002). A study dataset is published only when every sample has a patient and a day: link these samples to a visit first.",
       "Day is missing for 2 of 5 samples (ORD902-S002, ORD902-S003). A study dataset is published only when every sample has a patient and a day: give these samples a visit with a known day first.",
       "A patient code is in the FullName (the sample's column header) of 2 of 5 samples (ORD901-S001, ORD901-S002). A study dataset goes to the client with pseudonyms (PX-01, PX-02 ...), never with patient codes: it cannot be published until these FullNames are changed in the order's sample registry and the order dataset is released again.",
-      // Anywhere else in the workbook (here a QC injection's name, and the QC types Provenance lists): named by its cell.
-      "A patient code is in QC_Injections B1 and Provenance qc_injection_types. A study dataset goes to the client with pseudonyms (PX-01, PX-02 ...), never with patient codes: it cannot be published until those names are changed where they come from (the results file or the order's sample registry) and the order dataset is released again.",
+      // Anywhere else in the workbook (here a QC injection's name, and the QC types Provenance lists): the shared check
+      // (0059, Review 1), named by sheet and column.
+      "A patient code or patient term of this client is in QC_Injections the column header B1 and Provenance qc_injection_types. A study dataset goes to the client with pseudonyms (PX-01, PX-02 ...), never with the client's patient codes or patient terms: it cannot be published until those names are changed where they come from (the results file or the order's sample registry) and the order dataset is released again.",
     ]);
     // SYN-0011 is not the code SYN-001 (a code is matched whole, in any case and with -, _, . or a space between its parts).
     expect(built.blockers.join(" ")).not.toMatch(/ORD902-S001/);
@@ -341,5 +342,19 @@ describe("study dataset builder", () => {
     expect(days.blockers).toEqual([expect.stringMatching(/^Day is missing for 2 of 2 samples \(ORD901-S001, ORD901-S002\)/)]);
     // Group and replicate columns left empty for every sample stay allowed (Nexo reads an absent design column).
     expect((await build({ studyCode: "STD901", version: 1, sources: [a] })).blockers).toEqual([]);
+  });
+});
+
+// Review 1 (deferred checklist, 0059): the study check reads every client-readable cell for the client's own patient
+// terms too, not only the lab's patient codes; the FullName check against patient codes stays as it was.
+describe("the shared identifier check in the study build", () => {
+  it("a QC name or a group term that carries one of the client's own patient terms holds the publish", async () => {
+    const built = await build({ studyCode: "STD901", version: 1, sources: (await sources(NAMES, "PQC_Subj-9")).slice(0, 1) }, pseudonymStore(), CODES, ["subj 9", "NA", ""]);
+    expect(built.blockers).toEqual([
+      "A patient code or patient term of this client is in QC_Injections the column header B1 and Provenance qc_injection_types. A study dataset goes to the client with pseudonyms (PX-01, PX-02 ...), never with the client's patient codes or patient terms: it cannot be published until those names are changed where they come from (the results file or the order's sample registry) and the order dataset is released again.",
+    ]);
+    // The same term in a FullName keeps the agreed behaviour: the FullName is checked against patient codes only.
+    const named = await build({ studyCode: "STD901", version: 1, sources: (await sources({ ...NAMES, "ORD901-S001": "Subj-9_D0" })).slice(0, 1) }, pseudonymStore(), CODES, ["subj 9"]);
+    expect(named.blockers).toEqual([]);
   });
 });

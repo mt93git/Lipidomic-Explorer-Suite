@@ -14,6 +14,9 @@ export type CheckedWorkbook = {
   userId: string; version: number; sha256: string;
   orderId?: string | null; analysisSha256?: string | null; companionSha256?: string | null;
   studyId?: string | null;
+  // 0059 (Quick check 5): every pseudonym the workbook carries; the database refuses the record when one of the client's
+  // patient codes or patient terms spells one of them at that moment (PX409, the lab's wording).
+  pseudonyms: string[];
 };
 export async function recordCheckedWorkbook(input: CheckedWorkbook): Promise<void> {
   const service = createServiceClient();
@@ -21,6 +24,8 @@ export async function recordCheckedWorkbook(input: CheckedWorkbook): Promise<voi
   const { error } = await service.rpc("record_checked_workbook", {
     p_user: input.userId, p_order_id: input.orderId ?? null, p_study_id: input.studyId ?? null, p_version: input.version,
     p_sha256: input.sha256, p_analysis_sha256: input.analysisSha256 ?? null, p_companion_sha256: input.companionSha256 ?? null,
+    p_pseudonyms: input.pseudonyms,
   });
+  if (error?.code === "PX409") throw new DataError(`${input.studyId ? "Not published" : "Not built"}: ${error.message}`);
   if (error) throw new DataError(`The Admin server could not record its privacy check: ${error.message}. Nothing was published.`);
 }

@@ -1,53 +1,51 @@
-# Before any client gets Nexo: deferred privacy checklist
+# Before any client gets Nexo: privacy checklist
 
-Items of the independent review of 2026-12-05 (third round, on migration 0058) that were deferred. Each must be fixed,
-with a test, before `nexo_access` is turned on for any client. Paths are relative to the repository root.
+Items of the independent review of 2026-12-05 (third round, on migration 0058) that were deferred, and their closure.
+All eight are closed in code with tests (migrations 0059 and 0060); a second independent check re-ran its own
+synthetic reproductions and confirmed each one. The operational step at the end is in place too. Paths are relative to the repository root.
 
-- [ ] **Review 1 — other metadata columns can still carry a patient identifier.** The order builder replaces only
-  `PatientTerm`; `Group1Term`, `Group2Term`, `ReplicateTerm` and the other mapped fields pass through, and Nexo Prepare
-  returns them. The study check scans only codes from `admin.patient`, not the client's own patient terms.
-  Paths: `frontends/admin/src/lib/data/release.ts` (buildDataset), `frontends/admin/src/lib/data/study-datasets.ts`,
-  `frontends/admin/src/lib/study-dataset-build.ts` (codeBlockers), `frontends/nexo-api/datasets.R`.
-  Smallest fix: one pre-attestation check shared by both builders, covering patient codes and source patient terms in
-  all client-readable free text; keep the agreed `FullName` behaviour.
-- [ ] **Review 2 — a checkpoint saved after deployment can expose a legacy source.** R stores the checkpoint ZIP
-  without its source dataset ID; listing, download and standalone restore authorise by workspace only; Collab treats
-  missing ancestry as allowed, and pruning the SQLite autosave row can drop the only link.
-  Paths: `frontends/nexo-api/storage.R`, `frontends/nexo-collab/src/versions.mjs`, `frontends/nexo-collab/src/auth.mjs`.
-  Smallest fix: persist the source dataset ID with each new checkpoint in R and enforce it on list, download and
-  restore, including the restore that creates a Collab project.
-- [ ] **Review 5 — in-flight releases and lab uploads can report success while clients see nothing.** A version built
-  before 0058 can still be signed and released (the notification goes out, the client sees nothing); an upload attached
-  to a legacy release reports "added-visible" for a file the client cannot list or download.
-  Paths: `frontends/admin/src/lib/data/release.ts`, `frontends/admin/src/lib/data/deliverables.ts`.
-  Smallest fix: tell staff to rebuild before releasing an old build, and give them an explicit order-level upload option
-  for files independent of the dataset.
-- [ ] **Review 7 — one person can still receive two pseudonyms.** A term-only order can publish one number first; when
-  the lab later links the same sample to a visit of a patient whose code has a different person key, the next build
-  gives that patient a second pseudonym.
-  Paths: `frontends/admin/src/lib/data/pseudonyms.ts`, `db/admin/migrations/0058_client_pseudonym.sql`
-  (`admin.assign_client_pseudonyms`).
-  Smallest fix: carry the sample's actual term into allocation when a visit establishes the relationship; reuse its
-  earlier number when unambiguous and surface conflicts before publication.
-- [ ] **Review 9 — release notes and uploaded files sit outside workbook validation.** Clients read `admin.signature`
-  rows of their client (legacy dataset IDs, free-text notes); a lab-uploaded file on a new version is shareable through
-  the parent's marker, which attests only the generated workbook.
-  Paths: `db/admin/migrations/0004_policies.sql` (signature policy), `db/admin/migrations/0058_client_pseudonym.sql`
-  (`admin.client_sees_deliverable`).
-  Smallest fix (in a new migration): keep signature notes staff-only and apply the parent visibility rule to
-  client-facing signature metadata; treat uploaded dataset-derived files as separate artifacts that need their own check
-  before sharing.
-- [ ] **Quick check 2 — lab staff can list a retired-source board but cannot rebuild its R session.** Recovery without
-  a checkpoint and re-preparation use the released-only R reader (0057, already in production before this change), so a
-  superseded or withdrawn source still fails there.
-  Paths: `frontends/nexo-collab/src/engine.mjs`, `db/admin/migrations/0057_nexo_dataset_client.sql`.
-  Smallest fix: a staff-authorized source read scoped to reopening an existing project (Storage read included); keep
-  the fresh-load gate.
-- [ ] **Quick check 5 — concurrent intake can add a colliding term before attestation.** Both builders read codes and
-  terms before generating the workbook; order version retries reuse the old scan.
-  Paths: `frontends/admin/src/lib/data/release.ts`, `frontends/admin/src/lib/data/study-datasets.ts`.
-  Smallest fix: pass the pseudonyms used to the attestation RPC and recheck the current spellings there on every attempt.
-- [ ] **Quick check 6 — a cached staff allow can survive a downgrade to client member** (up to the cache lifetime): the
-  caller and dataset caches expire independently.
-  Path: `frontends/nexo-collab/src/auth.mjs`.
-  Smallest fix: bind cached dataset decisions to the current caller scope and require `caller_view` to match it.
+## Closed
+
+- [x] **Review 1 — other metadata columns could carry a patient identifier.** One pre-attestation check shared by both
+  builders reads every client-readable text cell for the client's patient codes and its own patient terms; each
+  exception (FullName, pseudonym, day label) holds only in its own field; free-form terms are found inside longer text,
+  including codes that contain a colon. A version whose attestation predates the scan cannot be signed or released.
+  `frontends/admin/src/lib/identifier-check.ts`, `db/admin/migrations/0059_client_publication_checks.sql`.
+- [x] **Review 2 — a checkpoint could expose a legacy source.** R records the source dataset with each checkpoint and
+  enforces it on list, download, restore and every later request to a restored session; a checkpoint without a
+  recorded source is staff-only; Collab uses R's recorded source when its SQLite row is gone.
+  `frontends/nexo-api/storage.R`, `frontends/nexo-api/session.R`, `frontends/nexo-collab/src/versions.mjs`,
+  `frontends/nexo-collab/src/projects.mjs`.
+- [x] **Review 5 — releases and uploads could report success while clients saw nothing.** Pre-0058 builds cannot be
+  signed or released ("Build a new version first"); the upload form makes staff choose between an order file and the
+  current dataset version, and refuses a version that stopped being current. `frontends/admin/src/lib/data/release.ts`,
+  `frontends/admin/src/lib/data/deliverables.ts`.
+- [x] **Review 7 — one person could receive two pseudonyms.** The allocator records a sample term against its patient's
+  number before numbering term-only entries and refuses conflicting associations. `admin.assign_client_pseudonyms`
+  (0059), `frontends/admin/src/lib/data/pseudonyms.ts`.
+- [x] **Review 9 — signature text and uploaded files sat outside validation.** Signature notes and retraction reasons
+  are staff-only (column privilege, read through `admin.signature_notes`); clients see signatures only of versions they
+  can see; a lab file attached to a dataset version needs its own staff confirmation that it carries no patient codes or
+  client patient terms. 0059.
+- [x] **Quick check 2 — staff could not rebuild a retired-source board.** `admin.nexo_dataset_reopen` (0060, audited,
+  staff only, `nexo_reader` only) and a five-minute Storage window let lab staff reopen an existing board; Start opens it
+  on the shared session; fresh loads and client members keep the released-only rule.
+- [x] **Quick check 5 — concurrent intake could add a colliding term before attestation.** The attestation RPC receives
+  the pseudonyms used and rechecks current codes and terms; order retries rescan.
+- [x] **Quick check 6 — a cached staff allow could survive a downgrade.** Collab and R allow or cache an answer only if
+  its user, view and client scope match the current caller.
+
+## Operational step (done)
+
+- [x] Run the client-facing Nexo API with `LIPIDOMIC_ADMIN_REQUIRE_USER=1` (scoped mode). Without it the public
+  checkpoint routes keep shared mode and the per-caller checks above do not apply. Checked on 2026-12-05 on the lab
+  server: the environment files of the production API (`lipidomic-api.service`) and the staging API
+  (`nexo-admin-staging.service`) set it, and both running processes carry it. Keep it set in any new deployment.
+
+## Known limits (accepted, fail closed)
+
+- A very short client patient term (one letter) can match inside ordinary text and hold a build until it is renamed.
+- When a patient's number is kept under a sample term key, a later stand-alone entry with the patient's code gets a new
+  number; a build that brings both together is refused, so no second pseudonym is published silently.
+- Study datasets have no signing step: an attestation recorded before 0059 for a not-yet-published study version is
+  still accepted by `publish_study_dataset` (narrow window; none exists in production).

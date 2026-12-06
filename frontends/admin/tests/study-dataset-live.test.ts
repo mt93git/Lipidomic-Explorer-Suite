@@ -97,7 +97,8 @@ describe("live: publishing a study dataset", () => {
     expect(calls).toEqual(["assign_client_pseudonyms", "upload", "record_checked_workbook", "publish_study_dataset"]);
     const [upload] = uploads;
     expect(await metadata(upload.bytes)).toEqual([["ORD901-01_plasma", "PX-01", "D0"], ["ORD901-02_plasma", "PX-02", "D7"], ["ORD901-03_plasma", "PX-03", "D14"]]);
-    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-operator", studyId: "study-uuid", version: 1, sha256: sha(upload.bytes) });
+    // 0059 (Quick check 5): with the pseudonyms the workbook carries, rechecked by the database at that moment.
+    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-operator", studyId: "study-uuid", version: 1, sha256: sha(upload.bytes), pseudonyms: ["PX-01", "PX-02", "PX-03"] });
     expect(rpc).toHaveBeenCalledWith("assign_client_pseudonyms", { p_client_id: "client-uuid", p_patient_ids: ["p1", "p2", "p3"], p_patient_keys: ["syn-001", "syn-002", "syn-003"], p_term_keys: [] });
     expect(rpc).toHaveBeenCalledWith("publish_study_dataset", expect.objectContaining({ p_study_id: "study-uuid", p_expected_version: 1, p_sha256: sha(upload.bytes), p_sample_count: 3 }));
   });
@@ -135,18 +136,46 @@ describe("live: publishing a study dataset", () => {
   });
 });
 
+describe("0059: one person, one pseudonym (Review 7)", () => {
+  it("each visit-linked sample's own patient term goes into allocation with its patient", async () => {
+    const tables = {
+      study: [{ id: "study-uuid", client_id: "client-uuid", code: "STD901", title: "Synthetic study" }],
+      order: [{ id: "order-uuid", code: "ORD901", archived_at: null, study_id: "study-uuid" }],
+      dataset: [{ id: "ds-1", order_id: "order-uuid", version: 1, status: "released", archived_at: null, released_at: "2026-12-01T10:00:00Z", storage_path: [...stored.keys()][0], sha256: sha([...stored.values()][0]) }],
+      study_dataset: [], dataset_privacy: [], lab_staff: [], aliquot: [], injection: [], batch_version: [], batch: [],
+      sample: CODES.map((code, i) => ({ id: `s${i + 1}`, order_id: "order-uuid", sample_code: code, sample_number: i + 1, full_name: `ORD901-0${i + 1}_plasma`, visit_id: `v${i + 1}`, patient_term: i === 0 ? "P-31" : null, archived_at: null })),
+      visit: CODES.map((_, i) => ({ id: `v${i + 1}`, patient_id: `p${i + 1}`, day: i * 7, client_id: "client-uuid" })),
+      patient: CODES.map((_, i) => ({ id: `p${i + 1}`, client_id: "client-uuid", code: `SYN-00${i + 1}` })),
+    };
+    const db = fakePostgrest(tables as never, {}, { maxRows: 2 });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: db.from }), storage } as never);
+    expect(await publishStudyDataset("STD901")).toEqual({ id: "sd-1", version: 1 });
+    expect(rpc).toHaveBeenCalledWith("assign_client_pseudonyms", { p_client_id: "client-uuid", p_patient_ids: ["p1", "p2", "p3", "p1"], p_patient_keys: ["syn-001", "syn-002", "syn-003", "patient:31"], p_term_keys: [] });
+  });
+});
+
 describe("the server's record of a checked workbook (data/checked-workbook.ts)", () => {
+  it("0059: sends the pseudonyms the workbook carries; a collision the database finds now is the build's refusal, in the lab's words", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/data/checked-workbook")>("@/lib/data/checked-workbook");
+    const message = "PX-02 is how this client also writes a patient code or patient term of its own (P.X 002): the client could take one person for another. Change that code or term in Admin (Patients or the order's sample registry) and build again.";
+    const serviceRpc = vi.fn(async () => ({ data: null, error: { code: "PX409", message } }));
+    vi.mocked(createServiceClient).mockReturnValue({ rpc: serviceRpc } as never);
+    await expect(actual.recordCheckedWorkbook({ userId: "u-operator", studyId: "study-uuid", version: 1, sha256: "a".repeat(64), pseudonyms: ["PX-01", "PX-02"] })).rejects.toThrow(`Not published: ${message}`);
+    expect(serviceRpc).toHaveBeenCalledWith("record_checked_workbook", expect.objectContaining({ p_pseudonyms: ["PX-01", "PX-02"] }));
+    await expect(actual.recordCheckedWorkbook({ userId: "u-operator", orderId: "order-uuid", version: 1, sha256: "a".repeat(64), analysisSha256: "b".repeat(64), companionSha256: "c".repeat(64), pseudonyms: ["PX-02"] })).rejects.toThrow(`Not built: ${message}`);
+  });
+
   it("calls admin.record_checked_workbook with the service role; refuses when the service key is not configured", async () => {
     const actual = await vi.importActual<typeof import("@/lib/data/checked-workbook")>("@/lib/data/checked-workbook");
     const serviceRpc = vi.fn(async () => ({ data: "chk", error: null }));
     vi.mocked(createServiceClient).mockReturnValue({ rpc: serviceRpc } as never);
-    await actual.recordCheckedWorkbook({ userId: "u-operator", orderId: "order-uuid", version: 2, sha256: "a".repeat(64), analysisSha256: "b".repeat(64), companionSha256: "c".repeat(64) });
+    await actual.recordCheckedWorkbook({ userId: "u-operator", orderId: "order-uuid", version: 2, sha256: "a".repeat(64), analysisSha256: "b".repeat(64), companionSha256: "c".repeat(64), pseudonyms: [] });
     expect(serviceRpc).toHaveBeenCalledWith("record_checked_workbook", {
-      p_user: "u-operator", p_order_id: "order-uuid", p_study_id: null, p_version: 2, p_sha256: "a".repeat(64), p_analysis_sha256: "b".repeat(64), p_companion_sha256: "c".repeat(64),
+      p_user: "u-operator", p_order_id: "order-uuid", p_study_id: null, p_version: 2, p_sha256: "a".repeat(64), p_analysis_sha256: "b".repeat(64), p_companion_sha256: "c".repeat(64), p_pseudonyms: [],
     });
     serviceRpc.mockResolvedValueOnce({ data: null, error: { message: "a checked workbook is recorded for a lab writer only" } } as never);
-    await expect(actual.recordCheckedWorkbook({ userId: "u-x", studyId: "study-uuid", version: 1, sha256: "a".repeat(64) })).rejects.toThrow(/lab writer only.*Nothing was published/);
+    await expect(actual.recordCheckedWorkbook({ userId: "u-x", studyId: "study-uuid", version: 1, sha256: "a".repeat(64), pseudonyms: [] })).rejects.toThrow(/lab writer only.*Nothing was published/);
     vi.mocked(createServiceClient).mockReturnValue(null);
-    await expect(actual.recordCheckedWorkbook({ userId: "u-operator", studyId: "study-uuid", version: 1, sha256: "a".repeat(64) })).rejects.toThrow(/service key is not configured/);
+    await expect(actual.recordCheckedWorkbook({ userId: "u-operator", studyId: "study-uuid", version: 1, sha256: "a".repeat(64), pseudonyms: [] })).rejects.toThrow(/service key is not configured/);
   });
 });

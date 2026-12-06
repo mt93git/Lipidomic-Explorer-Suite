@@ -40,8 +40,10 @@ export function personOf(sample: PersonSample): string | null {
 // frontends/nexo-api/datasets.R api_dataset_read); then its visit's patient, else its own term.
 export const orderPersonOf = (sample: PersonSample): string | null => termKeyOf(sample.patient_term) ? personOf(sample) : null;
 
-// What admin.assign_client_pseudonyms is asked for: each person once, in the order first seen.
-export type PseudonymRequest = { patientIds: string[]; termKeys: string[] };
+// What admin.assign_client_pseudonyms is asked for: each person once, in the order first seen. patientTerms (0059,
+// Review 7): [patient id, term key] for each visit-linked sample whose own patient term names a person, so the database
+// gives that patient the term's earlier number, or refuses when the two were numbered apart.
+export type PseudonymRequest = { patientIds: string[]; termKeys: string[]; patientTerms?: [string, string][] };
 export function requestOf(people: (string | null)[]): PseudonymRequest {
   const seen = [...new Set(people.filter((person): person is string => Boolean(person)))];
   return {
@@ -110,13 +112,28 @@ export function assignClientPseudonyms(numbers: Record<string, number>, request:
   const patients = [...new Set(request.patientIds)].map((id, i) => ({ id, i })).sort((a, b) => registered(a.id) - registered(b.id) || a.i - b.i).map(item => item.id);
   for (const id of patients) {
     const person = `patient:${id}`, key = keyOf(id), term = key ? `term:${key}` : null;
-    if (person in out) {
-      if (term && !(term in out)) out[term] = out[person];
-      continue;
+    // 0059 (Review 7): the visit-linked samples' own terms, as admin.assign_client_pseudonyms reads them.
+    const own = [...new Set((request.patientTerms ?? []).filter(([pid, k]) => pid === id && k !== key).map(([, k]) => `term:${k}`))];
+    let link: string | null = null;
+    for (const t of own) {
+      if (!(t in out)) continue;
+      if (person in out ? out[t] === out[person] : false) continue;
+      if (!(person in out) && linked(out[t])) throw new Error(`one person would carry two pseudonyms: a sample of ${id} is written by the client as ${t.slice(5)}, which is already ${pseudonymOf(out[t])}, the pseudonym of another person; nothing was built`);
+      if (person in out || (link && out[link] !== out[t])) throw new Error(`one person would carry two pseudonyms: ${id} is ${pseudonymOf(out[person] ?? out[link!])}, and the client's own term ${t.slice(5)} of one of its samples is already ${pseudonymOf(out[t])}; nothing was built`);
+      link = t;
     }
-    if (term && term in out && !linked(out[term])) { out[person] = out[term]; continue; }
-    out[person] = fresh();
-    if (term && !(term in out)) out[term] = out[person];
+    // 0059 (Review 7 follow-up): a sample's own term not numbered yet that this request also numbers on its own (an
+    // unlinked sample) is recorded against the patient's number before any term-only entry is numbered (a later patient
+    // whose sample carries it is then refused above), as admin.assign_client_pseudonyms records it.
+    const wanted = own.filter(t => request.termKeys.includes(t.slice(5)));
+    const record = () => { for (const t of [term, ...wanted]) if (t && !(t in out)) out[t] = out[person]; };
+    if (person in out) { record(); continue; }
+    if (term && term in out && !linked(out[term])) {
+      if (link && out[link] !== out[term]) throw new Error(`one person would carry two pseudonyms: the code of ${id} is already ${pseudonymOf(out[term])} and the client's own term ${link.slice(5)} of one of its samples is already ${pseudonymOf(out[link])}; nothing was built`);
+      link = term;
+    }
+    out[person] = link ? out[link] : fresh();
+    record();
   }
   for (const key of request.termKeys) {
     const person = `term:${key}`;
@@ -138,7 +155,18 @@ export function orderPseudonymRequest(sciexNames: string[], registry: OrderRegis
   const entries = [...new Set(sciexNames.flatMap(name => registryEntryFor(name, registry) ?? []))];
   const long = entries.filter(entry => !entry.patient_id && (termKeyOf(entry.patient_term)?.length ?? 0) > TERM_KEY_MAX).map(entry => entry.code);
   if (long.length) throw new Error(`The PatientTerm of ${long.slice(0, 5).join(", ")}${long.length > 5 ? ` and ${long.length - 5} more` : ""} is longer than ${TERM_KEY_MAX} characters; shorten it in the sample registry. Nothing was built.`);
-  return requestOf(entries.map(orderPersonOf));
+  return { ...requestOf(entries.map(orderPersonOf)), patientTerms: patientTermsOf(entries.map(entry => ({ patientId: entry.patient_id ?? null, term: entry.patient_term }))) };
+}
+
+// 0059 (Review 7): each visit-linked sample's own patient term, by its patient ([patient id, term key], once each, in
+// the order first seen); a term that names no person or is too long to key is left out.
+export function patientTermsOf(samples: { patientId: string | null; term: string | null | undefined }[]): [string, string][] {
+  const seen = new Map<string, [string, string]>();
+  for (const { patientId, term } of samples) {
+    const key = patientId ? termKeyOf(term) : null;
+    if (patientId && key && key.length <= TERM_KEY_MAX) seen.set(`${patientId}\u0000${key}`, [patientId, key]);
+  }
+  return [...seen.values()];
 }
 
 // The registry the order dataset is built from: each sample's PatientTerm is its person's pseudonym (a sample that names

@@ -207,6 +207,8 @@ describe("live seam: the release contract through rpc and storage", () => {
       { user_id: "u-operator", display_name: "Lab Operator", role: "operator", archived_at: null },
     ],
     release_policy: [] as Record<string, unknown>[],
+    dataset_privacy: [] as Record<string, unknown>[],
+    checked_workbook: [] as Record<string, unknown>[],
   });
   let tables: ReturnType<typeof rows>;
   beforeEach(() => {
@@ -273,8 +275,12 @@ describe("live seam: the release contract through rpc and storage", () => {
       analysis_sha256: sha(analysis.bytes), analysis_size_bytes: analysis.bytes.byteLength, companion_sha256: sha(uploads[2].bytes), companion_size_bytes: uploads[2].bytes.byteLength,
       project_id: null, companion_path: null, released_at: null, archived_at: null, archived_reason: null, created_at: "2026-11-07T16:00:00Z",
     });
+    tables.dataset_privacy.push({ dataset_id: "ds-uuid", pseudonymised: true }); // built with pseudonyms (0058)
+    // checked by the Admin server under the current identifier scan (0059)
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 1, sha256: sha(full.bytes), identifier_scan: 1 });
     tables.signature.push({ id: "sig-1", dataset_id: "ds-uuid", user_id: "u-owner", role: "prepared", note: null, signed_at: "2026-11-07T16:10:00Z", archived_at: null },
       { id: "sig-2", dataset_id: "ds-uuid", user_id: "u-admin", role: "approved", note: "ok", signed_at: "2026-11-07T16:20:00Z", archived_at: null });
+    rpc.mockResolvedValue({ data: [], error: null }); // admin.signature_notes (0059): no notes
     const view = (await getDataset("ds-uuid"))!;
     expect(view.dataset).toMatchObject({ orderCode: "ORD048", orderTitle: "Example processing review", clientName: "Example Atlas", status: "built", version: 1, projectId: null, projectName: null });
     expect(view.dataset.provenance).toMatchObject({ sourceSha256: sha(sourceText), sciexOsVersion: "3.4.5", processingMethod: "Global v1", acceptedAt: "2026-11-07T15:00:00Z" });
@@ -336,11 +342,12 @@ describe("live seam: the release contract through rpc and storage", () => {
     (tables as Record<string, unknown[]>).visit = [{ id: "visit-1", patient_id: "pat-1", client_id: "client-uuid", day: 0, archived_at: null }];
     (tables as Record<string, unknown[]>).patient = [{ id: "pat-1", client_id: "client-uuid", code: "SYN-777" }]; // its person key goes with it (0058)
     expect(await buildDataset({ orderId: "order-uuid" })).toEqual({ datasetId: "ds-v1", version: 1 });
-    expect(given).toEqual([{ p_client_id: "client-uuid", p_patient_ids: ["pat-1"], p_patient_keys: ["syn-777"], p_term_keys: ["patient:31"] }]);
+    // 0059 (Review 7): the visit-linked sample's own term ("Subject one") goes with its patient, after the code's key.
+    expect(given).toEqual([{ p_client_id: "client-uuid", p_patient_ids: ["pat-1", "pat-1"], p_patient_keys: ["syn-777", "subject one"], p_term_keys: ["patient:31"] }]);
     expect(rpc.mock.calls.map(([name]) => name)).toEqual(["assign_client_pseudonyms", "build_dataset", "record_dataset_counts"]);
     const [full, analysis, companion] = uploads;
     // The server's record of the three files it built, stored and read back, made before build_dataset (which requires it).
-    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-admin", orderId: "order-uuid", version: 1, sha256: sha(full.bytes), analysisSha256: sha(analysis.bytes), companionSha256: sha(companion.bytes) });
+    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-admin", orderId: "order-uuid", version: 1, sha256: sha(full.bytes), analysisSha256: sha(analysis.bytes), companionSha256: sha(companion.bytes), pseudonyms: ["PX-07", "PX-04"] });
     expect(vi.mocked(recordCheckedWorkbook).mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[1]);
     for (const file of [full, analysis]) {
       expect(await sheetRows(file.bytes, "Metadata")).toEqual([
@@ -416,6 +423,70 @@ describe("live seam: the release contract through rpc and storage", () => {
     preexisting = (path, bytes) => (path.endsWith("/dataset-v1.xlsx") ? bytes : undefined);
     unreadable = path => path.endsWith("/dataset-v1.xlsx");
     await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/could not be read back/);
+  });
+  // Review 1 (deferred checklist): every client-readable cell is read for the client's patient codes AND patient terms,
+  // before anything is uploaded or recorded; the FullName keeps its agreed behaviour (it goes as registered).
+  it("refuses a build whose Group1Term or ReplicateTerm carries a patient term or code of the client, naming sheet, column and sample", async () => {
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "assign_client_pseudonyms"
+      ? { data: Object.fromEntries((args.p_term_keys as string[]).map((key, i) => [`term:${key}`, `PX-0${i + 1}`])), error: null } : databaseBuild(name, args));
+    accepted(shared([["B2026-031_001_ORD048-S001", "Unknown", "111"], ["B2026-031_002_ORD048-S002", "Unknown", "112"]]),
+      [{ code: "ORD048-S001", full_name: "P-31_D0" }, { code: "ORD048-S002", full_name: "Ctrl_2" }]);
+    Object.assign(tables.sample[0], { patient_term: "P-31" });
+    Object.assign(tables.sample[1], { patient_term: "Subject 9", group1_term: "pool with subject 9" });
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow("Not built: A patient code or patient term of this client is in Metadata Group1Term (ORD048-S002). An order dataset goes to the client with pseudonyms (PX-01, PX-02 ...), never with the client's patient codes or patient terms: change it where it comes from (the order's sample registry or the results file) and build again.");
+    expect(uploads).toEqual([]);
+    expect(recordCheckedWorkbook).not.toHaveBeenCalled();
+    // A lab patient code (admin.patient) in ReplicateTerm, too; the FullName P-31_D0 alone holds nothing (agreed).
+    Object.assign(tables.sample[1], { group1_term: "G", replicate_term: "syn 777" });
+    (tables as Record<string, unknown[]>).patient = [{ id: "pat-1", client_id: "client-uuid", code: "SYN-777" }];
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/^Not built: A patient code or patient term of this client is in Metadata ReplicateTerm \(ORD048-S002\)/);
+    Object.assign(tables.sample[1], { replicate_term: "2" });
+    expect(await buildDataset({ orderId: "order-uuid" })).toEqual({ datasetId: "ds-v1", version: 1 });
+  });
+  // Quick check 5: every attempt reads the client's codes and terms again; the record gets the pseudonyms the files carry.
+  it("rescans codes and terms on every attempt: a colliding code recorded during a retry stops the build; the check is recorded with the pseudonyms", async () => {
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name === "assign_client_pseudonyms") return { data: { "term:patient:31": "PX-04" }, error: null };
+      if (name === "build_dataset" && !tables.dataset.length) {
+        // Another build took v1 meanwhile, and intake recorded a code that spells PX-04.
+        tables.dataset.push({ id: "ds-other", order_id: "order-uuid", client_id: "client-uuid", version: 1, status: "built", created_at: "2026-11-08T12:00:00Z" });
+        (tables as Record<string, unknown[]>).patient = [{ id: "pat-9", client_id: "client-uuid", code: "PX 4" }];
+        return { data: null, error: { code: "PT409", message: "version 2 is next" } };
+      }
+      return databaseBuild(name, args);
+    });
+    Object.assign(tables.sample[0], { patient_term: "P-31" });
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/^Not built: PX-04 is how this client also writes a patient code or patient term of its own \(PX 4\)/);
+    expect(vi.mocked(recordCheckedWorkbook).mock.calls[0][0]).toMatchObject({ version: 1, pseudonyms: ["PX-04"] });
+    expect(recordCheckedWorkbook).toHaveBeenCalledTimes(1);
+  });
+  // Review 5: a version built before 0058 (no pseudonyms) is refused before signing, before release and before any notice.
+  it("refuses to sign or release a version built before client pseudonyms, before calling the database", async () => {
+    rpc.mockResolvedValue({ data: null, error: null });
+    tables.dataset.push({ id: "ds-old", order_id: "order-uuid", client_id: "client-uuid", version: 3, status: "built", storage_path: "x", sha256: "a".repeat(64), analysis_sha256: "b".repeat(64), companion_sha256: "c".repeat(64), created_at: "2026-11-08T12:00:00Z" });
+    tables.dataset_privacy.push({ dataset_id: "ds-old", pseudonymised: false });
+    await expect(signDataset({ datasetId: "ds-old", role: "prepared", note: null })).rejects.toThrow(/Dataset v3 was built before client pseudonyms.*Build a new version first/);
+    await expect(releaseDataset({ datasetId: "ds-old" })).rejects.toThrow(/Dataset v3 was built before client pseudonyms.*Build a new version first/);
+    expect(rpc).not.toHaveBeenCalled();
+    tables.dataset_privacy[0].pseudonymised = true;
+    // 0059 Review 1 follow-up: with pseudonyms, but its attestation predates the current identifier scan (0058's record).
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: "a".repeat(64), identifier_scan: null });
+    await expect(signDataset({ datasetId: "ds-old", role: "prepared", note: null })).rejects.toThrow(/Dataset v3 was checked before the current identifier check.*Build a new version first/);
+    await expect(releaseDataset({ datasetId: "ds-old" })).rejects.toThrow(/Dataset v3 was checked before the current identifier check.*Build a new version first/);
+    expect(rpc).not.toHaveBeenCalled();
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: "a".repeat(64), identifier_scan: 1 });
+    await signDataset({ datasetId: "ds-old", role: "prepared", note: null });
+    expect(rpc).toHaveBeenLastCalledWith("sign_dataset", { p_dataset_id: "ds-old", p_role: "prepared", p_note: null });
+  });
+  // Review 9 (0059): the API role reads no signature note from admin.signature; lab staff read them through
+  // admin.signature_notes, and the release page shows them as before.
+  it("reads signature notes through admin.signature_notes, never the note column", async () => {
+    tables.dataset.push({ id: "ds-n", order_id: "order-uuid", client_id: "client-uuid", result_file_id: "rf-uuid", version: 1, status: "built", storage_path: "x", sha256: "a".repeat(64), analysis_sha256: "b".repeat(64), companion_sha256: "c".repeat(64), created_at: "2026-11-08T12:00:00Z" });
+    tables.signature.push({ id: "sig-n", dataset_id: "ds-n", user_id: "u-owner", role: "prepared", note: "column not readable", signed_at: "2026-11-08T13:00:00Z", archived_at: null });
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "signature_notes"
+      ? { data: (args.p_dataset_ids as string[]).includes("ds-n") ? [{ id: "sig-n", note: "Synthetic note from the function" }] : [], error: null } : { data: null, error: null });
+    const view = (await getDataset("ds-n"))!;
+    expect(view.dataset.signatures.map(item => [item.id, item.note])).toEqual([["sig-n", "Synthetic note from the function"]]);
   });
   // Finding 7: two builds that read the same next version; the database refuses the stale one, which is built again.
   it("two concurrent builds record versions 1 and 2, and each file's Provenance carries its own database version", async () => {

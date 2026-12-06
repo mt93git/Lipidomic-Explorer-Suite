@@ -122,3 +122,57 @@ test('lab staff keep a board whose source was superseded; a client member and a 
   assert.equal(await checker.sourceAllowed('token-a', { project: projectA, workspace, origin }), false);
   assert.equal(await checker.dataset('token-staff', superseded, workspace), false); // a fresh load: released only
 });
+
+// Review 2 (docs/admin/nexo-client-enable-checklist.md): a board whose source is not known (a checkpoint saved outside
+// Collab, or whose Collab version row was pruned) is lab staff's only; missing ancestry no longer allows a client member.
+test('a board from a checkpoint without a known source is lab staff\'s only; a board without R data is not affected', async () => {
+  const checker = auth(), workspace = `nexo-client-${clientA}`, fromCheckpoint = '0a000000-0000-4000-8000-0000000000c2';
+  db.prepare("INSERT INTO projects (id, workspace, origin_kind, origin_id) VALUES (?, ?, 'checkpoint', 'chk-unknown')").run(fromCheckpoint, workspace);
+  assert.equal(await checker.sourceAllowed('token-staff', { project: fromCheckpoint, workspace }), true);
+  assert.equal(await checker.sourceAllowed('token-a', { project: fromCheckpoint, workspace }), false);
+  assert.equal(await checker.sourceAllowed('token-a', { project: projectA, workspace, origin: { checkpointId: 'chk-unknown' } }), false);
+  assert.equal(await checker.boardAllowed('token-a', null, workspace), false);
+  assert.equal(await checker.boardAllowed('token-staff', null, workspace), true);
+  await assert.rejects(checker.onAuthenticate({ token: 'token-a', documentName: fromCheckpoint }), { reason: 'dataset_not_found' });
+  await checker.onAuthenticate({ token: 'token-a', documentName: projectA }); // no origin: no R data, as before
+});
+
+// Quick check 6: a dataset decision cached for a caller scope is not reused once the caller's scope changed (the caller
+// and dataset caches expire independently): a cached lab staff allow does not survive a downgrade to client member.
+test('a cached staff allow does not survive a downgrade to client member', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const legacy = 'd6000000-0000-4000-8000-0000000000d6', person = '66666666-0000-4000-8000-000000000006';
+  const table = { 'token-moving': [{ caller: person, caller_view: 'staff', client_id: null }] };
+  const fake = await fakePostgrest(table, { datasets: [{ dataset_id: legacy, order_code: 'SYN006', version: 1, client_id: clientA,
+    storage_path: 'x.xlsx', sha256: '0'.repeat(64), members_prepare: true, pseudonymised: false }] });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {} });
+  const workspace = `nexo-client-${clientA}`;
+  assert.equal((await checker.caller('token-moving')).staff, true); // caller cached until +60 s
+  t.mock.timers.tick(30_000);
+  assert.equal(await checker.dataset('token-moving', legacy, workspace), true); // staff allow cached until +90 s
+  table['token-moving'] = [{ caller: person, caller_view: 'client', client_id: clientA }]; // Admin downgrades the person
+  t.mock.timers.tick(31_000); // the caller entry expired, the dataset entry did not
+  assert.equal(await checker.dataset('token-moving', legacy, workspace), false);
+  assert.equal(await checker.boardAllowed('token-moving', legacy, workspace), false);
+});
+
+// Quick check 6 (review U12, item 8): an answer is allowed, and cached, only when its user, its view (staff or client)
+// and its client match the CURRENT caller. A fresh 'staff' row for a client caller is a denial and is not cached; so is
+// a client row for a client the caller is not a member of.
+test('a fresh staff row for a client caller, or a row of another client, is a denial and is not cached', async t => {
+  const dataset = 'd8000000-0000-4000-8000-0000000000d8';
+  const row = { dataset_id: dataset, order_code: 'SYN008', version: 1, client_id: clientA, storage_path: 'x.xlsx', sha256: '0'.repeat(64), members_prepare: true };
+  let tamper = rows => rows.map(r => ({ ...r, caller_view: 'staff' }));
+  const fake = await fakePostgrest(callers, { datasets: [row], tamper: rows => tamper(rows) });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {} });
+  const workspace = `nexo-client-${clientA}`, origin = { adminDatasetId: dataset };
+  assert.equal(await checker.dataset('token-a', dataset, workspace), false);
+  assert.equal(await checker.sourceAllowed('token-a', { project: projectA, workspace, origin }), false);
+  tamper = rows => rows.map(r => ({ ...r, client_id: clientB }));
+  assert.equal(await checker.dataset('token-a', dataset, `nexo-client-${clientB}`), false); // not a member of B
+  tamper = rows => rows;
+  assert.equal(await checker.dataset('token-a', dataset, workspace), true); // the denials above were not cached
+  assert.equal(fake.calls.filter(c => c.url === '/rpc/nexo_dataset_for_caller').length, 4);
+});

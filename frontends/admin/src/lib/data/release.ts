@@ -17,11 +17,12 @@ import { DataError, stageFromDb } from "../samples";
 import { applyDemoState, demoOrderSamples, type DemoState } from "../samples-demo";
 import { requireWorkspace } from "../session";
 import { createAdminClient } from "../supabase/server";
-import { collisionProblem, orderPseudonymRequest, pseudonymCollisions, withPseudonyms, type OrderRegistryEntry, type PseudonymRequest } from "../pseudonym";
+import { collisionProblem, orderPseudonymRequest, pseudonymCollisions, pseudonymNumberIn, withPseudonyms, type OrderRegistryEntry, type PseudonymRequest } from "../pseudonym";
 import { readDemoState, readDemoWorkbook, storeDemoWorkbook, writeDemoState, writeDemoStudies } from "./demo-store";
 import { notify, requesterOf } from "./notifications";
 import { assignLivePseudonyms, demoClientPseudonyms, visitPatients } from "./pseudonyms";
 import { recordCheckedWorkbook } from "./checked-workbook";
+import { identifierHits, identifierProblem } from "../identifier-check";
 import { demoStudyState, readPaged } from "./study-intake";
 
 export { DataError };
@@ -130,7 +131,7 @@ type DatasetRow = {
   project_id: string | null; companion_path: string | null; released_at: string | null; archived_at: string | null; archived_reason: string | null; created_at: string;
   sample_count?: number | null; lipid_count?: number | null;
 };
-type SignatureRow = { id: string; dataset_id: string; user_id: string; role: SignerRole; note: string | null; signed_at: string };
+type SignatureRow = { id: string; dataset_id: string; user_id: string; role: SignerRole; signed_at: string };
 type ExclusionRow = { id: string; sample_id: string; reason: string; decided_by: string | null; created_at: string; archived_at: string | null; archived_reason: string | null;
   sample: { order_id: string; sample_code: string } | { order_id: string; sample_code: string }[] | null };
 type StaffRow = { user_id: string; display_name: string | null; role: LabRole };
@@ -182,7 +183,8 @@ async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["sc
     db.from("order").select(orderSelect).in("id", unique(rows.map(row => row.order_id))),
     db.from("client").select("id, name").in("id", unique(rows.map(row => row.client_id))),
     db.from("result_file").select("id, order_id, status, sha256, storage_path, sciex_os_version, processing_method, accepted_at").in("id", unique(rows.map(row => row.result_file_id))),
-    db.from("signature").select("id, dataset_id, user_id, role, note, signed_at").in("dataset_id", ids).is("archived_at", null).order("signed_at"),
+    // 0059 (Review 9): the note column is not readable with the API role; lab staff read notes below.
+    db.from("signature").select("id, dataset_id, user_id, role, signed_at").in("dataset_id", ids).is("archived_at", null).order("signed_at"),
     // The QC review's decisions on these clients' samples (withdrawn ones too: what was in force at each build counts).
     db.from("exclusion").select("id, sample_id, reason, decided_by, created_at, archived_at, archived_reason, sample:sample(order_id, sample_code)").in("client_id", unique(rows.map(row => row.client_id))),
   ]);
@@ -199,6 +201,7 @@ async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["sc
   const clientById = new Map(((clients.data ?? []) as unknown as ClientRow[]).map(row => [row.id, row]));
   const fileById = new Map(((files.data ?? []) as unknown as ResultFileRow[]).map(row => [row.id, row]));
   const signed = (signatures.data ?? []) as unknown as SignatureRow[];
+  const notes = await signatureNotes(db, ids);
   const decisions = ((exclusions.data ?? []) as unknown as ExclusionRow[]).flatMap(item => {
     const sample = Array.isArray(item.sample) ? item.sample[0] : item.sample;
     if (!sample) return [];
@@ -224,13 +227,25 @@ async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["sc
       companion: fileOf("companion", row.companion_sha256, row.companion_size_bytes, row.companion_path ?? paths?.companion ?? null, COMPANION_SHEETS),
       provenance: { sourceSha256: file?.sha256 ?? null, sciexOsVersion: file?.sciex_os_version ?? null, processingMethod: file?.processing_method ?? null, acceptedAt: file?.accepted_at ?? null, headers: null },
       signatures: signed.filter(signature => signature.dataset_id === row.id).map(signature => ({
-        id: signature.id, userId: signature.user_id, name: people.find(item => item.userId === signature.user_id)?.name ?? shortId(signature.user_id), role: signature.role, note: signature.note, signedAt: signature.signed_at,
+        id: signature.id, userId: signature.user_id, name: people.find(item => item.userId === signature.user_id)?.name ?? shortId(signature.user_id), role: signature.role, note: notes.get(signature.id) ?? null, signedAt: signature.signed_at,
       })),
       exclusions: exclusionsAt(decisions.filter(item => item.orderId === row.order_id), row.created_at),
       archivedAt: row.archived_at, archivedReason: row.archived_reason,
       samples: row.sample_count ?? null, lipids: row.lipid_count ?? null,
     };
   });
+}
+// The notes of these versions' signatures (admin.signature_notes, lab staff only; 0059: it also returns retraction
+// reasons, which the API role no longer reads from admin.signature; the page lists live signatures only), in slices of
+// 100 ids.
+async function signatureNotes(db: ReturnType<Awaited<ReturnType<typeof client>>["schema"]>, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await db.rpc("signature_notes", { p_dataset_ids: ids.slice(i, i + 100) });
+    if (error) throw refusal(error);
+    for (const row of (data ?? []) as { id: string; note: string | null; archived_reason?: string | null }[]) if (row.note !== null) out.set(row.id, row.note);
+  }
+  return out;
 }
 const liveVersion = (record: DatasetRecord): VersionSummary => ({ id: record.id, version: record.version, status: record.status, signatures: record.signatures.length, releasedAt: record.releasedAt, projectId: record.projectId });
 
@@ -354,6 +369,17 @@ function refuseCollisions(match: SampleMatch, codesAndTerms: (string | null | un
   const problem = collisionProblem(pseudonymCollisions(match.metadata.flatMap(item => item.PatientTerm ? [String(item.PatientTerm)] : []), codesAndTerms));
   if (problem) throw new DataError(`Not built: ${problem}`);
 }
+// The pseudonyms the build writes (PatientTerm; an empty or NA term stays as registered): what admin.record_checked_workbook
+// rechecks (0059, Quick check 5).
+const pseudonymsOf = (match: SampleMatch) => [...new Set(match.metadata.flatMap(item => item.PatientTerm && pseudonymNumberIn(String(item.PatientTerm)) !== null ? [String(item.PatientTerm)] : []))];
+// The shared identifier check of the built workbook (0059, Review 1; lib/identifier-check.ts): no client-readable cell may
+// carry one of the client's patient codes or patient terms (the FullName goes as registered, as agreed). Throws the
+// lab's wording; nothing is uploaded or recorded.
+async function refuseIdentifiers(bytes: Buffer, orderCode: string, codesAndTerms: (string | null | undefined)[]) {
+  const problem = identifierProblem(await identifierHits(bytes, { texts: codesAndTerms, orderCodes: [orderCode] }), "An order dataset",
+    "change it where it comes from (the order's sample registry or the results file) and build again.");
+  if (problem) throw new DataError(`Not built: ${problem}`);
+}
 // Every patient code and sample patient term of the client (lab staff read both), page by page.
 async function liveCodesAndTerms(db: Parameters<typeof visitPatients>[0], clientId: string) {
   const codes = await readPaged<{ id: string; code: string }>(() => db.from("patient").select("id, code").eq("client_id", clientId).order("id"));
@@ -388,12 +414,14 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
     const pseudonyms = demoClientPseudonyms(studies, order.clientId);
     const match = matchSamples(names, await pseudonymised(names, people, pseudonyms.assign));
     const clientOrders = applyDemoState(demoOrders, state).filter(item => item.clientId === order.clientId);
-    refuseCollisions(match, [...studies.patients.filter(patient => patient.clientId === order.clientId).map(patient => patient.code),
-      ...clientOrders.flatMap(item => demoOrderSamples(item, state).map(sample => sample.patient_term))]);
+    const codesAndTerms = [...studies.patients.filter(patient => patient.clientId === order.clientId).map(patient => patient.code),
+      ...clientOrders.flatMap(item => demoOrderSamples(item, state).map(sample => sample.patient_term))];
+    refuseCollisions(match, codesAndTerms);
     const version = (state.datasets ?? []).filter(dataset => dataset.orderCode === order.code).reduce((max, dataset) => Math.max(max, dataset.version), 0) + 1;
     const sciexOsVersion = "3.4.5 (example)";
     const processingMethod = "Example processing method";
     const built = await buildDatasetFiles({ sourceText, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version), sciexOsVersion, processingMethod, sampleCodes: match.sampleCodes });
+    await refuseIdentifiers(built.full.bytes, order.code, codesAndTerms);
     const strip = (file: BuiltFile) => ({ sha256: file.sha256, sizeBytes: file.sizeBytes, sheets: file.sheets });
     const result = recordBuild(state, {
       order, actor: demoActor(session, input.actorId), now: new Date(), id: randomUUID(),
@@ -432,7 +460,6 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
   const people: OrderRegistryEntry[] = registry.map((entry, i) => ({ ...entry, patient_id: patientOf.get(sampleRows[i].visit_id ?? "") ?? null }));
   const named = await pseudonymised(names, people, request => assignLivePseudonyms(db, row.client_id, request, refusal));
   const match = matchSamples(names, named);
-  refuseCollisions(match, await liveCodesAndTerms(db, row.client_id));
 
   // The version is written into the files, so it is fixed before they are built: build_dataset refuses the files
   // under the order lock (PT409) when another build took that version meanwhile, and they are built again.
@@ -444,6 +471,11 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
       sourceText, sourceSha256: accepted.sha256, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version),
       sciexOsVersion: accepted.sciex_os_version, processingMethod: accepted.processing_method, sampleCodes: match.sampleCodes,
     });
+    // 0059 (Quick check 5, Review 1): the client's codes and terms read again on every attempt (intake never waits for a
+    // build), then the pseudonyms and every client-readable cell checked against them, before anything is uploaded.
+    const codesAndTerms = await liveCodesAndTerms(db, row.client_id);
+    refuseCollisions(match, codesAndTerms);
+    await refuseIdentifiers(built.full.bytes, row.code, codesAndTerms);
     const paths = datasetPaths(row.client_id, row.code, { full: built.full.sha256, analysis: built.analysis.sha256, companion: built.companion.sha256 });
     const files = [{ path: paths.full, bytes: built.full.bytes }, { path: paths.analysis, bytes: built.analysis.bytes }, { path: paths.companion, bytes: built.companion.bytes }];
     // If anything below fails (a stale version included), this attempt's own uploads are removed again (0012).
@@ -451,7 +483,7 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
       // 0058: the server's record of the three files it built with pseudonyms, once Storage holds exactly them at their
       // canonical paths; build_dataset refuses any others.
       await verifyStored("admin-files", files);
-      await recordCheckedWorkbook({ userId: session.userId, orderId: row.id, version, sha256: built.full.sha256, analysisSha256: built.analysis.sha256, companionSha256: built.companion.sha256 });
+      await recordCheckedWorkbook({ userId: session.userId, orderId: row.id, version, sha256: built.full.sha256, analysisSha256: built.analysis.sha256, companionSha256: built.companion.sha256, pseudonyms: pseudonymsOf(match) });
       const { data, error } = await db.rpc("build_dataset", {
         p_order_id: row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,
         p_analysis_sha256: built.analysis.sha256, p_analysis_size_bytes: built.analysis.sizeBytes,
@@ -526,11 +558,37 @@ export async function listDatasets(): Promise<DatasetRecord[]> {
   return (await liveRecords(db, (rows.data ?? []) as unknown as DatasetRow[], people)).sort(byOrderAndVersion);
 }
 
+// 0059 (Review 5): a version built before client pseudonyms (0058; admin.dataset_privacy false or no row) is never
+// signed or released; nor (Review 1 follow-up) a version whose files the Admin server attested before the current
+// identifier check (admin.checked_workbook.identifier_scan null: recorded before 0059's scan of every client-readable
+// cell). The database refuses both too (admin.sign_dataset / release_dataset). Checked here first, so the lab reads what
+// to do and nothing is called or announced.
+async function refuseUnpseudonymised(db: ReturnType<Awaited<ReturnType<typeof client>>["schema"]>, datasetId: string): Promise<void> {
+  const [found, privacy] = await Promise.all([
+    db.from("dataset").select("id, version, order_id, sha256").eq("id", datasetId).maybeSingle(),
+    db.from("dataset_privacy").select("dataset_id, pseudonymised").eq("dataset_id", datasetId).maybeSingle(),
+  ]);
+  if (found.error) throw refusal(found.error);
+  if (privacy.error) throw refusal(privacy.error);
+  const dataset = found.data as unknown as { version: number; order_id: string; sha256: string } | null;
+  if (!dataset) return;
+  if ((privacy.data as unknown as { pseudonymised: boolean } | null)?.pseudonymised !== true) {
+    throw new DataError(`Dataset v${dataset.version} was built before client pseudonyms: its workbook carries patient terms and the client would see nothing. Build a new version first (Build dataset), then sign and release that one.`);
+  }
+  const checked = await db.from("checked_workbook").select("id").eq("order_id", dataset.order_id).eq("version", dataset.version).eq("sha256", dataset.sha256)
+    .not("identifier_scan", "is", null).limit(1);
+  if (checked.error) throw refusal(checked.error);
+  if (!(checked.data ?? []).length) {
+    throw new DataError(`Dataset v${dataset.version} was checked before the current identifier check (every client-readable cell for the client's patient codes and patient terms). Build a new version first (Build dataset), then sign and release that one.`);
+  }
+}
+
 // admin.sign_dataset(p_dataset_id, p_role, p_note) returns uuid
 export async function signDataset(input: { datasetId: string; role: SignerRole; note: string | null; actorId?: string }): Promise<void> {
   const note = input.note?.trim() || null;
   if (!live()) return demoWrite((state, actor) => ({ state: recordSignature(state, { datasetId: input.datasetId, actor, role: input.role, note, now: new Date(), id: randomUUID() }), result: undefined }), input.actorId);
   await staffSession();
+  await refuseUnpseudonymised((await client()).schema("admin"), input.datasetId);
   await rpc("sign_dataset", { p_dataset_id: input.datasetId, p_role: input.role, p_note: note });
 }
 // admin.release_dataset(p_dataset_id, p_companion_path) (0030): the signed version becomes released. Nexo opens
@@ -554,6 +612,7 @@ export async function releaseDataset(input: { datasetId: string; actorId?: strin
   const dataset = row.data as unknown as DatasetRow | null;
   if (!dataset) throw new DataError("That dataset was not found.");
   if (dataset.status !== "built") throw new DataError(`Dataset v${dataset.version} is already ${dataset.status}.`);
+  await refuseUnpseudonymised(db, dataset.id);
   const order = await db.from("order").select(orderSelect).eq("id", dataset.order_id).maybeSingle();
   if (order.error) throw refusal(order.error);
   const code = (order.data as unknown as OrderRow | null)?.code;

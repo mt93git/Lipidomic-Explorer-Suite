@@ -12,9 +12,12 @@ import { createRoles } from '../src/roles.mjs';
 import { admission } from "../src/admission.mjs";
 import { register } from '../src/commits.mjs';
 import { start } from '../src/server.mjs';
+import { knownAncestry } from './ancestry.mjs';
 
 const client = 'cccccccc-0000-4000-8000-00000000000c';
 const workspace = `nexo-client-${client}`;
+// The client's dataset the test checkpoint was saved from (its boards are the client's, test/ancestry.mjs).
+const dataset = 'dddddddd-0000-4000-8000-00000000000d';
 const ids = { staff: '44444444-0000-4000-8000-000000000004', owner: '11111111-0000-4000-8000-000000000001',
   member: '22222222-0000-4000-8000-000000000002' };
 const callers = {
@@ -32,8 +35,9 @@ const people = { [client]: [
 
 
 async function setup(t, options = {}) {
-  const admin = await fakePostgrest(callers, { people });
+  const admin = await fakePostgrest(callers, { people, datasets: [{ dataset_id: dataset, client_id: client }] });
   const r = await fakeR();
+  options = { dbPath: knownAncestry(t, { workspace, dataset, checkpoint: 'synthetic-checkpoint' }), ...options };
   const server = await start({ port: 0, dbPath: ':memory:', restUrl: admin.url, anonKey: 'anon-test', apiUrl: r.url, serviceSecret: 'synthetic-secret', ...options });
   t.after(async () => { await server.close(); await r.close(); await admin.close(); });
   const http = (method, path, token, body) => fetch(`${server.httpUrl}/collab/projects${path}`, { method,

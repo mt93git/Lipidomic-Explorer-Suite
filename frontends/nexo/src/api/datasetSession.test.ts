@@ -26,6 +26,10 @@ describe('interpretDatasetResponse', () => {
   ])('says clearly what a %i means', (status, body, message) => {
     expect(() => interpretDatasetResponse(status, body)).toThrow(message);
   });
+  // Review U12, item 6: Start tells a retired source (an existing board may still open it on its shared session) by code.
+  it('names the refusal\'s code on the error it throws', () => {
+    expect(() => interpretDatasetResponse(404, { error: 'dataset_not_found', message: 'x' })).toThrow(expect.objectContaining({ code: 'dataset_not_found', message: d.notFound }));
+  });
   it('passes Team\'s refusal through on another 422', () => {
     expect(() => interpretDatasetResponse(422, { error: 'unprocessable', message: 'Fewer than two lipids pass detection.' })).toThrow('Fewer than two lipids pass detection.');
   });

@@ -2,7 +2,7 @@
 
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { answerOrderRequest } from "@/lib/data/order-requests";
-import { retireDeliverable, setDeliverableVisibility } from "@/lib/data/deliverables";
+import { confirmDeliverable, retireDeliverable, setDeliverableVisibility } from "@/lib/data/deliverables";
 import { addOrderToStudy } from "@/lib/data/studies";
 import { parseDeclineReason } from "@/lib/order-request";
 import { DataError } from "@/lib/samples";
@@ -69,6 +69,11 @@ async function changeDeliverable(form: FormData, change: (id: string) => Promise
 export async function setDeliverableVisibilityAction(_previous: AnswerState, form: FormData): Promise<AnswerState> {
   const visible = form.get("visible") === "true";
   return changeDeliverable(form, id => setDeliverableVisibility(id, visible), visible ? "shown" : "hidden");
+}
+
+// 0059 (Review 9): the lab's own check of a file on a dataset version (admin.confirm_deliverable; lab writers).
+export async function confirmDeliverableAction(_previous: AnswerState, form: FormData): Promise<AnswerState> {
+  return changeDeliverable(form, id => confirmDeliverable(id), "confirmed");
 }
 
 export async function retireDeliverableAction(_previous: AnswerState, form: FormData): Promise<AnswerState> {

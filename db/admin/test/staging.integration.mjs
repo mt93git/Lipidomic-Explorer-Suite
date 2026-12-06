@@ -81,7 +81,8 @@ async function recordChecked(user, args) {
     method: 'POST',
     headers: { apikey: env.SERVICE_KEY, Authorization: `Bearer ${env.SERVICE_KEY}`, 'Content-Profile': 'admin', 'Accept-Profile': 'admin', 'Content-Type': 'application/json' },
     body: JSON.stringify({ p_user: user.id, p_order_id: args.p_order_id ?? null, p_study_id: null, p_version: args.p_expected_version,
-      p_sha256: args.p_sha256, p_analysis_sha256: args.p_analysis_sha256, p_companion_sha256: args.p_companion_sha256 }),
+      p_sha256: args.p_sha256, p_analysis_sha256: args.p_analysis_sha256, p_companion_sha256: args.p_companion_sha256,
+      p_pseudonyms: args.pseudonyms ?? [] }), // 0059: the pseudonyms the files carry (none in this run's synthetic files)
   });
   if (!res.ok) throw new Error(`record_checked_workbook: ${res.status} ${await res.text()}`);
 }

@@ -73,7 +73,8 @@ export async function start({ port, dbPath, restUrl, anonKey, path = '/collab', 
       const meta = connection.document.getMap('meta');
       const project = engine && meta.has('origin') ? meta.get('project') : null;
       // An existing board: lab staff keep it whatever its source became; a client member while Admin allows the version.
-      if (project) engine.connect(connection.document, context.userId, (id, workspace) => auth.boardAllowed(context.token, id, workspace), `${socketId}:${documentName}`)
+      if (project) engine.connect(connection.document, context.userId, (id, workspace) => auth.boardAllowed(context.token, id, workspace), `${socketId}:${documentName}`,
+        async () => (await auth.caller(context.token)).staff) // Quick check 2: a rebuild for lab staff reads a retired source
         .catch(e => {
           console.warn(JSON.stringify({ engine: e.code ?? e.message, project }));
           // Admin 0058: a person not allowed the board's source version does not stay on it (admission refuses it first).

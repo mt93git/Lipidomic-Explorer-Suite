@@ -181,6 +181,7 @@ describe("live seam", () => {
     expect((await listQcOrders()).map(order => [order.code, order.sampleCount, order.exclusionCount])).toEqual([["ORD048", 2, 1]]);
   });
   it("a dataset version lists the exclusions in force at its build, with the decider's name", async () => {
+    rpc.mockResolvedValue({ data: [], error: null }); // admin.signature_notes (0059): no notes
     const [record] = await listDatasets();
     expect(record.exclusions).toEqual([{ sampleCode: "ORD048-S002", reason: "ORD048-S002 reason", decidedBy: "Lab Operator", decidedAt: "2026-11-10T11:00:00Z" }]);
   });

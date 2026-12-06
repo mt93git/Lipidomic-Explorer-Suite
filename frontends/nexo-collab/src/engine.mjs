@@ -33,7 +33,8 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       });
       // An answer without a body (R or a proxy in between) is no answer, not a JSON error; a refusal then says its status.
       const text = await response.text(), value = text ? JSON.parse(text) : {};
-      const failure = () => Object.assign(new Error(value.message ?? value.error ?? `R answered ${response.status}`), { status: response.status, code: value.error });
+      const failure = () => Object.assign(new Error(value.message ?? value.error ?? `R answered ${response.status}`), { status: response.status, code: value.error,
+        ...(typeof value.source === 'string' && { source: value.source }) }); // checkpoint_source: the source R recorded
       // capacity: no worker for the project yet; busy: R's api_exclusive held by another request, retried with the
       // same intent id until BUSY_DEADLINE after the first ask.
       if (response.status === 503 && (value.error === 'capacity' || value.error === 'busy')) {
@@ -61,14 +62,14 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     call(state, `/sessions/${encodeURIComponent(id)}/lease`, { connections, inFlight: 0 });
   // Who an open is for (third review of 2026-12-05, finding 8): the person acting (`by`, a re-preparation), else a
   // person still connected whom Admin still allows the source (recovery), newest connection first; never the stored
-  // answer of whoever connected last. Sets state.actor to that person. Throws dataset_not_found when nobody is allowed,
-  // or Admin's own error when it could not answer for anyone.
+  // answer of whoever connected last. Sets state.actor to that person and answers it. Throws dataset_not_found when
+  // nobody is allowed, or Admin's own error when it could not answer for anyone.
   async function authorise(state, source, workspace, by) {
     const candidates = by ? [by] : [...state.people.values()].reverse();
     let failure = null;
     for (const person of candidates) {
       try {
-        if (await person.allowed?.(source, workspace)) { state.actor = person.actor; return; }
+        if (await person.allowed?.(source, workspace)) { state.actor = person.actor; return person; }
       } catch (error) { failure ??= error; }
     }
     throw failure && !by && candidates.length ? failure : notAllowed();
@@ -84,12 +85,31 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     // the board's source dataset in its workspace (`allowed`, auth.mjs dataset(); Admin 0058: a client never a version
     // without pseudonyms). Without that answer nothing is opened.
     const source = originSource(origin);
-    if (source) await authorise(state, source, meta.get('workspace'), by);
+    const person = source ? await authorise(state, source, meta.get('workspace'), by) : null;
+    // Rebuilding a board that already had an R session (recovery, a re-preparation) from its Admin dataset for lab staff
+    // (Quick check 2): R reads it with the staff reopen read (Admin 0060, which checks the actor is lab staff now), so a
+    // superseded or withdrawn source still opens. A project's first open is a fresh load: released-only, as for anyone
+    // else. A failed answer is no staff answer.
+    const reopen = !checkpointId && !!origin.adminDatasetId && meta.has('session') &&
+      await Promise.resolve(person?.staff?.()).catch(() => false) === true;
     // A checkpoint session carries no dataset of its own in R: the source goes with it, so R's person reads check it too.
     const body = checkpointId ? { checkpointId, collab: { ...collab, ...(source && { source }) } } : {
-      ...(origin.adminDatasetId ? { adminDatasetId: origin.adminDatasetId } : { datasetId: origin.datasetId }), settings: settings ?? origin.settings, collab,
+      ...(origin.adminDatasetId ? { adminDatasetId: origin.adminDatasetId } : { datasetId: origin.datasetId }), settings: settings ?? origin.settings,
+      collab: { ...collab, ...(reopen && { reopen: 'staff' }) },
     };
-    const opened = await call(state, checkpointId ? '/sessions' : '/datasets/sessions', body);
+    let opened;
+    try {
+      opened = await call(state, checkpointId ? '/sessions' : '/datasets/sessions', body);
+    } catch (error) {
+      // R records the source of every checkpoint saved since Review 2 and opens one only with that source named (409
+      // checkpoint_source). A board that did not know it (a pruned version row, a checkpoint saved outside Collab) takes
+      // it once the person the session is for is allowed it; a board whose own source differs opens nothing.
+      if (!checkpointId || error.status !== 409 || error.code !== 'checkpoint_source' || typeof error.source !== 'string') throw error;
+      if (source) throw notAllowed();
+      await authorise(state, error.source, meta.get('workspace'), by);
+      write(state, { origin: { ...meta.get('origin'), sourceDatasetId: error.source } });
+      opened = await call(state, '/sessions', { checkpointId, collab: { ...collab, source: error.source } });
+    }
     if (!opened) return;
     const prefix = `/sessions/${encodeURIComponent(opened.sessionId)}`;
     const board = state.doc.getMap('nexo');
@@ -146,9 +166,21 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     }
   }
   return {
+    /** Review U12, item 2: the source dataset R recorded for checkpoint `checkpointId` of `workspace` (GET
+     *  /checkpoints/<id>/source with a service identity for the project about to be made, `actor` the person asking),
+     *  or null: none recorded, not found there, or R could not answer. */
+    async checkpointSource({ workspace, project, actor, checkpointId }) {
+      try {
+        const response = await fetch(`${base.href.replace(/\/$/, '')}/api/v1/checkpoints/${encodeURIComponent(checkpointId)}/source`, {
+          signal: AbortSignal.timeout(10_000), headers: { 'X-Nexo-Service-Token': serviceToken({ workspace, project, actor, secret }) } });
+        const value = response.ok ? await response.json() : null;
+        return typeof value?.source === 'string' && value.source ? value.source : null;
+      } catch { return null; }
+    },
     /** `allowed(datasetId, workspace)`: whether the person connecting may have that Admin dataset on a board of that
-     *  workspace; `key` names the connection (disconnect(project, key) forgets it). */
-    connect(doc, actor, allowed, key = Symbol('connection')) {
+     *  workspace; `key` names the connection (disconnect(project, key) forgets it); `staff()`: whether that person is lab
+     *  staff now (Quick check 2: a rebuild of the board's dataset session for them uses the staff reopen read). */
+    connect(doc, actor, allowed, key = Symbol('connection'), staff) {
       const project = doc.getMap('meta').get('project');
       let state = projects.get(project);
       if (!state) { state = { doc, actor, connections: 0, people: new Map(), left: new Set(), tail: Promise.resolve() }; projects.set(project, state); }
@@ -164,7 +196,7 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
           throw notAllowed();
         }
         // A connection that already left (its disconnect ran before this job) is never one recovery may ask.
-        if (!state.left.delete(key)) { state.people.delete(key); state.people.set(key, { actor, allowed }); }
+        if (!state.left.delete(key)) { state.people.delete(key); state.people.set(key, { actor, allowed, staff }); }
         state.actor = actor;
         return renew(state);
       });
@@ -177,7 +209,7 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       if (!state.connections) { clearInterval(state.timer); state.timer = null; state.wake?.(); }
     },
     renew(project) { const state = projects.get(project); return queue(state, () => renew(state)); },
-    /** Runs fn({doc, call, revision, reopen(settings, by)}) (by: { actor, allowed } of the person acting) on the project's queue, after every earlier open, renewal and intent. The number
+    /** Runs fn({doc, call, revision, reopen(settings, by)}) (by: { actor, allowed, staff? } of the person acting) on the project's queue, after every earlier open, renewal and intent. The number
      *  of these jobs waiting or running is meta.engineQueue (the client's "Engine busy · N queued"). */
     run(project, fn) {
       const state = projects.get(project);
