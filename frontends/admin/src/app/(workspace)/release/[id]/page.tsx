@@ -7,8 +7,8 @@ import { DataError, getDataset, readDatasetWorkbook, type DatasetFile, type Data
 import { withBasePath } from "@/lib/base-path";
 import { formatLabInstant } from "@/lib/lab-time";
 import {
-  datasetStatusLabels, formatBytes, isEligibleSigner, labRoleLabels, mayOpenInNexo, nexoDatasetLink, pendingSigners, personTurn, releaseButtonLabel, releaseDestination,
-  releaseProgress, signerRoleLabels, signerRoles, signersRule, type LabPerson,
+  datasetStatusLabels, formatBytes, isEligibleSigner, labRoleLabels, mayOpenInNexo, nexoDatasetLink, releaseButtonLabel, releaseDestination,
+  signerRoleLabels, signerRoles, signersRule, versionTurn, type LabPerson,
 } from "@/lib/release";
 import { PREVIEW_SHEETS, previewSheet, previewSheetName, type SheetPreview } from "@/lib/workbook-preview";
 import { requireWorkspace } from "@/lib/session";
@@ -90,16 +90,12 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
   const view = await getDataset(id);
   if (!view) notFound();
   const { dataset, policy, people, me, versions, demoActors } = view;
-  const progress = releaseProgress(policy, dataset.signatures, people);
   const eligible = (person: LabPerson | null | undefined) => isEligibleSigner(policy, person);
-  // Demo: whom the Release button acts as, the last eligible demo person who signed (the countersigner).
-  const lastSigner = [...dataset.signatures].reverse().map(item => demoActors?.find(person => person.userId === item.userId)).find(eligible);
-  const demoReleaser = lastSigner ?? demoActors?.find(eligible) ?? demoActors?.[0];
-  // Whose turn: the signed-in person; in the demo, the demo releaser once the count is met, else any pending demo signer.
-  const pending = dataset.status === "built" && !progress.met ? pendingSigners(policy, dataset.signatures, people) : [];
-  const demoPending = demoActors ? pendingSigners(policy, dataset.signatures, demoActors) : [];
-  const turn = personTurn({ status: dataset.status, policy, signatures: dataset.signatures, people, person: demoActors ? (progress.met ? demoReleaser : demoPending[0] ?? demoReleaser) : me });
-  const canSignAs = (person: LabPerson) => demoActors ? demoPending.some(item => item.userId === person.userId) : turn.action === "sign" && person.userId === me?.userId;
+  // De quién es el turno (A3-14, revisión u20): la misma regla que la cuenta junto a Release en el menú (versionTurn).
+  // Quien entra; en el demo, quien libera (la última persona de ejemplo elegible que firmó) cuando la cuenta se cumple,
+  // si no cualquier firmante de ejemplo pendiente. Una versión descartada no es turno de nadie.
+  const { progress, turn, pending, signers, releaser: demoReleaser } = versionTurn({ status: dataset.status, archivedAt: dataset.archivedAt, policy, signatures: dataset.signatures, people, me, demoActors });
+  const canSignAs = (person: LabPerson) => signers.some(item => item.userId === person.userId);
   const canRetire = dataset.status === "released" && (demoActors ? true : eligible(me));
   const newer = versions.filter(version => version.status === "released" && version.version > dataset.version);
   const eligibleNames = policy.eligibleSigners.length

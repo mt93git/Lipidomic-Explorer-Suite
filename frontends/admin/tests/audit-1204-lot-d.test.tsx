@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
   notFound: () => { throw new Error("not-found"); },
   usePathname: () => "/", useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }), useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/environment", () => ({ getEnvironment: () => ({ mock: true, url: "", anonKey: "" }) }));
+vi.mock("@/lib/environment", () => ({ getEnvironment: () => ({ mock: true, adminMock: true, url: "", anonKey: "" }) }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/data/atlas-status", () => ({ readAtlasStatus: vi.fn(() => ({ readable: false })) }));
 vi.mock("@/app/(workspace)/patients/[pseudonym]/actions", () => ({ setAtlasAction: vi.fn(), setVisitRequestAction: vi.fn(), setVisitReceivedOnAction: vi.fn(),
@@ -89,7 +89,7 @@ describe("A3-12: first-visit words", () => {
     expect(metadata.title).toBe("Sign in");
   });
   it("the demo enters as a lab member with no client access", async () => {
-    render(<DemoEntry />);
+    render(<DemoEntry member />);
     expect(screen.getByRole("button", { name: "Enter as a lab member" })).toHaveAttribute("value", "member");
     const form = new FormData();
     form.set("view", "member");

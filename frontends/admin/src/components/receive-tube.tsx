@@ -163,8 +163,11 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       if (pendingKey.current?.payload !== payload) pendingKey.current = typeof crypto?.randomUUID === "function" ? { payload, key: crypto.randomUUID() } : null;
       const outcome = await receive({ ...input, ...(pendingKey.current ? { requestKey: pendingKey.current.key } : {}) });
       if (outcome.ok) pendingKey.current = null;
+      // A1-15 (revisión u20): un guardado incierto devuelto (no solo uno que rechaza) también ofrece "Find patient".
+      const unconfirmed = !outcome.ok && outcome.error === SAVE_NOT_CONFIRMED;
+      if (unconfirmed) setUnsure(label.patient);
       if (ticket === current.current) setResult(outcome);
-      else if (!outcome.ok) setLateError(LATE_REFUSAL);
+      else if (!outcome.ok) setLateError(unconfirmed ? LATE_UNCONFIRMED : LATE_REFUSAL);
       if (!outcome.ok && outcome.suggested) setTaken(list => [...list, label.patient]);
       if (outcome.ok) setDraws(list => [...list, { code: outcome.tube?.storedCode ?? label.patient, day: label.day, receivedOn: outcome.tube?.receivedOn ?? requests.receivedOn ?? labToday() }]);
       // A second reception of the same draw adds no tube to the patient's count.

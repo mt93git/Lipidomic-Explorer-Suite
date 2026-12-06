@@ -66,6 +66,29 @@ export async function getClientIntake(client: { id: string; name: string }): Pro
   return { client, orders, patients: list, usualGap: usualGap(list), requesters: await getRequesters(client.id), draws: intakeDraws(own, state.visits), archived: [] };
 }
 
+// La portada del personal (A3-16, revisión u20): los tubos de un cliente que cuenta, los de día pendiente y los recibidos
+// desde `since` (un día del laboratorio, AAAA-MM-DD), vivos y de pacientes vivos, con el id del tubo y el código del
+// paciente. En vivo, una sola consulta por cliente (página a página), no el cargador entero de Receive a tube. Solo hay
+// día de recepción (admin.visit.received_on, 0051), no un instante.
+export type RecentTube = { visitId: string; code: string; day: number | null; receivedOn: string | null };
+type RecentTubeRow = { id: string; day: number | null; received_on: string | null; patient: { code: string } | { code: string }[] | null };
+export async function getRecentTubes(client: { id: string }, since: string): Promise<RecentTube[]> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) return [];
+  if (live()) {
+    const db = await adminDb();
+    const rows = await readPaged<RecentTubeRow>(() => db.from("visit").select("id, day, received_on, patient!inner(code, archived_at)")
+      .eq("client_id", client.id).is("archived_at", null).is("patient.archived_at", null).or(`day.is.null,received_on.gte.${since}`).order("id"));
+    return rows.flatMap(row => {
+      const patient = Array.isArray(row.patient) ? row.patient[0] : row.patient;
+      return patient ? [{ visitId: row.id, code: patient.code, day: row.day, receivedOn: row.received_on }] : [];
+    });
+  }
+  const state = await demoStudyState();
+  const own = new Map(state.patients.filter(patient => patient.clientId === client.id).map(patient => [patient.id, patient.code]));
+  return state.visits.flatMap(visit => own.has(visit.patientId) && (visit.day === null || (visit.receivedOn ?? "") >= since)
+    ? [{ visitId: visit.id, code: own.get(visit.patientId)!, day: visit.day, receivedOn: visit.receivedOn ?? null }] : []);
+}
+
 // Every patient of the client, archived ones included (their codes stay taken), page by page by client_id.
 type Db = Awaited<ReturnType<typeof adminDb>>;
 function clientPatients(db: Db, clientId: string) {

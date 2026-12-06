@@ -167,6 +167,7 @@ function applyRecordedState(examples: Order[], state: DemoState): Order[] {
     return {
       ...order, stage, gates, sampleCount,
       received: shipment ? labDay.format(new Date(shipment.receivedAt)) : order.received,
+      ...(shipment ? { receivedAt: shipment.receivedAt } : {}),
       completedSamples: samples.length ? Math.min(sampleCount, samples.length) : Math.min(sampleCount, Math.round(sampleCount * (stage + 1) / 10)),
       history: [...events.reverse(), ...order.history],
     };

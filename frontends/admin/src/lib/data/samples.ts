@@ -151,7 +151,8 @@ async function liveSampleDetail(code: string, session: { userId: string; display
     db.from("order").select(orderSelect).eq("id", row.order_id).maybeSingle(),
     row.shipment_id ? db.from("shipment").select(shipmentSelect).eq("id", row.shipment_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
     db.from("aliquot").select("id, volume_ul, extracted_at, extracted_by, archived_at").eq("sample_id", row.id).order("created_at"),
-    liveSampleVisit(db, row.visit_id),
+    // Revisión u20: si el tubo no se puede leer, la página abre sin el enlace al paciente.
+    liveSampleVisit(db, row.visit_id).catch(() => null),
   ]);
   for (const result of [order, shipment, aliquots]) if (result.error) throw refusal(result.error);
   const aliquotRows = (aliquots.data ?? []) as unknown as AliquotRow[];

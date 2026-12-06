@@ -2,7 +2,7 @@ import type { AwaitingCheckin } from "./data/shipment-checkin";
 import type { Client, Order } from "./models";
 import { requestNotice } from "./order-request";
 import { dayWithin, emptyFilters, focusCounts, receivedWithin, releasedWithin } from "./pipeline-filters";
-import { personTurn, type DatasetStatus, type LabPerson, type ReleasePolicy, type SignatureLike } from "./release";
+import { versionTurn, type DatasetStatus, type LabPerson, type ReleasePolicy, type SignatureLike } from "./release";
 import { plural } from "./samples";
 import { patientHref } from "./study-view";
 
@@ -10,21 +10,23 @@ import { patientHref } from "./study-view";
 // semana, con cuentas que la aplicación ya lee (Pipeline, Receive shipment, Release, los tubos de cada cliente). No
 // guarda nada ni añade consultas nuevas a la base.
 
-// A3-14: una versión espera la firma de esta persona cuando la tarjeta "Your turn" de la versión le diría "sign": está
-// construida, no descartada, la persona firma según la política, aún no firmó y la política no está cumplida.
+// A3-14: una versión espera la firma de esta persona cuando su página ofrece "Sign" con la misma regla (versionTurn):
+// construida, no descartada, la persona firma según la política, aún no firmó y la política no está cumplida. En el
+// demo (demoActors) cuenta si alguna persona de ejemplo puede firmar, una vez por versión, como los botones Sign.
 export function waitingForSignature<T extends { status: DatasetStatus; signatures: SignatureLike[]; archivedAt?: string | null }>(
-  datasets: T[], policy: ReleasePolicy, people: LabPerson[], me: LabPerson | null): T[] {
-  return datasets.filter(dataset => !dataset.archivedAt && personTurn({ status: dataset.status, policy, signatures: dataset.signatures, people, person: me }).action === "sign");
+  datasets: T[], policy: ReleasePolicy, people: LabPerson[], me: LabPerson | null, demoActors: LabPerson[] | null = null): T[] {
+  return datasets.filter(dataset => versionTurn({ status: dataset.status, archivedAt: dataset.archivedAt, policy, signatures: dataset.signatures, people, me, demoActors }).turn.action === "sign");
 }
 export type SignatureWaiting = { id: string; orderCode: string; version: number; clientName: string };
 
-// Lo que leen las fuentes de la portada; null cuando una lectura falló (la línea no sale y la página lo dice).
+// Lo que leen las fuentes de la portada; null cuando una lectura falló (sus líneas no salen y la página lo dice). Cada
+// fuente se lee aparte (revisión u20); los tubos, cliente por cliente: uno que falla esconde solo los números de ese cliente.
 // Los envíos sin check-in son los de Receive shipment (data/shipment-checkin.ts; solo el tipo).
 export type CheckinWaiting = AwaitingCheckin;
-export type ClientTubes = { client: { id: string; name: string }; draws: { code: string; day: number | null; receivedOn: string | null }[] };
+export type ClientTubes = { client: { id: string; name: string }; draws: { visitId: string; code: string; day: number | null; receivedOn: string | null }[] | null };
 export type StaffHomeInput = {
-  orders: Order[]; clients: Client[]; now: Date;
-  checkins: CheckinWaiting[] | null; signatures: SignatureWaiting[] | null; tubes: ClientTubes[] | null;
+  orders: Order[] | null; clients: Client[]; now: Date;
+  checkins: CheckinWaiting[] | null; signatures: SignatureWaiting[] | null; tubes: ClientTubes[];
 };
 export type WaitingLine = { key: "requests" | "checkin" | "signatures" | "day-pending" | "ready"; count: number; label: string; href: string; detail: string | null };
 export type WeekRow = { client: { id: string; name: string; color?: string }; received: number; tubes: number; released: number };
@@ -34,8 +36,8 @@ export function staffHome({ orders, clients, now, checkins, signatures, tubes }:
   const clientName = (id: string) => clients.find(client => client.id === id)?.name ?? "Client";
   const waiting: WaitingLine[] = [];
   // Las mismas peticiones que el aviso del Pipeline, la más antigua primero.
-  const requests = requestNotice(orders, clients);
-  if (requests) {
+  const requests = orders && requestNotice(orders, clients);
+  if (orders && requests) {
     const first = orders.find(order => order.code === requests.first);
     waiting.push({ key: "requests", count: requests.count, label: plural(requests.count, "client request") + " to answer", href: `/orders/${requests.first}`, detail: `${requests.first} · ${clientName(first?.clientId ?? "")}` });
   }
@@ -51,24 +53,26 @@ export function staffHome({ orders, clients, now, checkins, signatures, tubes }:
     waiting.push({ key: "signatures", count: signatures.length, label: `${plural(signatures.length, "version")} waiting for your signature`,
       href: `/release/${encodeURIComponent(first.id)}`, detail: `${first.orderCode} v${first.version} · ${first.clientName}` });
   }
-  const pending = (tubes ?? []).flatMap(item => item.draws.filter(draw => draw.day === null).map(draw => ({ client: item.client, code: draw.code })));
+  // La línea abre al paciente en ese tubo (#visit-<id>), como la página de la muestra.
+  const pending = tubes.flatMap(item => (item.draws ?? []).filter(draw => draw.day === null).map(draw => ({ client: item.client, code: draw.code, visitId: draw.visitId })));
   if (pending.length) {
     const first = pending[0];
     waiting.push({ key: "day-pending", count: pending.length, label: `${plural(pending.length, "tube")} with day pending`,
-      href: patientHref(first.client.id, first.code), detail: `${first.code} · ${first.client.name}` });
+      href: `${patientHref(first.client.id, first.code)}#visit-${encodeURIComponent(first.visitId)}`, detail: `${first.code} · ${first.client.name}` });
   }
   // El mismo número que la tarjeta "Ready to advance" del Pipeline, sin filtros.
-  const ready = focusCounts(orders, emptyFilters, now).ready;
+  const ready = orders ? focusCounts(orders, emptyFilters, now).ready : 0;
   if (ready) waiting.push({ key: "ready", count: ready, label: `${plural(ready, "order")} ready to advance`, href: "/pipeline?focus=ready", detail: null });
 
   const week = clients.map((client): WeekRow => ({
     client: { id: client.id, name: client.name, color: client.color },
-    received: orders.filter(order => order.clientId === client.id && receivedWithin(order, now)).length,
-    tubes: (tubes ?? []).filter(item => item.client.id === client.id).flatMap(item => item.draws).filter(draw => draw.receivedOn && dayWithin(draw.receivedOn, now)).length,
-    released: orders.filter(order => order.clientId === client.id && releasedWithin(order, now)).length,
+    received: (orders ?? []).filter(order => order.clientId === client.id && receivedWithin(order, now)).length,
+    tubes: tubes.filter(item => item.client.id === client.id).flatMap(item => item.draws ?? []).filter(draw => draw.receivedOn && dayWithin(draw.receivedOn, now)).length,
+    released: (orders ?? []).filter(order => order.clientId === client.id && releasedWithin(order, now)).length,
   })).filter(row => row.received || row.tubes || row.released);
 
-  const unread = [checkins === null ? "shipments to check in" : null, signatures === null ? "versions waiting for your signature" : null, tubes === null ? "tubes" : null]
+  const unread = [orders === null ? "orders" : null, checkins === null ? "shipments to check in" : null, signatures === null ? "versions waiting for your signature" : null,
+    ...tubes.filter(item => item.draws === null).map(item => `tubes of ${item.client.name}`)]
     .filter((item): item is string => item !== null);
   return { waiting, week, unread };
 }

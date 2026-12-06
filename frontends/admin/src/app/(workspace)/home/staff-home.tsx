@@ -17,7 +17,8 @@ function Actions() {
 // ninguno coincide, el Pipeline ofrece "Find patient"), lo que espera a esta persona, lo que llegó esta semana por
 // cliente y las dos acciones. Sin nada que esperar ni noticias de la semana, un solo estado vacío con las acciones.
 export function StaffHome({ data }: { data: StaffHomeData }) {
-  const quiet = !data.waiting.length && !data.week.length;
+  // "Nothing is waiting for you." solo cuando cada fuente se leyó (revisión u20); si no, la página dice qué no se leyó.
+  const quiet = !data.waiting.length && !data.week.length && !data.unread.length;
   return <>
     <div className="page-heading">
       <div><div className="eyebrow">Lab work</div><h1>Home</h1><p>What is waiting for you, what came in this week, and where to start.</p></div>
@@ -29,7 +30,6 @@ export function StaffHome({ data }: { data: StaffHomeData }) {
         <button type="submit" className="button secondary">Search</button>
       </div>
     </form>
-    {data.unread.length > 0 && <p className="muted">Some counts could not be read: {data.unread.join(", ")}.</p>}
     {quiet
       ? <div className="empty-state" role="status"><Spot name="empty" /><strong>Nothing is waiting for you.</strong>
         <p>No client request, shipment, signature or tube needs you, and nothing arrived or was released this week.</p><Actions /></div>
@@ -40,7 +40,8 @@ export function StaffHome({ data }: { data: StaffHomeData }) {
             ? <ul className="order-list compact">{data.waiting.map(line => <li key={line.key}><Link className="order-choice" href={line.href}>
               {line.label}{line.detail && <small>{line.detail}</small>}
             </Link></li>)}</ul>
-            : <p className="muted">Nothing is waiting for you.</p>}
+            : !data.unread.length && <p className="muted">Nothing is waiting for you.</p>}
+          {data.unread.length > 0 && <p className="muted">Some counts could not be read: {data.unread.join(", ")}.</p>}
         </section>
         <section className={styles.block} aria-labelledby="week-title">
           <h2 id="week-title" className="section-title">This week</h2>
@@ -49,7 +50,7 @@ export function StaffHome({ data }: { data: StaffHomeData }) {
               <span className="client-name"><span className="color-square" data-color={row.client.color ?? "shared"} aria-hidden="true" />{row.client.name}</span>
               <small>{weekSummary(row)}</small>
             </Link></li>)}</ul>
-            : <p className="muted">Nothing arrived or was released in the last 7 days.</p>}
+            : <p className="muted">{data.unread.length ? "Some counts could not be read." : "Nothing arrived or was released in the last 7 days."}</p>}
         </section>
         <section className={styles.block} aria-labelledby="start-title">
           <h2 id="start-title" className="section-title">Start something</h2>

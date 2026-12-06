@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Sign in" };
 
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string; reset?: string; activated?: string }> }) {
-  const { mock } = getEnvironment();
+  const { mock, adminMock } = getEnvironment();
   const { error, next, reset, activated } = await searchParams;
   const returnTo = signInNext(next);
   const nexo = nexoReturnPath(returnTo);
@@ -31,7 +31,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       <SignInForm mock={mock} next={returnTo} />
       <hr className="auth-divider" />
       <p className="sso-note auth-switch">New to the lipidomics service? <Link href="/request-access">Request access →</Link></p>
-      {mock && <DemoEntry />}
+      {mock && <DemoEntry member={adminMock === true} />}
     </section></main>
   </>;
 }

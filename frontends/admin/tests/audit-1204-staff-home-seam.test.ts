@@ -28,13 +28,18 @@ beforeEach(() => {
 
 describe("demo: versions waiting for the signed-in person's signature", () => {
   beforeEach(() => vi.mocked(getEnvironment).mockReturnValue({ mock: true, url: "", anonKey: "" }));
-  it("a built version waits for an eligible signer until that person signs; the builder who may not sign has none", async () => {
+  // Revisión u20: en el demo, la página de la versión ofrece Sign a cada persona de ejemplo pendiente, quien sea que entre;
+  // la cuenta dice lo mismo (una vez por versión) hasta que ninguna persona de ejemplo puede firmar.
+  it("a built version waits while a demo signer may still sign, once per version, whoever is signed in", async () => {
     expect(await listSignaturesWaiting()).toEqual([]);
     const built = await buildDataset({ orderId: "ORD048" });
-    expect(await listSignaturesWaiting()).toEqual([]); // Demo Operator is not an eligible signer under the example policy
+    const waiting = [{ id: built.datasetId, orderCode: "ORD048", version: 1, clientName: "Example Atlas" }];
+    expect(await listSignaturesWaiting()).toEqual(waiting);
     session = { userId: "example-reviewer-a", displayName: "Demo Reviewer A", role: "Admin", view: "staff", mock: true };
-    expect(await listSignaturesWaiting()).toEqual([{ id: built.datasetId, orderCode: "ORD048", version: 1, clientName: "Example Atlas" }]);
+    expect(await listSignaturesWaiting()).toEqual(waiting);
     await signDataset({ datasetId: built.datasetId, role: "reviewed", note: null });
+    expect(await listSignaturesWaiting()).toEqual(waiting); // Demo Reviewer B may still countersign
+    await signDataset({ datasetId: built.datasetId, role: "approved", note: null, actorId: "example-reviewer-b" });
     expect(await listSignaturesWaiting()).toEqual([]);
   });
 });

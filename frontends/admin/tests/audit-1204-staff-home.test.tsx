@@ -27,14 +27,14 @@ vi.mock("@/lib/session", () => ({ requireWorkspace: vi.fn(async () => session.cu
 vi.mock("@/lib/data/orders", () => ({ listOrders: vi.fn(), listClients: vi.fn() }));
 vi.mock("@/lib/data/shipment-checkin", () => ({ listAwaitingCheckin: vi.fn() }));
 vi.mock("@/lib/data/release", () => ({ listSignaturesWaiting: vi.fn() }));
-vi.mock("@/lib/data/study-intake", () => ({ getClientIntake: vi.fn() }));
+vi.mock("@/lib/data/study-intake", () => ({ getRecentTubes: vi.fn() }));
 vi.mock("@/lib/data/access-requests", () => ({ pendingAccessCount: vi.fn(async () => 0) }));
 vi.mock("next/headers", () => ({ cookies: vi.fn(async () => ({ get: () => undefined })) }));
 
 const { listOrders, listClients } = await import("@/lib/data/orders");
 const { listAwaitingCheckin } = await import("@/lib/data/shipment-checkin");
 const { listSignaturesWaiting } = await import("@/lib/data/release");
-const { getClientIntake } = await import("@/lib/data/study-intake");
+const { getRecentTubes } = await import("@/lib/data/study-intake");
 
 const read = (path: string) => readFileSync(resolve(process.cwd(), path), "utf8");
 // Una semana de laboratorio fija: "ahora" es el 10 de marzo de 2099 a mediodía en Nueva York.
@@ -59,6 +59,16 @@ describe("A3-09: Received this week on Pipeline", () => {
     // Un día que aún no llegó (los datos de ejemplo de 2099) no es "esta semana".
     expect(receivedWithin(order("ORD105", { received: "2099-03-12" }), now)).toBe(false);
     expect(matchesFocus(order("ORD106", { received: daysAgo(2), released: true, releasedAt: now.toISOString() }), "received", now)).toBe(true);
+  });
+
+  it("an arrival with its receipt instant uses the same instant window as Released", () => {
+    const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 60 * 60 * 1000).toISOString();
+    // Hace 7 días y 2 horas: el día del laboratorio aún toca la ventana, el instante ya no (como Released).
+    const late = hoursAgo(7 * 24 + 2);
+    expect(receivedWithin(order("ORD107", { received: labToday(new Date(late)), receivedAt: late }), now)).toBe(false);
+    const inside = hoursAgo(7 * 24 - 1);
+    expect(receivedWithin(order("ORD108", { received: labToday(new Date(inside)), receivedAt: inside }), now)).toBe(true);
+    expect(receivedWithin(order("ORD109", { received: labToday(now), receivedAt: hoursAgo(-2) }), now)).toBe(false);
   });
 
   function Harness({ orders }: { orders: Order[] }) {
@@ -120,6 +130,25 @@ describe("A3-14: versions waiting for your signature next to Release", () => {
     render(await WorkspaceLayout({ children: <p>Board</p> }));
     expect(within(screen.getAllByRole("navigation", { name: "Admin navigation" })[1]).getByRole("link", { name: /^Release/ }).querySelector(".nav-count")).toBeNull();
   });
+
+  it("a slow count never holds the page: after about 1.5 s the badge is simply absent", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(listSignaturesWaiting).mockReturnValue(new Promise(() => {}));
+      const { default: WorkspaceLayout } = await import("@/app/(workspace)/layout");
+      pathname.current = "/pipeline";
+      let done = false;
+      const layout = WorkspaceLayout({ children: <p>Board</p> }).then(element => { done = true; return element; });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(done).toBe(true);
+      render(await layout);
+      expect(within(screen.getByRole("navigation", { name: "Admin navigation" })).getByRole("link", { name: /^Release/ }).querySelector(".nav-count")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("A3-16: the staff home", () => {
@@ -138,7 +167,7 @@ describe("A3-16: the staff home", () => {
     ],
     signatures: [{ id: "ds-1", orderCode: "ORD099", version: 2, clientName: "Example Juniper" }],
     tubes: [{ client: { id: "example-cedar", name: "Example Cedar" }, draws: [
-      { code: "P-001", day: 0, receivedOn: daysAgo(2) }, { code: "P-002", day: null, receivedOn: daysAgo(1) }, { code: "P-003", day: 7, receivedOn: daysAgo(40) },
+      { visitId: "v-1", code: "P-001", day: 0, receivedOn: daysAgo(2) }, { visitId: "v-2", code: "P-002", day: null, receivedOn: daysAgo(1) }, { visitId: "v-3", code: "P-003", day: 7, receivedOn: daysAgo(40) },
     ] }],
     ...extra,
   });
@@ -149,16 +178,16 @@ describe("A3-16: the staff home", () => {
       ["1 client request to answer", "/orders/ORD101", "ORD101 · Example Harbor"],
       ["2 shipments to check in", "/receive-shipment?order=ORD103&shipment=s-old", "Oldest: ORD103 · Example Cedar"],
       ["1 version waiting for your signature", "/release/ds-1", "ORD099 v2 · Example Juniper"],
-      ["1 tube with day pending", "/patients/P-002?client=example-cedar", "P-002 · Example Cedar"],
+      ["1 tube with day pending", "/patients/P-002?client=example-cedar#visit-v-2", "P-002 · Example Cedar"],
       ["1 order ready to advance", "/pipeline?focus=ready", null],
     ]);
     expect(home.unread).toEqual([]);
   });
 
   it("hides a line whose count is zero, and names a count it could not read", () => {
-    const home = staffHome(input({ checkins: [], signatures: null, tubes: null, orders: [order("ORD105", { received: daysAgo(30) })] }));
+    const home = staffHome(input({ checkins: [], signatures: null, tubes: [{ client: { id: "example-cedar", name: "Example Cedar" }, draws: null }], orders: [order("ORD105", { received: daysAgo(30) })] }));
     expect(home.waiting).toEqual([]);
-    expect(home.unread).toEqual(["versions waiting for your signature", "tubes"]);
+    expect(home.unread).toEqual(["versions waiting for your signature", "tubes of Example Cedar"]);
   });
 
   it("this week: orders and tubes received and datasets released in the last 7 days, by client", () => {
@@ -214,32 +243,66 @@ describe("A3-16: the staff home", () => {
   it("says when nothing waits but the week has news, and when a count could not be read", () => {
     const home = staffHome(input({ checkins: [], signatures: null, orders: [order("ORD104", { released: true, releasedAt: now.toISOString(), clientId: "example-atlas" })], tubes: [] }));
     render(<StaffHome data={home} />);
-    expect(screen.getByRole("region", { name: "Waiting for you" })).toHaveTextContent("Nothing is waiting for you.");
+    expect(screen.getByRole("region", { name: "Waiting for you" })).not.toHaveTextContent("Nothing is waiting for you.");
     expect(screen.getByText("Some counts could not be read: versions waiting for your signature.")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "This week" })).toHaveTextContent("1 dataset released");
   });
 
   it("the page reads the existing data functions for the signed-in staff member", async () => {
-    vi.mocked(listOrders).mockResolvedValue(input().orders);
+    vi.mocked(listOrders).mockResolvedValue(input().orders!);
     vi.mocked(listClients).mockResolvedValue(demoClients);
     vi.mocked(listAwaitingCheckin).mockResolvedValue(input().checkins!);
     vi.mocked(listSignaturesWaiting).mockResolvedValue(input().signatures!);
-    vi.mocked(getClientIntake).mockImplementation(async client => ({ client, orders: [], patients: [], usualGap: null, requesters: [], archived: [],
-      draws: client.id === "example-cedar" ? [{ code: "P-002", day: null, receivedOn: labToday() }] : [] }));
+    vi.mocked(getRecentTubes).mockImplementation(async client => client.id === "example-cedar" ? [{ visitId: "v-2", code: "P-002", day: null, receivedOn: labToday() }] : []);
     const { default: HomePage } = await import("@/app/(workspace)/home/./page");
     render(await HomePage({ searchParams: Promise.resolve({}) }));
     expect(screen.getByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /1 tube with day pending/ })).toHaveAttribute("href", "/patients/P-002?client=example-cedar");
+    expect(screen.getByRole("link", { name: /1 tube with day pending/ })).toHaveAttribute("href", "/patients/P-002?client=example-cedar#visit-v-2");
     expect(screen.getByRole("link", { name: /1 version waiting for your signature/ })).toHaveAttribute("href", "/release/ds-1");
-    expect(getClientIntake).toHaveBeenCalledTimes(demoClients.length);
+    // Una lectura acotada por cliente (día pendiente o recibido en los últimos 7 días), no el cargador entero de Receive a tube.
+    expect(getRecentTubes).toHaveBeenCalledTimes(demoSession.clients.length);
+    expect(vi.mocked(getRecentTubes).mock.calls[0][1]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("each count source is read and caught on its own: a failed one hides only its own line", async () => {
+    const { default: HomePage } = await import("@/app/(workspace)/home/./page");
+    vi.mocked(listOrders).mockRejectedValue(new Error("orders refused"));
+    vi.mocked(listClients).mockRejectedValue(new Error("clients refused"));
+    vi.mocked(listAwaitingCheckin).mockResolvedValue(input().checkins!);
+    vi.mocked(listSignaturesWaiting).mockResolvedValue(input().signatures!);
+    // Un cliente cuyo tubo no se lee esconde solo sus números; los demás siguen.
+    vi.mocked(getRecentTubes).mockImplementation(async client => {
+      if (client.id === "example-atlas") throw new Error("tubes refused");
+      return client.id === "example-cedar" ? [{ visitId: "v-2", code: "P-002", day: null, receivedOn: labToday() }] : [];
+    });
+    render(await HomePage({ searchParams: Promise.resolve({}) }));
+    const waiting = screen.getByRole("region", { name: "Waiting for you" });
+    expect(within(waiting).getByRole("link", { name: /2 shipments to check in/ })).toBeInTheDocument();
+    expect(within(waiting).getByRole("link", { name: /1 version waiting for your signature/ })).toBeInTheDocument();
+    expect(within(waiting).getByRole("link", { name: /1 tube with day pending/ })).toHaveAttribute("href", "/patients/P-002?client=example-cedar#visit-v-2");
+    expect(within(waiting).getByText("Some counts could not be read: orders, tubes of Example Atlas.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "This week" })).getByRole("link", { name: /Example Cedar/ })).toHaveTextContent("1 tube received");
+  });
+
+  it("never says nothing is waiting when a count could not be read", async () => {
+    const { default: HomePage } = await import("@/app/(workspace)/home/./page");
+    vi.mocked(listOrders).mockResolvedValue([]);
+    vi.mocked(listClients).mockResolvedValue(demoClients);
+    vi.mocked(listAwaitingCheckin).mockResolvedValue([]);
+    vi.mocked(listSignaturesWaiting).mockRejectedValue(new Error("refused"));
+    vi.mocked(getRecentTubes).mockResolvedValue([]);
+    render(await HomePage({ searchParams: Promise.resolve({}) }));
+    expect(screen.queryByText("Nothing is waiting for you.")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Waiting for you" })).getByText("Some counts could not be read: versions waiting for your signature.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "This week" })).getByText("Some counts could not be read.")).toBeInTheDocument();
   });
 
   it("a demo can preview the quiet state; a live workspace ignores the preview", async () => {
-    vi.mocked(listOrders).mockResolvedValue(input().orders);
+    vi.mocked(listOrders).mockResolvedValue(input().orders!);
     vi.mocked(listClients).mockResolvedValue(demoClients);
     vi.mocked(listAwaitingCheckin).mockResolvedValue([]);
     vi.mocked(listSignaturesWaiting).mockResolvedValue([]);
-    vi.mocked(getClientIntake).mockImplementation(async client => ({ client, orders: [], patients: [], usualGap: null, requesters: [], archived: [], draws: [] }));
+    vi.mocked(getRecentTubes).mockResolvedValue([]);
     const { default: HomePage } = await import("@/app/(workspace)/home/./page");
     render(await HomePage({ searchParams: Promise.resolve({ example: "quiet" }) }));
     expect(screen.getByRole("status")).toHaveTextContent("Nothing is waiting for you.");

@@ -30,14 +30,16 @@ export async function signIn(_previous: SignInState, form: FormData): Promise<Si
 }
 
 // The example workspace as lab staff (default) or as the example client user (view=client).
-// A3-12: también como Member del lab sin acceso a clientes (view=member).
+// A3-12: también como Member del lab sin acceso a clientes (view=member), solo con ADMIN_MOCK=1 (revisión u20); en el
+// demo de respaldo (sin configuración de Supabase) esa vista no existe y se entra como personal.
 export async function enterDemo(form?: FormData) {
-  if (!getEnvironment().mock) return redirectAfterAction("/sign-in");
+  const environment = getEnvironment();
+  if (!environment.mock) return redirectAfterAction("/sign-in");
   const store = await cookies();
   store.set(signedOutCookie, "", { ...preferenceCookieOptions, maxAge: 0 });
   store.set(clientCookie, "", { ...preferenceCookieOptions, maxAge: 0 });
   const view = form?.get("view");
-  store.set(viewCookie, view === "client" || view === "member" ? view : "staff", preferenceCookieOptions);
+  store.set(viewCookie, view === "client" || (view === "member" && environment.adminMock) ? view : "staff", preferenceCookieOptions);
   return redirectAfterAction("/choose-client");
 }
 

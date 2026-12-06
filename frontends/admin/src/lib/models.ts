@@ -28,6 +28,9 @@ export type Order = {
   panel: string;
   due: string;
   received: string;
+  // A3-09 (revisión u20): el instante de esa llegada (received_at del envío, ISO 8601), para la misma ventana de 7 × 24 h
+  // que Released; ausente en un pedido de ejemplo sembrado solo con su día.
+  receivedAt?: string;
   owner: string;
   // Batch code (B2026-031). Orders from different clients sharing a batch form a mixed batch.
   batch?: string;
@@ -73,6 +76,12 @@ const REGISTERED = stages.indexOf("Registered");
 export const shownStage = (stage: number) => stage === EXTRACTED ? REGISTERED : stage;
 // Las etapas que muestran el tablero y el stepper, cada una con su índice guardado: nueve, sin Extracted.
 export const shownStages = stages.flatMap((label, index) => index === EXTRACTED ? [] : [{ label, index }]);
+// El número de dos cifras de una etapa como lo muestra el tablero (su lugar sin Extracted, desde 01); Released, que no es
+// columna del tablero, va después de la última (revisión u20: Release y QC review numeran igual que el tablero).
+export function stageNumber(stage: number): string {
+  const position = shownStages.findIndex(item => item.index === shownStage(stage));
+  return String((position === -1 ? shownStages.length : position) + 1).padStart(2, "0");
+}
 
 export function gateStatus(gates: Gate[]): GateStatus {
   if (gates.some(gate => gate.status === "fail")) return "fail";

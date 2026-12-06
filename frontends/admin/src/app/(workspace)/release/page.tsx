@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { listReleaseOrders, type ReleaseOrder, type VersionSummary } from "@/lib/data/release";
 import { formatLabInstant } from "@/lib/lab-time";
-import { stages } from "@/lib/models";
+import { stageNumber, stages } from "@/lib/models";
 import { datasetStatusLabels } from "@/lib/release";
 import { requireWorkspace } from "@/lib/session";
 import { ActionForm } from "./action-form";
@@ -18,7 +18,8 @@ const describe = (version: VersionSummary) => version.status === "built" ? `v${v
 type Need = "open" | "build" | "rebuild";
 const need = (order: ReleaseOrder): Need => latest(order)?.status === "built" ? "open" : order.releasedAt || order.versions.some(version => version.status === "released") ? "rebuild" : "build";
 const rank: Record<Need, number> = { open: 0, build: 1, rebuild: 2 };
-const stageIndex = (stage: number) => String(stage + 1).padStart(2, "0");
+// A3-20 (revisión u20): el número de la etapa es su lugar en el tablero (stageNumber), no el índice guardado.
+const stageIndex = stageNumber;
 
 // The release side starts here: orders whose results file was accepted can be built into a frozen dataset
 // version; each version then collects its signatures and is released from its own page.

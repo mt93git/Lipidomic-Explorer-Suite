@@ -71,7 +71,9 @@ export function parseFilters(input: SearchInput, clients: Client[]): PipelineFil
   const known = new Set(clients.map(client => client.id));
   const focus = idValues(input, "focus")[0];
   const group = idValues(input, "group")[0];
-  const stageList = idValues(input, "stage").map(stageFromSlug).filter((index): index is number => index !== null);
+  // A3-20 (revisión u20): un enlace guardado con stage=extracted se lee como Registered (la etapa que se muestra) y se
+  // vuelve a escribir con su slug; nunca da un filtro Extracted.
+  const stageList = idValues(input, "stage").map(stageFromSlug).filter((index): index is number => index !== null).map(shownStage);
   return {
     clients: idValues(input, "client").filter(id => known.has(id)),
     stages: unique(stageList).sort((a, b) => a - b),
@@ -106,7 +108,10 @@ export function matchesSearch(order: Order, query: string): boolean {
 // Rolling window on instants: a dataset signed 167 h ago is "this week", one signed 169 h ago is not, whatever the calendar day.
 export function releasedWithin(order: Order, now: Date, windowMs = WEEK_MS): boolean {
   if (!order.released || !order.releasedAt) return false;
-  const instant = Date.parse(order.releasedAt);
+  return instantWithin(order.releasedAt, now, windowMs);
+}
+function instantWithin(iso: string, now: Date, windowMs: number): boolean {
+  const instant = Date.parse(iso);
   if (Number.isNaN(instant)) return false;
   const age = now.getTime() - instant;
   return age >= 0 && age <= windowMs;
@@ -119,7 +124,10 @@ export function dayWithin(day: string, now: Date, windowMs = WEEK_MS): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
   return day >= labToday(new Date(now.getTime() - windowMs)) && day <= labToday(now);
 }
+// Revisión u20: con el instante de la llegada (Order.receivedAt), la misma comparación de instantes que Released; el día
+// solo cuenta para un pedido de ejemplo sembrado sin instante.
 export function receivedWithin(order: Order, now: Date, windowMs = WEEK_MS): boolean {
+  if (order.receivedAt) return instantWithin(order.receivedAt, now, windowMs);
   return dayWithin(order.received, now, windowMs);
 }
 
