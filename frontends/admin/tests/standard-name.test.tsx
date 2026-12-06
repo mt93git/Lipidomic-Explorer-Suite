@@ -99,8 +99,9 @@ describe("a stored person written the old way", () => {
     // A patient 31 is not the donor 31.
     expect(findStoredPerson("p31", ["Donor-31", "D-31"])).toEqual({ code: "P-31" });
     expect(findStoredPerson("patient 32", ["Patient-31"])).toEqual({ code: "P-32" });
-    // Other prefixes: as today (the database matches them ignoring case).
-    expect(findStoredPerson("YALE-012", ["Yale-012"])).toEqual({ code: "YALE-012" });
+    // Other prefixes: the stored spelling, ignoring case and the separator (0061: admin.person_key, as the database finds it).
+    expect(findStoredPerson("YALE-012", ["Yale-012"])).toEqual({ code: "Yale-012" });
+    expect(findStoredPerson("YALE 012", ["Yale-012", "YALE012"])).toEqual({ choices: ["Yale-012", "YALE012"] });
     expect(findStoredPerson("12345", ["P-1"], "patient")).toBeNull();
   });
 
@@ -162,9 +163,11 @@ describe("the server applies the standard again", () => {
     rpc.mockClear();
     await expect(receiveTube("c-1", { patient: "donor 8", day: null, orderCode: null })).rejects.toThrow(/Donor-8.*D-08/);
     expect(rpc).not.toHaveBeenCalled();
-    // A suggested code is create-only: an old spelling of that person makes it taken.
+    // A suggested code is create-only: the database refuses it when an old spelling of that person exists (0061), and the
+    // refusal names that person.
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "23505", hint: "person_taken", message: "This person is already recorded for this client: nothing was recorded" } });
     await expect(receiveTube("c-1", { patient: "P-31", day: null, orderCode: null, createOnly: true })).rejects.toThrow(/Patient-31 was just used/);
-    expect(rpc).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenLastCalledWith("receive_tube", expect.objectContaining({ p_code: "P-31", p_create_only: true, p_patient_id: null }));
   });
 });
 
@@ -283,12 +286,15 @@ describe("second review", () => {
   });
 
   it("2. a refused suggestion never offers the same code again (the person was stored meanwhile with another spelling)", async () => {
+    // 0061: the database refuses the create-only reception inside the write; the next code comes from a fresh read.
+    const taken = { data: null, error: { code: "23505", hint: "person_taken", message: "This person is already recorded for this client: nothing was recorded" } };
     const { rpc } = liveWith(rows(["P-30", null], ["Patient_031", null]));
+    rpc.mockResolvedValue(taken);
     await expect(receiveTube("example-cedar", { patient: "P-31", day: null, orderCode: null, createOnly: true })).rejects.toThrow("Patient_031 was just used for this client: nothing was recorded. The next free code is P-32.");
-    liveWith(rows(["P-30", null], ["Patient_031", "2099-01-01"]));
+    liveWith(rows(["P-30", null], ["Patient_031", "2099-01-01"])).rpc.mockResolvedValue(taken);
     expect(await receiveTubeAction({ client: "example-cedar", order: null, patient: "P-31", day: null, createOnly: true }))
       .toMatchObject({ ok: false, suggested: "P-32" });
-    expect(rpc).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledWith("receive_tube", expect.objectContaining({ p_create_only: true }));
   });
 
   it("3. a stored spelling sent without the person chosen is not a choice: two stored people are refused and named", async () => {

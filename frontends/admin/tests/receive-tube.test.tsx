@@ -212,7 +212,8 @@ describe("receive a tube: who asked, what for, the reception date, the token and
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(await screen.findByRole("heading", { name: "Tube saved" })).toBeVisible();
     expect(receive).toHaveBeenCalledWith({ client: "example-cedar", order: null, patient: "SYN-001", day: 21, requestedBy: "example-requester",
-      requestedFor: ["behaviour_atlas", "partner_centre"], partnerRecipient: "Synthetic centre", receivedOn: "2099-02-28" });
+      requestedFor: ["behaviour_atlas", "partner_centre"], partnerRecipient: "Synthetic centre", receivedOn: "2099-02-28",
+      requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }); // 0061: the confirmation's idempotency key
   });
 
   it("refuses a partner centre without a recipient, or with a record number, before sending anything", async () => {

@@ -399,8 +399,11 @@ describe("receive a tube, live (0051)", () => {
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: tables.from }) } as never);
     const result = await receiveTube("c-1", { patient: "YALE-012", day: null, orderCode: null, requestedBy: "20000000-0000-4000-8000-000000000001", requestedFor: ["behaviour_atlas", "partner_centre"],
       partnerRecipient: "Synthetic centre", receivedOn: "2099-03-02" });
-    expect(rpc).toHaveBeenCalledWith("receive_tube", { p_client_id: "c-1", p_code: "YALE-012", p_day: null, p_order_id: null, p_requested_by: "20000000-0000-4000-8000-000000000001",
-      p_requested_for: ["behaviour_atlas", "partner_centre"], p_partner_recipient: "Synthetic centre", p_received_on: "2099-03-02" });
+    // 0061: the stored person goes with its stored spelling, without an id (only a person the operator chose goes by
+    // its id, review_u16 item 3); no key, no create-only and no confirmed new person here.
+    expect(rpc).toHaveBeenCalledWith("receive_tube", { p_client_id: "c-1", p_code: "Yale-012", p_day: null, p_order_id: null, p_requested_by: "20000000-0000-4000-8000-000000000001",
+      p_requested_for: ["behaviour_atlas", "partner_centre"], p_partner_recipient: "Synthetic centre", p_received_on: "2099-03-02",
+      p_patient_id: null, p_create_only: false, p_request_key: null, p_patient_chosen: false, p_confirm_new: false });
     expect(result).toEqual({ patient: "Yale-012", day: null, patientCreated: false, visitCreated: false, visitId: "v-1", receivedOn: "2099-03-01",
       token: "T-7K3QF", issue: "00000000-0000-4000-8000-000000000051", requestedFor: ["behaviour_atlas", "partner_centre"], readBack: true, storedCode: "Yale-012", comment: null });
   });
@@ -463,7 +466,7 @@ describe("receive a tube, live (0051)", () => {
   });
 
   // Review of U2: a suggested code is create-only, decided at save time before anything is recorded.
-  it("refuses a suggested code that exists by then (archived included), before the call, and offers the next one", async () => {
+  it("refuses a suggested code that exists by then (archived included), in the database's write, and offers the next one", async () => {
     vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "synthetic" });
     const tables = fakePostgrest({
       patient: [{ id: "p-1", client_id: "c-1", code: "SYN-001", archived_at: null }, { id: "p-2", client_id: "c-1", code: "SYN-002", archived_at: "2099-03-05T00:00:00Z" },
@@ -472,13 +475,17 @@ describe("receive a tube, live (0051)", () => {
     });
     const rpc = vi.fn().mockResolvedValue({ data: { patient_id: "p-9", visit_id: "v-1", patient_created: true, visit_created: true, received_on: "2099-03-01" }, error: null });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: tables.from }) } as never);
+    // 0061: admin.receive_tube refuses a taken person inside its write (hint person_taken); the data layer reads the
+    // client's codes again for the next one.
+    const taken = { data: null, error: { code: "23505", hint: "person_taken", message: "This person is already recorded for this client: nothing was recorded" } };
+    rpc.mockResolvedValueOnce(taken).mockResolvedValueOnce(taken);
     await expect(receiveTube("c-1", { patient: "syn-001", day: null, orderCode: null, createOnly: true }))
       .rejects.toThrow("SYN-001 was just used for this client: nothing was recorded. The next free code is SYN-003.");
     await expect(receiveTube("c-1", { patient: "SYN-002", day: null, orderCode: null, createOnly: true })).rejects.toMatchObject({ next: "SYN-003" });
-    expect(rpc).not.toHaveBeenCalled();
+    expect(rpc).toHaveBeenCalledTimes(2);
     // Another client's code is not this client's: recorded.
     expect(await receiveTube("c-1", { patient: "SYN-003", day: null, orderCode: null, createOnly: true })).toMatchObject({ patient: "SYN-003", patientCreated: true });
-    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledTimes(3);
   });
 });
 

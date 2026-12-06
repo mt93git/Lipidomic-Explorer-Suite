@@ -5,10 +5,10 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
 import { demoPeopleSeed } from "../people";
-import { standardName } from "../sample-label";
+import { personKey } from "../sample-label";
 import { getAppSession } from "../session";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { intakeDraws, intakePatients, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
+import { CodeTakenError, intakeDraws, intakePatients, NewPersonConfirmError, PersonChoiceError, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -177,27 +177,47 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     // 0051: who asked, what for, the reception date (null: today in New York for a new visit; a reused visit keeps its own).
     // The requester goes to a uuid parameter: checked before the call (review A12).
     if (input.requestedBy != null && !isUuid(input.requestedBy)) throw new DataError("Choose who asked for the tube from the list.");
-    // The standard name again (2026-12-04), never the browser's word: a patient or a donor already stored in an old
-    // spelling (Patient-31, D-24) is recorded on that person with its stored spelling, a new one gets P-<n> or
-    // Donor-<n>; two stored people the text names are refused before the call unless the page sent the one picked
-    // (chosen, second review). A text that is no person's ID by itself (P31D5) may be a stored code: it is looked up.
-    // A study's own code goes on as before (admin.receive_tube matches it ignoring case), with no read.
-    // A suggested code is create-only (U2's review): decided now, at save time and before the reception is recorded,
-    // from every code of the client (an archived one is taken too), with the suggestion's parser (second review).
-    const named = standardName(input.patient, input.kind ?? null);
-    const codes = !named || named.kind || input.createOnly || input.chosen ? await clientPatients(db, clientId) : [];
-    if (input.createOnly) refuseTakenCode(input, codes.map(row => ({ code: row.code, archived: row.archived_at !== null })));
-    const patientCode = storedPatientCode(input, codes.map(row => row.code));
-    let answer: { data: unknown; error: DbError | null };
+    // The standard name again (2026-12-04), never the browser's word: a person already stored in an old spelling
+    // (Patient-31, D-24, P42) is recorded on that person, sent with its stored spelling; a new one gets P-<n> or
+    // Donor-<n>. Two stored people the text names are refused before the call unless the page sent the one picked
+    // (chosen, second review). Only that pick goes by its id, with p_patient_chosen (0061: the database checks it against
+    // the client and the text and never renames it); a person only inferred from this read goes without an id, so the
+    // database resolves it again inside the write and refuses when two people have the ID by then (review_u16 item 3).
+    // confirmNew: the operator confirmed a new person beside a patient stored only as the bare number (item 4).
+    // A text that is no person's ID by itself (P31D5) may be a stored code: it is looked up.
+    // A suggested code is create-only (U2's review): the database decides it inside the write (0061: refused, before any
+    // visit or token, when any patient of the client is that person), so two tabs cannot both create it; its refusal
+    // offers the next free code from a fresh read. requestKey: a repeat of this confirmation (a lost answer) returns the
+    // first answer and records nothing (0061).
+    const readPeople = () => clientPatients(db, clientId);
+    const rows = input.createOnly ? [] : await readPeople();
+    const patientCode = storedPatientCode(input, rows.map(row => row.code));
+    const patientId = input.createOnly || !input.chosen || input.chosen !== patientCode ? null : rows.find(row => row.code === patientCode)?.id ?? null;
+    let answer: { data: unknown; error: (DbError & { hint?: string | null }) | null };
     try {
       answer = await db.rpc("receive_tube", {
         p_client_id: clientId, p_code: patientCode, p_day: input.day, p_order_id: orderId,
         p_requested_by: input.requestedBy ?? null, p_requested_for: input.requestedFor ?? [], p_partner_recipient: input.partnerRecipient ?? null,
-        p_received_on: input.receivedOn ?? null,
+        p_received_on: input.receivedOn ?? null, p_patient_id: patientId, p_create_only: input.createOnly === true,
+        p_request_key: input.requestKey && isUuid(input.requestKey) ? input.requestKey : null,
+        p_patient_chosen: patientId !== null, p_confirm_new: input.confirmNew === true,
       });
     } catch {
       throw new DataError(SAVE_NOT_CONFIRMED); // the answer was lost: the tube may be saved (review round 2, A28)
     }
+    if (answer.error?.hint === "person_taken" || answer.error?.hint === "person_ambiguous") {
+      // The roster changed since the page read it: the fresh choices (the next free code, or the people to choose from).
+      const fresh = await readPeople();
+      if (answer.error.hint === "person_taken") {
+        refuseTakenCode(input, fresh.map(row => ({ code: row.code, archived: row.archived_at !== null })));
+        throw new CodeTakenError(patientCode, null);
+      }
+      const key = personKey(patientCode);
+      const choices = fresh.filter(row => !row.archived_at && personKey(row.code) === key).map(row => row.code);
+      if (choices.length > 1) throw new PersonChoiceError(patientCode, choices);
+    }
+    // A live patient stored only as the bare number: the database's own words, and Confirm a new person on the page.
+    if (answer.error?.hint === "person_bare_number") throw new NewPersonConfirmError(answer.error.message);
     if (answer.error) throw new DataError(refusalMessage(answer.error));
     const row = answer.data as { patient_id: string; visit_id: string; patient_created: boolean; visit_created: boolean; received_on?: string | null; tube_token?: string | null; tube_issue?: string | null };
     // The receipt comes from ONE read of what the database stored: the visit's date, token, issue and requests with its

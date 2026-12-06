@@ -123,11 +123,12 @@ export function wholeStoredCode(text: string, stored: readonly string[]): string
   const clean = normalise(text).toLowerCase();
   return clean ? stored.find(code => normalise(code).toLowerCase() === clean) ?? null : null;
 }
-// The stored people a patient's or a donor's text names, in any spelling (none for a study's code). The confirm step asks
-// which one whenever there are two or more, also when one of them is spelled exactly as read.
+// The stored people a person's text names, in any spelling under personKey (a study's code ignoring case and the
+// separator, as admin.person_key resolves it in the database, 0061). The confirm step asks which one whenever there are
+// two or more, also when one of them is spelled exactly as read.
 export function storedSpellings(text: string, stored: readonly string[], chosen: PatientKind | null = null): string[] {
   const read = standardName(text, chosen);
-  if (!read?.kind) return [];
+  if (!read) return [];
   const key = personKey(read.code);
   return stored.filter(code => personKey(code) === key);
 }
