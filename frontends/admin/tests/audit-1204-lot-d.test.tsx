@@ -66,6 +66,8 @@ describe("A3-11: the sample page links to its patient and day", () => {
     render(await SamplePage({ params: Promise.resolve({ code: "ORD044-S001" }) }));
     expect(within(heading()).getByRole("link", { name: "SYN-001" })).toHaveAttribute("href", "/patients/SYN-001?client=example-cedar");
     expect(within(heading()).getByRole("link", { name: `D${visit.day}` })).toHaveAttribute("href", `/patients/SYN-001?client=example-cedar#visit-${visit.id}`);
+    // A3-20: ORD044 está guardado en Extracted; la página lo nombra como el tablero, Registered.
+    expect(screen.getByText(/Example extraction series · Example Cedar · Registered/)).toBeInTheDocument();
   });
   it("a sample on no tube links no patient", async () => {
     render(await SamplePage({ params: Promise.resolve({ code: "ORD057-S009" }) }));
