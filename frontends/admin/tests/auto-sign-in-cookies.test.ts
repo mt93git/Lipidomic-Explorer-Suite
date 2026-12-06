@@ -140,6 +140,27 @@ describe("A3-19 review: no half session after an automatic sign-in", () => {
     expect(storedSession()).toBe("sign-in-session");
   });
 
+  // Revisión u21b (hallazgo 6): el navegador ya tiene una sesión en trozos (y su verificador). Una entrada que GoTrue
+  // acepta y luego falla debe borrarlos a mano (dropSession): el cliente preparado aparte no los lee ni los toca, así
+  // que sin ese borrado explícito seguirían vivos.
+  const seedChunks = () => {
+    for (const name of ["le-admin-auth.0", "le-admin-auth.1", "le-admin-auth.2", "le-admin-auth-code-verifier"]) jar.set(name, `example-old-${name}`, { path: "/admin" });
+  };
+  it("existing session chunks, then a sign-in refused at the two-step code: every chunk is cleared", async () => {
+    fakeGoTrue({ mfa: true, logout: 500 });
+    seedChunks();
+    expect(live()).toHaveLength(4);
+    expect(await startAppSession(EMAIL, CHOSEN, "000000", "203.0.113.21")).toMatchObject({ ok: false });
+    expect(live()).toEqual([]);
+  });
+
+  it("existing session chunks, then a recovery refused at the two-step code: every chunk is cleared", async () => {
+    fakeGoTrue({ mfa: true, logout: 500 });
+    seedChunks();
+    expect(await resetPasswordAction({}, form({ token_hash: TOKEN, password: CHOSEN, confirm: CHOSEN, code: "000000" }))).toMatchObject({ spent: true });
+    expect(live()).toEqual([]);
+  });
+
   it("a wrong password keeps the browser's previous session untouched (today's sign-in form)", async () => {
     fakeGoTrue();
     jar.set("le-admin-auth", "example-previous-session", { path: "/admin" });

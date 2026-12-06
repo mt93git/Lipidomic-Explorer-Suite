@@ -2,7 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { demoOrders } from "../demo";
 import {
-  addResult, clientMaySee, deliverablePath, downloadDecision, forClient, type CheckedUpload, type ClientDeliverable, type Deliverable, type DeliverableKind,
+  addResult, clientMaySee, deliverablePath, demoVersionLive, downloadDecision, forClient, type CheckedUpload, type ClientDeliverable, type Deliverable, type DeliverableKind,
 } from "../deliverables";
 import { getEnvironment } from "../environment";
 import { currentReleased } from "../release";
@@ -93,6 +93,13 @@ async function requireLabWriter() {
 
 // ---------------------------------------------------------------- reads
 
+// 0062 en el demo: los archivos del demo con versionLive puesto (demoVersionLive), para las lecturas del cliente.
+async function demoClientItems(): Promise<DemoDeliverable[]> {
+  const state = await readDemoState();
+  const orders = new Map(applyDemoState(demoOrders, state).map(order => [order.code, order]));
+  return ((await readDemoDeliverables()) ?? []).map(item => ({ ...item, versionLive: demoVersionLive(item, state.datasets ?? [], orders.get(item.orderCode)) }));
+}
+
 const withoutBytes = (item: DemoDeliverable): Deliverable => {
   const copy: Partial<DemoDeliverable> = { ...item };
   delete copy.data;
@@ -120,7 +127,7 @@ export async function listOrderDeliverables(code: string): Promise<{ items: Deli
 export async function listClientDeliverables(code: string, clientIds: string[]): Promise<ClientDeliverable[]> {
   if (!clientIds.length) return [];
   if (!live()) {
-    return ((await readDemoDeliverables()) ?? []).filter(item => item.orderCode === code && clientIds.includes(item.clientId) && clientMaySee(item))
+    return (await demoClientItems()).filter(item => item.orderCode === code && clientIds.includes(item.clientId) && clientMaySee(item))
       .sort((a, b) => b.addedAt.localeCompare(a.addedAt)).map(forClient);
   }
   const client = (await db()).schema("admin");
@@ -139,7 +146,7 @@ export async function countClientDeliverables(clientId: string): Promise<Map<str
   const counts = new Map<string, number>();
   const add = (code: string) => counts.set(code, (counts.get(code) ?? 0) + 1);
   if (!live()) {
-    for (const item of (await readDemoDeliverables()) ?? []) if (item.clientId === clientId && clientMaySee(item)) add(item.orderCode);
+    for (const item of await demoClientItems()) if (item.clientId === clientId && clientMaySee(item)) add(item.orderCode);
     return counts;
   }
   const client = (await db()).schema("admin");
@@ -312,7 +319,7 @@ export async function deliverableDownload(id: string): Promise<{ item: Deliverab
   const session = await getAppSession();
   if (!session) return { status: 401 };
   if (!live()) {
-    const item = ((await readDemoDeliverables()) ?? []).find(entry => entry.id === id) ?? null;
+    const item = (await demoClientItems()).find(entry => entry.id === id) ?? null;
     const decision = downloadDecision(session, item);
     if (!decision.ok) return { status: decision.status };
     return { item: withoutBytes(item!), bytes: new Uint8Array(Buffer.from(item!.data, "base64")) };
