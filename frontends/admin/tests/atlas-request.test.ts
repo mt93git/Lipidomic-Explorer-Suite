@@ -53,7 +53,7 @@ describe("the demo's Atlas request", () => {
   it("refuses with the database's words and issues nothing", () => {
     const refuse = (extra: Partial<Visit>, code: string, message: RegExp) =>
       expect(() => requestDemoAtlas(visit(extra), code, { token: tokens("T-7K3QF"), id: ids() })).toThrow(message);
-    refuse({}, "D-92", /not an Atlas bridge code/);
+    refuse({}, "Donor:case-92", /not an Atlas bridge code/); // 0064: D-92 se envía como Donor-92
     refuse({}, "SYN-1234567", /not an Atlas bridge code/);
     refuse({ receivedOn: null }, "SYN-001", /Enter a valid reception date before requesting the Atlas/);
     refuse({ day: -1 }, "SYN-001", /between 0 and 999/);
@@ -119,11 +119,15 @@ describe("Receive a tube in the demo (0051)", () => {
   });
 
   it("refuses an Atlas request for a code that is not a bridge code, recording nothing", () => {
-    // A donor stored the old way, D-92 (the standard name of 2026-12-04 keeps its spelling): not a bridge code.
+    // A code stored the old way without its hyphen, SYN092: not a bridge code. (0064: a donor stored D-92 is sent as
+    // Donor-92 and gets its token; a donor stored D-92 beside a Donor-92 is refused for the collision.)
     const base = seedDemoStudies();
-    const seed = { ...base, patients: [...base.patients, { id: "old-d92", clientId: CEDAR, code: "D-92", status: "pending_clinical" as const, diseaseCategory: null }] };
-    expect(() => receiveTubeInDemo(seed, CEDAR, { patient: "D-92", day: 1, orderCode: null, requestedFor: ["behaviour_atlas"] }, ids(), { today: "2099-03-01" }))
+    const seed = { ...base, patients: [...base.patients, { id: "old-syn092", clientId: CEDAR, code: "SYN092", status: "pending_clinical" as const, diseaseCategory: null }] };
+    expect(() => receiveTubeInDemo(seed, CEDAR, { patient: "SYN092", day: 1, orderCode: null, requestedFor: ["behaviour_atlas"] }, ids(), { today: "2099-03-01" }))
       .toThrow(/not an Atlas bridge code/);
-    expect(receiveTubeInDemo(seed, CEDAR, { patient: "D-92", day: 1, orderCode: null }, ids(), { today: "2099-03-01" }).result).toMatchObject({ patient: "D-92", token: null, visitCreated: true });
+    expect(receiveTubeInDemo(seed, CEDAR, { patient: "SYN092", day: 1, orderCode: null }, ids(), { today: "2099-03-01" }).result).toMatchObject({ patient: "SYN092", token: null, visitCreated: true });
+    const legacy = { ...base, patients: [...base.patients, { id: "old-d92", clientId: CEDAR, code: "D-92", status: "pending_clinical" as const, diseaseCategory: null }] };
+    expect(receiveTubeInDemo(legacy, CEDAR, { patient: "D-92", day: null, orderCode: null, requestedFor: ["behaviour_atlas"] }, ids(), { today: "2099-03-01", token: () => "T-QQQQQ" }).result)
+      .toMatchObject({ patient: "D-92", storedCode: "D-92", token: "T-QQQQQ" });
   });
 });

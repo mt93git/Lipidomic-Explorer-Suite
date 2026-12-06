@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { ATLAS_ASSAYS, atlasFileId, atlasFileName } from "@/lib/atlas-file-name";
+import { ATLAS_ASSAYS, atlasFileId, atlasFileName, atlasLabelNote } from "@/lib/atlas-file-name";
 import styles from "./study.module.css";
 
 // status: the Atlas's status of the token (patient page). withheld: why no file name is offered (lib/atlas-request.ts
@@ -18,6 +18,8 @@ export function AtlasFileName({ token, patientCode, receivedOn, status, withheld
   const [conditions, setConditions] = useState("");
   const [copied, setCopied] = useState(false);
   const patient = atlasFileId(patientCode);
+  // 0064: un donante guardado a la antigua (D-7) se envía con su etiqueta (Donor-7): una línea lo dice.
+  const labelNote = atlasLabelNote(patientCode);
   const result = atlasFileName({ token, patientCode, receivedOn, assay, conditions });
   const handWritten = <small className="field-hint">Name the file by hand: anything you type goes before the token, which is always the last part (<span className="mono">…_{token}.nd2</span>).</small>;
   const copy = async () => {
@@ -27,6 +29,7 @@ export function AtlasFileName({ token, patientCode, receivedOn, status, withheld
   };
   return <div className={styles.fileName} aria-label={`File name for ${token}`} role="group">
     <p className={styles.token}>Atlas token <span className="mono">{token}</span>{status && <> · <span className={styles.atlasStatus}>{status}</span></>}</p>
+    {labelNote && <p className="field-hint">{labelNote}</p>}
     {withheld ? <p className={styles.reason} role="note">{withheld}</p> : !patient.ok
       ? <p className={styles.reason} role="note">{patient.reason} {handWritten}</p>
       : <>

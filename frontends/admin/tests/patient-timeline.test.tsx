@@ -129,12 +129,13 @@ describe("patient page", () => {
     expect(within(draw).getByRole("button", { name: "Request for the Atlas" })).toBeEnabled();
   });
 
-  // Review A15: D-92 matches the old pattern letters-digits, but D is the Atlas's healthy donor: not a bridge code.
+  // Review A15: SYN092 matches the old pattern letters-digits, but has no hyphen: not a bridge code. (0064: a donor
+  // stored as D-92 is sent as Donor-92, legacy-donor-atlas-label.test.tsx.)
   it("never presents a code that is not a bridge code as a valid Atlas code, and does not let it be marked", () => {
     const base = overview("SYN-002");
-    render(<PatientTimeline overview={{ ...base, patient: { ...base.patient, code: "D-92" } }} />);
+    render(<PatientTimeline overview={{ ...base, patient: { ...base.patient, code: "SYN092" } }} />);
     const day14 = screen.getByRole("heading", { name: "D14" }).closest("li")!;
-    expect(day14).not.toHaveTextContent("Atlas code D-92-D14");
+    expect(day14).not.toHaveTextContent("Atlas code SYN092-D14");
     expect(day14).toHaveTextContent(/No Atlas code: .*not an Atlas bridge code/);
     for (const button of within(day14).getAllByRole("button", { name: "Send to Atlas" })) expect(button).toBeDisabled();
   });
@@ -149,7 +150,7 @@ describe("patient page: screens review round 2", () => {
   // A15: no "Request for the Atlas" for a visit whose patient code is not a bridge code: the reason instead.
   it("A15: offers no Atlas request for a patient code that is not a bridge code, and says why", () => {
     const base = overview("SYN-002");
-    render(<PatientTimeline overview={{ ...base, patient: { ...base.patient, code: "D-92" } }} />);
+    render(<PatientTimeline overview={{ ...base, patient: { ...base.patient, code: "SYN092" } }} />);
     const day14 = screen.getByRole("heading", { name: "D14" }).closest("li")!;
     expect(within(day14).queryByRole("button", { name: "Request for the Atlas" })).toBeNull();
     expect(within(day14).getByRole("form", { name: "Atlas request of D14" })).toHaveTextContent("No Atlas request: the patient code is not an Atlas bridge code");
