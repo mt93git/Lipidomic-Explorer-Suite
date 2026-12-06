@@ -11,8 +11,8 @@
 --    Un archivo sin versión (del pedido): la regla de siempre. El personal del lab lee filas y objetos por sus propias
 --    políticas (sin cambios).
 -- 2. Hallazgo 5: admin.apply_clinical_rows (el cuerpo de 0051, que usan apply_clinical y sync_clinical_workbook) nunca
---    pone día a la visita de un donante. El donante se reconoce por su código guardado con admin.person_key de 0061
---    ("donor:<n>": los prefijos D y Donor con mayúsculas o minúsculas y cualquier separador, como los lee patientKind en la app). Solo difiere
+--    pone día a la visita de un donante. El donante se reconoce por la forma estándar de su código guardado (admin.person_standard_code de 0061, Donor-<n>)
+--    (los prefijos D y Donor con mayúsculas o minúsculas y cualquier separador, como los lee patientKind en la app). Solo difiere
 --    de patientKind en códigos con forma de número de historia, que la base de datos nunca guarda como código de paciente
 --    (0050, 0055); con ellos todo sigue como hoy.
 -- Ejecutarla dos veces no hace daño (solo CREATE OR REPLACE).
@@ -36,7 +36,8 @@ CREATE OR REPLACE FUNCTION admin.client_sees_deliverable(d admin.deliverable) RE
 -- que corre dentro de apply_clinical y sync_clinical_workbook (SECURITY DEFINER).
 CREATE OR REPLACE FUNCTION admin.is_donor_code(p_code text) RETURNS boolean
   LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, admin, pg_temp
-  AS $$ SELECT coalesce(admin.person_key(p_code) LIKE 'donor:%', false) $$;
+  -- Solo la forma estándar Donor-<n> (0061): un código que solo empieza por texto de donante (Donor:case-7) es un paciente.
+  AS $$ SELECT coalesce(admin.person_standard_code(p_code) COLLATE "C" ~ '^Donor-[0-9]+$', false) $$;
 REVOKE EXECUTE ON FUNCTION admin.is_donor_code(text) FROM PUBLIC, anon, authenticated, service_role;
 
 -- El bucle de 0051, más: se ignoran los visit_days de un donante. Misma firma; CREATE OR REPLACE conserva los permisos

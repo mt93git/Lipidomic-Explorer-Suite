@@ -97,6 +97,16 @@ describe("2 · Released with Nexo off says how the results arrive", () => {
     expect(screen.getByText("Datasets you can open")).toBeVisible();
     opened.unmount();
 
+    // Comprobación final de 0062 (hallazgo 5): si no todos los datasets publicados se abren en Nexo, el rótulo general.
+    vi.mocked(listClientOrders).mockResolvedValue([
+      clientOrder({ code: "ORD041", title: "Second release", stage: "released", review: "accepted", release: { version: 1, releasedAt: null, datasetId: "d" } }),
+      clientOrder({ code: "ORD042", title: "Withdrawn release", stage: "released", review: "accepted", release: { version: 1, releasedAt: null, datasetId: null } }),
+    ]);
+    const mixed = render(await ClientHomePage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByText("Results released by the lab")).toBeVisible();
+    expect(screen.queryByText("Datasets you can open")).toBeNull();
+    mixed.unmount();
+
     // Revisión u21b (hallazgo 4): "Datasets you can open" y sus enlaces siguen clientNexoLink; sin URL de Nexo, ninguno.
     vi.mocked(listClientOrders).mockResolvedValue([released]);
     vi.mocked(clientNexoAccess).mockResolvedValue(true);

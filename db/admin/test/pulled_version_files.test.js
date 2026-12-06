@@ -152,6 +152,19 @@ describe('0062: the clinical writer never sets a day on a donor visit', () => {
     expect((await one('SELECT day FROM admin.visit WHERE id = $1', [patient.visit_id])).day).toBe(3);
   });
 
+  test('a patient code that only starts with donor text (Donor:case-7) still gets its day', async () => {
+    db = await freshDb();
+    await as(db, null);
+    await db.query('INSERT INTO admin.patient(id, client_id, code) VALUES ($1, $2, $3)', [id(6250), C.A, 'Donor:case-7']);
+    await db.query('INSERT INTO admin.visit(id, client_id, patient_id, day) VALUES ($1, $2, $3, NULL)', [id(6251), C.A, id(6250)]);
+    await as(db, U.operator);
+    const rows = [{ patient: 'Donor:case-7', visit_days: [{ visit_id: id(6251), day: 4 }] }];
+    const result = (await one('SELECT admin.apply_clinical($1, $2) AS result', [C.A, JSON.stringify(rows)])).result;
+    expect(result).toMatchObject({ visits_dated: 1 });
+    await as(db, null);
+    expect((await one('SELECT day FROM admin.visit WHERE id = $1', [id(6251)])).day).toBe(4);
+  });
+
   test('a donor stored in an older spelling (D-7, Donor_008, d 9) is recognised as the app does (patientKind)', async () => {
     db = await freshDb();
     await as(db, null);

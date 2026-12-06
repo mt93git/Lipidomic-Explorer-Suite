@@ -35,7 +35,8 @@ export default async function ClientHomePage({ searchParams }: { searchParams: P
   const inProgress = orders.filter(order => !declined(order) && stepOf(order) < 6).concat(orders.filter(declined));
   const released = orders.filter(order => !declined(order) && stepOf(order) === 6);
   const nexoLinks = new Map(released.map(order => [order.code, clientNexoLink(order.release?.datasetId, nexoAccess)]));
-  const opensNexo = [...nexoLinks.values()].some(Boolean);
+  // "Datasets you can open" solo si se abren todos los publicados; si no, el rótulo general (comprobación final de 0062).
+  const opensNexo = released.length > 0 && [...nexoLinks.values()].every(Boolean);
   const tiles = [
     { title: "Waiting for the lab", value: counts.waitingForLab, note: "Requests the lab has not answered yet" },
     { title: "Waiting for your samples", value: counts.waitingForSamples, note: "Accepted: ship with the order code" },
