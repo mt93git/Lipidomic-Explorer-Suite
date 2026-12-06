@@ -162,3 +162,17 @@ describe("A1-23: the stage jump", () => {
     expect(within(column).getByRole("heading", { level: 2 })).toHaveAttribute("tabindex", "-1");
   });
 });
+
+// La pantalla de envío vive en el grupo Settings del menú (auditoría del 12-04, A1-16): ninguna página dice ya Organization.
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+describe("no page heading still says Organization", () => {
+  it("every eyebrow uses the menu's group names", () => {
+    const root = join(__dirname, "..", "src", "app");
+    const files: string[] = [];
+    const walk = (dir: string) => { for (const name of readdirSync(dir)) { const path = join(dir, name); if (statSync(path).isDirectory()) walk(path); else if (path.endsWith(".tsx")) files.push(path); } };
+    walk(root);
+    const offenders = files.filter(file => /className="eyebrow">Organization/.test(readFileSync(file, "utf8")));
+    expect(offenders).toEqual([]);
+  });
+});

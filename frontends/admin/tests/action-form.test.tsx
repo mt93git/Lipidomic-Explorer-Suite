@@ -26,7 +26,8 @@ describe("release action forms", () => {
     fireEvent.change(screen.getByLabelText("Dataset type"), { target: { value: "mediators" } });
     fireEvent.click(screen.getByRole("button", { name: "Add panel" }));
     await screen.findByRole("alert");
-    expect(screen.getByLabelText("Panel name")).toHaveValue("Panel A");
+    // Los valores vuelven en un efecto que puede correr un tick después del aviso, como el foco del test anterior.
+    await waitFor(() => expect(screen.getByLabelText("Panel name")).toHaveValue("Panel A"));
     expect(screen.getByLabelText("Dataset type")).toHaveValue("mediators");
   });
   it("tells the Owner which field to fix when fewer people are ticked than signatures required, linking to it", () => {

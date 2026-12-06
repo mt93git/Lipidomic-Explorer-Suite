@@ -19,7 +19,7 @@ export default async function ShippingInstructionsPage({ searchParams }: { searc
   return <>
     <div className="page-heading">
       <div>
-          <div className="eyebrow">Organization / Shipping instructions</div>
+          <div className="eyebrow">Settings / Shipping instructions</div>
           <h1>Shipping instructions</h1>
           <p>What a client reads once the lab accepts their request: how and when to ship the samples. One text for every client, and below it how clients reach the lab.</p>
       </div>
