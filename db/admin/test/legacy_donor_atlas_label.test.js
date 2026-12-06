@@ -49,6 +49,40 @@ test('a donor stored with a legacy spelling gets a token and is exported with it
   expect(await codeOf(tubes['D-7'].patient)).toBe('D-7');
 });
 
+test('receive_tube issues the first token of a legacy donor itself, with its standard label', async () => {
+  const tube = await storedTube(C.A, 'Donor_010');
+  await as(db, U.operator);
+  const t = (await one("SELECT admin.receive_tube($1, 'Donor_010', NULL, NULL, NULL, ARRAY['behaviour_atlas'], NULL, $2) AS t", [C.A, date])).t;
+  expect(t).toMatchObject({ patient_id: tube.patient, visit_id: tube.visit });
+  const { tube_token: token } = await visitRow(tube.visit);
+  expect(token).toMatch(tokenPattern);
+  expect((await registry()).rows).toContainEqual(expect.objectContaining({ token, label: 'Donor-10', state: 'expected' }));
+  expect(await codeOf(tube.patient)).toBe('Donor_010');
+});
+
+test('after a token is issued, no insert, rename, move or restore gives another live patient the same label', async () => {
+  // Donor-7 con token, archivado; D-7 pide el Atlas (el archivado no cuenta) y recibe el suyo; restaurar Donor-7 choca.
+  const standard = await storedTube(C.B, 'Donor-7');
+  await request(standard.visit);
+  await as(db, null);
+  await db.query("UPDATE admin.patient SET archived_at = now(), archived_reason = 'Synthetic archive' WHERE id = $1", [standard.patient]);
+  const legacy = await storedTube(C.B, 'D-7');
+  await request(legacy.visit);
+  expect((await visitRow(legacy.visit)).tube_token).toMatch(tokenPattern);
+  await as(db, null);
+  await expect(db.query('UPDATE admin.patient SET archived_at = NULL, archived_reason = NULL WHERE id = $1', [standard.patient]))
+    .rejects.toThrow('Another patient of this client is sent to the Atlas as Donor-7');
+  // Un paciente nuevo, uno renombrado o uno movido desde otro cliente con la misma etiqueta: rechazados.
+  await expect(db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'Donor_7')", [C.B])).rejects.toThrow(/sent to the Atlas as Donor-7/);
+  const plain = await one("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'Yale-077') RETURNING id", [C.B]);
+  await expect(db.query("UPDATE admin.patient SET code = 'donor 7' WHERE id = $1", [plain.id])).rejects.toThrow(/sent to the Atlas as Donor-7/);
+  const moved = await one("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'Donor_07') RETURNING id", [C.A]);
+  await expect(db.query('UPDATE admin.patient SET client_id = $1 WHERE id = $2', [C.B, moved.id])).rejects.toThrow(/sent to the Atlas as Donor-7/);
+  // Sin token en ninguno de los dos, nada cambia: otro cliente, o un par sin tokens, se guardan como antes.
+  await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'Donor-11'), ($1, 'D-11')", [C.B]);
+  expect(await codeOf(legacy.patient)).toBe('D-7');
+});
+
 test('a code that already is a bridge code is its own label, exactly as before', async () => {
   for (const [code, day, expected] of [['Donor-3', null, 'Donor-3'], ['Yale-012', 5, 'Yale-012-D5'], ['Dana-1', 0, 'Dana-1-D0'], ['P-31', 2, 'P-31-D2']]) {
     const tube = await storedTube(C.A, code, day);

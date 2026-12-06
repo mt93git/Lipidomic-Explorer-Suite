@@ -15,6 +15,12 @@
 -- samples, which leaves the visit unrequested on a collision, as for a non-bridge code) and the label the Atlas reads
 -- (admin.atlas_expectations). Their bodies are 0051's verbatim apart from those lines; CREATE OR REPLACE keeps their
 -- grants, SECURITY DEFINER and search_path. A code that already is a bridge code behaves exactly as before.
+-- Afterwards too (review of 2026-12-06): a new trigger on admin.patient (admin.guard_atlas_label_unique) refuses an
+-- insert, rename, move or restore that would leave two live patients of a client with the same label while either of
+-- them holds an Atlas token. When another patient of the client shares the label, both that trigger and token issuance
+-- take the client's people lock (hashtext('admin.patient:' || client), as 0050 and 0061 writers do), so the two checks
+-- cannot pass at the same time. Two codes that already are bridge codes never share a label (codes are unique ignoring
+-- case), so nothing changes for them.
 -- Running it twice is harmless.
 
 CREATE OR REPLACE FUNCTION admin.atlas_label(p_code text) RETURNS text
@@ -98,6 +104,11 @@ BEGIN
     END IF;
     -- 0064: un donante con grafía antigua se envía con su forma estándar; nunca si otro paciente vivo del cliente ya se
     -- envía (o se enviaría) con esa misma etiqueta.
+    IF EXISTS (SELECT FROM admin.patient o JOIN admin.patient p ON p.id = NEW.patient_id
+                WHERE o.client_id = p.client_id AND o.id <> p.id
+                  AND lower(admin.atlas_label(o.code)) = lower(admin.atlas_label(p.code))) THEN
+      PERFORM pg_advisory_xact_lock(hashtext('admin.patient:' || NEW.client_id::text));
+    END IF;
     collision := admin.atlas_label_collision(NEW.patient_id);
     IF collision IS NOT NULL THEN
       RAISE EXCEPTION 'Another patient of this client is sent to the Atlas as %', collision USING ERRCODE = '22023';
@@ -190,5 +201,34 @@ CREATE OR REPLACE FUNCTION admin.atlas_expectations() RETURNS jsonb
       FROM admin.atlas_registry_revision r
       CROSS JOIN (SELECT count(*) AS count, coalesce(jsonb_agg(to_jsonb(draws) ORDER BY token), '[]'::jsonb) AS rows
                     FROM draws) snapshot $$;
+
+-- 0064 (revisión): dos pacientes vivos de un cliente nunca exportan la misma etiqueta mientras uno tenga token, tampoco
+-- tras crear, renombrar, mover o restaurar uno después de emitirlo.
+CREATE OR REPLACE FUNCTION admin.guard_atlas_label_unique() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, admin, pg_temp AS $$
+DECLARE label text := admin.atlas_label(NEW.code);
+BEGIN
+  IF label IS NULL OR NEW.archived_at IS NOT NULL OR NOT EXISTS (
+    SELECT FROM admin.patient o WHERE o.client_id = NEW.client_id AND o.id IS DISTINCT FROM NEW.id
+       AND lower(admin.atlas_label(o.code)) = lower(label)
+  ) THEN
+    RETURN NEW;
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('admin.patient:' || NEW.client_id::text));
+  IF EXISTS (
+    SELECT FROM admin.patient o
+     WHERE o.client_id = NEW.client_id AND o.id IS DISTINCT FROM NEW.id AND o.archived_at IS NULL
+       AND lower(admin.atlas_label(o.code)) = lower(label)
+       AND (EXISTS (SELECT FROM admin.visit v WHERE v.patient_id = o.id AND v.tube_token IS NOT NULL)
+            OR EXISTS (SELECT FROM admin.visit v WHERE v.patient_id = NEW.id AND v.tube_token IS NOT NULL))
+  ) THEN
+    RAISE EXCEPTION 'Another patient of this client is sent to the Atlas as %', label USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $$;
+REVOKE EXECUTE ON FUNCTION admin.guard_atlas_label_unique() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS guard_atlas_label_unique ON admin.patient;
+CREATE TRIGGER guard_atlas_label_unique BEFORE INSERT OR UPDATE OF code, archived_at, client_id ON admin.patient
+  FOR EACH ROW EXECUTE FUNCTION admin.guard_atlas_label_unique();
 
 NOTIFY pgrst, 'reload schema';

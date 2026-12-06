@@ -346,5 +346,12 @@ export async function deliverableDownload(id: string): Promise<{ item: Deliverab
     console.warn("deliverables: a stored object does not match its recorded digest");
     return { status: 502 };
   }
+  // Revisión 0063: si el archivo se retiró (o su versión se retiró) mientras el servidor traía los bytes, el cliente ya no
+  // lo recibe: se vuelve a leer la misma fila con su token justo antes de devolverlos.
+  if (session.view !== "staff") {
+    const again = await client.schema("admin").from("deliverable").select(rowSelect).eq("id", id).maybeSingle();
+    if (again.error) return { status: 502 };
+    if (!downloadDecision(session, again.data ? fromRow(again.data as unknown as Row, "", new Map()) : null).ok) return { status: 404 };
+  }
   return { item: item!, bytes };
 }

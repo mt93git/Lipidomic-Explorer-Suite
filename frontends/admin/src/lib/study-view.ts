@@ -38,7 +38,9 @@ export function atlasCode(pseudonym: string | null | undefined, day: number | nu
   if (day === null || day === undefined || !Number.isInteger(day)) return { code: null, error: "No study day: the sample is not linked to a visit." };
   if (looksLikeRecordNumber(name)) return { code: null, error: "The patient code looks like a record number, so the draw has no Atlas code." };
   // 0064: el código del Atlas usa la etiqueta (un donante antiguo D-7 sale como Donor-7-D<día>); sin etiqueta, el código.
-  const code = `${atlasLabel(name) ?? name}-D${day}`;
+  // Revisión 0063/0064: la etiqueta sale del código guardado tal cual, como en la base de datos (un código con espacios
+  // alrededor no se convierte antes en otro código de puente); el recorte solo sirve para ver si está vacío.
+  const code = `${atlasLabel(pseudonym) ?? name}-D${day}`;
   if (day < 0) return { code, error: `The Atlas has no days before 0 (${code}).` };
   if (!ATLAS_PATTERN.test(code)) return { code, error: `The pseudonym ${name} is not letters then digits (as Yale-012), so ${code} is not an Atlas code.` };
   // 0051: only a BRIDGE CODE is ever sent to the Atlas (never the donor prefix D, a code without its hyphen or one that

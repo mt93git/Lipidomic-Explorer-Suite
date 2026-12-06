@@ -1146,16 +1146,16 @@ try {
 
   const dlShown = await rpc(operatorToken, 'set_deliverable_visibility', { p_deliverable_id: files.pdf.add.body, p_visible: true });
   const dlRows = await pgCall(await api(requesterToken, `deliverable?select=id,file_name&order_id=eq.${dlOrder.body}`));
-  const dlGet = await objectApi(requesterToken, `authenticated/admin-files/${files.pdf.path}`);
-  const dlBytes = dlGet.ok ? Buffer.from(await dlGet.arrayBuffer()) : Buffer.alloc(0);
+  const dlGet = await storageCall(requesterToken, `authenticated/admin-files/${files.pdf.path}`);
   const dlPng = await storageCall(requesterToken, `authenticated/admin-files/${files.png.path}`);
   const dlSign = await storageCall(requesterToken, `sign/admin-files/${files.pdf.path}`, jsonPost({ expiresIn: 60 }));
   const dlOtherFolder = await storageCall(requesterToken, `authenticated/admin-files/${key}`); // the 0006 TXT of client A's wave-2 order
-  check('0021: once shown, the requester reads that one row and downloads exactly the PDF\'s bytes (also by a short signed URL); the PNG and the order\'s other files stay closed',
-    dlShown.ok && dlRows.ok && dlRows.body?.length === 1 && dlRows.body[0].file_name === 'report.pdf' && dlGet.ok
-      && createHash('sha256').update(dlBytes).digest('hex') === files.pdf.sha && storageRefused(dlPng) && dlSign.ok && typeof dlSign.body?.signedURL === 'string'
-      && storageRefused(dlOtherFolder),
-    `${show(dlShown)} | ${show(dlRows)} | get ${dlGet.status} | ${show(dlPng)} | ${show(dlSign)} | ${show(dlOtherFolder)}`);
+  // 0063: the client reads the row; the object only through the Admin's download route, never from Storage directly
+  // (with that access it could mint a signed URL that outlives a retirement).
+  check('0063: once shown, the requester reads that one row but neither downloads nor signs any object directly; the PNG and the order\'s other files stay closed',
+    dlShown.ok && dlRows.ok && dlRows.body?.length === 1 && dlRows.body[0].file_name === 'report.pdf' && storageRefused(dlGet)
+      && storageRefused(dlPng) && storageRefused(dlSign) && storageRefused(dlOtherFolder),
+    `${show(dlShown)} | ${show(dlRows)} | ${show(dlGet)} | ${show(dlPng)} | ${show(dlSign)} | ${show(dlOtherFolder)}`);
 
   const dlRetired = await rpc(operatorToken, 'retire_deliverable', { p_deliverable_id: files.pdf.add.body, p_reason: `${run} wrong cover page` });
   const dlRetiredAgain = await rpc(operatorToken, 'retire_deliverable', { p_deliverable_id: files.pdf.add.body, p_reason: `${run} again` });
