@@ -1,7 +1,8 @@
 // 0062_pulled_version_files.sql (revisión u21b, hallazgo 1): un archivo unido a una versión del dataset (dataset_id
 // puesto) solo lo ve el cliente mientras esa versión está publicada y sin archivar. La regla vive en
-// admin.client_sees_deliverable, así que la fila (deliverable_read) y el objeto de Storage
-// (admin_files_client_deliverable_read) la siguen juntos, aunque la app no llegue a retirar el archivo. Un archivo del
+// admin.client_sees_deliverable, así que la fila (deliverable_read) la sigue aunque la app no llegue a retirar el archivo.
+// Desde 0063 ningún cliente lee el objeto de Storage directamente (object: false siempre para el cliente): sus bytes los
+// sirve la ruta de descarga solo para una fila que RLS le deja leer. Un archivo del
 // pedido (sin versión) sigue como hoy; el personal del lab lo lee todo. withdraw_dataset y supersede_dataset se llaman
 // directamente en SQL, sin la app. También: el escritor clínico nunca pone día a la visita de un donante. Solo datos
 // sintéticos.
@@ -61,8 +62,8 @@ describe('0062: files of a pulled dataset version are never visible to the clien
     db = await freshDb();
     const workbook = await addFile({ dataset: id(109), digest: sha('a'), name: 'analysis-v1.xlsx' });
     const orderFile = await addFile({ digest: sha('f'), name: 'quote.pdf' });
-    expect(await sees(U.aView, workbook)).toEqual({ row: true, object: true });
-    expect(await sees(U.aView, orderFile)).toEqual({ row: true, object: true });
+    expect(await sees(U.aView, workbook)).toEqual({ row: true, object: false });
+    expect(await sees(U.aView, orderFile)).toEqual({ row: true, object: false });
 
     await as(db, U.owner); // un firmante de publicación (política sembrada: Owner o Admin)
     await db.query("SELECT admin.withdraw_dataset($1, 'Synthetic withdrawal reason')", [id(109)]);
@@ -72,7 +73,7 @@ describe('0062: files of a pulled dataset version are never visible to the clien
       .toEqual([{ visible_to_client: true, archived_at: null, confirmed: true }]);
     for (const u of [U.aView, U.aAdmin, U.aReq]) {
       expect(await sees(u, workbook), u).toEqual({ row: false, object: false });
-      expect(await sees(u, orderFile), u).toEqual({ row: true, object: true });
+      expect(await sees(u, orderFile), u).toEqual({ row: true, object: false });
     }
     // El informe sembrado en la misma versión (k13) tampoco.
     expect((await reads(U.aView)).rows).not.toContain(id(113));
@@ -88,15 +89,15 @@ describe('0062: files of a pulled dataset version are never visible to the clien
     const orderFile = await addFile({ digest: sha('f'), name: 'quote.pdf' });
     const ds2 = await releasedVersion2();
     const v2 = await addFile({ dataset: ds2, digest: sha('2'), name: 'analysis-v2.xlsx' });
-    expect(await sees(U.aView, v1)).toEqual({ row: true, object: true });
-    expect(await sees(U.aView, v2)).toEqual({ row: true, object: true });
+    expect(await sees(U.aView, v1)).toEqual({ row: true, object: false });
+    expect(await sees(U.aView, v2)).toEqual({ row: true, object: false });
 
     await as(db, U.admin);
     await db.query('SELECT admin.supersede_dataset($1, $2)', [id(109), ds2]);
     await as(db, null);
     expect(await sees(U.aView, v1)).toEqual({ row: false, object: false });
-    expect(await sees(U.aView, v2)).toEqual({ row: true, object: true });
-    expect(await sees(U.aView, orderFile)).toEqual({ row: true, object: true });
+    expect(await sees(U.aView, v2)).toEqual({ row: true, object: false });
+    expect(await sees(U.aView, orderFile)).toEqual({ row: true, object: false });
 
     // Una copia de v1 que llega tarde (escrita después de la sustitución) y que el personal confirma y muestra: nada.
     const late = await addFile({ dataset: id(109), digest: sha('b'), name: 'analysis-v1-late.xlsx', confirmed: false });
@@ -124,7 +125,7 @@ describe('0062: files of a pulled dataset version are never visible to the clien
     db = await freshDb();
     const workbook = await addFile({ dataset: id(109), digest: sha('a'), name: 'analysis-v1.xlsx' });
     await applyMigrations(db, '0062');
-    expect(await sees(U.aView, workbook)).toEqual({ row: true, object: true });
+    expect(await sees(U.aView, workbook)).toEqual({ row: true, object: false });
     const grants = (await db.query("SELECT has_function_privilege('authenticated', 'admin.client_sees_deliverable(admin.deliverable)', 'EXECUTE') AS auth, has_function_privilege('anon', 'admin.client_sees_deliverable(admin.deliverable)', 'EXECUTE') AS anon")).rows[0];
     expect(grants).toEqual({ auth: true, anon: false });
     await as(db, U.owner);

@@ -11,12 +11,13 @@ import { applyDemoState } from "../samples-demo";
 import { DataError } from "../samples";
 import { getAppSession, requireWorkspace } from "../session";
 import { createAdminClient } from "../supabase/server";
+import { createServiceClient } from "../supabase/service";
 import { readDemoDeliverables, readDemoState, writeDemoDeliverables, type DemoDeliverable } from "./demo-store";
 import { uploadThenRecord } from "./upload-then-record";
 
 // Deliverables (0021). Live mode works with the signed-in user's own token only: the lab writer uploads to admin-files
-// and calls add_deliverable / set_deliverable_visibility / retire_deliverable; a client reads rows and objects that
-// RLS and Storage's admin_files_client_deliverable_read let them read. Demo mode keeps the files of this browser in
+// and calls add_deliverable / set_deliverable_visibility / retire_deliverable; a client reads the rows RLS lets them
+// read, and a file's bytes only through the download route (0063: no direct Storage access for clients). Demo mode keeps the files of this browser in
 // the demo store (memory), 5 MB each at most.
 const BUCKET = "admin-files";
 export const DEMO_MAX_BYTES = 5 * 1024 * 1024;
@@ -313,8 +314,10 @@ export async function retireDeliverable(id: string, reason: string): Promise<voi
 // ---------------------------------------------------------------- download
 
 // The file for the download route, after downloadDecision; null with the status to answer otherwise. Live mode reads
-// the row and the object with the user's own token (RLS and Storage decide again) and serves only bytes whose size
-// and sha256 are the recorded ones.
+// the row with the user's own token (RLS decides again, 0062 included) and serves only bytes whose size and sha256 are
+// the recorded ones. 0063: un cliente ya no lee objetos de Storage (con ese permiso podía firmar un enlace que seguía
+// valiendo tras retirar el archivo), así que sus bytes los toma el servidor con el cliente de servicio, y solo después de
+// que RLS le dejó leer esa fila: el acceso es por fila, nunca por ruta. El personal sigue leyendo con su propio token.
 export async function deliverableDownload(id: string): Promise<{ item: Deliverable; bytes: Uint8Array } | { status: 401 | 403 | 404 | 502 }> {
   const session = await getAppSession();
   if (!session) return { status: 401 };
@@ -331,7 +334,12 @@ export async function deliverableDownload(id: string): Promise<{ item: Deliverab
   const item = data ? fromRow(data as unknown as Row, "", new Map()) : null;
   const decision = downloadDecision(session, item);
   if (!decision.ok) return { status: decision.status };
-  const object = await client.storage.from(BUCKET).download(item!.storagePath);
+  const reader = session.view === "staff" ? client : createServiceClient();
+  if (!reader) {
+    console.warn("deliverables: the service client is not configured; a client's file cannot be served");
+    return { status: 502 };
+  }
+  const object = await reader.storage.from(BUCKET).download(item!.storagePath);
   if (object.error || !object.data) return { status: 404 };
   const bytes = new Uint8Array(await object.data.arrayBuffer());
   if (bytes.byteLength !== item!.sizeBytes || sha256(bytes) !== item!.sha256) {

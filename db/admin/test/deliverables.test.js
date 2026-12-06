@@ -216,7 +216,7 @@ describe('who reads which deliverable', () => {
     expect(await visibleIds(U.bReq)).toEqual([]);
   });
 
-  test('storage: a client member reads exactly the objects of their visible, live deliverables, nothing else in admin-files', async () => {
+  test('0063: a client member reads no object in admin-files, not even the object of a visible deliverable (no signed URL can be minted); staff read them all', async () => {
     await as(db, U.operator);
     const hidden = await add();
     const retired = await add({ sha: sha('e'), visible: true, name: 'figure.svg', type: 'image/svg+xml' });
@@ -227,9 +227,10 @@ describe('who reads which deliverable', () => {
       lookalike: pathOf(C.A, 'ORD001', sha('1'), 'report.pdf.bak'),
     };
     for (const name of Object.values(objs)) await plant(name);
-    for (const u of [U.aAdmin, U.aReq, U.aView]) expect(await objects(u), u).toEqual([objs.mine]);
-    expect(await objects(U.bReq)).toEqual([objs.other]);
-    expect(await objects(U.both)).toEqual([objs.mine, objs.other].sort());
+    // 0063: the visible, live deliverable is still visible as a row (visibleIds), but its object is served only by the
+    // download route; reading it directly would let a client mint a signed URL that outlives a retirement.
+    expect(await visibleIds(U.aReq)).toContain(id(113));
+    for (const u of [U.aAdmin, U.aReq, U.aView, U.bReq, U.both]) expect(await objects(u), u).toEqual([]);
     expect(await objects(U.member)).toEqual([]);
     expect((await objects(U.operator)).length).toBe(Object.keys(objs).length);
 
@@ -237,9 +238,6 @@ describe('who reads which deliverable', () => {
     await as(db, U.aAdmin);
     expect(await code(db.query("INSERT INTO storage.objects(bucket_id, name) VALUES ('admin-files', $1)", [pathOf(C.A, 'ORD001', sha('9'), 'x.pdf')]))).toBe('42501');
     expect((await db.query("DELETE FROM storage.objects WHERE bucket_id = 'admin-files' RETURNING name")).rows).toEqual([]);
-    await as(db, U.operator);
-    await setVisible(id(113), false);
-    expect(await objects(U.aReq)).toEqual([]);
   });
 
   test('0012\'s cleanup never removes a deliverable\'s object, live or retired; an unrecorded one still goes', async () => {
