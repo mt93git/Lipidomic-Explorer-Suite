@@ -27,8 +27,9 @@ Files:
   service key it finds or creates the two GoTrue users (display names in `user_metadata`), their `admin.lab_staff`
   rows, the synthetic client and the synthetic panel (no Instruments & panels screen yet). It no longer inserts the
   order: it chooses this run's order title, the teardown's run marker. Each run sets a new generated password for both
-  personas, removes their old TOTP factors and enrolls a fresh verified one (lab staff must pass two-step sign-in), and
-  writes the passwords, TOTP secrets, names, client, panel and order title to the file named by
+  personas and removes their old TOTP factors (two-step sign-in is off for everyone since 2026-11-11, the sign-in form
+  asks no code, and an account with a verified factor could not sign in at all), and
+  writes the passwords, names, client, panel and order title to the file named by
   `ADMIN_PILOT_CREDENTIALS` (mode 600). It prints no password, secret or key, archives nothing, deletes nothing but
   those factors, and changes no existing row: a persona whose `lab_staff` row is archived or has another role, or an
   archived client or panel, stops it with a message.
@@ -46,9 +47,10 @@ The origin in `ADMIN_PILOT_BASE_URL` serves Admin at `/admin` (live mode, connec
 ```sh
 cd frontends/admin
 export ADMIN_PILOT_CREDENTIALS=e2e/live/.pilot-credentials.local.json   # git-ignored; or a path outside the repo
-export NEXT_PUBLIC_SUPABASE_URL=… NEXT_PUBLIC_SUPABASE_ANON_KEY=…   # the anon key: factor enrolment and teardown
+export NEXT_PUBLIC_SUPABASE_URL=… NEXT_PUBLIC_SUPABASE_ANON_KEY=…   # the anon key: teardown
 SUPABASE_SERVICE_ROLE_KEY=… node e2e/live/pilot-seed.mjs
-ADMIN_E2E_PILOT=1 ADMIN_PILOT_BASE_URL=https://… npx playwright test   # sign-ins type the TOTP code from the file
+ADMIN_E2E_PILOT=1 ADMIN_PILOT_BASE_URL=https://… ADMIN_LIVE_BASE_PATH=/admin-staging npx playwright test
+# the config refuses a live run without ADMIN_LIVE_BASE_PATH or with /admin on a non-local origin (the production Admin)
 # if nginx asks for a password in front of Nexo: ADMIN_PILOT_NEXO_USER=… ADMIN_PILOT_NEXO_PASSWORD=…
 ```
 
@@ -64,7 +66,7 @@ story order. The Playwright HTML report (`npx playwright show-report`) holds the
 
 | # | Step (who) | Evidence | What it proves |
 |---|---|---|---|
-| 1 | Stephania signs in; on **Release policy** unticks everyone, ticks Paula and herself, sets 2, saves | `01-policy.png` | Password and two-step (TOTP) sign-in of an Owner lands on the pipeline; the Owner can edit the policy through `admin.set_release_policy`; the saved policy reads back as exactly those two people |
+| 1 | Stephania signs in; on **Release policy** unticks everyone, ticks Paula and herself, sets 2, saves | `01-policy.png` | Password sign-in of an Owner lands on Home; the Owner can edit the policy through `admin.set_release_policy`; the saved policy reads back as exactly those two people |
 | 2 | Paula signs in; **New order** for the synthetic client and panel with the run's title; **Receive shipment** from the created notice; **Sample registry** pastes three rows and registers them; **Batch builder**: "Select all of" the order, 1 blank, QC at the end, seed `pilot-<order>`, preview, save; **Batch run**: download the sequence and bench sheet CSVs, Mark exported, Mark acquired; **Ingest results** (from the acquired notice) uploads the TXT renamed to the batch's injections, parses, accepts; **Release → Build dataset v1** | `02-new-order.png`, `03-receive-shipment.png`, `04-sample-registry.png`, `05-batch-preview.png`, `06-batch-saved.png`, `07-batch-acquired.png`, `08-ingest-results.png`, `09-dataset-built.png`; `<batch>-sequence.csv`, `<batch>-bench-sheet.csv`, `<order>-results.txt` | An Admin can carry an order from creation to Excel built on the real RPCs and Storage: `create_order` (order at Request, code shown), codes `ORDnnn-S001…003` assigned by the database, `create_batch` (only this order's samples checked although staging may list others; 5 injections, Unknowns named by code with FullName only beside them), `mark_batch_exported` / `mark_batch_acquired` (order at Acquired; the sequence CSV holds each code once), the TXT accepted for the order's batch (order at Processed), and the build matched the code-named injections to the registry and recorded three files with their SHA-256 |
 | 3 | Paula signs **Prepared** | `10-paula-signed.png` | 1 of 2 signatures; the page says one more signature by a different eligible person is needed; Paula can neither sign again nor release (button disabled) |
 | 4 | Stephania signs **Approved** and **Releases** | `11-steph-signed.png`, `12-released.png`, `13-order-released.png` | Two different eligible people met the policy; the release uploaded the analysis file to Team's `case-files` with the signer's own token and created the Team project (its id is shown); the order detail reads **Release complete** |
@@ -83,8 +85,8 @@ Not worked around in the spec; the seed creates only what the story needs to sta
 2. ~~**New order**~~: closed (wave 3). Paula creates the order in step 2; the seed only chooses its title.
 3. **People / Clients** are not used by the pilot: lab staff rows, accounts and the synthetic client come from the seed.
    **Instruments & panels** has no screen (phase 2): the seed creates the synthetic panel.
-4. **TOTP enrolment** through `/two-step-setup` is not exercised: the seed enrolls each persona's factor through
-   GoTrue, and every pilot sign-in types the current code (as `e2e/live/live.spec.ts`).
+4. **Two-step sign-in** is off for everyone (2026-11-11): the seed removes any old factor and every pilot sign-in is a
+   password only.
 
 ## Side effects on staging
 
@@ -107,7 +109,7 @@ Not worked around in the spec; the seed creates only what the story needs to sta
   batch name `B<yyyy>-<nnn>` of the year's sequence; it stays taken after archiving.
 - The fixed synthetic client, panel and both personas stay. The Team project, files, audit history and evidence screenshots
   stay; withdrawal revokes the dataset's Nexo access. Screenshots still capture the release before teardown.
-- Each seed run resets both personas' passwords and replaces their TOTP factors.
+- Each seed run resets both personas' passwords and removes their TOTP factors.
 
 ## Not covered
 

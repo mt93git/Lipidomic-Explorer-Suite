@@ -6,10 +6,12 @@
 //   Bob (simulated client)    bob.sim@admin-staging.test    viewer of the client of the second order
 //
 // The two orders are ADMIN_IDENTITY_ORDERS (e.g. ORD078,ORD082: each needs a released, unarchived dataset, and they
-// must belong to different clients), or, when unset, the first two released datasets of different clients (oldest
-// release first). Users and memberships are created only when missing; each run gives both members a new generated
+// must belong to different clients), or, when unset, the two most recent releases of different clients. Each order's
+// MOST RECENT release is taken: since migration 0058 a release built without client pseudonyms is closed to client
+// members on every read path, so an older version (built before 0058) would make every member check a 404. Users and memberships are created only when missing; each run gives both members a new generated
 // password (GoTrue admin API) and writes the passwords, user, client and dataset ids, order codes and versions to the
-// file named by ADMIN_IDENTITY_CREDENTIALS (mode 600; keep it out of git, e.g.
+// file named by ADMIN_IDENTITY_CREDENTIALS, with each client's name (a member of several clients chooses it after
+// sign-in) (mode 600; keep it out of git, e.g.
 // e2e/live/.identity-credentials.local.json, which is git-ignored). Nothing is archived or deleted and no existing row
 // is changed: a member that is lab staff, has an archived membership of its client or an active membership of the other
 // client, or has a verified TOTP factor, stops the seed with a message.
@@ -18,7 +20,7 @@
 //   NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_IDENTITY_CREDENTIALS
 //   optional: ADMIN_IDENTITY_ORDERS, ADMIN_E2E_AUTH_URL / ADMIN_E2E_REST_URL (direct GoTrue / PostgREST URLs when there
 //   is no gateway, default <url>/auth/v1 and <url>/rest/v1).
-// The service key is used only here. It needs USAGE on schema admin, SELECT on "order", dataset and lab_staff, and
+// The service key is used only here. It needs USAGE on schema admin, SELECT on "order", dataset, client and lab_staff, and
 // SELECT, INSERT on client_member. Passwords and keys are never printed.
 //
 //   ADMIN_IDENTITY_CREDENTIALS=e2e/live/.identity-credentials.local.json ADMIN_IDENTITY_ORDERS=ORD078,ORD082 \
@@ -64,9 +66,9 @@ const rest = (path, init = {}) => call(`${restUrl}/${path}`, {
   ...init, headers: { "Accept-Profile": "admin", "Content-Profile": "admin", Prefer: "return=representation", ...init.headers },
 });
 
-// Released, unarchived datasets of unarchived orders, oldest release first: { datasetId, clientId, order, version }.
+// Released, unarchived datasets of unarchived orders, most recent release first: { datasetId, clientId, order, version }.
 async function releasedDatasets() {
-  const datasets = await rest("dataset?select=id,client_id,order_id,version&status=eq.released&archived_at=is.null&order=released_at.asc.nullslast,created_at.asc");
+  const datasets = await rest("dataset?select=id,client_id,order_id,version&status=eq.released&archived_at=is.null&order=released_at.desc.nullslast,created_at.desc");
   if (!datasets.length) return [];
   const orders = await rest(`order?select=id,code&archived_at=is.null&id=in.(${[...new Set(datasets.map(d => d.order_id))].join(",")})`);
   const code = new Map(orders.map(o => [o.id, o.code]));
@@ -133,6 +135,7 @@ for (const [i, member] of members.entries()) {
   const join = await checkMembership(userId, member, datasets[i].clientId, datasets[1 - i].clientId);
   plan.push({ member, dataset: datasets[i], userId, join });
 }
+const clientNames = new Map((await rest(`client?select=id,name&id=in.(${datasets.map(d => d.clientId).join(",")})`)).map(c => [c.id, c.name]));
 const credentials = {};
 for (const { member, dataset, join, ...found } of plan) {
   const secret = password();
@@ -141,7 +144,7 @@ for (const { member, dataset, join, ...found } of plan) {
     ? (await auth(`/admin/users/${found.userId}`, { method: "PUT", body: profile }), found.userId)
     : (await auth("/admin/users", { method: "POST", body: { email: member.email, ...profile } })).id;
   if (join) await rest("client_member", { method: "POST", body: { client_id: dataset.clientId, user_id: userId, role: "viewer" } });
-  credentials[member.key] = { email: member.email, password: secret, name: member.name, userId, ...dataset };
+  credentials[member.key] = { email: member.email, password: secret, name: member.name, userId, clientName: clientNames.get(dataset.clientId) ?? "", ...dataset };
 }
 
 const file = env.ADMIN_IDENTITY_CREDENTIALS;
@@ -153,3 +156,4 @@ for (const { key } of members) {
   console.log(`identity-seed: ${c.name} <${c.email}>: ${c.order} v${c.version}, dataset ${c.datasetId.slice(0, 8)}, client ${c.clientId.slice(0, 8)}, user ${c.userId.slice(0, 8)}`);
 }
 console.log(`identity-seed: passwords written to ${file} (mode 600)`);
+console.log("identity-seed: each order's most recent release is used; one built before 0058 (no client pseudonyms) is closed to members, so build and release a new version if the member checks answer 404.");

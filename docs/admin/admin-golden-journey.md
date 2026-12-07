@@ -16,7 +16,7 @@ Run id `<UTC yyyymmdd-hhmm>-<4 hex>` (e.g. `20261110-2244-3fa9`), chosen by the 
 | Contact | `Dana Reyes (simulated)`, `dana.sim+<run id>@admin-staging.test` |
 | Colleague | `Lee Park (simulated)`, `lee.sim+<run id>@admin-staging.test` |
 | Order title | `Northwind lipid screen (synthetic) <run id>` |
-| Lab staff | Paula (simulated) Admin, Stephania (simulated) Owner: the pilot's two accounts, new password and TOTP each run |
+| Lab staff | Paula (simulated) Admin, Stephania (simulated) Owner: the pilot's two accounts, new password each run, no TOTP factor |
 
 No real name, no Paula or SCD-lab data. The lab also needs the pilot's panel `Pilot Simulation Panel (synthetic)`
 (the seed creates it; there is no Instruments & panels screen yet).
@@ -42,10 +42,12 @@ cd frontends/admin
 export ADMIN_JOURNEY_CREDENTIALS=e2e/live/.journey-credentials.local.json   # git-ignored; or a path outside the repo
 export NEXT_PUBLIC_SUPABASE_URL=… NEXT_PUBLIC_SUPABASE_ANON_KEY=…           # anon key: factor enrolment, setup, teardown
 SUPABASE_SERVICE_ROLE_KEY=… node e2e/live/journey-seed.mjs
-ADMIN_E2E_JOURNEY=1 ADMIN_PILOT_BASE_URL=https://… ADMIN_JOURNEY_BASE_PATH=/admin-staging npx playwright test
+ADMIN_E2E_JOURNEY=1 ADMIN_PILOT_BASE_URL=https://… ADMIN_LIVE_BASE_PATH=/admin-staging npx playwright test
 ```
 
-- `ADMIN_JOURNEY_BASE_PATH` is Admin's base path (`src/lib/base-path.ts`); default `/admin`, staging `/admin-staging`.
+- `ADMIN_LIVE_BASE_PATH` (formerly `ADMIN_JOURNEY_BASE_PATH`, still read) is Admin's base path (`src/lib/base-path.ts`),
+  staging `/admin-staging`. There is no default any more: `/admin` on the public origin is the production Admin, and
+  `playwright.config.ts` refuses a live run without a staging base path (`e2e/live/base-path.ts`).
   The spec never hard-codes it; `ADMIN_PILOT_BASE_URL` is the origin only.
 - Without GoTrue/PostgREST behind one gateway set `ADMIN_E2E_AUTH_URL` / `ADMIN_E2E_REST_URL`, as for the pilot.
 - The service key needs `USAGE` on schema `admin`, `SELECT, INSERT` on `lab_staff` and `panel`. It is used only by the
@@ -113,7 +115,7 @@ the step numbers will shift when they are added.
   under the archived order, the Team project and files (withdrawal revokes Nexo access), the audit history, the
   uploaded deliverable, Dana's and Lee's sign-in accounts (their memberships are archived, so they see nothing), the
   year's batch name and order code, the pilot panel and personas, the evidence.
-- Each seed resets Paula's and Stephania's passwords and replaces their TOTP factors.
+- Each seed resets Paula's and Stephania's passwords and removes their TOTP factors.
 
 ## Email
 
