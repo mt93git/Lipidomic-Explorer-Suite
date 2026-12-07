@@ -25,7 +25,7 @@ describe("Playwright configuration", () => {
   });
 
   it("in pilot mode runs only the pilot spec against the given origin, with no dev server", async () => {
-    const config = await load({ ADMIN_E2E_PILOT: "1", ADMIN_E2E_IDENTITY: undefined, ADMIN_E2E_JOURNEY: undefined, ADMIN_PILOT_BASE_URL: "https://staging.example.test" });
+    const config = await load({ ADMIN_E2E_PILOT: "1", ADMIN_E2E_IDENTITY: undefined, ADMIN_E2E_JOURNEY: undefined, ADMIN_PILOT_BASE_URL: "https://staging.example.test", ADMIN_LIVE_BASE_PATH: "/admin-staging" });
     expect(config.webServer).toBeUndefined();
     expect(config.use?.baseURL).toBe("https://staging.example.test");
     expect(config.testMatch).toBe("live/pilot.spec.ts");
@@ -33,14 +33,14 @@ describe("Playwright configuration", () => {
   });
 
   it("in identity mode runs only the identity spec against the given origin, with no dev server", async () => {
-    const config = await load({ ADMIN_E2E_PILOT: undefined, ADMIN_E2E_IDENTITY: "1", ADMIN_PILOT_BASE_URL: "https://staging.example.test" });
+    const config = await load({ ADMIN_E2E_PILOT: undefined, ADMIN_E2E_IDENTITY: "1", ADMIN_PILOT_BASE_URL: "https://staging.example.test", ADMIN_LIVE_BASE_PATH: "/admin-staging" });
     expect(config.webServer).toBeUndefined();
     expect(config.use?.baseURL).toBe("https://staging.example.test");
     expect(config.testMatch).toBe("live/identity.spec.ts");
   });
 
   it("in journey mode runs only the journey spec against the given origin, with no dev server, at 1440x900 with video", async () => {
-    const config = await load({ ADMIN_E2E_JOURNEY: "1", ADMIN_E2E_PILOT: undefined, ADMIN_E2E_IDENTITY: undefined, ADMIN_PILOT_BASE_URL: "https://staging.example.test" });
+    const config = await load({ ADMIN_E2E_JOURNEY: "1", ADMIN_E2E_PILOT: undefined, ADMIN_E2E_IDENTITY: undefined, ADMIN_PILOT_BASE_URL: "https://staging.example.test", ADMIN_LIVE_BASE_PATH: "/admin-staging" });
     expect(config.webServer).toBeUndefined();
     expect(config.use?.baseURL).toBe("https://staging.example.test");
     expect(config.testMatch).toBe("live/journey.spec.ts");
@@ -50,8 +50,26 @@ describe("Playwright configuration", () => {
     expect(config.projects?.[0].use).toMatchObject({ video: "on", viewport: { width: 1440, height: 900 } });
   });
 
+  it("refuses a live run that would drive the production Admin, or names no base path", async () => {
+    const live = { ADMIN_E2E_PILOT: undefined, ADMIN_E2E_JOURNEY: undefined, ADMIN_E2E_IDENTITY: "1", ADMIN_JOURNEY_BASE_PATH: undefined };
+    await expect(load({ ...live, ADMIN_PILOT_BASE_URL: "https://lipids.example.test", ADMIN_LIVE_BASE_PATH: "/admin" })).rejects.toThrow(/production Admin/);
+    await expect(load({ ...live, ADMIN_PILOT_BASE_URL: "https://lipids.example.test", ADMIN_LIVE_BASE_PATH: "/admin/" })).rejects.toThrow(/production Admin/);
+    await expect(load({ ...live, ADMIN_PILOT_BASE_URL: "https://lipids.example.test", ADMIN_LIVE_BASE_PATH: undefined })).rejects.toThrow(/ADMIN_LIVE_BASE_PATH/);
+    await expect(load({ ...live, ADMIN_PILOT_BASE_URL: undefined, ADMIN_LIVE_BASE_PATH: "/admin-staging" })).rejects.toThrow(/ADMIN_PILOT_BASE_URL/);
+    await expect(load({ ...live, ADMIN_E2E_IDENTITY: undefined, ADMIN_E2E_JOURNEY: "1", ADMIN_PILOT_BASE_URL: "https://lipids.example.test", ADMIN_LIVE_BASE_PATH: undefined, ADMIN_JOURNEY_BASE_PATH: "/admin" }))
+      .rejects.toThrow(/production Admin/);
+    // A local stack may serve /admin; the demo suite is not a live run and needs none of this.
+    expect((await load({ ...live, ADMIN_PILOT_BASE_URL: "http://127.0.0.1:3981", ADMIN_LIVE_BASE_PATH: "/admin" })).testMatch).toBe("live/identity.spec.ts");
+    expect((await load({ ...live, ADMIN_E2E_IDENTITY: undefined, ADMIN_PILOT_BASE_URL: undefined, ADMIN_LIVE_BASE_PATH: undefined })).testMatch).toBeUndefined();
+  });
+
+  it("uses an installed Chromium for a live run when ADMIN_E2E_CHROMIUM names one", async () => {
+    const config = await load({ ADMIN_E2E_PILOT: undefined, ADMIN_E2E_IDENTITY: "1", ADMIN_PILOT_BASE_URL: "https://staging.example.test", ADMIN_LIVE_BASE_PATH: "/admin-staging", ADMIN_E2E_CHROMIUM: "/opt/chromium/chrome" });
+    expect(config.use?.launchOptions).toEqual({ executablePath: "/opt/chromium/chrome" });
+  });
+
   it("keeps the pilot and identity modes as they were when the journey flag is also set", async () => {
-    const config = await load({ ADMIN_E2E_JOURNEY: "1", ADMIN_E2E_PILOT: "1", ADMIN_E2E_IDENTITY: undefined, ADMIN_PILOT_BASE_URL: "https://staging.example.test" });
+    const config = await load({ ADMIN_E2E_JOURNEY: "1", ADMIN_E2E_PILOT: "1", ADMIN_E2E_IDENTITY: undefined, ADMIN_PILOT_BASE_URL: "https://staging.example.test", ADMIN_LIVE_BASE_PATH: "/admin-staging" });
     expect(config.testMatch).toBe("live/pilot.spec.ts");
     expect(config.globalTeardown).toBe("./e2e/live/pilot-teardown.mjs");
     expect(config.projects?.[0].use?.video).toBeUndefined();

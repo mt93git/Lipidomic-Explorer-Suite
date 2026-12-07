@@ -11,29 +11,28 @@
 // "Admin pilot simulation <UTC minute> · run <8 hex>", which is also the run marker the pilot teardown archives by.
 //
 // Users and rows are found first and created only when missing. Each run gives both personas a new generated password
-// (GoTrue admin API) and a fresh verified TOTP factor (lab staff must pass two-step sign-in, src/lib/two-step.ts; the
-// persona's old factors are removed first, as e2e/live/seed.mjs does for the operator). It writes the passwords, TOTP
-// secrets, the step each secret was verified in, the display names, the client and panel names and the order title
-// to the file named by ADMIN_PILOT_CREDENTIALS (mode 600; keep it out of git, e.g.
+// (GoTrue admin API) and removes any old TOTP factor: two-step sign-in is off for everyone since 2026-11-11
+// (src/lib/two-step.ts), the sign-in form asks no code, and an account with a verified factor could not sign in at all
+// (as e2e/live/journey-seed.mjs does). It writes the passwords, the display names, the client and panel names and the
+// order title to the file named by ADMIN_PILOT_CREDENTIALS (mode 600; keep it out of git, e.g.
 // e2e/live/.pilot-credentials.local.json, which is git-ignored). The pilot global teardown withdraws the run dataset
 // and archives its batch, aliquots and order; apart from the personas' old factors this seed deletes nothing. A
 // persona whose lab_staff row is archived or has another role, or an archived client or panel, stops the seed: fix it
 // by hand, the seed changes no existing row.
 //
 // Environment (never committed):
-//   NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, ADMIN_PILOT_CREDENTIALS
+//   NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, ADMIN_PILOT_CREDENTIALS
 //   optional: ADMIN_E2E_AUTH_URL / ADMIN_E2E_REST_URL (direct GoTrue / PostgREST URLs when there is no gateway,
 //   default <url>/auth/v1 and <url>/rest/v1).
 // The service key is used only here. It needs USAGE on schema admin and SELECT, INSERT on admin.client, lab_staff and
-// panel. The anon key signs each persona in to enroll its factor. Passwords, TOTP secrets and keys are never printed.
+// panel. Passwords and keys are never printed.
 //
 //   ADMIN_PILOT_CREDENTIALS=e2e/live/.pilot-credentials.local.json node e2e/live/pilot-seed.mjs
 import { randomBytes } from "node:crypto";
 import { chmodSync, writeFileSync } from "node:fs";
-import { totp, totpStep } from "./totp.mjs";
 
 const env = process.env;
-const missing = ["NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY", "ADMIN_PILOT_CREDENTIALS"].filter(name => !env[name]?.trim());
+const missing = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "ADMIN_PILOT_CREDENTIALS"].filter(name => !env[name]?.trim());
 if (missing.length) { console.error(`pilot-seed: missing environment: ${missing.join(", ")}`); process.exit(2); }
 
 const personas = {
@@ -51,7 +50,6 @@ const base = env.NEXT_PUBLIC_SUPABASE_URL.replace(/\/+$/, "");
 const authUrl = (env.ADMIN_E2E_AUTH_URL || `${base}/auth/v1`).replace(/\/+$/, "");
 const restUrl = (env.ADMIN_E2E_REST_URL || `${base}/rest/v1`).replace(/\/+$/, "");
 const service = env.SUPABASE_SERVICE_ROLE_KEY;
-const anon = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 function stop(message) { console.error(`pilot-seed: ${message}`); process.exit(1); }
 
@@ -104,19 +102,11 @@ async function ensureStaff(userId, { email, name, role }) {
   if (found.display_name !== name) console.log(`pilot-seed: note: ${email} is shown as "${found.display_name ?? email}" (left unchanged)`);
 }
 
-// A fresh verified TOTP factor for a lab-staff persona (old factors of this test user are removed first), as
-// enrollTotp in e2e/live/seed.mjs. Returns the secret and the 30-second step its code was used in.
-async function enrollTotp(userId, email, secret) {
+// Two-step sign-in is off: remove any old TOTP factor of this test user, enroll none (as e2e/live/journey-seed.mjs).
+async function removeFactors(userId) {
   for (const factor of (await auth(`/admin/users/${userId}/factors`)) ?? []) {
     await auth(`/admin/users/${userId}/factors/${factor.id}`, { method: "DELETE" });
   }
-  const session = await auth("/token?grant_type=password", { key: anon, method: "POST", body: { email, password: secret } });
-  const user = { key: anon, token: session.access_token };
-  const factor = await auth("/factors", { ...user, method: "POST", body: { factor_type: "totp", friendly_name: "admin-pilot" } });
-  const challenge = await auth(`/factors/${factor.id}/challenge`, { ...user, method: "POST", body: {} });
-  const verifiedAt = Date.now();
-  await auth(`/factors/${factor.id}/verify`, { ...user, method: "POST", body: { challenge_id: challenge.id, code: totp(factor.totp.secret, verifiedAt) } });
-  return { totpSecret: factor.totp.secret, totpStep: totpStep(verifiedAt) };
 }
 
 async function ensureClient() {
@@ -137,7 +127,8 @@ for (const [key, persona] of Object.entries(personas)) {
   const secret = password();
   const userId = await ensureUser(persona, secret);
   await ensureStaff(userId, persona);
-  credentials[key] = { email: persona.email, password: secret, name: persona.name, ...await enrollTotp(userId, persona.email, secret) };
+  await removeFactors(userId);
+  credentials[key] = { email: persona.email, password: secret, name: persona.name };
 }
 await ensureClient();
 await ensurePanel();
@@ -148,5 +139,5 @@ const file = env.ADMIN_PILOT_CREDENTIALS;
 writeFileSync(file, `${JSON.stringify({ ...credentials, clientName: CLIENT, panelName: PANEL, orderTitle }, null, 2)}\n`, { mode: 0o600 });
 chmodSync(file, 0o600);
 
-console.log(`pilot-seed: ${Object.values(personas).map(p => `${p.name} <${p.email}> (${p.role})`).join(", ")} ready, TOTP factors verified`);
-console.log(`pilot-seed: client "${CLIENT}", panel "${PANEL}" ready; order title "${orderTitle}" (Paula creates it in New order); passwords, TOTP secrets and the title written to ${file} (mode 600)`);
+console.log(`pilot-seed: ${Object.values(personas).map(p => `${p.name} <${p.email}> (${p.role})`).join(", ")} ready, no TOTP factors`);
+console.log(`pilot-seed: client "${CLIENT}", panel "${PANEL}" ready; order title "${orderTitle}" (Paula creates it in New order); passwords and the title written to ${file} (mode 600)`);

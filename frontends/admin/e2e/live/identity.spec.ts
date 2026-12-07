@@ -1,12 +1,14 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { at, onPath } from "./base-path";
 
 // Identity E2E (docs/admin/admin-identity-e2e.md): the shared Admin identity in Nexo (docs/integration/admin-identity.md)
 // and Nexo's store per client (docs/integration/nexo-store-scope.md), with real GoTrue tokens of two synthetic client
 // members (one per client) and the simulated lab staff, against the deployed Admin and Nexo staging stacks. Skipped
 // unless ADMIN_E2E_IDENTITY=1; then playwright.config.ts runs only this spec, against ADMIN_PILOT_BASE_URL (one origin
-// serving /admin, /nexo-staging and /nexo-staging/api), and starts no dev server.
+// serving the staging Admin at ADMIN_LIVE_BASE_PATH, e.g. /admin-staging, with /nexo-staging and /nexo-staging/api), and
+// starts no dev server. It refuses the production Admin (e2e/live/base-path.ts).
 //   ADMIN_IDENTITY_CREDENTIALS  the file written by e2e/live/identity-seed.mjs (the two members, their datasets)
 //   ADMIN_PILOT_CREDENTIALS     the file written by e2e/live/pilot-seed.mjs (lab staff: Stephania (simulated))
 //   ADMIN_IDENTITY_AUTH_URL     GoTrue of the Admin stack (e.g. <supabase url>/auth/v1)
@@ -19,7 +21,7 @@ test.skip(env.ADMIN_E2E_IDENTITY !== "1",
   "Identity E2E: set ADMIN_E2E_IDENTITY=1, ADMIN_PILOT_BASE_URL, ADMIN_IDENTITY_CREDENTIALS, ADMIN_PILOT_CREDENTIALS, ADMIN_IDENTITY_AUTH_URL and ADMIN_IDENTITY_ANON_KEY");
 
 type Person = { email: string; password: string };
-type Member = Person & { name: string; userId: string; clientId: string; datasetId: string; order: string; version: number };
+type Member = Person & { name: string; userId: string; clientId: string; clientName: string; datasetId: string; order: string; version: number };
 type Run = { alice: Member; bob: Member; staff: Person };
 let loaded: Run | undefined;
 function identityRun(): Run {
@@ -234,7 +236,8 @@ test.describe("API: Nexo's checkpoint store per client", () => {
 test.describe("Browser: Nexo opens datasets with the Admin session", () => {
   test.describe.configure({ mode: "serial" });
   test.use({ viewport: { width: 1440, height: 900 } });
-  const prepare = (nexo: Page) => nexo.getByRole("dialog", { name: "Prepare dataset", exact: true });
+  // Nexo's Prepare screen (frontends/nexo/src/ui/entry/PrepareScreen.tsx): a region headed "Prepare <ORDER> · v<n>".
+  const prepare = (nexo: Page) => nexo.getByRole("region", { name: /^Prepare / });
   const notAvailable = "This dataset is not available to Nexo";
 
   for (const [key, otherKey] of [["alice", "bob"], ["bob", "alice"]] as const) {
@@ -242,26 +245,35 @@ test.describe("Browser: Nexo opens datasets with the Admin session", () => {
       test.setTimeout(420_000);
       const run = identityRun(), who = run[key], other = run[otherKey];
       const sessionTokens: number[] = [];
-      page.context().on("response", response => { if (response.url().includes("/admin/api/session-token")) sessionTokens.push(response.status()); });
+      page.context().on("response", response => { if (response.url().includes(at("/api/session-token"))) sessionTokens.push(response.status()); });
 
       await test.step(`${key} signs in to Admin as a client member`, async () => {
-        await page.goto("/admin/sign-in");
+        await page.goto(at("/sign-in"));
         await page.getByLabel("Email").fill(who.email);
         await page.getByLabel("Password", { exact: true }).fill(who.password);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
         await expect(page).not.toHaveURL(/sign-in/, slow);
+        // A member of several clients chooses one first (Choose client); the seed wrote this member's client name.
+        const choose = page.getByRole("heading", { level: 1, name: "Choose client" });
+        await expect(choose.or(page.getByRole("heading", { level: 1 }).first())).toBeVisible(slow);
+        if (await choose.isVisible()) {
+          await page.getByRole("button", { name: new RegExp(`^${who.clientName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `) }).click();
+          await expect(choose).toHaveCount(0, slow);
+        }
       });
 
       const nexo = await test.step(`${key} sees Open in Nexo on ${who.order} and Nexo opens it with the Admin session`, async () => {
-        await page.goto(`/admin/orders/${who.order}`);
+        await page.goto(at(`/orders/${who.order}`));
         const link = page.getByRole("link", { name: "Open in Nexo" });
         await expect(link).toHaveAttribute("href", new RegExp(`dataset=${who.datasetId}$`), slow);
         const popup = page.waitForEvent("popup");
         await link.click();
         const opened = await popup;
         await expect(prepare(opened)).toBeVisible(slow);
-        await prepare(opened).getByRole("button", { name: "Open dataset", exact: true }).click();
-        await expect(opened).toHaveTitle(`${who.order} · v${who.version}`, { timeout: 180_000 });
+        await expect(prepare(opened).getByRole("heading", { level: 1 })).toHaveText(`Prepare ${who.order} · v${who.version}`);
+        // Team prepares the dataset on the real API, then Nexo shows its check of the prepared data.
+        await opened.getByRole("button", { name: "Prepare and check", exact: true }).click();
+        await expect(opened.getByRole("button", { name: "Open the Canvas" })).toBeVisible({ timeout: 180_000 });
         await shot(opened, `${key}-1-own-dataset.png`);
         expect(sessionTokens, "Nexo fetched the Admin session token").toContain(200);
         return opened;
@@ -277,19 +289,21 @@ test.describe("Browser: Nexo opens datasets with the Admin session", () => {
       });
 
       await test.step(`${key} gets no Open in Nexo for ${other.order} in Admin`, async () => {
-        await page.goto(`/admin/orders/${other.order}`);
+        await page.goto(at(`/orders/${other.order}`));
         await expect(page.getByRole("link", { name: "Open in Nexo" })).toHaveCount(0, slow);
         await shot(page, `${key}-3-admin-other-order.png`);
       });
     });
   }
 
-  test("signed out: Nexo asks to sign in to Admin and opens nothing", async ({ page }) => {
+  test("signed out: Nexo asks to sign in with the Admin account and opens nothing", async ({ page }) => {
     const { alice } = identityRun();
     await page.goto(`${nexoApp}?dataset=${alice.datasetId}`);
-    const signIn = page.getByRole("link", { name: "Sign in to Admin" });
+    // Nexo's own entry on Admin's accounts (docs/integration/admin-identity.md, ENTRY-3; ui/entry/SignInScreen.tsx).
+    const signIn = page.getByRole("region", { name: "Sign in", exact: true });
     await expect(signIn).toBeVisible(slow);
-    await expect(signIn).toHaveAttribute("href", /^\/admin\/sign-in\?next=/);
+    await expect(signIn.getByRole("heading", { level: 1 })).toHaveText("Your analysis starts here");
+    await expect(signIn.getByRole("link", { name: "Forgot password?" })).toHaveAttribute("href", onPath("/forgot-password\\?next="));
     await expect(prepare(page)).toHaveCount(0);
     await shot(page, "signed-out.png");
   });

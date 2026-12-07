@@ -4,6 +4,7 @@ import { expect, test, type Cookie, type Locator, type Page } from "@playwright/
 import { evidenceDir, RUN_ID, SHIPPING_TEXT } from "./journey-run.mjs";
 import { resultsForBatch } from "./pilot-results.mjs";
 import { totp, totpStep } from "./totp.mjs";
+import { at, LIVE_BASE_PATH, onPath } from "./base-path";
 
 // The golden journey (docs/admin/admin-golden-journey.md): one fictional client lab, all synthetic, walks the lab
 // platform's whole cycle through the screens: Request access, the lab's approval, the invitation, a colleague, an order
@@ -11,7 +12,7 @@ import { totp, totpStep } from "./totp.mjs";
 // release. Every step ends on a clean screen and is captured at 1440x900 and 390x844 (journey-evidence/desktop|mobile),
 // with steps.json for the help manual; Playwright records a video per test. Skipped unless ADMIN_E2E_JOURNEY=1; then
 // playwright.config.ts runs only this spec against ADMIN_PILOT_BASE_URL. Run e2e/live/journey-seed.mjs first.
-//   ADMIN_E2E_JOURNEY=1 ADMIN_PILOT_BASE_URL=https://… ADMIN_JOURNEY_BASE_PATH=/admin-staging \
+//   ADMIN_E2E_JOURNEY=1 ADMIN_PILOT_BASE_URL=https://… ADMIN_LIVE_BASE_PATH=/admin-staging \
 //     ADMIN_JOURNEY_CREDENTIALS=e2e/live/.journey-credentials.local.json npx playwright test
 // The run's client lab, people and order are made here by the screens, never by the seed. The app sends no email for
 // invitations or access requests: the links are read from the page. The global teardown archives what the run made.
@@ -19,11 +20,10 @@ const env = process.env;
 test.skip(env.ADMIN_E2E_JOURNEY !== "1", "Golden journey: set ADMIN_E2E_JOURNEY=1, ADMIN_PILOT_BASE_URL and ADMIN_JOURNEY_CREDENTIALS");
 test.describe.configure({ mode: "serial" });
 
-// Admin's base path is a build-time setting (src/lib/base-path.ts): /admin on production, /admin-staging on staging.
-const BASE_PATH = (env.ADMIN_JOURNEY_BASE_PATH || "/admin").replace(/\/+$/, "");
-const at = (path: string) => `${BASE_PATH}${path}`;
+// Admin's base path (e2e/live/base-path.ts): ADMIN_LIVE_BASE_PATH, or ADMIN_JOURNEY_BASE_PATH as before. It used to
+// default to /admin, the production Admin; playwright.config.ts now refuses a live run without a staging base path.
+const BASE_PATH = LIVE_BASE_PATH;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const onPath = (path: string) => new RegExp(`${escape(BASE_PATH)}${path}`);
 const word = (text: string) => new RegExp(`\\b${escape(text)}\\b`);
 
 type Persona = { email: string; password: string; name: string; totpSecret?: string; totpStep?: number };

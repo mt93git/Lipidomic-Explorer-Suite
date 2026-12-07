@@ -20,9 +20,11 @@ Files (in `frontends/admin`):
 
 ## How to run it (coordinator)
 
-The origin in `ADMIN_PILOT_BASE_URL` serves Admin at `/admin` (live, `NEXT_PUBLIC_NEXO_CLIENT_ACCESS=1`), the Nexo app
-at `/nexo-staging` and its API at `/nexo-staging/api` (`LIPIDOMIC_ADMIN_REQUIRE_USER=1`, `LIPIDOMIC_ADMIN_*` for the
-same stack). The spec sends no nginx password: use an origin without one (the scratch runs used one on the staging
+The origin in `ADMIN_PILOT_BASE_URL` serves the staging Admin at `ADMIN_LIVE_BASE_PATH` (`/admin-staging` on the lab
+server, live, `NEXT_PUBLIC_NEXO_CLIENT_ACCESS=1`), the Nexo app at `/nexo-staging` and its API at `/nexo-staging/api`
+(`LIPIDOMIC_ADMIN_REQUIRE_USER=1`, `LIPIDOMIC_ADMIN_*` for the same stack). On that origin `/admin` is the PRODUCTION
+Admin: `playwright.config.ts` refuses a live run without `ADMIN_LIVE_BASE_PATH`, or with `/admin` on a non-local origin
+(`e2e/live/base-path.ts`). The spec sends no nginx password: use an origin without one (the scratch runs used one on the staging
 host), since Nexo's calls carry the Admin token in `Authorization`, where Basic auth would also go. The staff persona is Stephania (simulated) from the pilot seed's file.
 
 ```sh
@@ -30,11 +32,23 @@ cd frontends/admin
 export ADMIN_IDENTITY_CREDENTIALS=e2e/live/.identity-credentials.local.json   # git-ignored; or a path outside the repo
 export ADMIN_PILOT_CREDENTIALS=e2e/live/.pilot-credentials.local.json         # from e2e/live/pilot-seed.mjs
 NEXT_PUBLIC_SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… ADMIN_IDENTITY_ORDERS=ORD078,ORD082 node e2e/live/identity-seed.mjs
-ADMIN_E2E_IDENTITY=1 ADMIN_PILOT_BASE_URL=https://… ADMIN_IDENTITY_AUTH_URL=<supabase url>/auth/v1 \
-  ADMIN_IDENTITY_ANON_KEY=… npx playwright test
+ADMIN_E2E_IDENTITY=1 ADMIN_PILOT_BASE_URL=https://… ADMIN_LIVE_BASE_PATH=/admin-staging \
+  ADMIN_IDENTITY_AUTH_URL=<supabase url>/auth/v1 ADMIN_IDENTITY_ANON_KEY=… npx playwright test
+# on a host whose Playwright browsers are another version: ADMIN_E2E_CHROMIUM=<path to an installed chrome>
 ```
 
-The seed's service key needs `USAGE` on schema `admin`, `SELECT` on `"order"`, `dataset`, `lab_staff` and
+What the two orders need (checked on 2026-12-06, when the run passed 12 of 12 on staging):
+
+- **A release built after migration 0058** (with client pseudonyms) for each order. Since 0058 a version without them is
+  closed to client members on every read path, so every member check answers 404. The seed takes each order's most
+  recent release; build and release a new version when the latest one predates 0058. Staging keeps ORD079 v2 (Pilot
+  Simulation Client) and ORD699 v2 (Atlas Nutrition Core (demo)) for this: `ADMIN_IDENTITY_ORDERS=ORD699,ORD079`.
+- **Nexo access and "members prepare" on** for both clients during the run (Clients → the client): a member opens a
+  dataset only with `nexo_access`, and prepares it only with `members_prepare`. Turn them back off afterwards if they
+  were off.
+- A member of several clients chooses one after sign-in: the seed writes each member's client name and the spec picks it.
+
+The seed's service key needs `USAGE` on schema `admin`, `SELECT` on `"order"`, `dataset`, `client`, `lab_staff` and
 `SELECT, INSERT` on `client_member`; without a gateway set `ADMIN_E2E_AUTH_URL` / `ADMIN_E2E_REST_URL` as for the
 other seeds. Run the seed again whenever the passwords may have changed (each run resets both). Screenshots land in
 `frontends/admin/e2e/live/identity-evidence/` (git-ignored); the Playwright HTML report holds the trace of a failure.
