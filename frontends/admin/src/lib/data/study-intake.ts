@@ -268,6 +268,7 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
       patient: readBack ? storedCode : null, day, patientCreated: row.patient_created, visitCreated: row.visit_created,
       visitId: row.visit_id, ...source, requestedFor: readBack ? requestedFor : null, readBack, storedCode: readBack ? storedCode : null,
       comment: readBack && note ? tubeComment({ comment: text(note.comment), commentBy: text(note.comment_by), commentAt: text(note.comment_at) }) : null,
+      ...(input.conditions ? { conditions: await saveConditions(db, row.visit_id, input.conditions) } : {}),
     };
   }
   const state = await demoStudyState();
@@ -279,4 +280,17 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
   const { state: next, result } = receiveTubeInDemo(state, clientId, input, () => crypto.randomUUID(), { author });
   await writeDemoStudies(next);
   return result;
+}
+
+// Step 4 (0065): the tube's conditions, through admin.set_visit_conditions once the tube is saved; the answer is what is
+// stored (a second reception keeps the first ones). The tube is already saved, so a refusal or a lost answer never
+// undoes it: the receipt says the conditions were not saved (null).
+async function saveConditions(db: Awaited<ReturnType<typeof adminDb>>, visitId: string, conditions: string[]): Promise<string[] | null> {
+  try {
+    const answer = await db.rpc("set_visit_conditions", { p_visit_id: visitId, p_conditions: conditions });
+    const stored = (answer.data as { conditions?: unknown } | null)?.conditions;
+    return !answer.error && Array.isArray(stored) && stored.every(item => typeof item === "string") ? stored as string[] : null;
+  } catch {
+    return null;
+  }
 }

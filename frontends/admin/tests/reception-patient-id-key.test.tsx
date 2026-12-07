@@ -14,6 +14,7 @@ import { getAppSession, requireWorkspace } from "@/lib/session";
 import type { TubeResult } from "@/lib/study-intake";
 import { createAdminClient } from "@/lib/supabase/server";
 import { fakePostgrest } from "./helpers/fake-postgrest";
+import { typeConditions } from "./helpers/conditions";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -117,6 +118,7 @@ describe("the page", () => {
   function confirmLabel(text: string) {
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
   }

@@ -188,6 +188,8 @@ async function receiveTubes(page: Page, origin: string, code: string) {
       await label.getByRole("button", { name: "Type it" }).click();
       continue;
     }
+    // Step 4 (0065): Confirm waits for the tube's conditions.
+    await label.getByLabel("Conditions", { exact: true }).fill("Vehicle");
     // Confirm repeats what it records ("Confirm SYN-901 · D7"); on desktop it sits in Ready to save, beside the label.
     await page.getByRole("button", { name: `Confirm ${patient} · D${day}`, exact: true }).click();
     // Receive a tube ends in its finished state: "Tube saved" with what was recorded, then "Receive the next tube"

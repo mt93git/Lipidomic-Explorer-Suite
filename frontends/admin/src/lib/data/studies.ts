@@ -386,7 +386,8 @@ export async function getPatientOverview(client: { id: string; name: string }, p
 // Review of the label: ONE projected read by visit id (the visit, its patient's code and its client's short code, live
 // rows only), then the session check, so PostgREST's row cap can never hide the tube (no roster of the client is read)
 // and every answer, found or not, costs the same read.
-export type TubeLabel = { patient: string; day: number | null; receivedOn: string | null; clientCode: string | null };
+// conditions: the tube's conditions (0065), printed in the label's code; none: an empty list.
+export type TubeLabel = { patient: string; day: number | null; receivedOn: string | null; clientCode: string | null; conditions: string[] };
 type TubeLabelRow = { client_id: string; day: number | null; received_on: string | null; patient: { code: string } | null; client: { code: string | null } | null };
 export async function getTubeLabel(clients: readonly { id: string; name: string }[], visitId: string): Promise<TubeLabel | null> {
   const inSession = (clientId: string) => clients.some(item => item.id === clientId);
@@ -395,15 +396,24 @@ export async function getTubeLabel(clients: readonly { id: string; name: string 
     const visit = state.visits.find(item => item.id === visitId);
     const patient = visit ? state.patients.find(item => item.id === visit.patientId) : undefined;
     if (!visit || !patient || !inSession(patient.clientId)) return null;
-    return { patient: patient.code, day: visit.day, receivedOn: visit.receivedOn ?? null, clientCode: (await getClient(patient.clientId))?.code ?? null };
+    return { patient: patient.code, day: visit.day, receivedOn: visit.receivedOn ?? null, clientCode: (await getClient(patient.clientId))?.code ?? null, conditions: visit.conditions ?? [] };
   }
   if (!isUuid(visitId)) return null;
-  const found = await (await admin()).from("visit").select("client_id, day, received_on, patient!inner(code, archived_at), client(code)")
-    .eq("id", visitId).is("archived_at", null).is("patient.archived_at", null).maybeSingle();
+  // The tube's conditions (0065, lab-only; this page is for lab staff) are read by the same visit id beside it, found
+  // or not, so every answer still costs the same reads.
+  const db = await admin();
+  const [found, conditioned] = await Promise.all([
+    db.from("visit").select("client_id, day, received_on, patient!inner(code, archived_at), client(code)")
+      .eq("id", visitId).is("archived_at", null).is("patient.archived_at", null).maybeSingle(),
+    db.from("visit_condition").select("conditions").eq("visit_id", visitId).maybeSingle(),
+  ]);
   if (found.error) throw refusal(found.error);
   const row = found.data as TubeLabelRow | null;
   if (!row?.patient || !inSession(row.client_id)) return null;
-  return { patient: row.patient.code, day: row.day, receivedOn: row.received_on ?? null, clientCode: row.client?.code ?? null };
+  if (conditioned.error) throw refusal(conditioned.error);
+  const conditions = (conditioned.data as { conditions?: unknown } | null)?.conditions;
+  return { patient: row.patient.code, day: row.day, receivedOn: row.received_on ?? null, clientCode: row.client?.code ?? null,
+    conditions: Array.isArray(conditions) ? conditions.filter((item): item is string => typeof item === "string") : [] };
 }
 
 // Mark a sample as going to the Behaviour Atlas, or unmark it (admin.set_sample_destination; lab writers). The

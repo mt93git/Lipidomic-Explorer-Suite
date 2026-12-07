@@ -37,6 +37,9 @@ beforeEach(() => {
 function readLabel(text: string) {
   fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+  // Step 4 (0065): Confirm waits for the tube's conditions; every tube read here has them.
+  const conditions = screen.queryByLabelText("Conditions");
+  if (conditions) fireEvent.change(conditions, { target: { value: "Vehicle" } });
 }
 // U2: the step ends in "Tube saved" (its region names the tube) instead of the label field; "Receive the next tube"
 // brings the label field back.
@@ -213,6 +216,7 @@ describe("receive a tube: who asked, what for, the reception date, the token and
     expect(await screen.findByRole("heading", { name: "Tube saved" })).toBeVisible();
     expect(receive).toHaveBeenCalledWith({ client: "example-cedar", order: null, patient: "SYN-001", day: 21, requestedBy: "example-requester",
       requestedFor: ["behaviour_atlas", "partner_centre"], partnerRecipient: "Synthetic centre", receivedOn: "2099-02-28",
+      conditions: ["Vehicle"], // step 4 (0065)
       requestKey: expect.stringMatching(/^[0-9a-f-]{36}$/) }); // 0061: the confirmation's idempotency key
   });
 

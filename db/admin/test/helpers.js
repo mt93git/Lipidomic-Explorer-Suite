@@ -33,7 +33,7 @@ export const CLIENT_TABLES = {
 // visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
 // and dataset_privacy, likewise).
 export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
-  'checked_workbook', 'dataset_privacy'];
+  'checked_workbook', 'dataset_privacy', 'visit_condition'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -42,14 +42,15 @@ export const ALL_TABLES = [
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
-  'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request',
+  'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request', 'visit_condition',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
 // Internal state updated by triggers and covered by its own tests; visit_comment (0054): the lab's comment on a tube,
 // kept out of the audit trail on purpose (its own comment_by and comment_at say who and when); reception_request (0061):
-// a reception's idempotency key and first answer, written by admin.receive_tube beside the audited visit.
-export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request'];
+// a reception's idempotency key and first answer, written by admin.receive_tube beside the audited visit;
+// visit_condition (0065): a tube's conditions, written once (its own set_by and set_at say who and when).
+export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 
@@ -140,6 +141,10 @@ export async function seedAll(db) {
   // 0054: the lab's comment on client B's visit (lab-only); a database stopped before 0054 has no such table.
   if ((await q("SELECT to_regclass('admin.visit_comment') IS NOT NULL AS present")).rows[0].present) {
     await q("INSERT INTO admin.visit_comment(visit_id, comment, comment_by, comment_at) VALUES ($1, 'Synthetic lab comment', $2, now())", [id(217), U.operator]);
+  }
+  // 0065: the conditions of client B's visit (lab-only); a database stopped before 0065 has no such table.
+  if ((await q("SELECT to_regclass('admin.visit_condition') IS NOT NULL AS present")).rows[0].present) {
+    await q("INSERT INTO admin.visit_condition(visit_id, conditions, set_by) VALUES ($1, '{Vehicle}', $2)", [id(217), U.operator]);
   }
   // 0058: each client's patient (k16) carries PX-01 and the client's own term "patient:7" (a sample without a visit) PX-02
   // (ids k23, k24; lab-only; as the migration owner, the app goes through admin.assign_client_pseudonyms). A database

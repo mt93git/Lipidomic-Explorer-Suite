@@ -20,5 +20,5 @@ export default async function TubeLabelPage({ searchParams }: Props) {
   const visit = one((await searchParams).visit).trim();
   const label = visit ? await getTubeLabel(session.clients, visit) : null;
   if (!label) notFound();
-  return <LabelSheet code={tubeLabelText(label.patient, label.day)} receivedOn={label.receivedOn} clientCode={label.clientCode} />;
+  return <LabelSheet code={tubeLabelText(label.patient, label.day, label.conditions)} receivedOn={label.receivedOn} clientCode={label.clientCode} />;
 }

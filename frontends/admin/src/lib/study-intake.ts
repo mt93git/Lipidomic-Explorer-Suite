@@ -31,7 +31,7 @@ export type ClientIntake = {
 // requestKey: the confirmation's idempotency key (0061): the database records a repeat of it (a lost answer) only once.
 // confirmNew: the operator confirmed a new person although a live patient of the client is stored only as the bare
 // number (review_u16 item 4).
-export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null; requestKey?: string | null; confirmNew?: boolean } & Partial<RequestInput>;
+export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null; requestKey?: string | null; confirmNew?: boolean; conditions?: string[] } & Partial<RequestInput>;
 // comment: the tube's comment as stored (0054), read back with the rest; a second reception shows the one already there.
 // patient: the code as stored, read back after saving; null when it could not be read (the receipt then names no code,
 // never the typed one: review round 2, A4). visitCreated false: a second reception of the same
@@ -42,6 +42,9 @@ export type TubeResult = {
   patient: string | null; day: number | null; patientCreated: boolean; visitCreated: boolean;
   visitId?: string; receivedOn?: string | null; token?: string | null; issue?: string | null; requestedFor?: string[] | null;
   readBack?: boolean; storedCode?: string | null; comment?: TubeComment | null;
+  // Step 4 (0065): the conditions stored for the tube (a second reception keeps the first ones); null when they were
+  // sent but could not be saved (the tube is saved); absent when none were sent.
+  conditions?: string[] | null;
 };
 
 // The client's usual gap between two visits of a patient: the most frequent difference between consecutive dated visits
@@ -132,13 +135,16 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
     { requestedBy: input.requestedBy ?? null, requestedFor: input.requestedFor ?? [], partnerRecipient: input.partnerRecipient ?? null },
     { id: nextId, token: options.token, taken: takenTokens(visits.filter(other => other.id !== visit.id)), author: options.author ?? null,
       others: otherPatientCodes(patients, patient) });
-  if (visitCreated) visits.push(merged); else visits[index] = merged;
+  // Step 4 (0065): the first conditions of a visit stay, as admin.set_visit_conditions keeps them.
+  const conditioned = input.conditions?.length && !merged.conditions?.length ? { ...merged, conditions: [...input.conditions] } : merged;
+  if (visitCreated) visits.push(conditioned); else visits[index] = conditioned;
   return {
     state: { ...state, patients, visits },
     result: {
       patient: patient.code, day, patientCreated, visitCreated, visitId: merged.id, receivedOn: merged.receivedOn ?? null,
       token: merged.tubeToken ?? null, issue: merged.tubeIssue ?? null, requestedFor: merged.requestedFor ?? [], readBack: true, storedCode: patient.code,
       comment: tubeComment(merged),
+      ...(input.conditions ? { conditions: conditioned.conditions ?? null } : {}),
     },
   };
 }

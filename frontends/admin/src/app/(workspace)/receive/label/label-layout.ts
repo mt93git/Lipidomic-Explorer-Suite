@@ -4,9 +4,11 @@ import { donorWithoutDay } from "@/lib/study-intake";
 // client sheet and the tests share it.
 
 // The code as a person types it back into Receive a tube (lib/sample-label.ts reads "<patient>-D<day>" as that patient
-// and day): the stored patient code, plus the day when the tube has one; a pending day prints the code alone.
-export function tubeLabelText(patient: string, day: number | null): string {
-  return day === null ? patient : `${patient}-D${day}`;
+// and day): the stored patient code, plus the day when the tube has one; a pending day prints the code alone. Step 4
+// (0065): the tube's conditions follow, joined by hyphens ("P-91-D5-Vehicle-TL0259"); read back, the label offers
+// its patient and day ("Unrecognised text after the label", one click).
+export function tubeLabelText(patient: string, day: number | null, conditions: readonly string[] = []): string {
+  return [day === null ? patient : `${patient}-D${day}`, ...conditions].join("-");
 }
 
 // The accessible name of a "Print label" link (review of the label): which tube it prints, by the patient's code and the

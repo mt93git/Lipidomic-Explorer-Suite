@@ -15,6 +15,7 @@ import { plural } from "@/lib/samples";
 import { donorWithoutDay, kindLabel, lastKind, NO_DAY_DONOR, patientKind, type PatientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
 import { findStoredPerson, storedSpellings, wholeStoredCode } from "@/lib/sample-label";
 import { dayHeading, patientHref } from "@/lib/study-view";
+import { conditionsText } from "@/lib/tube-conditions";
 import styles from "./study.module.css";
 
 // "5 Dec 2026" for a reception date (an ISO day, read as that calendar day), as the patient page writes it.
@@ -39,7 +40,7 @@ export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | {
 export type ReceiveInput = {
   client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind; chosen?: string;
   requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null; createOnly?: boolean;
-  requestKey?: string; confirmNew?: true;
+  requestKey?: string; confirmNew?: true; conditions?: string[];
 };
 type Props = {
   client: { id: string; name: string };
@@ -157,7 +158,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     setResult(null);
     setLateError(null);
     try {
-      const input = { client: client.id, order: order || null, patient: label.patient, day: label.day, ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}), ...(confirmNew ? { confirmNew: true as const } : {}) };
+      const input = { client: client.id, order: order || null, patient: label.patient, day: label.day, ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...(label.conditions ? { conditions: label.conditions } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}), ...(confirmNew ? { confirmNew: true as const } : {}) };
       // The same confirmation as the last unanswered or refused one keeps its key; any other gets a new one.
       const payload = JSON.stringify(input);
       if (pendingKey.current?.payload !== payload) pendingKey.current = typeof crypto?.randomUUID === "function" ? { payload, key: crypto.randomUUID() } : null;
@@ -277,7 +278,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     <section className={done ? styles.receiveDone : `panel ${styles.receiveForm}`} aria-labelledby="receive-tube-title">
       <h2 id="receive-tube-title" className="sr-only">Tube label</h2>
       {done ? <TubeDone ref={doneHeading} client={client.id} result={done} names={names} saveComment={saveComment} onAnother={another} request={requestLine} /> : <LabelCapture
-        key={round} focusFirst={round > 0} initial={round === 0 ? preset : undefined}
+        key={round} focusFirst={round > 0} initial={round === 0 ? preset : undefined} conditions
         kinds={{ initial: remembered ?? lastKind(draws), suggest: kind => suggestCode(kind, patients.map(patient => patient.code), [...archived, ...taken]), remember: kind => rememberKind(client.id, kind) }}
         saving={busy} offer={result && !result.ok ? result.suggested ?? null : null}
         sameDraw={(patient, day) => sameDrawNotice(patient, day, draws, receptionDate(), defaultDay)}
@@ -352,6 +353,8 @@ function TubeDone({ client, result, names, saveComment, onAnother, ref, request 
           <div><dt>Day</dt><dd>{noDay ? NO_DAY_DONOR : tube.day === null ? "Pending" : tube.day}</dd></div>
           <div><dt>Received</dt><dd>{tube.receivedOn ?? "Date not recorded"}</dd></div>
           <div><dt>Requested for</dt><dd>{tube.requestedFor ? requestedForLabel(tube.requestedFor, null) : "Could not be read back"}</dd></div>
+          {/* Step 4 (0065): what was stored; a second reception shows the first ones. */}
+          {tube.conditions !== undefined && <div><dt>Conditions</dt><dd className="mono">{tube.conditions ? conditionsText(tube.conditions) : "Could not be saved"}</dd></div>}
         </dl> : <p>{result.message}</p>}
       </div>
       <Spot name="saved" className={styles.receiptSpot} />

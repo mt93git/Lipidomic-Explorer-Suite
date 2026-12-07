@@ -5,6 +5,7 @@
 import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { typeConditions } from "./helpers/conditions";
 
 const { jar, env } = vi.hoisted(() => ({ jar: new Map<string, string>(), env: { current: { mock: true, adminMock: true, url: "", anonKey: "" } } }));
 vi.mock("server-only", () => ({}));
@@ -56,6 +57,7 @@ describe("A1-15: a returned uncertain save also links Find patient", () => {
     render(<ReceiveTube client={{ id: "example-cedar", name: "Example Cedar" }} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "P-91" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ })); });
     expect(receive).toHaveBeenCalledTimes(1);

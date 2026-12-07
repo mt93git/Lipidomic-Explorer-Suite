@@ -43,6 +43,9 @@ const STAFF = [{ userId: "example-staff", name: "Demo Operator", kind: "lab_staf
 function readLabel(text: string) {
   fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+  // Step 4 (0065): Confirm waits for the tube's conditions; every tube read here has them.
+  const conditions = screen.queryByLabelText("Conditions");
+  if (conditions) fireEvent.change(conditions, { target: { value: "Vehicle" } });
 }
 function confirmPending(code: string) {
   readLabel(code);
@@ -50,6 +53,8 @@ function confirmPending(code: string) {
   fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
 }
 const finished = () => screen.findByRole("heading", { name: "Tube saved" });
+// Step 4 (0065) for a tube read with "Use suggested" (readLabel types them itself).
+const typeConditions = () => fireEvent.change(screen.getByLabelText("Conditions"), { target: { value: "Vehicle" } });
 // The comment's live region: always on the page, empty until "Saved".
 const liveRegion = (scope: HTMLElement) => scope.querySelector<HTMLElement>("[data-comment-status]")!;
 const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "SYN-001", day: 21, patientCreated: false, visitCreated: true, visitId: "v-1",
@@ -197,6 +202,7 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     expect(screen.getByRole("radio", { name: "Donor" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: Donor-25" }));
     expect(screen.getByText("Donor Donor-25")).toBeVisible();
+    typeConditions();
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await finished();
     expect(receive).toHaveBeenCalledWith(expect.objectContaining({ patient: "Donor-25", day: null }));
@@ -216,6 +222,7 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     expect(screen.getByText("Patient SYN-005")).toBeVisible();
     expect(screen.getByText("Read as a patient")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
+    typeConditions();
     expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeEnabled();
   });
 
@@ -322,6 +329,7 @@ describe("4. review fixes", () => {
     // Another tab records SYN-005 first.
     expect(await receiveTubeAction({ client: CEDAR.id, order: null, patient: "SYN-005", day: 3 })).toMatchObject({ ok: true });
     fireEvent.click(screen.getByLabelText(/Day pending/));
+    typeConditions();
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("SYN-005 was just used for this client: nothing was recorded. The next free code is SYN-006.");
     expect(screen.queryByRole("heading", { name: "Tube saved" })).toBeNull();
@@ -330,6 +338,7 @@ describe("4. review fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: SYN-006" }));
     expect(screen.getByText("Patient SYN-006")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
+    typeConditions();
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(within((await finished()).closest("section")!).getByText("Patient").nextSibling).toHaveTextContent("SYN-006");
   });
@@ -340,6 +349,7 @@ describe("4. review fixes", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={patients} draws={[{ code: "SYN-001", day: 0, receivedOn: "2099-03-01" }]} receive={receive} today="2099-03-22" />);
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: SYN-002" }));
     fireEvent.click(screen.getByLabelText(/Day pending/));
+    typeConditions();
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await finished();
     expect(receive).toHaveBeenLastCalledWith(expect.objectContaining({ patient: "SYN-002", createOnly: true }));
