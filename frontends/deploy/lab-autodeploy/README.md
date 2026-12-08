@@ -26,11 +26,14 @@ Every 5 minutes, for each environment, `autodeploy.sh <env>`:
    - the whole database before applying migrations.
 
    If a backup of the live code fails, nothing is deployed.
-6. **Applies new Admin migrations** (`db/admin/migrations`), all of the deploy's new migrations in ONE transaction, so
-   nothing (the Atlas, for one) reads a database with half of them, and a failure changes nothing (*failed*). If one of
-   them cannot share a transaction (its own BEGIN/COMMIT, CONCURRENTLY, VACUUM, ALTER TYPE ... ADD VALUE, a database,
-   ALTER SYSTEM, a psql backslash command), that deploy applies them one transaction each, as before, and says so in
-   its log; a failure there can leave some applied (*broken*). Production applies only migrations that staging applied.
+6. **Applies new Admin migrations** (`db/admin/migrations`): all of the deploy's new migrations in ONE transaction (one
+   server-side `EXECUTE` of all of them inside `psql -1`), so nothing, the Atlas for one, reads a database with half of
+   them, and a failure changes nothing (*failed*). The database itself refuses what cannot share a transaction
+   (transaction commands, CONCURRENTLY, VACUUM, a psql backslash command, an enum value used before its ADD VALUE
+   commits); then nothing was applied, and the deploy applies them one transaction each, as before, and says so in its
+   log (a failure there can leave some applied: *broken*). A lock is waited for 60 s at most. If the migrations were
+   applied but `migrations-applied` could not be written, the status says *broken* and names the fix. Production
+   applies only migrations that staging applied.
    It needs `~/lab-deploy/<env>/migrations-applied` (the migrations that database already has): without it the run stops.
    Each pre-migration dump gets a copy of that list next to it (`<env>-<time>-before-<sha>.migrations-applied`).
 7. **Deploys:**

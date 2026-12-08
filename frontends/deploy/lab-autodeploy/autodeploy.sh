@@ -142,54 +142,59 @@ if [ -n "${COLLAB_DATA_DIR:-}" ]; then
   tar czf $BK/collab-data.tgz -C "$(dirname $COLLAB_DATA_DIR)" "$(basename $COLLAB_DATA_DIR)" >> $LOG 2>&1 || fail "backup of the collaboration data"
 fi
 
-# Statements that cannot share one transaction with other migrations (top-level transaction control, CONCURRENTLY,
-# VACUUM, an enum value used after ALTER TYPE ... ADD VALUE, databases, ALTER SYSTEM, psql backslash commands): with
-# any of them, the deploy applies its migrations one transaction each, as before. Comments are left out of the search.
-together_ok() {  # migration-file...
-  local f
-  for f in "$@"; do
-    sed -e 's/--.*$//' "$f" | perl -0pe 's{/\*.*?\*/}{ }gs' \
-      | grep -q -i -E '^[[:space:]]*(begin|commit|rollback|abort|start[[:space:]]+transaction)[[:space:]]*;|concurrently|^[[:space:]]*vacuum|add[[:space:]]+value|(create|drop)[[:space:]]+database|alter[[:space:]]+system|^[[:space:]]*\\' \
-      && { echo "$(basename "$f") cannot share a transaction: one transaction per migration for this deploy"; return 1; }
-  done
-  return 0
-}
-migrate() {  # the new migrations, after a full database backup: all in ONE transaction, so nothing reads a database with
-             # half of a deploy's migrations (and a failure changes nothing); one transaction each when together_ok says no
+# The new migrations go to the database in ONE transaction: a single server-side EXECUTE of all of them inside psql -1,
+# so nothing (the Atlas, for one) reads a database with half of a deploy's migrations, and a failure changes nothing.
+# The server itself refuses what cannot share one transaction: transaction commands, CONCURRENTLY, VACUUM, a psql
+# backslash command, an enum value used before its ALTER TYPE ... ADD VALUE commits. When it refuses for one of those
+# (SQLSTATE 25001 or 55P04, or "EXECUTE of transaction commands"), nothing was applied, and the deploy applies the
+# migrations one transaction each, as before. A lock is waited for 60 s at most, so the old Admin, still serving, is
+# not held up behind a long wait.
+psql_mig() { docker exec -i -e PGOPTIONS='-c lock_timeout=60s' $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -q "$@"; }
+migrate() {  # after a full database backup; MIGRATE_MODE says how far it got (the caller's status)
+  MIGRATE_MODE=preparing
   [ -n "$NEW_MIGRATIONS" ] || return 0
-  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz m files=()
+  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz m tag files=()
   docker exec $ADMIN_DB pg_dumpall -U postgres | gzip > $dump || return 1
   cp $A/migrations-applied ${dump%.sql.gz}.migrations-applied || return 1   # the list that matches the dump (RESTORE-DB.md)
-  mkdir -p $RUN/migrations
+  mkdir -p $RUN/migrations || return 1
   for m in $NEW_MIGRATIONS; do   # every file read whole before psql sees any of it
     git -C $NEXO_DIR show $SHA:db/admin/migrations/$m > $RUN/migrations/$m || return 1
     files+=("$RUN/migrations/$m")
   done
-  if together_ok "${files[@]}"; then
-    MIGRATE_MODE=together
-    echo "applying in one transaction: $NEW_MIGRATIONS" | tr '\n' ' '; echo
-    for m in "${files[@]}"; do cat "$m"; printf '\n'; done > $RUN/migrations.sql
-    docker exec -i $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -1 -q < $RUN/migrations.sql || return 1
-    printf '%s\n' $NEW_MIGRATIONS >> $A/migrations-applied
-  else
-    MIGRATE_MODE=separate
-    for m in "${files[@]}"; do
-      echo "applying $(basename "$m")"
-      docker exec -i $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -1 -q < "$m" || return 1
-      basename "$m" >> $A/migrations-applied
-    done
+  tag="lab_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"   # quotes the migrations as one string; must not occur in them
+  if grep -qF "\$$tag\$" "${files[@]}"; then echo "the quoting tag occurs in a migration"; return 1; fi
+  ( printf '%s\n' 'CREATE FUNCTION pg_temp.lab_migrations(script text) RETURNS void LANGUAGE plpgsql AS $f$ BEGIN EXECUTE script; END $f$;'
+    printf 'SELECT pg_temp.lab_migrations($%s$\n' "$tag"
+    for m in "${files[@]}"; do cat "$m" || exit 1; printf '\n' || exit 1; done
+    printf '$%s$);\n' "$tag" ) > $RUN/migrations.sql || return 1
+  MIGRATE_MODE=together
+  echo "applying in one transaction: $(echo $NEW_MIGRATIONS)"
+  if psql_mig -1 < $RUN/migrations.sql > $RUN/migrations.out 2>&1; then
+    cat $RUN/migrations.out
+    printf '%s\n' $NEW_MIGRATIONS >> $A/migrations-applied || { MIGRATE_MODE=unlisted; return 1; }
+    return 0
   fi
+  cat $RUN/migrations.out
+  grep -q -E 'ERROR:  (25001|55P04): |ERROR:  0A000: EXECUTE of transaction commands' $RUN/migrations.out || return 1
+  echo "these migrations cannot share one transaction (above); nothing was applied; one transaction each, as before"
+  MIGRATE_MODE=separate
+  for m in "${files[@]}"; do
+    echo "applying $(basename "$m")"
+    psql_mig -1 < "$m" || return 1
+    basename "$m" >> $A/migrations-applied || { MIGRATE_MODE=unlisted; return 1; }
+  done
 }
 mkdir -p $ROOT/db-backups
 status deploying "Admin database migrations"
 MIGRATE_MODE=""
 if ! migrate >> $LOG 2>&1; then
   echo "$SHA" > $A/failed-sha
-  if [ "$MIGRATE_MODE" = together ]; then
-    status failed "the migrations failed and were rolled back together; the database did not change" $LOG
-  else
-    status broken "a database migration failed; nothing else was deployed (database backup in db-backups)" $LOG
-  fi
+  case "$MIGRATE_MODE" in
+    preparing) status failed "the migrations could not be prepared (backup or reading them); the database did not change" $LOG ;;
+    together) status failed "the migrations failed and were rolled back together; the database did not change" $LOG ;;
+    unlisted) status broken "the migrations were applied but could not be added to migrations-applied: add them by hand before any deploy" $LOG ;;
+    *) status broken "a database migration failed; nothing else was deployed (database backup in db-backups)" $LOG ;;
+  esac
   cleanup; exit 1
 fi
 
