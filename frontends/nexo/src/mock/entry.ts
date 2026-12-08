@@ -11,11 +11,11 @@ const FENNEL = '00000000-0000-4000-8000-0000000c0001', MARLOW = '00000000-0000-4
 export const mockEntryEmpty = () => { try { return sessionStorage.getItem('nexo-mock-entry') === 'empty'; } catch { return false; } };
 const mine = (clientId: string) => knownAdminView() !== 'client' || clientId === FENNEL;
 const released: ReleasedDataset[] = [
-  { adminDatasetId: mockDatasets[0].adminDatasetId, orderCode: 'ORD041', version: 1, clientId: FENNEL, clientName: 'Fennel Hill group', releasedAt: '2026-11-10T08:30:00Z', membersPrepare: false },
-  { adminDatasetId: '3f6c1e2a-7b4d-4a8e-9c01-5d2f8e7a0038', orderCode: 'ORD038', version: 2, clientId: MARLOW, clientName: 'Marlow Bay lab', releasedAt: '2026-11-02T08:30:00Z', membersPrepare: false },
-  { adminDatasetId: '3f6c1e2a-7b4d-4a8e-9c01-5d2f8e7a0036', orderCode: 'ORD036', version: 1, clientId: FENNEL, clientName: 'Fennel Hill group', releasedAt: '2026-10-28T08:30:00Z', membersPrepare: false },
+  { adminDatasetId: mockDatasets[0].adminDatasetId, orderCode: 'ORD041', version: 1, clientId: FENNEL, clientName: 'Fennel Hill group', releasedAt: '2026-11-10T08:30:00Z', membersPrepare: false, datasetKind: 'lipidomics' },
+  { adminDatasetId: '3f6c1e2a-7b4d-4a8e-9c01-5d2f8e7a0038', orderCode: 'ORD038', version: 2, clientId: MARLOW, clientName: 'Marlow Bay lab', releasedAt: '2026-11-02T08:30:00Z', membersPrepare: false, datasetKind: 'lipidomics' },
+  { adminDatasetId: '3f6c1e2a-7b4d-4a8e-9c01-5d2f8e7a0036', orderCode: 'ORD036', version: 1, clientId: FENNEL, clientName: 'Fennel Hill group', releasedAt: '2026-10-28T08:30:00Z', membersPrepare: false, datasetKind: 'lipidomics' },
   ...mockDatasets.slice(1).map(({ adminDatasetId, orderCode, version }) => ({ adminDatasetId, orderCode, version,
-    clientId: FENNEL, clientName: 'Fennel Hill group', releasedAt: `2026-11-0${version}T08:30:00Z`, membersPrepare: false })),
+    clientId: FENNEL, clientName: 'Fennel Hill group', releasedAt: `2026-11-0${version}T08:30:00Z`, membersPrepare: false, datasetKind: 'lipidomics' as const })),
 ];
 const projects: ProjectRow[] = [
   { projectId: 'mock-project-38', workspace: `nexo-client-${MARLOW}`, origin: { kind: 'dataset', id: released[1].adminDatasetId },

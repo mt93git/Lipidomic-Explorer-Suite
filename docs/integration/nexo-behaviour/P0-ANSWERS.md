@@ -1,0 +1,255 @@
+# P0 round 1: coordinator answers (2026-12-08)
+
+Answers to the questions of the first P0 deliveries. Each one checked against the code; they bind the next rounds.
+
+## Workbook contract (LES `docs/integration/behaviour-dataset.md`, task t-20261208-081249-6f3e)
+
+1. **Measure names and units.** The 27 names and their order are confirmed at ATLAS `origin/main` `b8540e39`,
+   `projects/behaviour-atlas/app/lib/core/measureInfo.ts:9-38` (TraveledDistance … AngleOfDirection_Std; the five
+   Std* shape columns are real measures in this list). Provenance carries `measure_units` with the Atlas setting
+   (`voxel_frame`, the default, or `um_min`; `measureInfo.ts:40-60`). Gerardo decided "no units": Nexo shows the
+   Atlas's own description text for that setting and never adds units of its own; volume and shape measures show
+   "units not confirmed".
+2. **Group labels.** The fixed list is the Atlas's `DISEASES` (`app/lib/core/atlasExport.ts:13-20`): Healthy donor,
+   Hospitalized control, Infection without sepsis, Severe sepsis, Septic shock, Flu A; plus "Diagnosis pending"
+   (`app/lib/core/diagnosis.ts:5`). The group is per draw, as in the Atlas; group plots use the group of the draw
+   that the day rule picks (first draw with the condition; the first sample also fixes the disease, `compare.ts:402-414`).
+3. **Minutes since first recording.** Minutes from the subject's first recording that day to the first recording of
+   this condition, as the Atlas's `min_since_first` (`app/lib/core/explore.ts:574-582`); empty when the acquisition
+   time is unknown.
+4. **`draw_id`.** Keep it: it pairs the two conditions of one blood draw even when the day is empty, which is the
+   Atlas's pairing rule (same sample, `compare.ts:143-145`).
+5. **`bridge_revision` and `built_at` from the bridge export, not the clock.** Agreed.
+6. **Size.** The Atlas export (P2) rounds: map coordinates to 3 decimals, measures to 4 significant digits. Regenerate
+   the fixture with rounded values and keep it under about 1.5 MB (fewer samples above the cap is fine).
+7. **Edge cases.** A map position or a measure may be empty (empty cell, never 0). A condition with 0 cells is not
+   exported (the Atlas gives no point for n = 0, `followup.ts:68-70`). States outside B1..B5 cannot occur (the Atlas
+   throws, `app/lib/exploreData.ts:124-125`).
+8. **Cell plots in v1.** Level 1 only (one patient at one visit); no group-level cell plots.
+9. **Reader errors.** `dataset_invalid` plus a `check` field, as proposed.
+10. **Transition window.** Provenance carries the window size and whether smoothing was on (`windows.*`, `transitions.ts:18-19`).
+
+Corrections accepted: `publish_study_dataset` starts at `0048_study_dataset.sql:89`; the Admin side of the bridge is
+already contract **v1.6** (`docs/integration/admin-atlas-bridge.md:1`, migration 0064), so the behaviour amendment is
+**contract 1.7**, on both sides.
+
+## Bridge contract (ATLAS `followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md`, task t-20261208-081259-8237)
+
+Rename it **contract 1.7** (file `CONTRACT-1.7-behaviour.md`): the Admin side is already v1.6.
+
+1. **Base.** `3b272f1` plus `0cedd99` (Gerardo's decisions of 2026-12-08) is the base.
+2. **The cross-check on the 4080.** No agent touches a production database. In P2 the coordinator runs the read-only
+   script on a copy on the 4080, with Gerardo's yes at that time, and only totals leave the machine.
+3. **Lock time.** Target: the behaviour part adds under 2 seconds to the writer's lock; P2 measures it and reports.
+4. **Controls.** Accepted: every control-like condition crosses as `Control`, exactly as `withFollowupControls`
+   (`app/lib/core/followup.ts:132-159`). Raw watcher labels such as `Severe_Sepsis` never cross. In the workbook the
+   reference condition is therefore `Control`, not `Vehicle`.
+5. **Group.** Per draw (visit), as in the workbook answer 2.
+6. **LES side.** In the P0 fix round an LES agent adds the matching "v1.7 behaviour" section to
+   `docs/integration/admin-atlas-bridge.md`; the Admin reader is P3.
+7. **Possible double count after a retrained version.** Add a P2 test that would catch it; do not change 1.5 now.
+
+Defaults in the draft: accepted as written (400 cells per tube and condition, which is Gerardo's "per sample";
+withdrawn visits leave new versions; pending patients stay in the dataset but out of group plots; a tube with mixed
+groups is "Diagnosis pending"; the export is rebuilt on each publish; units "not confirmed"), **except the atlas
+background**: the cell map draws the patient's cells over the atlas in grey, as the patient page does. Export
+`atlas_background(seq, behaviour, umap_x, umap_y)`, 2,000 cells of the active atlas taken with `evenSubsample`
+(`app/lib/server/patientData.ts:110-118`), once per export, with no subject information; the workbook gets a matching
+sheet. Corrections accepted: `app/migrations/0002_atlas.sql`; `evenSubsample` at `patientData.ts:114-118`; the full
+credit rule is `creditOf` (`app/lib/core/registry.ts:186-203`); the writer must allow a second file in the folder
+(`registry.ts:576-577`).
+
+# P0 round 2: coordinator decisions after the round 1 reviews (2026-12-08)
+
+Round 1 reviews: `reviews/round1/` beside this file (INDEX.md numbers every finding: NEON-n, ASTRA-n, SOL-n).
+These decisions bind round 2. Every finding must get a disposition (accepted and how, changed, or rejected with
+evidence) in a table at the end of each revised document.
+
+## Storage, versions, signature and client access (Admin side)
+1. **Own table.** Behaviour datasets get their own table (for example `admin.behaviour_dataset`), not rows of
+   `admin.study_dataset`: lipid study versions, sources, history and lookups stay untouched (ASTRA-4). This replaces the
+   earlier "reuse `study_dataset` with `kind`" call. Versions count per study within behaviour only.
+2. **Signature.** A behaviour version is visible to client members only after one signature by a lab release signer
+   (Gerardo's decision), recorded against that exact version and sha256, applied atomically with client visibility;
+   the lipid order-signature rules and minimum are not touched (ASTRA-2, ASTRA-3). Staff can open unsigned versions.
+3. **Eligibility at signing.** Signing re-checks what the build checked (visits still eligible, registry not newer than
+   the build's, same sha256); if anything changed, the version cannot be signed and must be rebuilt (ASTRA-7).
+4. **Client entry point.** Signed behaviour versions appear in the client's Nexo list and carry the client's effective
+   `members_prepare` flag the way order datasets do (ASTRA-24). Specify the listing function change.
+5. **Study inclusion.** A visit belongs to the dataset of study S only through the Admin's own study relations (the ones
+   `frontends/admin/src/lib/data/studies.ts:286-315` and `study-view.ts:130-140` use); one row per distinct eligible visit
+   and bridge condition; patient from `visit.patient_id` and the client's pseudonym, day from `visit.day` (ASTRA-1).
+6. **Registry freshness.** The build uses bridge files only if their registry revision is not older than the Admin's
+   revision for the visits it includes (ASTRA-6); define the exact comparison.
+7. **What changed between versions.** Each version lists, by opaque draw id, the draws added, removed or whose group
+   changed since the previous behaviour version (ASTRA-8), without dates or codes.
+
+## Bridge content (Atlas side)
+8. **Pair key.** Both Atlas files carry a unique `publication_id` per write attempt; `written_at` stays for freshness
+   only (SOL-2, ASTRA-5). One canonical time format on both sides: ISO 8601 UTC with milliseconds (NEON-13).
+9. **Writer safety.** Specify rollout and rollback of both writer entry points with the second file (SOL-4), distinct
+   targets, which failures stop publication and which fall back to status-only (SOL-3, SOL-5, ASTRA-9), and the
+   publication lock for every caller (SOL-18).
+10. **Eligible runs.** Behaviour assay only, never Phago; one Atlas sample and one subject per token, otherwise that token's
+    behaviour rows are withheld with a counted, per-token reason, while the 1.5 credit rule is unchanged (SOL-6, ASTRA-11).
+11. **Conditions.** Closed vocabulary: the Admin's visit-condition alphabet `^[A-Za-z0-9+]{1,30}$`
+    (`db/admin/migrations/0065_visit_conditions.sql:20-22`). Controls first: `Vehicle`, `PBS`, `Control`, the atlas
+    reference and the watcher control labels all cross as `Control` (lab convention: Control and PBS are written Vehicle,
+    ATLAS `app/lib/core/labNaming.ts:5`). Any other label that does not fit the alphabet, looks like a record number,
+    date, file name, token or subject or sample code is withheld with a counted per-token reason and never crosses
+    (SOL-1, SOL-20, NEON-3, NEON-9, ASTRA-12, ASTRA-22).
+12. **Groups.** Exactly the seven labels on both sides (six `DISEASES` plus "Diagnosis pending"); a new label is a
+    contract change (SOL-9, NEON-11).
+13. **Positions, not wells.** The bridge counts recording positions; the workbook column is `positions` (ASTRA-13).
+14. **Expected versus exported conditions.** Per token, the bridge says which conditions were filmed and which were
+    exported, so a withheld condition is distinguishable from a single-condition draw (ASTRA-10).
+15. **Transitions.** If a sample's transitions cannot be computed, the workbook says so per sample
+    (`transitions_status = missing`) and carries no rows for it; never zeros (NEON-2, SOL-8). Nexo shows row shares only
+    where the row sum is above 0, otherwise "no windows" (NEON-15).
+16. **Transition settings.** The bridge carries window size and smoothing on/off (NEON-1, ASTRA-14).
+17. **Zero cells.** A condition with 0 cells is not exported (NEON-8).
+18. **Minutes.** Per clock group (subject and lab day); if a row spans clock groups, minutes are empty (SOL-7, ASTRA-19).
+19. **Atlas version.** The integer id on both sides (NEON-12).
+20. **Per-token losses.** Omitted rows, withheld conditions, missing transitions and mixed groups are reported per token,
+    not only as global counters, and reach the workbook's Provenance or Samples (NEON-14).
+
+## Workbook and readers
+21. **Draw order.** The Admin build gives each patient's draws an opaque ordinal `draw_order` (by day, then reception
+    date, then token), exported without any date; Nexo uses it for "first day with the condition" ties and undated
+    draws (SOL-10, NEON-17, ASTRA-15).
+22. **Undated draws.** Healthy donors and pending-day patients can have undated draws. Groups: each subject's first
+    draw with the condition by `draw_order` (so a donor with no day still counts once). Over visits: only numbered days
+    (D0, D2, D5); undated draws are listed apart, never placed on the day axis (NEON-5, ASTRA-17).
+23. **Pairs.** "Response to the condition": per patient, the first draw by `draw_order` that has both conditions.
+24. **Uniqueness.** One draw per patient and numbered day (NEON-4).
+25. **Cell order.** One rule on both sides: tracks ordered by track id, `evenSubsample` to 400, `seq` 1-based (NEON-18,
+    ASTRA-16). Background: 2,000 atlas cells, same rule, non-finite coordinates dropped first.
+26. **Size.** The workbook must stay under 80 MiB; the build blocks above it (Nexo's API caps downloads at 90 MiB,
+    `frontends/nexo-api/datasets.R:259,333,512`) (NEON-10, ASTRA-21).
+27. **Reader errors never echo cell values**, only sheet, row, column and check code (NEON-6).
+28. **Privacy checks.** Admin's record-number and identifier checks on free-text cells (conditions, and xlsx document
+    metadata), not on fixed-vocabulary columns (B1..B5, groups, `PX-NN`), so that a client patient coded `B-1` cannot
+    collide with behaviour names (NEON-7, NEON-16, ASTRA-23).
+29. **Statistics in Nexo.** Medians and ranges are defined once (same percentile rule, same handling of low samples)
+    so P4 gives one answer per valid workbook (ASTRA-18).
+30. **Determinism of the build.** Fix zip entry dates explicitly; never freeze the process clock (ASTRA-26).
+31. **Naming in the Nexo API.** The session field `kind` already means legacy or collab: the dataset's kind travels as
+    `datasetKind` everywhere in the API and the app (ASTRA-25).
+
+Lipidomics must stay byte-for-byte unchanged by every item above.
+
+# Gate recorded on 2026-12-08 (for round 3 and the phases)
+
+The Atlas reader rejected an `atlas_expectations` row with an extra key (`exactKeys`), which would stop the whole bridge.
+gbarcia/behaviour-atlas#6 makes it ignore extra keys (the six keys stay required, all-or-nothing unchanged). No Admin
+change that adds a key to `atlas_expectations` (for example an assay key for decision 10) reaches production before that
+PR is deployed in the Atlas. The 1.7 contract states this rollout order.
+
+# P0 round 2: answers to the Atlas agent's open questions (2026-12-08)
+
+The bridge draft is now `projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md`
+(ATLAS); earlier mentions of `CONTRACT-1.6-behaviour.md` refer to its round 1 text.
+
+1. **Unreadable assay.** Accepted: a token with any run whose assay cannot be read is withheld whole (`assay_unknown`).
+   "Never Phago" wins over completeness.
+2. **Tokens with no Atlas sample.** Accepted as exported when they have exactly one subject (healthy-donor runs may have
+   no Atlas sample); one sample at most, one subject exactly. Two samples or two subjects: withheld.
+3. **Window settings of older runs.** P2 checks whether a token mixes runs analysed with different window settings; if so
+   that token's transitions are `missing` with reason `window_settings_differ`. Counts and cells still cross.
+4. **Rollback marker.** Left to P2, as proposed.
+5. **Additions.** Accepted: the `condition_group_word` check and the reason codes for empty minutes and `runs_not_visible`.
+
+Corrections accepted: "Control and PBS are written Vehicle" is at ATLAS `app/lib/core/labNaming.ts:7` (decision 11 cited
+`:5`); the LES reader `frontends/admin/src/lib/data/atlas-status.ts` ends at `:58`.
+
+# P0 round 2: answers to the LES agent's open questions (2026-12-08)
+
+1. **P1.** No column on lipid tables; the four functions return `dataset_kind`, constant `lipidomics` for orders and
+   studies. `dataset_kind` is the SQL name; `datasetKind` in JSON.
+2. **Publication id.** As the Atlas contract 1.7 fixes it: 32 lower-case hex characters (16 random bytes), no dashes
+   (ATLAS `CONTRACT-1.7-behaviour.md:165,432`). The workbook's `bridge_publication_id` uses the same format.
+3. **Undated draws in `draw_order`.** Accepted: after every numbered day, as the Atlas orders unknown days last.
+4. **Few subjects.** Match the Atlas: a median and range are shown from 2 subjects (the Atlas day-median rule,
+   `followup.ts:228-242`); below 3 subjects the plot carries the Atlas's "too small" note (`compare.ts:255-263`); one
+   subject shows the point only.
+5. **Archived orders.** Leave out visits reached only through an archived order.
+6. **Builder and signer.** Default: the builder may sign (one signature, Gerardo's decision); marked "pending Gerardo".
+7. **Registry check.** The global revision is accepted (a build may wait up to one bridge cycle); no per-visit revision now.
+8. **Staff list.** Lab staff see unsigned versions in Nexo, marked "not signed"; clients never do.
+
+# P0 final fix: coordinator decisions after the round 3 reviews (2026-12-08)
+
+Round 3 reviews: `reviews/round3/` beside this file (NEON3-n, ASTRA3-n, SOL3-n). There is no round 4 review: this fix
+closes every BLOCKING finding; IMPLEMENTATION findings move to the phase briefs. Each document ends with a short table
+"Round 3 BLOCKING findings" giving, for each one, the section that now settles it.
+
+F1. **One source of truth for the bridge files.** ATLAS `CONTRACT-1.7-behaviour.md` alone defines the bridge files
+    (tables, columns, types, check constraints, reason codes, publication id format: 32 lower-case hex). The LES documents
+    cite its sections and never restate a schema; the "v1.7 behaviour" section of `admin-atlas-bridge.md` keeps only the
+    Admin's reading rules. The fixture's `bridge-input.json` follows 1.7 exactly (NEON3-1, NEON3-2, NEON3-3, ASTRA3-13, ASTRA3-15).
+F2. **Conditions: allow-list per visit.** A non-control condition crosses only if it equals, ignoring case, a condition
+    registered for that visit in the Admin (`admin.visit_condition`, 0065); `Control` always crosses. The Admin sends a
+    visit's registered conditions to the Atlas as a new key of the `atlas_expectations` rows; that key reaches production
+    only after gbarcia/behaviour-atlas#6 is deployed (the recorded gate). Anything else is withheld with reason
+    `condition_not_registered`. The existing guards (alphabet, at least one letter, digits, dates, tokens, codes, group and
+    assay words, checked on every '+'-separated part as well as the whole label) stay as defence in depth on both sides
+    (SOL3-1, NEON3-5, NEON3-6, ASTRA3-10).
+F3. **Filmed conditions** are counted from all credited runs of the token, after control normalisation and before the
+    ready or pending filter; a filmed condition with no exported row always has a loss reason (SOL3-2).
+F4. **A Draws sheet.** The workbook gets a seventh sheet, Draws: one row per eligible visit of the study (draw id,
+    patient, group, day, draw order, status `exported` | `withheld` | `nothing`, conditions filmed and exported, loss
+    reason codes). Samples keeps exported conditions only. Per-draw losses therefore reach Nexo without dates or codes
+    (ASTRA3-4, NEON-14).
+F5. **Window settings per token.** The Atlas records the effective window settings of each token's runs. A token whose
+    runs used settings different from the active atlas settings, mixed settings, or unknown settings (runs with no atlas
+    version) gets `transitions_status = missing` with reason `window_settings_differ` or `window_settings_unknown`, both in
+    the closed list. Counts and cells still cross; Provenance describes the active settings, which then match every
+    exported transition (ASTRA3-5, SOL3-4).
+F6. **Bounds and pairs aligned.** `min_cells` 1 to 1,000 on both sides; `conditions_filmed` 0 to 99 on both sides; a map
+    position is both coordinates or neither, enforced by a check in the Atlas DDL (the writer clears both when either is
+    missing or non-finite) (ASTRA3-7, NEON3-7).
+F7. **Background status.** The workbook Provenance carries `background_status` (`ok` | `none` | `withheld`); the Admin's
+    reader checks it; Nexo draws the cell map without the grey atlas and says so when it is not `ok` (NEON3-4).
+F8. **Fallback row.** In a `behaviour_failed` metadata row, `min_cells` may be empty (SOL3-3).
+F9. **Signing re-checks everything the build checked, over a frozen manifest.** The service attestation binds the
+    frozen draw-to-visit manifest and the sha256. Publishing and signing both recompute, over that manifest: visit
+    eligibility (exclusions in `visit_atlas_exclusion`, study membership, archived orders and samples, withdrawn
+    requests), the pseudonyms, and the client-wide collision check of 0059 (patient codes and sample terms). Any
+    difference: the version cannot be published or signed and must be rebuilt. These checks never depend on
+    `atlas_registry_revision` advancing; the registry revision is a build-time freshness gate only (NEON3-8, NEON3-9,
+    ASTRA3-1, ASTRA3-2, ASTRA3-3).
+F10. **The fixture is derivable from its input.** `bridge-input.json` carries everything P3 reads, cell coordinates and
+    measures included; the generator never invents a value after reading it, and `check.mjs` re-derives every cell value
+    (ASTRA3-6).
+F11. **Builder and signer.** Still a default (the builder may sign), pending Gerardo.
+
+# P0 final fix: answers to the Atlas agent (2026-12-08)
+
+1. **`min_cells` above 1,000.** The contract keeps 1 to 1,000; phase P2 lowers the Atlas setting's maximum
+   (`app/lib/settings/schema.json:14`, today 10,000) to 1,000, so a publication can never fail on it.
+2. **Spelling.** Accepted: a matching condition crosses with the spelling the Admin registered.
+3. **Rollback marker.** Phase P2.
+4. **LES side.** The LES documents now cite the Atlas contract's section 2.0 for every bridge value and never restate the schema.
+
+# Gate status (2026-12-08, about 12:30)
+
+gbarcia/behaviour-atlas#6 (and #5) are merged; Atlas `main` = `4418e4b`, where the reader requires the six row keys
+and ignores any other (`app/lib/core/registry.ts`, `ROW_KEYS`). Deployed and confirmed on the production machine: the app's `DEPLOYED.txt` reads `sha=4418e4b…`
+(build `nogit-mxeyocm0`, 2026-12-08 12:18); the worker is still at `31df68f`. Contract number 1.7 is still free.
+
+# G1: lipid lookups are never recreated (coordinator decision, 2026-12-08, after the P1 round 2 review)
+
+Recreating the four lipid lookups to add `dataset_kind` forced DROP + CREATE of SECURITY DEFINER functions and an ACL
+capture and restore that Astra broke four ways (a concurrent revocation undone, a delegated grant blocking autodeploy, a
+guard that plain psql skips, a database-first rollback that breaks lipid lists). So:
+
+- The four lipid lookups (`nexo_dataset`, `nexo_dataset_for_caller`, `nexo_datasets_for_caller`, `nexo_dataset_reopen`)
+  and their ACLs stay exactly as after 0065. **Phase 1 has no migration.**
+- Behaviour datasets get their OWN lookups in phase P3, created with CREATE only beside the behaviour table (for
+  example `nexo_behaviour_dataset_for_caller`, `nexo_behaviour_datasets_for_caller`, `nexo_behaviour_dataset_reopen`),
+  with the same access rules (staff, client switch, pseudonymised and signed versions only for clients).
+- The Nexo API derives `datasetKind` from which lookup answered: a row from a lipid lookup is `lipidomics`; a row from a
+  behaviour lookup is `behaviour`. `GET /datasets` merges the two lists, each read under its own size cap; the lipid
+  list's request and response are byte-identical to today.
+- This replaces "the six Nexo lookups gain a behaviour branch plus a constant `dataset_kind` column" in
+  `docs/integration/behaviour-admin.md`, and the P1 design in CONTEXT.md.
