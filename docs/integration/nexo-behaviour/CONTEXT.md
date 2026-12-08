@@ -55,7 +55,7 @@ plots at three levels: one patient at one visit, groups of patients, and the sam
 - Synthetic data only in tests, fixtures and screenshots. Never real patients, codes or medical record numbers.
 - Agents never deploy, never apply a migration to staging or production, never push to GitHub, never touch
   `.env` files or production databases. Migrations are written and tested on throwaway databases only.
-- Lipidomics guard: a dataset without `kind`, or with `kind = 'lipidomics'`, takes exactly today's path.
+- Lipidomics guard: a dataset read through today's lipid lookups takes exactly today's path, byte for byte.
 
 ## Facts the design rests on
 
@@ -120,8 +120,8 @@ ATLAS:
 - P0 contracts: bridge contract 1.7 (ATLAS `CONTRACT-1.7-behaviour.md`; 1.8 if another bridge change lands first),
   behaviour workbook v1 (LES `docs/integration/behaviour-dataset.md` with a synthetic fixture), the Admin side
   (LES `docs/integration/behaviour-admin.md`), dataset kind (this file).
-- P1 kind field (LES): the four functions return `dataset_kind` (no column on lipid tables), Nexo API refusal,
-  Nexo app `datasetKind` and message.
+- P1 kind (LES, decision G1): no migration; the Nexo API derives `datasetKind` from which lookup answered and refuses
+  behaviour with 422 until P4; Nexo app `datasetKind` and message.
 - P2 Atlas export: `tube_behaviour` in the status file (per token, issue, condition: cells in B1..B5, positions,
   minutes since first recording, group by the Atlas rule) and a second file `behaviour_export.sqlite`
   (transitions; capped cell sheet), both replaced whole under the same lock.

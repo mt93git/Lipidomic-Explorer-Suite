@@ -479,7 +479,7 @@ The Nexo API session already has a field `kind` meaning `legacy` or `collab` (`f
 - Nexo API (R): `datasetKind` on the dataset row and the session's dataset comes from which lookup answered (a lipid
   lookup: `lipidomics`; a behaviour lookup: `behaviour`); `GET /datasets` merges the two lists, each under its own size
   cap. `s$kind` stays legacy/collab, untouched. A missing `datasetKind` means `lipidomics` and takes today's path.
-- Nexo app (TypeScript): `datasetKind?: 'lipidomics' | 'behaviour'` on the session's dataset and on listing rows; the
+- Nexo app (TypeScript): `datasetKind?: 'lipidomics' | 'behaviour'` (a listed value the app does not know reads as `'other'`) on the session's dataset and on listing rows; the
   workbook's `Provenance.dataset_kind` must equal it. Checkpoints of behaviour sessions carry `datasetKind` in their own
   member (P4).
 
