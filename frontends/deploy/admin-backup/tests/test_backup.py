@@ -3,7 +3,7 @@
 Run from this folder's parent: python3 -m unittest discover -s tests -v   (needs the cryptography package)
 No database, docker or network: the backup itself (pg_dump through docker compose) is not run here.
 """
-import io, json, os, sys, tempfile, unittest
+import io, json, os, sys, tempfile, time, unittest
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from unittest import mock
@@ -171,9 +171,27 @@ class Offsite(Folders):
         there = backup.complete(target/'nightly')
         self.assertEqual(set(there), backup.keep_set(daily(1, 20), 14, 8))
 
+    def test_a_dump_written_in_the_last_minutes_waits_for_the_next_run(self):
+        # The deploy writes its pre-migration dump in place (pg_dumpall | gzip > name): a copy made meanwhile would be cut.
+        dumps = Path(self.tmp.name)/'db-backups'; dumps.mkdir()
+        (dumps/'production-20261208-before-0000000.sql.gz').write_bytes(b'still being written')
+        (dumps/'staging-20261207-before-1111111.sql.gz').write_bytes(b'settled dump')
+        settled = time.time() - 3600; os.utime(dumps/'staging-20261207-before-1111111.sql.gz', (settled, settled))
+        target = Path(self.tmp.name)/'disk-d'/'admin-backups'; target.parent.mkdir()
+        env = {'ADMIN_BACKUP_TARGETS': str(target), 'ADMIN_BACKUP_DUMP_DIRS': str(dumps), 'ADMIN_BACKUP_MASTER_PUBLIC_KEY': str(self.public_pem)}
+        with mock.patch.dict(os.environ, env):
+            self.quiet(backup.offsite, self.root)
+        copied = sorted(p.name for p in (target/'dumps'/'db-backups').iterdir())
+        self.assertEqual(copied, ['staging-20261207-before-1111111.sql.gz.enc', 'staging-20261207-before-1111111.sql.gz.enc.sha256', 'staging-20261207-before-1111111.sql.gz.key.wrapped'])
+        recent = time.time() - 3600; os.utime(dumps/'production-20261208-before-0000000.sql.gz', (recent, recent))
+        with mock.patch.dict(os.environ, env):
+            self.quiet(backup.offsite, self.root)   # the next run, once it has settled
+        self.assertTrue((target/'dumps'/'db-backups'/'production-20261208-before-0000000.sql.gz.enc.sha256').is_file())
+
     def test_plain_dumps_are_encrypted_with_a_wrapped_key_and_only_with_the_master_key(self):
         dumps = Path(self.tmp.name)/'db-backups'; dumps.mkdir()
         (dumps/'staging-20261207-before-0000000.sql.gz').write_bytes(b'synthetic dump')
+        settled = time.time() - 3600; os.utime(dumps/'staging-20261207-before-0000000.sql.gz', (settled, settled))
         (dumps/'notes.txt').write_text('not a dump')
         target = Path(self.tmp.name)/'disk-d'/'admin-backups'; target.parent.mkdir()
         with mock.patch.dict(os.environ, {'ADMIN_BACKUP_TARGETS': str(target), 'ADMIN_BACKUP_DUMP_DIRS': str(dumps)}):

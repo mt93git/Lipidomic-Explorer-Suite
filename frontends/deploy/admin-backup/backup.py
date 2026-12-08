@@ -34,6 +34,7 @@ MAGIC = b'LIPIDBK1'
 NAME = re.compile(r'^(\d{8}T\d{6})\.\d{6}Z$')   # a backup folder: its UTC creation time
 OAEP = padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
 DUMP_SUFFIXES = ('.dump', '.sql', '.sql.gz')
+DUMP_SETTLED = 600   # seconds: the deploy writes its dump in place (pg_dumpall | gzip > name), so a newer one may still grow
 # Exact row counts of every table of the admin, auth and storage schemas, as "schema.table count" lines (psql \gexec).
 COUNTS_SQL = r"""SELECT format('SELECT %L || '' '' || count(*) FROM %I.%I;', n.nspname || '.' || c.relname, n.nspname, c.relname)
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -244,7 +245,8 @@ def offsite(root):
             if public_pem:
                 with tempfile.TemporaryDirectory(prefix='.offsite-', dir=root) as tmp:
                     dumps = [d for folder in env_list('ADMIN_BACKUP_DUMP_DIRS') if folder.is_dir()
-                             for d in sorted(folder.iterdir()) if d.is_file() and d.name.endswith(DUMP_SUFFIXES)]
+                             for d in sorted(folder.iterdir()) if d.is_file() and d.name.endswith(DUMP_SUFFIXES)
+                             and time.time() - d.stat().st_mtime > DUMP_SETTLED]   # a newer one waits for the next run
                     print(f'{target}: {sum(copy_dump(d, target, public_pem, Path(tmp)) for d in dumps)} dumps copied')
             elif env_list('ADMIN_BACKUP_DUMP_DIRS'):
                 print(f'{target}: plain dumps not copied (they need the master key)')
