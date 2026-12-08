@@ -15,3 +15,10 @@
 .board-unsupported section{max-width:520px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:24px}
 .board-unsupported h2{margin:0 0 8px;font-size:var(--h2,18px)}
 .board-unsupported p{margin:0;color:var(--muted)}
+/* The Stats tab of a behaviour card (Inspector/BehaviourTabs.tsx): group names and ranges wrap inside the inspector
+   instead of the lipid tables' one-line ellipsis (#inspector table, shell.css), so nothing is cut off (P5BNEON-4). */
+#inspector .behaviour-stats-scroll{overflow-x:auto}
+#inspector .behaviour-stats-table{table-layout:auto;width:100%}
+#inspector .behaviour-stats-table th,#inspector .behaviour-stats-table td{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;vertical-align:top}
+#inspector .behaviour-stats-table td:nth-child(2){white-space:nowrap}
+#inspector .behaviour-stats-table .behaviour-low{color:var(--muted);font-weight:normal}

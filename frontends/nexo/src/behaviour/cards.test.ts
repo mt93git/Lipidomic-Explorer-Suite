@@ -68,7 +68,8 @@ describe('a behaviour card', () => {
   });
   it('passes the API’s median and range to Stats untouched: never a test', async () => {
     const card = await behaviourCard(session, 'group-dots', { behaviour: 'B2', condition: 'Control' });
-    expect(card.stats!.rows).toEqual((fixture.points as Record<string, { summaries: unknown }>)['B2|Control|group'].summaries);
+    // The API's rows untouched; the Stats tab only adds whether a row includes a low sample.
+    expect(card.stats!.rows.map(({ low: _low, ...row }) => row)).toEqual((fixture.points as Record<string, { summaries: unknown }>)['B2|Control|group'].summaries);
     expect(JSON.stringify(card.figure)).not.toMatch(/p-value|p =|t-test|Wilcoxon/i);
     const change = await behaviourCard(session, 'change', { behaviour: 'B1', day: 'D2' });
     expect(change.stats!.overall).toMatchObject({ key: 'All patients (Diagnosis pending left out)' });
@@ -124,8 +125,8 @@ describe('the Inspector of a behaviour card', () => {
     expect(formatStat(-0.05, 'change')).toBe('-5.0 pp');
     expect(formatStat(12.34567, 'measure')).toBe('12.35');
     expect(formatStat(null, 'share')).toBe('—');
-    expect(statsLines({ unit: 'share', title: 't', rows: [{ key: 'A', n: 2, median: null, min: null, max: null, note: 'A group has fewer than 3 people: shown, but too small to test.' }] }))
-      .toEqual([{ key: 'A', n: 2, median: '—', range: '—', note: 'A group has fewer than 3 people: shown, but too small to test.' }]);
+    expect(statsLines({ unit: 'share', title: 't', keyLabel: 'Group', notes: [], rows: [{ key: 'A', n: 2, median: null, min: null, max: null, note: 'A group has fewer than 3 people: shown, but too small to test.' }] }))
+      .toEqual([{ key: 'A', n: 2, median: '—', range: '—', note: 'A group has fewer than 3 people: shown, but too small to test.', low: false }]);
   });
 });
 

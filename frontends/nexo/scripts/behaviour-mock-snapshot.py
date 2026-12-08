@@ -4,8 +4,8 @@
 # against), written to src/mock/behaviourFixture.json. The summary also gets the draw and sample lists the API adds
 # (frontends/nexo-api/behaviour.R api_behaviour_summary) and the interface's referenceGroup. Synthetic data only.
 # Run from the repository root:  python3 -I frontends/nexo/scripts/behaviour-mock-snapshot.py
-# Measures are kept for the samples of three patients with numbered days (the file stays small); the mock answers any
-# other sample's measures with the API's 422 shape.
+# Measures are kept for the samples of four patients (the file stays small); the mock answers any other sample's measures
+# with the API's 422 shape.
 import json
 
 source = open("tests/dual-ui/behaviour_reference.py", encoding="utf-8").read().rsplit("\nmain()", 1)[0]
@@ -18,8 +18,13 @@ number = ref["number"]
 summary = answer(route="summary")
 summary.update(datasetKind="behaviour", referenceGroup="Healthy donor")
 draws = sorted(d["draws"], key=lambda x: (number(x["patient"]), x["draw_order"]))
+# As the API's drawList (behaviour.R api_behaviour_summary): conditions filmed and exported, and the loss codes with
+# their counts, so Prepare and the visit plots can say why a draw has no behaviour.
+losses = lambda text: [{"code": c, "n": int(n)} for c, n in (part.split(":") for part in text.split(","))] if text else []
 summary["drawList"] = [{"drawId": x["draw_id"], "patient": x["patient"], "group": x["group"], "day": x["day"],
-                        "drawOrder": x["draw_order"], "status": x["status"]} for x in draws]
+                        "drawOrder": x["draw_order"], "status": x["status"],
+                        "conditionsFilmed": int(x["conditions_filmed"] or 0), "conditionsExported": int(x["conditions_exported"] or 0),
+                        "losses": losses(x["losses"])} for x in draws]
 summary["sampleList"] = [{"sampleId": s["sample_id"], "drawId": s["draw_id"], "patient": s["patient"], "condition": s["condition"]}
                          for s in d["samples"]]
 conditions, days = summary["conditions"], [x["label"] for x in summary["days"]]
@@ -47,8 +52,10 @@ for c in conditions:
         for i, a in enumerate(days):
             for later in days[i + 1:]:
                 out["pairs"][key(b, "visit", a, later, c)] = answer(route="pairs", behaviour=b, mode="visit", a=int(a[1:]), b=int(later[1:]), condition=c)
+# Measures are kept for the first patient with an exported draw (the cards' default) and three patients with numbered days.
 dated = [x["patient"] for x in draws if x["day"] is not None and x["status"] == "exported"]
-kept = list(dict.fromkeys(dated))[:3]
+first = next(x["patient"] for x in draws if x["status"] == "exported")
+kept = list(dict.fromkeys([first] + list(dict.fromkeys(dated))[:3]))
 for s in d["samples"]:
     cells = answer(route="cells", drawId=s["draw_id"], condition=s["condition"])
     out["background"] = cells.pop("background", [])

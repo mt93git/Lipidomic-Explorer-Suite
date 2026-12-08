@@ -62,9 +62,10 @@ export function formatStat(value: number | null, unit: StatsTable['unit']): stri
   const points = value * 100, text = points.toFixed(1);
   return unit === 'change' ? (points > 0 ? '+' : '') + text + ' pp' : text + ' %';
 }
-export interface StatsLine { key: string; n: number; median: string; range: string; note: string }
+/** One row as the table prints it; `low`: one of its values comes from a low sample (marked, kept in the median). */
+export interface StatsLine { key: string; n: number; median: string; range: string; note: string; low: boolean }
 export function statsLines(table: StatsTable): StatsLine[] {
   const rows = table.overall ? [...table.rows, table.overall] : table.rows;
   return rows.map(r => ({ key: r.key, n: r.n, median: formatStat(r.median, table.unit),
-    range: r.min === null || r.max === null ? '—' : formatStat(r.min, table.unit) + ' to ' + formatStat(r.max, table.unit), note: r.note ?? '' }));
+    range: r.min === null || r.max === null ? '—' : formatStat(r.min, table.unit) + ' to ' + formatStat(r.max, table.unit), note: r.note ?? '', low: !!r.low }));
 }

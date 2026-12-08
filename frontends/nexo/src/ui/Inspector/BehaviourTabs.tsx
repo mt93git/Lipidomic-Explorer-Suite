@@ -3,11 +3,12 @@ import { useEffect, useState } from 'react';
 import type { Node } from '../../api';
 import type { CanvasHandle } from '../../canvas/handle';
 import { behaviourInfo, type BehaviourKind } from '../../behaviour/catalog';
-import { behaviourCard, type BehaviourCard, type BehaviourInputs } from '../../behaviour/cards';
+import { behaviourCard, type BehaviourCard, type BehaviourInputs, type StatsTable } from '../../behaviour/cards';
 import { behaviourSummary } from '../../behaviour/session';
 import { changedInputs, dataFields, statsLines, STATS_NOTE } from '../../behaviour/inspector';
 import type { BehaviourSummary } from '../../behaviourCharts/types';
 import { csvFile } from '../../followUpCharts/model';
+import '../entry/BehaviourScreens.css';
 
 /** Keeps a behaviour tab current with the canvas lens and the card's saved settings. */
 function useLensRefresh(handle: CanvasHandle) {
@@ -49,11 +50,17 @@ export function BehaviourStatsTab({ node, handle, kind }: { node: Node; handle: 
   if (error) return <p className="field-help" role="alert">{error}</p>;
   if (!card) return <p className="field-help" role="status">Loading the summary…</p>;
   if (!card.stats) return <p className="field-help">This card has no summary table.</p>;
-  const lines = statsLines(card.stats), notes = [...new Set(lines.map(l => l.note).filter(Boolean))];
-  return <section className="inspector-section behaviour-stats" data-section="behaviour-stats"><h3>{card.stats.title}</h3>
+  return <BehaviourStatsTable stats={card.stats}/>;
+}
+
+/** The median and range table: n, the low mark of a row with a low sample, then the API's notes and what is counted
+ *  apart (Diagnosis pending), the low-sample rule and the units note. Names and ranges wrap; nothing is cut off. */
+export function BehaviourStatsTable({ stats }: { stats: StatsTable }) {
+  const lines = statsLines(stats), notes = [...new Set([...lines.map(l => l.note).filter(Boolean), ...stats.notes])];
+  return <section className="inspector-section behaviour-stats" data-section="behaviour-stats"><h3>{stats.title}</h3>
     <p className="field-help">{STATS_NOTE}</p>
-    <div className="behaviour-stats-scroll"><table className="mini"><thead><tr><th scope="col">{kind === 'trajectories' ? 'Day' : kind === 'measures' ? 'Behaviour' : 'Group'}</th><th scope="col">n</th><th scope="col">Median</th><th scope="col">Range</th></tr></thead>
-      <tbody>{lines.map(l => <tr key={l.key}><th scope="row">{l.key}</th><td>{l.n}</td><td>{l.median}</td><td>{l.range}</td></tr>)}</tbody></table></div>
+    <div className="behaviour-stats-scroll"><table className="mini behaviour-stats-table"><thead><tr><th scope="col">{stats.keyLabel}</th><th scope="col">n</th><th scope="col">Median</th><th scope="col">Range</th></tr></thead>
+      <tbody>{lines.map(l => <tr key={l.key}><th scope="row">{l.key}{l.low && <span className="behaviour-low"> · low sample</span>}</th><td>{l.n}</td><td>{l.median}</td><td>{l.range}</td></tr>)}</tbody></table></div>
     {notes.map(n => <p className="field-help" key={n}>{n}</p>)}
   </section>;
 }
