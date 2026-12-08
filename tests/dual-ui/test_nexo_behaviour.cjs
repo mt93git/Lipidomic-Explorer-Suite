@@ -73,6 +73,7 @@ async function browserTests(pw, name, base) {
     assert.match(rules, /counts once/); assert.match(rules, /Median and range only/); assert.match(rules, /fewer than 30 cells/);
     assert.equal(await prep.locator('input, select, textarea').count(), 0, 'Prepare has no setting to change');
     assert.match(await prep.locator('.facts').textContent(), /Minimum cells30/);
+    assert.equal(await page.locator('.entry-page nav').getByText('Diagnostics').count(), 0, 'no Diagnostics step');
     console.log(`PASS behaviour ${name} prepare-read-only`);
 
     // 2. The quality check: two charts from /quality, the positions note, Open the Canvas.
