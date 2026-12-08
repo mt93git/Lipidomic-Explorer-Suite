@@ -1,0 +1,142 @@
+// Switches between behaviours: small 5x5 matrices of window transitions, one per draw or per group
+// (behaviour-dataset.md sections 3.5 and 11, "Transitions"). Row shares `count / row sum` for a `from` row whose sum is
+// above 0; a row summing to 0 has "no windows", never shares of 0; a `missing` item says why, never zeros. These are
+// window behaviours, not track behaviours, and every plot says so with the window settings.
+import type { Figure } from '../editor/applyEditor';
+import { empty, subtitle } from '../followUpCharts/frame';
+import { HEAT_PRESETS } from '../ui/PlotEditor/heatPresets';
+import { GREY, INK, PENDING, byNote, notesUnder, pendingNote, plural, summaryNote, wrap } from './style';
+import { dayAxis } from './visits';
+import { BEHAVIOURS, type BehaviourDay, type GroupTransitionsAnswer, type TransitionItem, type TransitionsAnswer,
+  type WindowSettings } from './types';
+
+const SETTINGS_WORDS = 'the movies of this draw were analysed with other (or unknown) window settings';
+const REASONS: Record<string,string> = {
+  window_settings_unknown: SETTINGS_WORDS, window_settings_differ: SETTINGS_WORDS,
+  transitions_bad_state: 'a window state outside B1..B5', transitions_no_windows: 'no windows in this sample',
+};
+/** Why a `missing` item has no matrix, in words; an unknown reason code is shown as given. */
+export const missingText = (reason: string | null) =>
+  'Not available' + (reason && REASONS[reason] ? ': ' + REASONS[reason] : reason ? ' (' + reason + ')' : '');
+export const NO_DRAW = 'No draw at this visit';
+/** The axis words of every transitions plot: window behaviours, never the track behaviour of the other plots. */
+export const WINDOW_FROM = 'Window behaviour: from', WINDOW_TO = 'to';
+/** The note every transitions plot carries (section 3.5): what is drawn, then the window settings on the next row. */
+export const WINDOW_SUBTITLE = 'Window behaviours, not track behaviours';
+export const windowSettings = (s: WindowSettings) =>
+  (s.windowFrames ? s.windowFrames + '-frame windows' : 'window length unknown') + ' · smoothing ' + s.smoothing;
+export const windowNote = (s: WindowSettings) => WINDOW_SUBTITLE + ' · ' + windowSettings(s);
+
+/** Row shares in percent; null for a `from` row with no windows. */
+export function rowShares(counts: number[][]) {
+  return BEHAVIOURS.map((_,r) => {
+    const row = counts[r] ?? [], sum = row.reduce((a,b) => a + (Number.isFinite(b) ? b : 0), 0);
+    return BEHAVIOURS.map((__,c) => sum > 0 && Number.isFinite(row[c]) ? row[c] / sum * 100 : null);
+  });
+}
+
+/** A drawn matrix: the cells in percent (null: no windows in that row), the hover's customdata and template. */
+export interface Matrix { z: (number | null)[][]; customdata: unknown[][]; hovertemplate: string }
+/** A panel: its title and its matrix, or why it has none (`mark` inside the panel, `why` as a note row when given). */
+export interface Panel { title: string; matrix: Matrix | null; why: string; mark?: string }
+const scale = HEAT_PRESETS.find(p => p.id === 'cividis')!.stops;
+/** Panels per row: beyond 6 the matrices wrap to further rows, so up to 16 days (and more) keep a readable width. */
+export const PER_ROW = 6;
+const round = (v: number) => Math.max(0, Math.round(v * 1e6) / 1e6);
+/** Lay the panels out in rows of at most PER_ROW, every domain inside [0, 1] and increasing. The first drawn panel of
+ *  each row carries the From labels; a panel too narrow for its reason says "missing" and the reason goes to a note. */
+export function matrixPanels(panels: Panel[], settings: WindowSettings, extra: string[] = [], none = 'No transitions to show',
+  titlesBelow = false): Figure {
+  const k = panels.length, cols = Math.max(1, Math.min(k, PER_ROW)), rows = Math.max(1, Math.ceil(k / cols));
+  const hgap = cols > 1 ? Math.min(.07, .3 / (cols - 1)) : 0, width = (1 - hgap * (cols - 1)) / cols;
+  // Characters that fit across one panel (9-11 px text on a default card's ~300 px of matrices).
+  const chars = Math.round(56 * width), titles = panels.map(p => wrap(p.title, Math.max(8, chars)));
+  const titleLines = Math.max(1, ...titles.map(t => t.split('<br>').length));
+  // Room above each row of matrices for its titles (about 14 px a line on a default card), and under it for the ticks.
+  const titleRoom = titlesBelow ? .02 : .02 + .09 * titleLines, vgap = rows > 1 ? titleRoom + .12 : 0;
+  const height = (1 - titleRoom - vgap * (rows - 1)) / rows, narrow = chars < 10;
+  const data: Figure['data'] = [], annotations: Figure['data'] = [subtitle(WINDOW_SUBTITLE)], untold: [string, string][] = [];
+  const layout: Figure['layout'] = {margin:{l:52,r:18,t:46,b:52}, coloraxis:{cmin:0, cmax:100,
+    colorscale:scale.map((c,i) => [i/2,c]), colorbar:{title:{text:'Row share (%)'},thickness:12}}};
+  const labelled = new Set<number>();
+  for (let r = 0; r < rows; r++) {
+    const first = panels.findIndex((p,i) => Math.floor(i / cols) === r && p.matrix);
+    if (first >= 0) labelled.add(first);
+  }
+  panels.forEach((panel,i) => {
+    const s = i ? String(i + 1) : '', row = Math.floor(i / cols), col = i % cols;
+    const x0 = round(col * (width + hgap)), centre = round(x0 + width / 2), top = round(1 - titleRoom - row * (height + vgap)), y0 = round(top - height);
+    const drawn = !!panel.matrix, label = labelled.has(i), bottom = row === rows - 1 || i + cols >= k;
+    layout['xaxis' + s] = {domain:[x0, Math.min(1, round(x0 + width))], anchor:'y' + s, type:'category', categoryorder:'array', categoryarray:[...BEHAVIOURS],
+      title:titlesBelow ? {text:titles[i],font:{size:10,color:INK}} : bottom ? {text:WINDOW_TO,font:{size:10}} : '', tickfont:{size:9},
+      visible:drawn || titlesBelow, showticklabels:drawn && bottom, showgrid:false, zeroline:false, showline:false, ticks:'', automargin:true};
+    layout['yaxis' + s] = {domain:[y0, top], anchor:'x' + s, type:'category', categoryorder:'array', categoryarray:[...BEHAVIOURS],
+      autorange:'reversed', showticklabels:label, title:label ? {text:rows > 1 ? 'from' : WINDOW_FROM,font:{size:10}} : '', tickfont:{size:9}, visible:drawn};
+    if (!titlesBelow) annotations.push({text:titles[i], showarrow:false, xref:'paper', yref:'paper', x:centre, y:top + .01,
+      xanchor:'center', yanchor:'bottom', font:{size:narrow ? 10 : 11,color:INK}});
+    if (!panel.matrix) {
+      // Inside the panel only the word; the reason is a note row, never text spilling into the next panel.
+      // Left of centre when the next panel's From labels reach into this one.
+      const shifted = labelled.has(i + 1) && col < cols - 1 ? round(x0 + width * .3) : centre;
+      annotations.push({text:panel.mark ?? 'missing', showarrow:false, xref:'paper', yref:'paper', x:shifted, y:(y0 + top) / 2, font:{size:9,color:GREY}});
+      if (panel.why) untold.push([panel.title.replaceAll('<br>',' '), (panel.mark ?? 'missing') + ' · ' + panel.why]);
+      return;
+    }
+    const {z, customdata, hovertemplate} = panel.matrix;
+    data.push({type:'heatmap', xaxis:'x' + s, yaxis:'y' + s, x:[...BEHAVIOURS], y:[...BEHAVIOURS], z, coloraxis:'coloraxis',
+      xgap:1, ygap:1, hoverongaps:false, customdata, hovertemplate:hovertemplate + '<extra>' + panel.title.replaceAll('<br>',' ') + '</extra>'});
+    z.forEach((cells,r) => { if (cells.every(v => v === null)) annotations.push({text:narrow ? '∅' : 'no windows', showarrow:false,
+      xref:'x' + s, yref:'y' + s, x:'B3', y:BEHAVIOURS[r], font:{size:9,color:GREY}}); });
+  });
+  const notes = [windowSettings(settings), ...byNote(untold),
+    ...(narrow && panels.some(p => p.matrix?.z.some(row => row.every(v => v === null))) ? ['∅: a row with no windows'] : [])];
+  if (!k) annotations.push(empty(wrap(none)));
+  return notesUnder({data, layout:{...layout, annotations}}, [...notes, ...extra]);
+}
+
+/** One draw's matrix of row shares, or why it has none. */
+export function drawPanel(title: string, item: TransitionItem | null): Panel {
+  if (!item || item.status !== 'ok' || !Array.isArray(item.counts)) return {title, matrix:null, why:!item ? NO_DRAW : missingText(item.reason)};
+  const counts = item.counts;
+  return {title, why:'', matrix:{z:rowShares(counts), customdata:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => counts[r]?.[c] ?? null)),
+    hovertemplate:'%{y} → %{x}<br>%{z:.1f} % of the row · %{customdata} window transitions'}};
+}
+
+/** Level 3: one matrix per numbered day of one patient, in day order; a day without a draw and a `missing` item are
+ *  shown as missing; undated draws are never on the day axis and are counted apart. */
+export function switchesByVisit(answer: TransitionsAnswer, days: BehaviourDay[], settings: WindowSettings): Figure {
+  const dated = answer.items.filter(i => i.day !== null), undated = answer.items.length - dated.length;
+  const visits = dayAxis(days, dated.map(i => i.day!));
+  const panels: Panel[] = visits.flatMap((v): Panel[] => {
+    const items = dated.filter(i => i.day === v.day);
+    return items.length ? items.map((item,j) => drawPanel(v.label + (items.length > 1 ? ' (' + (j + 1) + ')' : ''), item)) : [drawPanel(v.label, null)];
+  });
+  return matrixPanels(panels, settings, undated ? [plural(undated, 'undated draw') + (undated > 1 ? ' are' : ' is') + ' not on the day axis'] : []);
+}
+
+/** Level 1: the switches in one draw's video. */
+export function switchesInVideo(item: TransitionItem | undefined, settings: WindowSettings, title = 'Switches'): Figure {
+  return matrixPanels(item ? [drawPanel(title, item)] : [], settings, [], 'No transitions for this draw');
+}
+
+/** Level 2: one matrix per group, each cell the API's median of the patients' row shares (one draw per patient, the
+ *  first with the condition), its range on hover; samples without transitions are counted apart, never as zeros; the
+ *  API's note per group, else the Atlas sentence below 3 patients; Diagnosis pending is never a panel. */
+export function switchesByGroup(answer: GroupTransitionsAnswer, groups: string[], settings: WindowSettings, condition: string): Figure {
+  const byKey = new Map(answer.groups.map(g => [g.key, g]));
+  const order = [...new Set([...groups, ...answer.groups.map(g => g.key)])].filter(g => g !== PENDING);
+  const panels = order.map((group): Panel => {
+    const g = byKey.get(group), title = group + '<br>n = ' + (g?.n ?? 0);
+    if (!g || !g.n || g.cells.every(row => row.every(c => c === null))) return {title, matrix:null, why:'', mark:'no patient'};
+    const pc = (v: number | undefined) => v === undefined ? null : v * 100;
+    return {title, why:'', matrix:{z:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => pc(g.cells[r]?.[c]?.median))),
+      customdata:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => { const cell = g.cells[r]?.[c]; return cell ? [cell.min * 100, cell.max * 100] : null; })),
+      hovertemplate:'%{y} → %{x}<br>median %{z:.1f} % of the row · range (min to max) %{customdata[0]:.1f} to %{customdata[1]:.1f} %'}};
+  });
+  const missing = order.flatMap(group => { const g = byKey.get(group); return g?.missing ? [group + ' ' + g.missing] : []; });
+  const lines = byNote(order.map(group => { const g = byKey.get(group); return [group, g ? summaryNote(g) : null]; }));
+  const pending = byKey.get(PENDING);
+  return matrixPanels(panels, settings, ['Rows from, columns to · median of row shares (first draw with ' + condition + ')',
+    ...(missing.length ? ['Samples without transitions, counted apart: ' + missing.join(', ')] : []), ...lines,
+    ...(pending ? [pendingNote(pending.n)] : [])], 'No group has transitions in ' + condition, true);
+}
