@@ -176,3 +176,49 @@ Corrections accepted: "Control and PBS are written Vehicle" is at ATLAS `app/lib
 6. **Builder and signer.** Default: the builder may sign (one signature, Gerardo's decision); marked "pending Gerardo".
 7. **Registry check.** The global revision is accepted (a build may wait up to one bridge cycle); no per-visit revision now.
 8. **Staff list.** Lab staff see unsigned versions in Nexo, marked "not signed"; clients never do.
+
+# P0 final fix: coordinator decisions after the round 3 reviews (2026-12-08)
+
+Round 3 reviews: `reviews/round3/` beside this file (NEON3-n, ASTRA3-n, SOL3-n). There is no round 4 review: this fix
+closes every BLOCKING finding; IMPLEMENTATION findings move to the phase briefs. Each document ends with a short table
+"Round 3 BLOCKING findings" giving, for each one, the section that now settles it.
+
+F1. **One source of truth for the bridge files.** ATLAS `CONTRACT-1.7-behaviour.md` alone defines the bridge files
+    (tables, columns, types, check constraints, reason codes, publication id format: 32 lower-case hex). The LES documents
+    cite its sections and never restate a schema; the "v1.7 behaviour" section of `admin-atlas-bridge.md` keeps only the
+    Admin's reading rules. The fixture's `bridge-input.json` follows 1.7 exactly (NEON3-1, NEON3-2, NEON3-3, ASTRA3-13, ASTRA3-15).
+F2. **Conditions: allow-list per visit.** A non-control condition crosses only if it equals, ignoring case, a condition
+    registered for that visit in the Admin (`admin.visit_condition`, 0065); `Control` always crosses. The Admin sends a
+    visit's registered conditions to the Atlas as a new key of the `atlas_expectations` rows; that key reaches production
+    only after gbarcia/behaviour-atlas#6 is deployed (the recorded gate). Anything else is withheld with reason
+    `condition_not_registered`. The existing guards (alphabet, at least one letter, digits, dates, tokens, codes, group and
+    assay words, checked on every '+'-separated part as well as the whole label) stay as defence in depth on both sides
+    (SOL3-1, NEON3-5, NEON3-6, ASTRA3-10).
+F3. **Filmed conditions** are counted from all credited runs of the token, after control normalisation and before the
+    ready or pending filter; a filmed condition with no exported row always has a loss reason (SOL3-2).
+F4. **A Draws sheet.** The workbook gets a seventh sheet, Draws: one row per eligible visit of the study (draw id,
+    patient, group, day, draw order, status `exported` | `withheld` | `nothing`, conditions filmed and exported, loss
+    reason codes). Samples keeps exported conditions only. Per-draw losses therefore reach Nexo without dates or codes
+    (ASTRA3-4, NEON-14).
+F5. **Window settings per token.** The Atlas records the effective window settings of each token's runs. A token whose
+    runs used settings different from the active atlas settings, mixed settings, or unknown settings (runs with no atlas
+    version) gets `transitions_status = missing` with reason `window_settings_differ` or `window_settings_unknown`, both in
+    the closed list. Counts and cells still cross; Provenance describes the active settings, which then match every
+    exported transition (ASTRA3-5, SOL3-4).
+F6. **Bounds and pairs aligned.** `min_cells` 1 to 1,000 on both sides; `conditions_filmed` 0 to 99 on both sides; a map
+    position is both coordinates or neither, enforced by a check in the Atlas DDL (the writer clears both when either is
+    missing or non-finite) (ASTRA3-7, NEON3-7).
+F7. **Background status.** The workbook Provenance carries `background_status` (`ok` | `none` | `withheld`); the Admin's
+    reader checks it; Nexo draws the cell map without the grey atlas and says so when it is not `ok` (NEON3-4).
+F8. **Fallback row.** In a `behaviour_failed` metadata row, `min_cells` may be empty (SOL3-3).
+F9. **Signing re-checks everything the build checked, over a frozen manifest.** The service attestation binds the
+    frozen draw-to-visit manifest and the sha256. Publishing and signing both recompute, over that manifest: visit
+    eligibility (exclusions in `visit_atlas_exclusion`, study membership, archived orders and samples, withdrawn
+    requests), the pseudonyms, and the client-wide collision check of 0059 (patient codes and sample terms). Any
+    difference: the version cannot be published or signed and must be rebuilt. These checks never depend on
+    `atlas_registry_revision` advancing; the registry revision is a build-time freshness gate only (NEON3-8, NEON3-9,
+    ASTRA3-1, ASTRA3-2, ASTRA3-3).
+F10. **The fixture is derivable from its input.** `bridge-input.json` carries everything P3 reads, cell coordinates and
+    measures included; the generator never invents a value after reading it, and `check.mjs` re-derives every cell value
+    (ASTRA3-6).
+F11. **Builder and signer.** Still a default (the builder may sign), pending Gerardo.
