@@ -53,11 +53,13 @@ api_exclusive <- function(res, expr, id = NULL) {
   }
   api_busy <<- TRUE
   assign("api_busy_global", TRUE, envir = globalenv())
+  started <- Sys.time()
   on.exit({
     api_busy <<- FALSE; assign("api_busy_global", FALSE, envir = globalenv())
-    # Timed: past the soft RSS limit the guard clears every render cache and runs gc() (a render's "guard" phase).
+    # Timed: past the soft RSS limit the guard clears every render cache and runs gc() (a render's "guard" phase); a
+    # session this request opened is never the one it evicts.
     guarded <- Sys.time()
-    tryCatch(api_memory_guard(), error = function(e) message("memory guard: ", conditionMessage(e)))
+    tryCatch(api_memory_guard(fresh_since = started), error = function(e) message("memory guard: ", conditionMessage(e)))
     if (exists("api_timing_add", mode = "function")) api_timing_add("guard", guarded)
   })
   api_revision_header(res, api_handle(res, expr), id)
@@ -169,11 +171,12 @@ function(id, req, res) api_exclusive(res, id = id, {
   caller <- api_session_caller(req)
   body <- api_body(req)
   s <- api_session_get(id, caller)
-  # A behaviour session may carry its settings with the save (behaviour.R).
-  if (identical(s$datasetKind, "behaviour") && "settings" %in% names(body)) s$settings <- api_behaviour_settings_check(body$settings)
+  # A behaviour session may carry its settings with the save (behaviour.R): handed to the save, which installs them only
+  # once the checkpoint is stored (never before validation or intent replay; P4SOL-10). null clears them.
+  settings <- if (identical(s$datasetKind, "behaviour") && "settings" %in% names(body)) body$settings %||% list() else NULL
   # Only a collab session (opened by the sidecar's service identity) may mark a save as collab.
   api_checkpoint_save_revision(s, req, res, body$label, body$canvas, api_nexo_from_body(body, s), caller,
-    collab = identical(s$kind, "collab") && isTRUE(body$collab), handle = api_handle)
+    collab = identical(s$kind, "collab") && isTRUE(body$collab), handle = api_handle, settings = settings)
 })
 
 #* Restore or reuse a checkpoint
@@ -209,7 +212,7 @@ function(req, res) api_exclusive(res, api_dataset_route(req, res))
 
 #* Join a project session without its personal canvas
 #* @get /api/v1/sessions/<id>/join
-function(id, req, res) api_exclusive(res, id = id, api_session_join(api_session_get(id, api_session_caller(req))))
+function(id, req, res) api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_session_join(s) })
 
 #* Renew the project's live connection and in-flight lease
 #* @parser json list(simplifyVector = FALSE)
@@ -236,6 +239,9 @@ function(id, req, res) api_exclusive(res, id = id, {
   list(ok = TRUE)
 })
 
+# The lipid routes below (and join above) take their session through api_lipid_session_get (session.R) as their first
+# statement (never as a lazy argument a handler may force late): a behaviour session is refused with 422 at the route's
+# entry, before Team or any shared state is touched (P4SOL-12, P4ASTRA-15).
 #* Behaviour session (behaviour.R; docs/integration/nexo-behaviour/CONTEXT.md, "P4/P5 interface")
 #* @get /api/v1/sessions/<id>/behaviour/summary
 function(id, req, res) api_exclusive(res, id = id, api_behaviour_summary(api_behaviour_session_get(id, api_session_caller(req))))
@@ -275,73 +281,80 @@ function(id, req, res) api_exclusive(res, id = id, api_behaviour_measures_route(
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/design
 function(id, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   api_mutation(s, req, res, api_design(s, body$unit, body$type, body$confirm, body$timepointOrder, body$followUp), handle = api_handle)
 })
 
 #* Follow-up availability, inferred design order and paired inference status
 #* @get /api/v1/sessions/<id>/followup
 function(id, req, res) api_exclusive(res, id = id, {
-  api_followup_summary(api_session_get(id, api_session_caller(req)))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_followup_summary(s)
 })
 
 #* Paired follow-up changes by feature and visit
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/followup/change
 function(id, req, res) api_exclusive(res, id = id, {
-  api_followup_change(api_session_get(id, api_session_caller(req)), api_body(req))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_followup_change(s, api_body(req))
 })
 
 #* Patient trajectories for a follow-up feature
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/followup/trajectories
 function(id, req, res) api_exclusive(res, id = id, {
-  api_followup_trajectories(api_session_get(id, api_session_caller(req)), api_body(req))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_followup_trajectories(s, api_body(req))
 })
 
 #* Shared analysis settings (Team's sidebar: Run comparison and global filters)
 #* @get /api/v1/sessions/<id>/analysis
 function(id, req, res) api_exclusive(res, id = id, {
-  api_analysis_schema(api_session_get(id, api_session_caller(req)))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_analysis_schema(s)
 })
 
 #* Change shared analysis settings; every card redraws
 #* @patch /api/v1/sessions/<id>/analysis
 function(id, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   api_mutation(s, req, res, api_analysis_update(s, body$inputs %||% list()), handle = api_handle)
 })
 
 #* Team's session palette (data hub "Colors & palettes"): presets, saved palettes, per-group colours
 #* @get /api/v1/sessions/<id>/palette
 function(id, req, res) api_exclusive(res, id = id, {
-  api_palette_get(api_session_get(id, api_session_caller(req)))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_palette_get(s)
 })
 
 #* Team's "Download JSON" of the session palette: the record its downloadHandler writes (name + every context colour)
 #* @get /api/v1/sessions/<id>/palette/export
 function(id, req, res) api_exclusive(res, id = id, {
-  api_palette_export(api_session_get(id, api_session_caller(req)))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_palette_export(s)
 })
 
 #* Change the session palette through Team's own editor inputs; every group-coloured card redraws
 #* @parser json list(simplifyVector = FALSE)
 #* @patch /api/v1/sessions/<id>/palette
 function(id, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   api_mutation(s, req, res, api_palette_update(s, body), handle = api_handle)
 })
 
 #* Targeted lipid cohort (Team's Single Lipid Analysis Mode)
 #* @get /api/v1/sessions/<id>/cohort
 function(id, req, res) api_exclusive(res, id = id, {
-  api_cohort_get(api_session_get(id, api_session_caller(req)))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_cohort_get(s)
 })
 
 #* Set or clear the targeted lipid cohort; every card redraws
 #* @put /api/v1/sessions/<id>/cohort
 function(id, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   api_mutation(s, req, res, api_cohort_set(s, body$lipids %||% character()), handle = api_handle)
 })
 
@@ -355,7 +368,7 @@ function(id, req, res) {
   body <- NULL
   result <- api_exclusive(res, id = id, {
     started <- Sys.time()
-    s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+    s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
     api_timing_add("request", started)
     api_mutation(s, req, res, api_card_create_requested(s, body), handle = api_handle)
   })
@@ -370,13 +383,14 @@ function(id, req, res) {
 #* Inspect live card controls
 #* @get /api/v1/sessions/<id>/cards/<instanceId>/schema
 function(id, instanceId, req, res) api_exclusive(res, id = id, {
-  api_card_schema(api_session_get(id, api_session_caller(req)), instanceId)
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_card_schema(s, instanceId)
 })
 
 #* Update card controls or click actions
 #* @patch /api/v1/sessions/<id>/cards/<instanceId>
 function(id, instanceId, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   # A changed input warms a render worker's copy of the new content, in parallel with this update (pool.R).
   api_card_update(s, instanceId, body$inputs %||% list(), body$actions %||% character(),
     warm = TRUE, req = req, res = res, handle = api_handle)
@@ -385,7 +399,7 @@ function(id, instanceId, req, res) api_exclusive(res, id = id, {
 #* Replay a card's recorded module actions (duplicate, reopen, session recovery; chart audit b07 F3)
 #* @post /api/v1/sessions/<id>/cards/<instanceId>/replay
 function(id, instanceId, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   api_mutation(s, req, res, api_card_replay(s, instanceId, body$actions %||% character()), handle = api_handle)
 })
 
@@ -393,14 +407,14 @@ function(id, instanceId, req, res) api_exclusive(res, id = id, {
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/cards/<instanceId>/events
 function(id, instanceId, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req))
+  s <- api_lipid_session_get(id, api_session_caller(req))
   api_mutation(s, req, res, api_card_event(s, instanceId, api_body(req)), handle = api_handle)
 })
 
 #* Park a card
 #* @delete /api/v1/sessions/<id>/cards/<instanceId>
 function(id, instanceId, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req))
+  s <- api_lipid_session_get(id, api_session_caller(req))
   api_mutation(s, req, res, api_card_park(s, instanceId), handle = api_handle)
   list(ok = TRUE)
 })
@@ -416,7 +430,7 @@ function(id, instanceId, req, res) {
   api_timing_reset(); t0 <- Sys.time()
   plan <- api_exclusive(res, id = id, {
     started <- Sys.time()
-    s <- api_session_get(id, api_session_caller(req)); body <- api_body(req); format <- body$format %||% "auto"
+    s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req); format <- body$format %||% "auto"
     dpr <- api_render_dpr(body$dpr)
     size <- api_card_render_size(body$width %||% 800, body$height %||% 600)
     api_timing_add("request", started); started <- Sys.time()
@@ -460,14 +474,14 @@ function(id, instanceId, req, res) {
       if (is.character(out$card)) api_timing_note("workercard", out$card)
     } else api_timing_note("where", "main-fallback")
     respond(api_exclusive(res, id = id, api_pool_finish(plan, out,
-      function() api_card_render(api_session_get(id, api_session_caller(req)), instanceId, plan$width, plan$height, format, dpr = dpr, res = res))))
+      function() { s <- api_lipid_session_get(id, api_session_caller(req)); api_card_render(s, instanceId, plan$width, plan$height, format, dpr = dpr, res = res) })))
   })
 }
 
 #* Compatibility with the Nexo v0 dashboard client
 #* @post /api/v1/sessions/<id>/plots/results_dashboard/<output>
 function(id, output, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   result <- api_dashboard_v0_render(s, output, body$inputs %||% list(), body$width %||% 900, body$height %||% 600)
   list(figure = result$figure, provenance = result$provenance, engineRevision = result$engineRevision %||% s$engineRevision)
 })
@@ -480,7 +494,7 @@ function() api_export_presets()
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/export
 function(id, req, res) {
-  result <- api_exclusive(res, id = id, api_export_bundle(api_session_get(id, api_session_caller(req)), api_body(req)))
+  result <- api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_export_bundle(s, api_body(req)) })
   if (is.null(result$bytes)) return(result)
   res$setHeader("Content-Type", "application/zip")
   res$setHeader("Content-Disposition", paste0('attachment; filename="', result$name, '"'))
@@ -491,7 +505,7 @@ function(id, req, res) {
 #* The card's data, from its module's own download handler
 #* @get /api/v1/sessions/<id>/cards/<instanceId>/data.csv
 function(id, instanceId, req, res) {
-  result <- api_exclusive(res, id = id, api_card_csv(api_session_get(id, api_session_caller(req)), instanceId))
+  result <- api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_card_csv(s, instanceId) })
   if (is.null(result$bytes)) return(result)
   res$setHeader("Content-Type", "text/csv; charset=utf-8")
   res$setHeader("Content-Disposition", paste0('attachment; filename="', result$name, '"'))
@@ -501,7 +515,7 @@ function(id, instanceId, req, res) {
 
 #* "More downloads from this analysis": the module's own download buttons for this card
 #* @get /api/v1/sessions/<id>/cards/<instanceId>/downloads
-function(id, instanceId, req, res) api_exclusive(res, id = id, api_card_downloads(api_session_get(id, api_session_caller(req)), instanceId))
+function(id, instanceId, req, res) api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_card_downloads(s, instanceId) })
 
 #* A configuration file for the card's module (b11 F3: the pathway "Upload Layout JSON (.json):"),
 #* body {name, content}; the module receives it as Shiny's fileInput gives it
@@ -509,14 +523,14 @@ function(id, instanceId, req, res) api_exclusive(res, id = id, api_card_download
 #* @post /api/v1/sessions/<id>/cards/<instanceId>/uploads/<inputId>
 function(id, instanceId, inputId, req, res)
   api_exclusive(res, id = id, {
-    s <- api_session_get(id, api_session_caller(req))
+    s <- api_lipid_session_get(id, api_session_caller(req))
     api_mutation(s, req, res, api_card_upload(s, instanceId, inputId, api_body(req)), handle = api_handle)
   })
 
 #* One of those downloads, produced by the module's download handler
 #* @get /api/v1/sessions/<id>/cards/<instanceId>/downloads/<downloadId>
 function(id, instanceId, downloadId, req, res) {
-  result <- api_exclusive(res, id = id, api_card_download(api_session_get(id, api_session_caller(req)), instanceId, downloadId))
+  result <- api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_card_download(s, instanceId, downloadId) })
   if (is.null(result$bytes)) return(result)
   res$setHeader("Content-Type", result$type)
   res$setHeader("Content-Disposition", paste0('attachment; filename="', result$name, '"'))
@@ -528,47 +542,49 @@ function(id, instanceId, downloadId, req, res) {
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/cards/<instanceId>/statistics/violin
 function(id, instanceId, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  s <- api_lipid_session_get(id, api_session_caller(req)); body <- api_body(req)
   api_mutation(s, req, res, api_violin_stats(s, instanceId, body$mode, body$settings, body$dataFingerprint), handle = api_handle)
 })
 
 #* Current Team violin inference policy
 #* @get /api/v1/sessions/<id>/statistics/violin/policy
-function(id, req, res) api_exclusive(res, id = id, api_violin_policy(api_session_get(id, api_session_caller(req))))
+function(id, req, res) api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_violin_policy(s) })
 
 #* Team's PCA score analysis of a dashboard PCA card (statistics.R api_pca_score), as its module rendered it
 #* @get /api/v1/sessions/<id>/cards/<instanceId>/pca-score
-function(id, instanceId, req, res) api_exclusive(res, id = id, api_pca_score(api_session_get(id, api_session_caller(req)), instanceId))
+function(id, instanceId, req, res) api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_pca_score(s, instanceId) })
 
 #* Report export: the 40 most significant rows of a filtered average heatmap card, read from the session (report.R)
 #* @get /api/v1/sessions/<id>/cards/<instanceId>/report-heatmap
-function(id, instanceId, req, res) api_exclusive(res, id = id, api_report_top_heatmap(api_session_get(id, api_session_caller(req)), instanceId))
+function(id, instanceId, req, res) api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_report_top_heatmap(s, instanceId) })
 
 #* Confirm the reference group for this card
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/cards/<instanceId>/group-comparison/confirm
 function(id, instanceId, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req))
+  s <- api_lipid_session_get(id, api_session_caller(req))
   api_mutation(s, req, res, api_group_comparison(s, instanceId, api_body(req)$confirmationToken), handle = api_handle)
 })
 
 #* Current Team group comparison data
 #* @get /api/v1/sessions/<id>/cards/<instanceId>/group-comparison
-function(id, instanceId, req, res) api_exclusive(res, id = id, api_group_comparison(api_session_get(id, api_session_caller(req)), instanceId))
+function(id, instanceId, req, res) api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_group_comparison(s, instanceId) })
 
 #* Diagnostics: metadata columns and groups the attractor landscape can use (diagnostics.R)
 #* @get /api/v1/sessions/<id>/diagnostics/options
-function(id, req, res) api_exclusive(res, id = id, api_diagnostics_options(api_session_get(id, api_session_caller(req))))
+function(id, req, res) api_exclusive(res, id = id, { s <- api_lipid_session_get(id, api_session_caller(req)); api_diagnostics_options(s) })
 
 #* Diagnostics: attractor landscape of the prepared data against a reference and a target group (diagnostics.R)
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/diagnostics/landscape
 function(id, req, res) api_exclusive(res, id = id, {
-  api_diagnostics_landscape(api_session_get(id, api_session_caller(req)), api_body(req))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_diagnostics_landscape(s, api_body(req))
 })
 
 #* Prepared dataset quality check
 #* @get /api/v1/sessions/<id>/quality
 function(id, req, res) api_exclusive(res, id = id, {
-  api_dataset_quality(api_session_get(id, api_session_caller(req)))
+  s <- api_lipid_session_get(id, api_session_caller(req))
+  api_dataset_quality(s)
 })

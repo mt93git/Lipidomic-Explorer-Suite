@@ -1,4 +1,5 @@
 # Nexo session from an Admin dataset v1 workbook (docs/integration/admin-dataset-session.md).
+source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("json_text.R")) "." else "frontends/nexo-api", "json_text.R"))
 # The workbook goes through Team's own steps (upload, confirmed metadata snapshot, sample
 # selection, Prepare) with explicit settings; nothing here computes or defaults science.
 api_dataset_sheets <- c("Abundance", "Metadata", "Internal_Standards", "QC_Injections", "Provenance")
@@ -253,8 +254,15 @@ api_dataset_session_response <- function(s) list(sessionId = s$sessionId, worksp
 # names its lookups by role: reader (the lab's reader for the collab service), caller (a person's token), reopen (staff
 # rebuild through the collab service), list (GET /datasets). Phase 1 knows the four lipid lookups only; phase P3 adds a
 # behaviour entry beside them (its own lookups, created beside the behaviour table) and never touches these.
-api_dataset_lookups <- list(lipidomics = c(reader = "nexo_dataset", caller = "nexo_dataset_for_caller",
-  reopen = "nexo_dataset_reopen", list = "nexo_datasets_for_caller"))
+# Phase P4 (pending phase P3): the behaviour lookups are registered only behind LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS=1, off by
+# default, because their Admin functions (docs/integration/behaviour-admin.md section 6) arrive with phase P3; until then
+# an Admin without them would fail every lookup that asks them. Read once when this file is sourced.
+api_dataset_lookups_registry <- function(behaviour = identical(Sys.getenv("LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS"), "1"))
+  c(list(lipidomics = c(reader = "nexo_dataset", caller = "nexo_dataset_for_caller",
+    reopen = "nexo_dataset_reopen", list = "nexo_datasets_for_caller")),
+    if (isTRUE(behaviour)) list(behaviour = c(reader = "nexo_behaviour_dataset", caller = "nexo_behaviour_dataset_for_caller",
+      reopen = "nexo_behaviour_dataset_reopen", list = "nexo_behaviour_datasets_for_caller")))
+api_dataset_lookups <- api_dataset_lookups_registry()
 # The one place a kind is derived: the kind whose lookups include `lookup`. An unknown lookup is a programming error.
 api_dataset_kind_of <- function(lookup) {
   for (kind in names(api_dataset_lookups)) if (lookup %in% api_dataset_lookups[[kind]]) return(kind)
@@ -381,7 +389,7 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
   # says the dataset's kind. With the lipid lookups alone (phase 1) this is the one request it always was.
   for (lookup in api_dataset_lookups_for(role)) {
     raw <- request("POST", paste0(base, "/rest/v1/rpc/", lookup), body, user_rpc = caller)
-    rows <- tryCatch(jsonlite::fromJSON(rawToChar(raw), simplifyVector = FALSE), error = function(e) fail())
+    rows <- tryCatch(api_json_text(raw), error = function(e) fail())
     if (!identical(rows, list())) break
   }
   if (identical(rows, list())) api_dataset_admin_fail(404L, "dataset_not_found")
@@ -471,14 +479,19 @@ api_admin_dataset_allowed <- function(id, authorization, caller = NULL) {
   headers <- c(apikey = config[[2L]], Authorization = authorization, `Content-Profile` = "admin",
     `Accept-Profile` = "admin", `Content-Type` = "application/json")
   fetch <- getOption("lipidomic.admin.http_fetcher", api_dataset_admin_http)
-  response <- tryCatch(fetch("POST", paste0(sub("/+$", "", config[[1L]]), "/rest/v1/rpc/nexo_dataset_for_caller"), headers,
-      jsonlite::toJSON(list(p_dataset_id = id), auto_unbox = TRUE)),
-    error = function(e) if (grepl("HTTP error 401", conditionMessage(e), fixed = TRUE)) list(status = 401L) else NULL)
-  if (!is.list(response) || length(response$status) != 1L || is.na(response$status)) fail()
-  if (response$status == 401L) api_dataset_admin_fail(401L, "admin_auth_required")
-  if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
-  rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
-  if (!is.list(rows)) fail()
+  # Every registered kind's caller lookup in the registry's order (decision G1; P4ASTRA-3: a behaviour dataset is a source
+  # too): the first that answers a row is the answer, as in api_dataset_admin.
+  for (lookup in api_dataset_lookups_for("caller")) {
+    response <- tryCatch(fetch("POST", paste0(sub("/+$", "", config[[1L]]), "/rest/v1/rpc/", lookup), headers,
+        jsonlite::toJSON(list(p_dataset_id = id), auto_unbox = TRUE)),
+      error = function(e) if (grepl("HTTP error 401", conditionMessage(e), fixed = TRUE)) list(status = 401L) else NULL)
+    if (!is.list(response) || length(response$status) != 1L || is.na(response$status)) fail()
+    if (response$status == 401L) api_dataset_admin_fail(401L, "admin_auth_required")
+    if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
+    rows <- tryCatch(api_json_text(response$body), error = function(e) fail())
+    if (!is.list(rows)) fail()
+    if (length(rows)) break
+  }
   row <- if (length(rows) == 1L && is.list(rows[[1L]])) rows[[1L]] else NULL
   # An answer for someone else (another user, view or client than the current caller's) is no allow and is not kept.
   if (!is.null(row) && !(!is.na(user) && identical(row$caller, user) && identical(row$caller_view, view) &&
@@ -510,7 +523,7 @@ api_admin_caller <- function(authorization, required = identical(Sys.getenv("LIP
   if (!is.list(response) || length(response$status) != 1L || is.na(response$status)) fail()
   if (response$status == 401L) api_dataset_admin_fail(401L, "admin_auth_required")
   if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
-  rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
+  rows <- tryCatch(api_json_text(response$body), error = function(e) fail())
   if (!is.list(rows) || !all(vapply(rows, function(r) is.list(r) && is.character(r$caller_view) &&
       length(r$caller_view) == 1L && r$caller_view %in% c("staff", "client"), logical(1)))) fail()
   views <- vapply(rows, `[[`, character(1), "caller_view")
@@ -538,7 +551,7 @@ api_dataset_route <- function(req, res) tryCatch({
   type <- req$HTTP_CONTENT_TYPE %||% ""
   tmp <- tempfile("dataset-", fileext = ".xlsx"); on.exit(unlink(tmp))
   if (grepl("^multipart/form-data", type)) {
-    api_admin_staff_only(api_admin_authorization(req))
+    opener <- api_admin_staff_only(api_admin_authorization(req))$userId
     parts <- req$body
     part <- function(name) {
       found <- Filter(function(x) is.list(x) && identical(x$name, name), parts)
@@ -552,14 +565,15 @@ api_dataset_route <- function(req, res) tryCatch({
     name <- basename(file$filename %||% "dataset.xlsx")
     # Phase P4: a staff upload of a behaviour workbook (no Admin lookup classified it, so its format probe does) opens a
     # behaviour session; the workbook is kept in the store's datasets project so its checkpoints can reopen it.
+    # The settings part is parsed only as JSON text (session.R api_json_text, P4ASTRA-2), never opened as a file or URL.
     if (api_behaviour_probe(tmp)) {
       raw <- part("settings")
-      settings <- if (is.null(raw)) NULL else tryCatch(jsonlite::fromJSON(rawToChar(raw$value), simplifyVector = FALSE),
-        error = function(e) api_abort("api_bad_request", "settings must be a JSON object."))
-      return(api_behaviour_session_response(api_behaviour_session(tmp, settings, name, store = TRUE)))
+      settings <- if (is.null(raw)) NULL else tryCatch(api_json_text(raw$value),
+        error = function(e) api_behaviour_fail("request_invalid", "Behaviour settings must be a JSON object."))
+      return(api_behaviour_session_response(api_behaviour_session(tmp, settings, name, store = TRUE, opener = opener)))
     }
     raw <- part("settings")
-    settings <- if (is.null(raw)) list() else tryCatch(jsonlite::fromJSON(rawToChar(raw$value), simplifyVector = FALSE),
+    settings <- if (is.null(raw)) list() else tryCatch(api_json_text(raw$value),
       error = function(e) api_abort("api_bad_request", "settings must be a JSON object."))
   } else {
     body <- req$body
@@ -582,7 +596,7 @@ api_dataset_route <- function(req, res) tryCatch({
       if (identical(admin$datasetKind, "behaviour"))
         return(api_behaviour_session_response(api_behaviour_session(tmp, body$settings, name, admin)))
     } else {
-      if (is.null(collab_caller)) api_admin_staff_only(api_admin_authorization(req))
+      opener <- if (is.null(collab_caller)) api_admin_staff_only(api_admin_authorization(req))$userId
       id <- body$datasetId
       if (!api_storage_id(id)) api_abort("api_bad_request", "Expected adminDatasetId (uuid), datasetId (sha256) or a multipart file.")
       if (!file.copy(api_store()$load(if (is.null(collab_caller)) api_dataset_project() else
@@ -591,7 +605,7 @@ api_dataset_route <- function(req, res) tryCatch({
       name <- paste0("dataset-", substr(id, 1L, 12L), ".xlsx")
       if (api_behaviour_probe(tmp)) {
         if (!is.null(collab_caller)) api_dataset_kind_refused()
-        s <- api_behaviour_session(tmp, body$settings, name)
+        s <- api_behaviour_session(tmp, body$settings, name, opener = opener)
         s$dataset$datasetId <- id
         return(api_behaviour_session_response(s))
       }
@@ -663,7 +677,7 @@ api_datasets_list <- function(authorization) {
     if (!is.list(response) || length(response$status) != 1L || is.na(response$status)) fail()
     if (response$status == 401L) api_dataset_admin_fail(401L, "admin_auth_required")
     if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
-    rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
+    rows <- tryCatch(api_json_text(response$body), error = function(e) fail())
     if (!is.list(rows) || !all(vapply(rows, function(row) is.list(row) && all(fields %in% names(row)), logical(1)))) fail()
     kind <- api_dataset_kind_of(lookup)
     lapply(rows, function(row) c(stats::setNames(row[fields], names(fields)), list(datasetKind = kind)))

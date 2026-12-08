@@ -1,3 +1,4 @@
+source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("json_text.R")) "." else "frontends/nexo-api", "json_text.R"))
 # The explicit root form also supports isolated tests; no-argument stores are cached.
 api_store <- local({
   stores <- new.env(parent = emptyenv())
@@ -135,7 +136,9 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
     stop(structure(list(message = "This checkpoint opens only with the source it was saved from.", call = NULL, source = x$source),
       class = c("api_checkpoint_source", "error", "condition")))
   if (!is.null(collab) || is.null(caller)) {
-    s <- if (is.null(collab)) api_session_for_checkpoint(x$path) else api_session_for_checkpoint(x$path, collab)
+    # The stored record's source and workspace go with the path: a behaviour checkpoint fetches its workbook for them.
+    context <- list(source = x$source, workspace = x$workspace)
+    s <- if (is.null(collab)) api_session_for_checkpoint(x$path, context = context) else api_session_for_checkpoint(x$path, collab, context)
     s$lineage <- id
     if (!is.null(x$source)) s$checkpointSource <- x$source
     if (is.null(collab)) s$restored <- TRUE
@@ -146,7 +149,8 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
     other <- api_sessions[[sid]]
     if (identical(other$sha256, sha) && !identical(other$workspace %||% api_workspace(), x$workspace)) other$dirty <- TRUE
   }
-  s <- api_session_for_checkpoint(x$path)
+  # P4SOL-9: the session is opened for the record's workspace and source (the client's), not assigned them afterwards.
+  s <- api_session_for_checkpoint(x$path, context = list(source = x$source, workspace = x$workspace))
   s$workspace <- x$workspace
   s$lineage <- id
   if (!is.null(x$source)) s$checkpointSource <- x$source
@@ -220,9 +224,10 @@ api_checkpoint_preserve_inputs <- function(path, s) {
   zip::zip_append(path, "state.json", root = stage)
   invisible(path)
 }
-api_checkpoint_save <- function(s, label, canvas, nexo = s$nexo, caller = NULL, collab = FALSE) {
+# settings: a behaviour session's settings carried by the save (NULL keeps the session's); a lipid session has none.
+api_checkpoint_save <- function(s, label, canvas, nexo = s$nexo, caller = NULL, collab = FALSE, settings = NULL) {
   # A behaviour session saves its own checkpoint (behaviour.R): never Team's export or canvas validation.
-  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_checkpoint_save(s, label, canvas, nexo, caller, collab))
+  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_checkpoint_save(s, label, canvas, nexo, caller, collab, settings))
   project <- api_scope_allow(caller, api_session_workspace(s, caller))
   api_storage_label(label)
   if (!is.list(canvas)) api_abort("api_bad_request", "Expected canvas with token and state.")
@@ -269,9 +274,10 @@ api_checkpoint_upload <- function(req) {
   tmp <- tempfile(fileext = ".zip"); on.exit(unlink(tmp))
   writeBin(file$value, tmp)
   # A behaviour checkpoint gets its own envelope check, never Team's archive reader.
+  # Its record names the manifest's Admin dataset as its source, the one identity a reopen accepts (behaviour.R).
   if (exists("api_behaviour_checkpoint_is", mode = "function") && api_behaviour_checkpoint_is(tmp)) {
-    api_behaviour_checkpoint_read(tmp)
-    return(api_checkpoint_record(api_store()$save(api_workspace(), tmp, label)))
+    checkpoint <- api_behaviour_checkpoint_read(tmp)
+    return(api_checkpoint_record(api_store()$save(api_workspace(), tmp, label, source = checkpoint$dataset$adminDatasetId)))
   }
   archive <- tryCatch(read_session_archive(tmp, include_team_canvas = TRUE),
     error = function(e) api_abort("api_unprocessable", conditionMessage(e)))
@@ -283,7 +289,7 @@ api_checkpoint_upload <- function(req) {
 # Count the same JSON nodes as team_project_records_nodes, rather than ZIP bytes.
 api_project_records_near_limit <- function(bytes) {
   if (is.null(bytes) || !length(bytes)) return(FALSE)
-  record <- tryCatch(jsonlite::fromJSON(rawToChar(bytes), simplifyVector = FALSE), error = function(e) NULL)
+  record <- tryCatch(api_json_text(bytes), error = function(e) NULL)
   if (is.null(record)) return(FALSE)
   nodes <- 0L
   walk <- function(x) { nodes <<- nodes + length(x); if (is.list(x)) for (v in x) walk(v) }

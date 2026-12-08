@@ -67,7 +67,9 @@ api_behaviour_choice_arg <- function(x, choices, what) {
   x
 }
 api_behaviour_day_label <- function(day) ifelse(is.na(day), NA_character_, paste0("D", day))
-api_behaviour_counts <- function(rows) as.list(vapply(api_behaviour_states, function(b) as.integer(sum(rows[[b]])), integer(1), USE.NAMES = FALSE))
+# Counts and totals stay doubles (P4SOL-5, P4ASTRA-20): the workbook bounds them by no 32-bit limit, and a whole double
+# prints exactly in the API's JSON (api_nexo_json and run.R's serializer use digits = NA: 15 significant digits).
+api_behaviour_counts <- function(rows) as.list(vapply(api_behaviour_states, function(b) as.numeric(sum(rows[[b]])), numeric(1), USE.NAMES = FALSE))
 
 api_behaviour_summary <- function(s) {
   d <- s$data; p <- d$provenance
@@ -81,13 +83,18 @@ api_behaviour_summary <- function(s) {
     days = lapply(days, function(x) list(label = paste0("D", x), day = x)),
     minCells = p$minCells, backgroundStatus = p$backgroundStatus, windowFrames = p$windowFrames, smoothing = p$smoothing,
     measureUnits = p$measureUnits, missingMeasures = I(p$missingMeasures),
+    # The difference-from-donors plot's reference (CONTEXT.md, interface amendments after P5a).
+    referenceGroup = "Healthy donor",
     # Additions beyond the P4/P5 interface (reported): the draws and samples a picker and the "not exported" lists need.
     drawList = lapply(draw_order, function(i) list(drawId = d$draws$draw_id[[i]], patient = d$draws$patient[[i]],
       group = d$draws$group[[i]], day = d$draws$day[[i]], drawOrder = d$draws$draw_order[[i]], status = d$draws$status[[i]],
       conditionsFilmed = d$draws$conditions_filmed[[i]], conditionsExported = d$draws$conditions_exported[[i]],
       losses = loss_list(d$draws$losses[[i]]))),
+    # Each sample with its recording counts (positions, movies) for the one-draw view of section 11 (P4SOL-8).
     sampleList = lapply(seq_len(nrow(d$samples)), function(i) list(sampleId = d$samples$sample_id[[i]],
-      drawId = d$samples$draw_id[[i]], patient = d$samples$patient[[i]], condition = d$samples$condition[[i]])))
+      drawId = d$samples$draw_id[[i]], patient = d$samples$patient[[i]], condition = d$samples$condition[[i]],
+      positions = d$samples$positions[[i]], movies = d$samples$movies[[i]], drawOrder = d$samples$draw_order[[i]],
+      day = d$samples$day[[i]], group = d$samples$group[[i]])))
 }
 
 api_behaviour_quality <- function(s) {
@@ -104,7 +111,7 @@ api_behaviour_mix <- function(s, body) {
   d <- s$data; sm <- d$samples
   level <- api_behaviour_choice_arg(body$level, c("sample", "group", "visit"), "level")
   row_of <- function(key, label, rows) list(key = key, label = label, counts = api_behaviour_counts(rows),
-    cells = as.integer(sum(rows$cells)), low = any(rows$low))
+    cells = as.numeric(sum(rows$cells)), low = any(rows$low))
   if (identical(level, "sample")) {
     draw <- api_behaviour_draw_arg(d, body$drawId)
     condition <- api_behaviour_condition_arg(d, body$condition, required = FALSE)
@@ -126,7 +133,7 @@ api_behaviour_mix <- function(s, body) {
     return(list(rows = lapply(groups, function(g) {
       rows <- chosen[chosen$group == g, , drop = FALSE]
       shares <- vapply(api_behaviour_states, function(b) mean(rows[[b]] / rows$cells), numeric(1), USE.NAMES = FALSE)
-      list(key = g, label = g, shares = as.list(shares), counts = NULL, cells = as.integer(sum(rows$cells)),
+      list(key = g, label = g, shares = as.list(shares), counts = NULL, cells = as.numeric(sum(rows$cells)),
         low = any(rows$low), n = length(unique(rows$patient)))
     })))
   }
@@ -342,20 +349,12 @@ api_behaviour_new_session <- function(data, dataset, settings, canvas = NULL, ne
   s$created <- s$last_used <- Sys.time()
   s
 }
-# A behaviour workbook, its bytes kept by sha256 while this process runs, so a reopened checkpoint reads the same file.
-api_behaviour_workbooks <- new.env(parent = emptyenv())
-api_behaviour_keep <- function(path, sha) {
-  if (!is.null(api_behaviour_workbooks[[sha]]) && file.exists(api_behaviour_workbooks[[sha]])) return(invisible(sha))
-  if (length(ls(api_behaviour_workbooks)) >= 8L) {
-    old <- ls(api_behaviour_workbooks)[[1L]]; unlink(api_behaviour_workbooks[[old]]); rm(list = old, envir = api_behaviour_workbooks)
-  }
-  kept <- tempfile("behaviour-workbook-", fileext = ".xlsx")
-  if (file.copy(path, kept, overwrite = TRUE)) api_behaviour_workbooks[[sha]] <- kept
-  invisible(sha)
-}
 # Open (or reuse while clean) a behaviour session from a workbook at `path`. `admin`: the Admin provenance (a behaviour
 # lookup answered), or NULL for a staff upload, then kept in the store's datasets project so a checkpoint can reopen it.
-api_behaviour_session <- function(path, settings = NULL, name = basename(path), admin = NULL, collab = NULL, store = FALSE) {
+# `opener`: who opened a staff upload (the caller's user id; NULL while client enforcement is off). A clean session is
+# reused only for the same bytes, settings, name, Admin dataset and opener (P4ASTRA-11): identical bytes uploaded under
+# another name, or by someone else, never return another upload's session or filename.
+api_behaviour_session <- function(path, settings = NULL, name = basename(path), admin = NULL, collab = NULL, store = FALSE, opener = NULL) {
   if (!is.null(collab)) api_behaviour_fail("kind_not_supported",
     "Nexo cannot open a behaviour dataset in a shared project yet.")
   settings <- api_behaviour_settings_check(settings)
@@ -364,20 +363,21 @@ api_behaviour_session <- function(path, settings = NULL, name = basename(path), 
   for (id in ls(api_sessions)) {
     s <- api_sessions[[id]]
     if (identical(s$datasetKind, "behaviour") && !identical(s$kind, "collab") && identical(s$sha256, key) &&
+        identical(s$dataset$name, name) && identical(s$opener, opener) &&
         identical(s$dataset$adminDatasetId, admin$adminDatasetId) && identical(s$dataset$openedBy, admin$openedBy)) {
       if (isTRUE(s$broken) || isTRUE(s$closed)) api_session_close(s) else if (!isTRUE(s$dirty)) { s$last_used <- Sys.time(); return(s) }
     }
   }
+  # Capacity first (P4ASTRA-16): refused rather than exceeding it or evicting a session with unsaved edits.
+  api_session_make_room(strict = TRUE)
   dataset <- list(sha256 = data$sha256, format = 1L, name = name, datasetKind = "behaviour")
   if (store && is.null(admin)) {
     record <- api_store()$save(api_dataset_project(), path, paste0("behaviour-", substr(data$sha256, 1L, 12L)))
     dataset$datasetId <- record$id
   }
-  api_behaviour_keep(path, data$sha256)
-  api_session_make_room()
   s <- api_behaviour_new_session(data, c(dataset, admin), settings)
   if (identical(admin$openedBy$view, "client")) s$workspace <- api_client_workspace(admin$openedBy$clientId)
-  s$sessionId <- api_session_id(); s$lineage <- s$sessionId; s$kind <- "legacy"
+  s$sessionId <- api_session_id(); s$lineage <- s$sessionId; s$kind <- "legacy"; s$opener <- opener
   if (is.null(s$workspace)) s$workspace <- api_workspace()
   s$sha256 <- key
   api_sessions[[s$sessionId]] <- s
@@ -423,53 +423,65 @@ api_behaviour_canvas_check <- function(state) {
   if (nchar(api_nexo_json(state), type = "bytes") > api_nexo_limit) bad("Behaviour canvas exceeds 2 MiB.")
   state
 }
-api_behaviour_canvas_validate <- function(s, token, state) {
+api_behaviour_token_check <- function(token)
   if (!is.character(token) || length(token) != 1L || is.na(token) || !grepl("^[A-Za-z0-9_.:-]{1,160}$", token))
     api_abort("api_bad_request", "Invalid canvas checkpoint token.")
+api_behaviour_canvas_validate <- function(s, token, state) {
+  api_behaviour_token_check(token)
   checked <- tryCatch(api_behaviour_canvas_check(state), error = identity)
   if (inherits(checked, "error")) return(list(ok = FALSE, message = conditionMessage(checked), state = s$canvas))
   s$canvas <- checked
   list(ok = TRUE, message = "Behaviour canvas accepted.", state = s$canvas)
 }
-api_behaviour_record <- function(s) {
-  ds <- s$dataset
-  scalar <- function(x) if (is.null(x)) NA else x
+# The session record of a checkpoint, from `x` (the session, or the state a save is about to store): dataset and settings.
+api_behaviour_record <- function(x) {
+  ds <- x$dataset
+  scalar <- function(v) if (is.null(v)) NA else v
   list(format = "nexo-behaviour-session", version = 1L, datasetKind = "behaviour",
     dataset = list(adminDatasetId = scalar(ds$adminDatasetId), datasetId = scalar(ds$datasetId),
       orderCode = scalar(ds$orderCode), version = scalar(ds$version), sha256 = ds$sha256, format = 1L, name = ds$name),
-    settings = if (length(s$settings)) s$settings else structure(list(), names = character()))
+    settings = if (length(x$settings)) x$settings else structure(list(), names = character()))
 }
-# The checkpoint ZIP: fixed entry dates, so the same session state gives the same bytes (and the store keeps one copy).
-api_behaviour_checkpoint_write <- function(s, path) {
+# A member's bytes exactly as their JSON (UTF-8, no trailing newline): the 2 MiB limit the canvas and Nexo checks count is
+# the stored member's size, so whatever a save accepts reopens (P4ASTRA-13).
+api_behaviour_member_write <- function(x, path) {
+  con <- file(path, open = "wb"); on.exit(close(con))
+  writeBin(charToRaw(enc2utf8(api_nexo_json(x))), con)
+}
+# The checkpoint ZIP of `x` (dataset, settings, canvas, nexo): fixed entry dates, so the same state gives the same bytes
+# (and the store keeps one copy).
+api_behaviour_checkpoint_write <- function(x, path) {
   stage <- tempfile("behaviour-checkpoint-"); dir.create(stage); on.exit(unlink(stage, recursive = TRUE))
   members <- c(api_behaviour_member, api_behaviour_canvas_member)
-  writeLines(api_nexo_json(api_behaviour_record(s)), file.path(stage, api_behaviour_member), useBytes = TRUE)
-  writeLines(api_nexo_json(s$canvas), file.path(stage, api_behaviour_canvas_member), useBytes = TRUE)
-  if (!is.null(s$nexo)) {
-    writeLines(api_nexo_json(s$nexo), file.path(stage, api_nexo_member), useBytes = TRUE)
+  api_behaviour_member_write(api_behaviour_record(x), file.path(stage, api_behaviour_member))
+  api_behaviour_member_write(x$canvas, file.path(stage, api_behaviour_canvas_member))
+  if (!is.null(x$nexo)) {
+    api_behaviour_member_write(x$nexo, file.path(stage, api_nexo_member))
     members <- c(members, api_nexo_member)
   }
   Sys.setFileTime(file.path(stage, members), as.POSIXct("1980-01-01 00:00:00", tz = "UTC"))
   zip::zip(path, files = members, root = stage, mode = "cherry-pick")
   invisible(path)
 }
+# Save (P4SOL-10, P4ASTRA-12, P4ASTRA-21): every part is checked first (scope, label, canvas token and state, Nexo member,
+# settings: NULL keeps the session's), the checkpoint is written from that candidate state and stored, and only then does
+# the live session take it. A refused or unwritten save changes nothing; a replayed intent never reaches here
+# (api_mutation answers the stored receipt).
 api_behaviour_checkpoint_save <- function(s, label, canvas, nexo = s$nexo, caller = NULL, collab = FALSE, settings = NULL) {
   project <- api_scope_allow(caller, api_session_workspace(s, caller))
   api_storage_label(label)
   if (!is.list(canvas)) api_abort("api_bad_request", "Expected canvas with token and state.")
+  api_behaviour_token_check(canvas$token)
   state <- api_behaviour_canvas_check(canvas$state)
   nexo <- api_nexo_check(nexo)
-  previous <- list(canvas = s$canvas, nexo = s$nexo, settings = s$settings)
-  s$canvas <- state; s$nexo <- nexo
-  if (!is.null(settings)) s$settings <- tryCatch(api_behaviour_settings_check(settings),
-    api_behaviour_error = function(e) { s$canvas <- previous$canvas; s$nexo <- previous$nexo; api_abort("api_bad_request", conditionMessage(e)) })
+  settings <- if (is.null(settings)) s$settings else api_behaviour_settings_check(settings)
+  candidate <- list(dataset = s$dataset, settings = settings, canvas = state, nexo = nexo)
   tmp <- tempfile(fileext = ".zip"); on.exit(unlink(tmp))
-  tryCatch(api_behaviour_checkpoint_write(s, tmp), error = function(e) {
-    s$canvas <- previous$canvas; s$nexo <- previous$nexo; s$settings <- previous$settings; stop(e)
-  })
+  api_behaviour_checkpoint_write(candidate, tmp)
   store <- api_store()
   record <- store$save(project, tmp, label, lineage = if (identical(label, "autosave")) s$lineage else NULL,
     collab = collab, source = api_checkpoint_source_id(s))
+  s$canvas <- state; s$nexo <- nexo; s$settings <- settings
   s$sha256 <- record$sha256; s$dirty <- FALSE
   if (identical(label, "autosave") && !isTRUE(record$collab)) {
     autosaves <- Filter(function(x) identical(x$name, "autosave") && !isTRUE(x$collab) &&
@@ -478,47 +490,70 @@ api_behaviour_checkpoint_save <- function(s, label, canvas, nexo = s$nexo, calle
   }
   c(if (is.null(caller)) api_checkpoint_record(record) else api_checkpoint_scoped_record(record, project), list(near_limit = FALSE))
 }
+# Whether a ZIP names the behaviour member: a hint for routing only. Whoever acts on it runs the envelope check first
+# (P4ASTRA-19): a marker file alone never classifies a checkpoint.
 api_behaviour_checkpoint_is <- function(path) tryCatch(api_behaviour_member %in% zip::zip_list(path)$filename, error = function(e) FALSE)
-# The R envelope check of a behaviour checkpoint: exactly its members, each bounded, JSON of the expected shape.
+# The R envelope check of a behaviour checkpoint (P4SOL-11, P4ASTRA-8): exactly its members, each at most 2 MiB as stored,
+# each parsed strictly as JSON text (api_json_text: never a path or URL, P4ASTRA-2); the session record an object whose
+# every kept field is typed, versions whole numbers; only an allow-list of dataset fields is kept (openedBy and anything
+# else is dropped). Any failure, an R error included, is the one fixed 422.
 api_behaviour_checkpoint_read <- function(path) {
   bad <- function() api_abort("api_unprocessable", "This behaviour checkpoint is not valid.")
-  entries <- tryCatch(zip::zip_list(path), error = function(e) bad())
+  tryCatch(api_behaviour_checkpoint_parse(path), error = function(e) bad())
+}
+api_behaviour_checkpoint_parse <- function(path) {
+  entries <- zip::zip_list(path)
   names <- entries$filename
   allowed <- c(api_behaviour_member, api_behaviour_canvas_member, api_nexo_member)
-  if (anyDuplicated(names) || any(!names %in% allowed) || !all(c(api_behaviour_member, api_behaviour_canvas_member) %in% names)) bad()
-  if (any(entries$uncompressed_size > api_nexo_limit)) bad()
+  if (anyDuplicated(names) || any(!names %in% allowed) || !all(c(api_behaviour_member, api_behaviour_canvas_member) %in% names))
+    stop("members")
+  if (any(entries$uncompressed_size > api_nexo_limit)) stop("member size")
   read <- function(member) {
     if (!member %in% names) return(NULL)
-    con <- unz(path, member); on.exit(close(con))
-    tryCatch(jsonlite::fromJSON(paste(readLines(con, warn = FALSE, encoding = "UTF-8"), collapse = "\n"), simplifyVector = FALSE),
-      error = function(e) bad())
+    con <- unz(path, member, open = "rb"); on.exit(close(con))
+    bytes <- readBin(con, "raw", n = api_nexo_limit + 1L)
+    if (length(bytes) > api_nexo_limit) stop("member size")
+    api_json_text(bytes)
   }
+  object <- function(x) is.list(x) && !is.null(names(x)) && all(nzchar(names(x)))
+  whole <- function(x) is.numeric(x) && length(x) == 1L && !is.na(x) && is.finite(x) && x == floor(x)
+  text <- function(x, max) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x) && nchar(x, type = "bytes") <= max &&
+    !grepl("[[:cntrl:]]", x)
+  optional <- function(x, ok) is.null(x) || ok(x)
   record <- read(api_behaviour_member)
-  text <- function(x) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)
+  if (!object(record) || !identical(record$format, "nexo-behaviour-session") || !whole(record$version) || record$version != 1 ||
+      !identical(record$datasetKind, "behaviour") || !object(record$dataset)) stop("record")
   ds <- record$dataset
-  if (!is.list(record) || !identical(record$format, "nexo-behaviour-session") || !identical(as.integer(record$version), 1L) ||
-      !identical(record$datasetKind, "behaviour") || !is.list(ds) || !text(ds$sha256) || !grepl("^[0-9a-f]{64}$", ds$sha256) ||
-      !identical(as.integer(ds$format), 1L) ||
-      !(is.null(ds$adminDatasetId) || grepl("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$", ds$adminDatasetId)) ||
-      !(is.null(ds$datasetId) || (text(ds$datasetId) && grepl("^[0-9a-f]{64}$", ds$datasetId))) ||
+  uuid <- "^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+  if (!text(ds$sha256, 64L) || !grepl("^[0-9a-f]{64}$", ds$sha256) || !whole(ds$format) || ds$format != 1 ||
+      !text(ds$name, 255L) || grepl("[/\\]", ds$name) ||
+      !optional(ds$adminDatasetId, function(x) text(x, 36L) && grepl(uuid, x)) ||
+      !optional(ds$datasetId, function(x) text(x, 64L) && grepl("^[0-9a-f]{64}$", x)) ||
       (is.null(ds$adminDatasetId) && is.null(ds$datasetId)) ||
-      !(is.null(ds$version) || (is.numeric(ds$version) && length(ds$version) == 1L && ds$version >= 1 && ds$version == floor(ds$version))))
-    bad()
-  settings <- tryCatch(api_behaviour_settings_check(record$settings), error = function(e) bad())
-  canvas <- tryCatch(api_behaviour_canvas_check(read(api_behaviour_canvas_member)), error = function(e) bad())
-  nexo <- tryCatch(api_nexo_check(read(api_nexo_member)), error = function(e) bad())
-  list(dataset = ds, settings = settings, canvas = canvas, nexo = nexo)
+      !optional(ds$orderCode, function(x) text(x, 80L)) ||
+      !optional(ds$version, function(x) whole(x) && x >= 1)) stop("dataset")
+  kept <- Filter(Negate(is.null), list(adminDatasetId = ds$adminDatasetId, datasetId = ds$datasetId, orderCode = ds$orderCode,
+    version = ds$version, sha256 = ds$sha256, format = 1L, name = ds$name))
+  list(dataset = kept, settings = api_behaviour_settings_check(record$settings),
+    canvas = api_behaviour_canvas_check(read(api_behaviour_canvas_member)), nexo = api_nexo_check(read(api_nexo_member)))
 }
-# The checkpoint's workbook: the bytes this process kept by sha256, else its source (the Admin's behaviour reader, or
-# the store's datasets project for a staff upload); always the recorded sha256, never another version.
-api_behaviour_workbook <- function(ds, workspace = api_workspace()) {
+# The stored record's source and the manifest's dataset are one identity (P4SOL-9, P4ASTRA-1): a record with a source opens
+# only a manifest naming that Admin dataset, one without (a staff upload) only a manifest naming none. Fixed 409 otherwise.
+api_behaviour_source_check <- function(ds, source) {
+  recorded <- if (is.character(source) && length(source) == 1L && !is.na(source)) tolower(source) else NULL
+  named <- if (is.null(ds$adminDatasetId)) NULL else tolower(ds$adminDatasetId)
+  if (!identical(recorded, named)) api_abort("api_conflict", "This behaviour checkpoint does not match the dataset it was stored with.")
+  invisible(TRUE)
+}
+# The checkpoint's workbook, fetched for the stored record's source in the session's workspace (a client checkpoint: the
+# client's workspace, which the Admin read checks the row's client against): the Admin's behaviour reader for an Admin
+# dataset, the store's datasets project for a staff upload. Never a process-wide copy; always the recorded sha256.
+api_behaviour_workbook <- function(ds, workspace) {
   path <- tempfile("behaviour-reopen-", fileext = ".xlsx")
-  kept <- api_behaviour_workbooks[[ds$sha256]]
-  if (!is.null(kept) && file.exists(kept)) file.copy(kept, path, overwrite = TRUE)
-  else if (!is.null(ds$adminDatasetId)) {
+  if (!is.null(ds$adminDatasetId)) {
     tryCatch(api_dataset_admin(ds$adminDatasetId, path, NULL, list(service = TRUE, workspaces = workspace), kinds = "behaviour"),
       api_dataset_admin_error = function(e) NULL, api_dataset_choices = function(e) NULL)
-  } else if (!is.null(ds$datasetId)) {
+  } else {
     tryCatch(api_store()$load(api_dataset_project(), ds$datasetId, path), error = function(e) NULL)
   }
   if (!file.exists(path) || !identical(digest::digest(file = path, algo = "sha256"), ds$sha256)) {
@@ -527,21 +562,28 @@ api_behaviour_workbook <- function(ds, workspace = api_workspace()) {
   }
   path
 }
-api_behaviour_session_for_checkpoint <- function(path, collab = NULL, workspace = api_workspace()) {
+# `context`: the stored record this checkpoint was resolved from (storage.R api_checkpoint_session): its source and
+# workspace. NULL (a direct engine call) is the staff workspace and no recorded source.
+api_behaviour_session_for_checkpoint <- function(path, collab = NULL, context = NULL) {
+  # The envelope check before any classification or kind refusal (P4ASTRA-19).
+  checkpoint <- api_behaviour_checkpoint_read(path)
   if (!is.null(collab)) api_behaviour_fail("kind_not_supported", "Nexo cannot open a behaviour dataset in a shared project yet.")
+  workspace <- context$workspace %||% api_workspace()
+  source <- context$source
+  api_behaviour_source_check(checkpoint$dataset, source)
   sha <- digest::digest(file = path, algo = "sha256")
   for (id in ls(api_sessions)) {
     s <- api_sessions[[id]]
-    if (identical(s$datasetKind, "behaviour") && !identical(s$kind, "collab") && identical(s$sha256, sha)) {
+    if (identical(s$datasetKind, "behaviour") && !identical(s$kind, "collab") && identical(s$sha256, sha) &&
+        identical(s$workspace %||% api_workspace(), workspace) &&
+        identical(tolower(api_checkpoint_source_id(s) %||% ""), tolower(source %||% ""))) {
       if (isTRUE(s$broken) || isTRUE(s$closed)) api_session_close(s) else if (!isTRUE(s$dirty)) { s$last_used <- Sys.time(); return(s) }
     }
   }
-  checkpoint <- api_behaviour_checkpoint_read(path)
+  api_session_make_room(strict = TRUE)
   workbook <- api_behaviour_workbook(checkpoint$dataset, workspace); on.exit(unlink(workbook))
-  data <- api_behaviour_read(workbook, "behaviour", checkpoint$dataset$name %||% "behaviour-dataset.xlsx")
-  api_behaviour_keep(workbook, data$sha256)
-  api_session_make_room()
-  ds <- Filter(Negate(is.null), checkpoint$dataset)
+  data <- api_behaviour_read(workbook, "behaviour", checkpoint$dataset$name)
+  ds <- checkpoint$dataset
   ds$datasetKind <- "behaviour"
   s <- api_behaviour_new_session(data, ds, checkpoint$settings, checkpoint$canvas, checkpoint$nexo)
   s$sessionId <- api_session_id(); s$kind <- "legacy"; s$workspace <- workspace; s$sha256 <- sha

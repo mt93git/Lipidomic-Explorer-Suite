@@ -1,7 +1,8 @@
 # An independent computation of the behaviour session routes (docs/integration/nexo-behaviour/CONTEXT.md, "P4/P5
 # interface"; statistics of docs/integration/behaviour-dataset.md section 11), for test_api_behaviour_routes.R.
 # Python standard library only (zipfile, xml.etree): it shares no parser and no code with frontends/nexo-api/behaviour.R.
-# It trusts the workbook (the R reader checks it) and answers each request of a JSON list:
+# It trusts the workbook (the R reader checks it) and answers each request of a JSON list with every field of the route's
+# answer (the R test compares key for key, both ways):
 #   python3 -I tests/dual-ui/behaviour_reference.py <workbook.xlsx> <requests.json>
 # prints a JSON list with one answer per request ({"refused": reason} where the route answers a 422). A group transitions
 # request may carry "missingTransitions" (sample ids read as missing), a test variant the R test applies to its session.
@@ -19,6 +20,10 @@ GROUPS = ["Healthy donor", "Hospitalized control", "Infection without sepsis", "
 PENDING = "Diagnosis pending"
 # The Atlas's own sentence below 3 subjects (ATLAS app/lib/core/compare.ts:449-450, MIN_SUBJECTS = 3).
 TOO_SMALL = "A group has fewer than 3 people: shown, but too small to test."
+REFERENCE_GROUP = "Healthy donor"
+# Units are never added: the Atlas's own measure setting, "units not confirmed" (P0-ANSWERS round 1, answer 1).
+UNITS_NOTES = {"voxel_frame": "Units not confirmed. Atlas measure setting: voxels and frames.",
+               "um_min": "Units not confirmed. Atlas measure setting: micrometres and minutes."}
 TRANSITION_CODES = ["window_settings_unknown", "window_settings_differ", "transitions_bad_state", "transitions_no_windows"]
 MEASURES = ["TraveledDistance", "MeanVelocity", "StdVelocity", "MaxVelocity", "MinVelocity", "CVvelocity", "LinearDistance",
             "Tortuosity", "MeanVolume", "MeanSurfaceArea", "MeanSphericity", "MeanProlateEllipt", "MeanOblateEllipt",
@@ -71,6 +76,7 @@ def load(path):
     samples = []
     for r in sheets["Samples"]:
         s = dict(r, draw_order=as_int(r["draw_order"]), day=as_int(r["day"]), cells=int(r["cells"]),
+                 positions=int(r["positions"]), movies=int(r["movies"]),
                  minutes=as_int(r["minutes_since_first_recording"]), counts=counts[r["sample_id"]])
         s["low"] = s["cells"] < min_cells
         samples.append(s)
@@ -135,13 +141,28 @@ def answer(d, q):
     if route == "summary":
         days = sorted({x["day"] for x in draws if x["day"] is not None})
         p = d["prov"]
-        return {"draws": len(draws), "samples": len(samples), "subjects": len({x["patient"] for x in draws}),
+
+        def losses(text):
+            return [{"code": pair.split(":")[0], "n": int(pair.split(":")[1])} for pair in text.split(",")] if text else []
+        return {"datasetKind": "behaviour", "draws": len(draws), "samples": len(samples),
+                "subjects": len({x["patient"] for x in draws}),
                 "cells": sum(s["cells"] for s in samples), "conditions": ordered_conditions(conditions),
                 "groups": [g for g in GROUPS if any(s["group"] == g for s in samples)],
                 "days": [{"label": "D%d" % x, "day": x} for x in days], "minCells": int(p["min_cells"]),
                 "backgroundStatus": p["background_status"], "windowFrames": int(p["window_frames"]),
                 "smoothing": p["smoothing"], "measureUnits": p["measure_units"],
-                "missingMeasures": (p.get("missing_measures") or "").split(",") if p.get("missing_measures") else []}
+                "missingMeasures": (p.get("missing_measures") or "").split(",") if p.get("missing_measures") else [],
+                # The donor reference of the difference-from-donors plot (CONTEXT.md, amendments after P5a).
+                "referenceGroup": REFERENCE_GROUP,
+                # Draws by patient number, then draw_order; samples in sheet order, with their recording counts.
+                "drawList": [{"drawId": x["draw_id"], "patient": x["patient"], "group": x["group"], "day": x["day"],
+                              "drawOrder": x["draw_order"], "status": x["status"],
+                              "conditionsFilmed": int(x["conditions_filmed"]), "conditionsExported": int(x["conditions_exported"]),
+                              "losses": losses(x["losses"])}
+                             for x in sorted(draws, key=lambda x: (number(x["patient"]), x["draw_order"]))],
+                "sampleList": [{"sampleId": s["sample_id"], "drawId": s["draw_id"], "patient": s["patient"],
+                                "condition": s["condition"], "positions": s["positions"], "movies": s["movies"],
+                                "drawOrder": s["draw_order"], "day": s["day"], "group": s["group"]} for s in samples]}
     if route == "quality":
         return {"cellsPerSample": [{"sampleId": s["sample_id"], "cells": s["cells"], "low": s["low"]} for s in samples],
                 "minutes": [{"sampleId": s["sample_id"], "condition": s["condition"], "minutes": s["minutes"]} for s in samples],
@@ -283,7 +304,7 @@ def answer(d, q):
             st = stats(b, values)
             out.append({"behaviour": b, "values": values, "n": st["n"], "median": st["median"], "min": st["min"],
                         "max": st["max"]})
-        return {"measure": m, "byBehaviour": out}
+        return {"measure": m, "unitsNote": UNITS_NOTES[d["prov"]["measure_units"]], "byBehaviour": out}
     raise SystemExit("unknown route " + route)
 
 
