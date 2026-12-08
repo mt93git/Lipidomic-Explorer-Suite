@@ -267,3 +267,6 @@ guard that plain psql skips, a database-first rollback that breaks lipid lists).
 - P4: the collaboration sidecar authorises only through `nexo_dataset_for_caller` (`frontends/nexo-collab/src/auth.mjs:130`);
   it must also ask the behaviour lookup for behaviour projects.
 - Round 2 answer 1 ("the four functions return `dataset_kind`") is superseded by G1.
+- P3: in `GET /datasets`, a failing behaviour list must not hide the lipid list: skip the failing non-lipid list, keep
+  the lipid rows, and report the gap; a failing lipid list fails the route as today. The API's internal 422 message
+  ("not a lipidomics dataset") is never shown to people (Nexo shows its own plain sentence); leave it or neutralise it in P4.
