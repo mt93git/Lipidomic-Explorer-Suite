@@ -78,7 +78,7 @@ describe("P5: Receive a tube's visual layer", () => {
   });
 
   it("on a phone puts the photo first and keeps Confirm in a bar at the bottom", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
+    const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8").replace(/\r\n/g, "\n");
     const phone = css.slice(css.lastIndexOf("@media (max-width: 760px) {"));
     expect(phone).toMatch(/\.photoButton[^{]*\{ order: -1; \}/);
     expect(phone).toMatch(/\.confirmRow \{ position: sticky; bottom: 0;/);
@@ -101,7 +101,7 @@ describe("the Label step's grid", () => {
     expect(grid).not.toHaveAttribute("data-suggested");
   });
   it("keeps 12 px between controls and 48 px for the field and the buttons", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
+    const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8").replace(/\r\n/g, "\n");
     expect(css).toMatch(/\n\.entryGrid \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); gap: 12px;/);
     expect(css).toMatch(/\n\.entryInput \{ width: 100%; height: 48px;/);
     expect(css).toMatch(/\n\.entryGrid :global\(\.button\) \{ min-height: 48px; margin: 0; \}/);

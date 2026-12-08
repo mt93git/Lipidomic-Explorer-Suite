@@ -51,7 +51,9 @@ describe("journey seed", () => {
     const file = join(dir, "credentials.json");
     const { code, out } = await seed(file);
     expect(code, out).toBe(0);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no Unix permission bits (Node reports 0o666 for any file there), so the mode is checked where the
+    // seed runs: Linux and macOS, and GitHub's runners.
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     const run = JSON.parse(readFileSync(file, "utf8"));
     expect(run.runId).toMatch(RUN_ID);
     expect(run.clientName).toBe(`Northwind Lipid Lab (synthetic) ${run.runId}`);
