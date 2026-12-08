@@ -49,3 +49,10 @@ export function minutesByCondition(quality: QualityAnswer, conditions: string[],
   return frame(dotStrip(strips, 'Minutes since first recording', {format: '.0f', unit: ' min'}, 'No sample has minutes'),
     'Minutes by condition, one dot per sample', missing ? [plural(missing, 'sample') + ' without minutes (not drawn)'] : []);
 }
+
+/** The check screen's copy of a figure: its card already says the title and the notes in words, so the note rows above
+ *  the plot (yref paper, y 1, anchored at the bottom) are left out and the top margin closes up. Nothing else changes. */
+export function withoutHeaderRows(figure: Figure): Figure {
+  const header = (a: {yref?: string; y?: number; yanchor?: string}) => a.yref === 'paper' && a.y === 1 && a.yanchor === 'bottom';
+  return {...figure, layout: {...figure.layout, margin: {...figure.layout.margin, t: 16}, annotations: (figure.layout.annotations ?? []).filter((a: object) => !header(a))}};
+}

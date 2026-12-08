@@ -1,0 +1,17 @@
+/* Behaviour Prepare and quality check (BehaviourScreens.tsx): the lipid screens' layout, plus read-only lists. */
+.behaviour-entry .behaviour-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;width:100%}
+.behaviour-entry .behaviour-list li{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);font-size:var(--font-chrome);min-width:0}
+.behaviour-entry .behaviour-list b{overflow-wrap:anywhere}
+.behaviour-entry .behaviour-list span{color:var(--muted);white-space:nowrap}
+.behaviour-entry .behaviour-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.behaviour-entry .behaviour-chips li{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--tint);font-size:var(--font-chrome)}
+.behaviour-entry .behaviour-rules{margin:0;padding-left:18px;display:grid;gap:6px;font-size:var(--font-chrome)}
+.behaviour-entry .help{margin:8px 0 0;color:var(--muted);font-size:var(--font-chrome)}
+.behaviour-check .check-crumb svg{width:16px;height:16px}
+.behaviour-check .behaviour-plot{width:100%;min-height:280px;margin-top:8px}
+.behaviour-check .behaviour-positions{color:var(--muted)}
+/* The board of a shared project R cannot open (App.tsx): a plain message where the canvas would be. */
+.board-unsupported{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--canvas);z-index:5}
+.board-unsupported section{max-width:520px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:24px}
+.board-unsupported h2{margin:0 0 8px;font-size:var(--h2,18px)}
+.board-unsupported p{margin:0;color:var(--muted)}

@@ -21,6 +21,9 @@ import { PrepareScreen } from './ui/entry/PrepareScreen';
 import { CheckScreen, boardSettings } from './ui/entry/CheckScreen';
 import { BoardNotice, decideSettings, noticeStrings } from './ui/entry/BoardNotice';
 import { JoinCard } from './ui/entry/JoinCard';
+import { BehaviourCheckScreen, BehaviourPrepareScreen } from './ui/entry/BehaviourScreens';
+import { isBehaviourSession } from './behaviour/session';
+import { behaviourFollowUp, datasetRoute } from './behaviour/shell';
 import { mountUpdateBar } from './ui/UpdateBar';
 import { liveMember, unpackCharts } from './followUpCharts/checkpoint';
 import { fromCanvasV1 } from './state/serialize';
@@ -37,7 +40,9 @@ type Failed = { kind: 'checkpoint' | 'dataset'; id: string };
 // `row`: the released dataset's order code and version, Prepare's title ("Prepare ORD041 · v1"); an upload has none.
 type Row = { orderCode: string; version: number };
 type Check = { name: 'check'; id: string; choices: PreparationChoices; row?: Row; settings: DatasetSettings; session: DatasetSession };
-type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check;
+type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check
+  // A behaviour dataset (phase P5b): its read-only Prepare, then its quality check, on the session the API opened.
+  | { name: 'behaviour-prepare' | 'behaviour-check'; id: string; session: DatasetSession };
 // The dataset choices endpoint exposes the workbook's mapped metadata on joins and reopens as well as on Prepare.
 async function datasetChoices(id: string, signal: AbortSignal) {
   const result = await openDatasetSession(id, undefined, signal).catch(() => undefined);
@@ -162,6 +167,14 @@ function Boot() {
     try {
       const opened = await openSession(id, attempt.controller.signal);
       if (!attempt.current()) return;
+      // A behaviour checkpoint (phase P5b) opens its board alone: R refuses it in a shared project (kind_not_supported),
+      // it has no lipid preparation or dataset update to look up, and its lenses come from the API's summary.
+      if (isBehaviourSession(opened)) {
+        setFollowUp(behaviourFollowUp(opened)); setPrepared(undefined); setStarter('none'); show(opened);
+        const name = datasetTitle(opened); if (name) document.title = name; setTitle(name);
+        const url = new URL(location.href); url.searchParams.set('checkpoint', id); history.replaceState(null, '', url);
+        return;
+      }
       const url = new URL(location.href), saved = savedDataset(opened.dataset ?? opened.nexo?.dataset);
       const lookup = saved && findDatasetUpdate(saved, url.searchParams.get('dataset'), attempt.controller.signal).catch(() => undefined);
       // A loose checkpoint can open on either release. Keep its original engine until the person chooses,
@@ -204,6 +217,16 @@ function Boot() {
         const { orderCode, version } = result.choices;
         setScreen({ name: 'prepare', id, choices: result.choices, ...(orderCode && version !== undefined && { row: { orderCode, version } }) });
         void releasedRow(id).then(row => { if (row && attempt.current()) setScreen(now => now.name === 'prepare' && now.id === id ? { ...now, row } : now); });
+        return;
+      }
+      // A behaviour session (phase P5b): its own Prepare and check first, then the board alone (no shared project: R
+      // refuses behaviour there), with the Day and Patient lenses from its summary. A lipid session goes on as before.
+      const route = datasetRoute(result.session, !!opened);
+      if (route === 'behaviour-prepare') { setJoining(undefined); setScreen({ name: 'behaviour-prepare', id, session: result.session }); return; }
+      if (route === 'canvas') {
+        setStarter('none'); setFollowUp(behaviourFollowUp(result.session));
+        const name = datasetTitle(result.session); if (name) document.title = name; setTitle(name); setPrepared(undefined);
+        setJoining(undefined); setBoard(undefined); show(result.session);
         return;
       }
       const design = validateSavedDesign(settings?.design), saved = validateSavedDesign(result.session.nexo?.design) ?? design;
@@ -299,13 +322,17 @@ function Boot() {
     projectId={collab()?.project} canDecide={canDecide} save={collab() ? undefined : save}/>}/>;
   // The sign-in page is a whole page with its own bar (ENTRY-5).
   if (screen.name === 'signin') return <SignInScreen onSignedIn={() => void retry()} signedOutFrom={signedOutFrom()}/>;
-  const step = screen.name === 'prepare' || screen.name === 'check' ? 'review' : 'data';
-  return <div className="entry-page"><EntryBar step={step} account={adminDisplayName()} companion={screen.name === 'prepare' ? 'data' : screen.name === 'check' ? 'review' : 'start'}/>{
+  const step = screen.name === 'prepare' || screen.name === 'check' || screen.name === 'behaviour-prepare' || screen.name === 'behaviour-check' ? 'review' : 'data';
+  return <div className="entry-page"><EntryBar step={step} account={adminDisplayName()} companion={screen.name === 'prepare' || screen.name === 'behaviour-prepare' ? 'data' : screen.name === 'check' || screen.name === 'behaviour-check' ? 'review' : 'start'}/>{
     screen.name === 'start' ? <StartScreen view={knownAdminView()} onOpenProject={id => void openProject(id)} onPrepareDataset={prepareDataset} onImportCheckpoint={importCheckpoint}/>
     : screen.name === 'prepare' ? <PrepareScreen dataset={{ adminDatasetId: screen.id, ...screen.row }} choices={screen.choices} saved={screen.saved} onCancel={() => { setError(false); setScreen({ name: 'start' }); }}
         onPrepared={(settings, _sessionId, opened) => setScreen({ name: 'check', id: screen.id, choices: screen.choices, row: screen.row, settings, session: opened })}/>
     : screen.name === 'check' ? <CheckScreen sessionId={screen.session.sessionId} settings={screen.settings} adminDatasetId={screen.id} name={datasetTitle(screen.session)} onOpenCanvas={(decisions, session) => openCanvas(screen, decisions, session)}
         onBack={() => setScreen({ name: 'prepare', id: screen.id, choices: screen.choices, row: screen.row, saved: screen.settings })}/>
+    : screen.name === 'behaviour-prepare' ? <BehaviourPrepareScreen session={screen.session} onCancel={() => { setError(false); setScreen({ name: 'start' }); }}
+        onContinue={() => setScreen({ name: 'behaviour-check', id: screen.id, session: screen.session })}/>
+    : screen.name === 'behaviour-check' ? <BehaviourCheckScreen session={screen.session} onBack={() => setScreen({ name: 'behaviour-prepare', id: screen.id, session: screen.session })}
+        onOpenCanvas={() => void requestDataset(screen.id, undefined, screen.session).catch(fail)}/>
     : joining && !error ? <JoinCard settings={joining.settings} preparedBy={joining.by}/>
     : <div className="entry entry-art-matrix"><section className="picker"><h1>{s.app}</h1><p role={error ? 'alert' : 'status'}>{message}</p>
         {(error || stalled) && failed && <button onClick={() => void retry()}>{s.tryAgain}</button>}{(error || stalled) && <button onClick={() => void picker()}>{s.choose}</button>}</section></div>

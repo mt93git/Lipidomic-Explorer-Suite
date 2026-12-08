@@ -18,7 +18,7 @@ const arrangeLabels = { left: s.alignLeft, right: s.alignRight, top: s.alignTop,
 import { canComment, isReadOnly } from '../state/readonly';
 import { collab } from '../collab/mode';
 import { clipboard, onClipboard } from '../clipboard';
-export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAnalysis:()=>void;onSave:()=>void;onDownload:()=>void;onShortcuts:()=>void;report?:ReportInfo}) {
+export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAnalysis?:()=>void;onSave:()=>void;onDownload:()=>void;onShortcuts:()=>void;report?:ReportInfo}) {
   const ref = useRef<HTMLDivElement>(null), [width, setWidth] = useState(0), handle = useContext(CanvasHandleContext), [helpOpen, setHelpOpen] = useState(false), [removing, setRemoving] = useState(false), [exporting, setExporting] = useState<ExportScope | null>(null);
   useEffect(() => { const el = ref.current!.parentElement!; const observer = new ResizeObserver(() => setWidth(el.clientWidth)); observer.observe(el); return () => observer.disconnect(); }, []);
   // Opening or closing a side panel resizes the header in this same commit: measure before paint,
@@ -61,7 +61,8 @@ export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAna
   useEffect(() => { const told = (e: Event) => setMine((e as CustomEvent<boolean>).detail); addEventListener('nexo-undo-mine', told); return () => removeEventListener('nexo-undo-mine', told); }, []);
   const history = !readOnly && <><button disabled={!handle?.canUndo && !mine} onClick={() => { if (handle?.canUndo) handle.undo(); else void import('../collab/intents').then(m => m.undoMine()); }}><Icon name="undo"/>{s.undoTool}</button><button disabled={!handle?.canRedo} onClick={() => handle?.redo()}><Icon name="redo"/>{s.redoTool}</button></>;
   const exports = <><button disabled={!handle} onClick={() => setExporting('publication')}>{s.publicationExport}</button><button disabled={!handle} onClick={() => setExporting('plot')}>{s.exportSelected}</button>{!readOnly && <><button onClick={onSave}>{s.saveCheckpoint}</button><button onClick={onDownload}>{s.downloadZip}</button></>}{(['svg','pdf','print'] as const).map(kind => <button key={kind} disabled={!handle} onClick={() => void pageExport(kind)}>{kind==='svg'?s.pageSvg:kind==='pdf'?s.pagePdf:s.pagePrint}</button>)}</>;
-  const analysis = !readOnly && <button data-analysis-trigger disabled={!handle} onClick={onAnalysis}>{s.analysisSettings}</button>;
+  // A behaviour session has no Team analysis settings (App passes no onAnalysis).
+  const analysis = !readOnly && onAnalysis && <button data-analysis-trigger disabled={!handle} onClick={onAnalysis}>{s.analysisSettings}</button>;
   const figure = <button disabled={!handle} onClick={() => { if(handle?.figureMode)handle.exitFigureMode();else handle?.enterFigureMode(); }}>{handle?.figureMode ? <><Icon name="arrow-left"/>{s.backToDraft}</> : <>{s.figure}<Icon name="arrow-right"/></>}</button>;
   return <div ref={ref} className="toolbar" role="toolbar" aria-label={s.tools}>
     {!collapsed.includes('analysis') && analysis}

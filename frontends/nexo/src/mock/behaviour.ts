@@ -15,7 +15,10 @@ interface Fixture {
   background: unknown[]; measurePatients: string[];
 }
 let loaded: Promise<Fixture> | undefined;
-export const mockBehaviourFixture = () => loaded ??= import('./behaviourFixture.json').then(m => (m.default ?? m) as unknown as Fixture);
+// Only the mock build carries the fixture (Vite replaces the flag, so a real build drops the import and its chunk).
+export const mockBehaviourFixture = () => loaded ??= import.meta.env.VITE_API_MOCK === '1'
+  ? import('./behaviourFixture.json').then(m => (m.default ?? m) as unknown as Fixture)
+  : Promise.reject(new Error('The behaviour fixture is only in the mock build.'));
 
 /** The API's 422 for a behaviour route: a fixed reason and message, never a value read from the file. */
 export class MockBehaviourError extends Error { constructor(readonly reason: string, message: string) { super(message); } }

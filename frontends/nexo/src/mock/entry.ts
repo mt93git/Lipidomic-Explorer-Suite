@@ -7,6 +7,7 @@ import type { Quality } from '../api/quality';
 import { knownAdminView } from '../api/adminToken';
 import { mockDatasets, mockDatasetCounters } from './dataset';
 import { checkpointRecords } from './checkpointStore';
+import { MOCK_BEHAVIOUR } from './behaviour';
 const FENNEL = '00000000-0000-4000-8000-0000000c0001', MARLOW = '00000000-0000-4000-8000-0000000c0002';
 export const mockEntryEmpty = () => { try { return sessionStorage.getItem('nexo-mock-entry') === 'empty'; } catch { return false; } };
 const mine = (clientId: string) => knownAdminView() !== 'client' || clientId === FENNEL;
@@ -25,7 +26,12 @@ const projects: ProjectRow[] = [
     createdBy: { userId: 'mock-staff-1', displayName: 'Ana Synthetic' }, createdAt: '2026-10-29T10:00:00Z', updatedAt: '2026-11-05T11:00:00Z', online: [] },
 ];
 export const mockMembersPrepare = () => { try { return sessionStorage.getItem('nexo-mock-members-prepare') === '1'; } catch { return false; } };
-export const mockReleased = (): ReleasedDataset[] => mockEntryEmpty() ? [] : structuredClone(released.filter(d => mine(d.clientId)));
+// Phase P5b: sessionStorage 'nexo-mock-behaviour' = '1' adds the released behaviour dataset (synthetic STD900) to Start;
+// without it Start lists exactly the lipid datasets above.
+const mockBehaviourListed = () => { try { return sessionStorage.getItem('nexo-mock-behaviour') === '1'; } catch { return false; } };
+const behaviourRow: ReleasedDataset = { adminDatasetId: MOCK_BEHAVIOUR.adminDatasetId, orderCode: MOCK_BEHAVIOUR.orderCode, version: MOCK_BEHAVIOUR.version,
+  clientId: FENNEL, clientName: 'Fennel Hill group', releasedAt: '2026-12-01T08:30:00Z', membersPrepare: false, datasetKind: 'behaviour' };
+export const mockReleased = (): ReleasedDataset[] => mockEntryEmpty() ? [] : structuredClone([...(mockBehaviourListed() ? [behaviourRow] : []), ...released].filter(d => mine(d.clientId)));
 const fromCheckpoints = () => { try { return sessionStorage.getItem('nexo-mock-entry') === 'checkpoints'; } catch { return false; } };
 const checkpointProject = (id: string, i: number): ProjectRow => ({ projectId: `mock-checkpoint-project-${i}`, workspace: 'nexo-lab', origin: { kind: 'checkpoint', id },
   createdBy: { userId: 'mock-staff-1', displayName: 'Ana Synthetic' }, createdAt: '2026-11-01T10:00:00Z', updatedAt: `2026-11-0${9 - i}T10:00:00Z`, online: [] });

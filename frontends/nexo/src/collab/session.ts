@@ -64,6 +64,14 @@ export function followSharedSession(session: Session, on: { refresh(): void; wai
   return () => { listeners.delete(check); setSessionRecovery(null); };
 }
 
+/** The board's engine status (meta.engineStatus: 'waiting', 'ready' or, when R refuses the board's dataset kind in a
+ *  shared project, 'unsupported'; phase P5b item 5) now and whenever the sidecar writes it. Returns the unsubscribe. */
+export function followEngineStatus(listener: (status: string | undefined) => void) {
+  const check = () => { const status = meta?.get('engineStatus'); listener(typeof status === 'string' ? status : undefined); };
+  listeners.add(check); check();
+  return () => { listeners.delete(check); };
+}
+
 /** The project's preparation settings (meta.origin.settings, nexo-entry-build.md C3) now and whenever the sidecar writes
  *  them (a decision on the board); undefined before the board is joined. Returns the unsubscribe. */
 export function followSettings(listener: (settings: DatasetSettings | undefined) => void) {
