@@ -1,0 +1,10 @@
+[Unit]
+Description=Nexo API (Admin staging, port 3971)
+[Service]
+WorkingDirectory=%h/nexo-admin-staging
+EnvironmentFile=%h/nexo-admin-staging.env
+Environment=LIPIDOMIC_INTERFACE=team LIPIDOMIC_STORAGE=files LIPIDOMIC_HOSTED=1 LIPIDOMIC_TEAM_WORKSPACE=1 LIPIDOMIC_API_PORT=3971 LIPIDOMIC_API_CHECKPOINT_DIR=%h/nexo-admin-staging-storage LIPIDOMIC_API_WORKSPACE=nexo-admin-staging LIPIDOMIC_API_PRODUCTION_ROOT=%h/lipidomic-team-ana-20261028 R_ENABLE_JIT=0 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 LANG=C.UTF-8 LIPIDOMIC_API_WORKERS=1 LIPIDOMIC_API_WORKER_RSS_MB=1500 R_LIBS_USER=%h/lipidomic-team-ana-20261028/r-library:%h/lipidomic-team-workspace-prototype-final-r-library:%h/lipidomic-supabase-pilot/r-library
+ExecStart=%h/miniforge3/envs/nexo-api/bin/Rscript --vanilla R/frontends/api/run.R
+Restart=on-failure
+[Install]
+WantedBy=default.target

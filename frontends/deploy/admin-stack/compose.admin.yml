@@ -1,0 +1,13 @@
+services:
+  rest:
+    environment:
+      PGRST_DB_SCHEMAS: public,admin
+  auth:
+    environment:
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+  gateway:
+    image: nginx:1.27.5-alpine
+    volumes: ["./gateway.conf:/etc/nginx/conf.d/default.conf:ro"]
+    ports: ["127.0.0.1:55544:8000"]
+    depends_on: [rest, auth, storage]

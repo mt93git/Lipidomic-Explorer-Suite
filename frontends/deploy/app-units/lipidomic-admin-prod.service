@@ -1,0 +1,13 @@
+[Unit]
+Description=Lipidomic Explorer Admin (production database, /admin)
+After=network.target
+
+[Service]
+WorkingDirectory=%h/lipidomic-admin-prod-app/frontends/admin
+EnvironmentFile=%h/lipidomic-admin-prod.env
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -p 3981 -H 127.0.0.1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

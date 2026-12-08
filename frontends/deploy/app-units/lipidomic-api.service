@@ -1,0 +1,36 @@
+[Unit]
+Description=Lipidomic Explorer API (Nexo spike)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/nexo-spike
+ExecStart=%h/miniforge3/envs/nexo-api/bin/Rscript --vanilla frontends/nexo-api/run.R
+Environment=LIPIDOMIC_INTERFACE=team
+Environment=LIPIDOMIC_STORAGE=files
+Environment=LIPIDOMIC_HOSTED=1
+Environment=LIPIDOMIC_TEAM_WORKSPACE=1
+Environment=LIPIDOMIC_API_PORT=3960
+Environment=LIPIDOMIC_API_CHECKPOINT_DIR=%h/nexo-storage
+Environment=LIPIDOMIC_API_PRODUCTION_ROOT=%h/lipidomic-team-ana-20261028
+# Sourced Team code runs faster uninterpreted than JIT-compiled per closure (H8: open 6.6 -> 1.9 s,
+# render-all 147 -> 78 s, identical results). Installed packages stay byte-compiled.
+Environment=R_ENABLE_JIT=0
+Environment=OMP_NUM_THREADS=2
+Environment=OPENBLAS_NUM_THREADS=2
+Environment=LANG=C.UTF-8
+# Render workers (pool.R, H9): three R processes draw cards in parallel with the main one.
+# Each opens the session's checkpoint (~650 MB on the pilot checkpoint) and is restarted
+# above 1500 MB; MemoryMax covers the main process (hard limit 2.7 GB) plus three workers.
+Environment=LIPIDOMIC_API_WORKERS=3
+Environment=LIPIDOMIC_API_WORKER_RSS_MB=1500
+Environment=R_LIBS_USER=%h/lipidomic-team-ana-20261028/r-library:%h/lipidomic-team-workspace-prototype-final-r-library:%h/lipidomic-supabase-pilot/r-library
+# Do not set LIPIDOMIC_AUTH_URL, LIPIDOMIC_REST_URL, LIPIDOMIC_STORAGE_URL,
+# or LIPIDOMIC_COMPANION_ENV: the files backend refuses to start with them.
+# The spike has no auth of its own; nginx basic auth protects it.
+MemoryMax=8G
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

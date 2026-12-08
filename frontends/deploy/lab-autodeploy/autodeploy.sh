@@ -1,8 +1,9 @@
 #!/bin/bash
 # Lab auto-deploy for Nexo and Admin, run by lab-autodeploy@<env>.timer (systemd user units), env = staging | production.
 # Each run: if the env's branch on GitHub (lab/main for staging, lab/production for production) has a new commit, check
-# it (Nexo: client types, unit tests, build, R syntax, collaboration tests; Admin: types and unit tests), apply new Admin
-# database migrations (after a database backup), deploy Nexo and Admin, check that both come up on that commit, and roll
+# that GitHub's checks of it passed (github_checks.py), check it (Nexo: client types, unit tests, build, R syntax,
+# collaboration tests; Admin: types and unit tests), apply new Admin database migrations (after a database backup),
+# deploy Nexo and Admin, check that both come up on that commit (Admin: its health route reads the database), and roll
 # the code back to the previous commit if they do not.
 # Production only takes a commit that staging has already deployed, and only migrations that staging has already applied.
 # Settings: ~/.config/lab-autodeploy/<env>.env (see env.example). State, status and logs: $STATE (default ~/lab-deploy/<env>).
@@ -28,6 +29,7 @@ STAGING_STATE=$ROOT/staging
 NGINX=${NGINX:-http://127.0.0.1}
 RSCRIPT=${RSCRIPT:-Rscript}
 MIN_FREE_GB=${MIN_FREE_GB:-8}
+HERE=$(cd "$(dirname "$0")" && pwd)   # github_checks.py is installed next to this script
 mkdir -p $A/runs
 exec 9>$ROOT/lock          # one run at a time across both envs (memory)
 flock -w 1800 9 || exit 0   # wait for the other environment's run (both timers fire together)
@@ -76,15 +78,34 @@ if [ "$ENV_NAME" = production ] && ! grep -qx "$SHA" $STAGING_STATE/deployed-lis
   exit 0
 fi
 
+
 fetch_code() {
   for d in $NEXO_DIR $ADMIN_DIR; do git -C $d fetch -q $REPO "+refs/heads/$BRANCH:refs/remotes/github/$BRANCH" || return 1; done
   git -C $NEXO_DIR cat-file -e "$SHA^{commit}"
 }
 step "fetch $BRANCH" fetch_code
 SUBJECT=$(git -C $NEXO_DIR log -1 --format=%s $SHA)
+
+# GitHub's checks of this commit: every job of its own .github/workflows/lab-checks.yml (which runs on every push to
+# lab/main) must have passed. While they run: waiting. A failure, or a wait longer than 2 h, is reported once (exit 1,
+# the failure alert) and then waited on quietly; a re-run that passes lets the commit through. No failed-sha here, so a
+# re-run is picked up. GITHUB_CHECKS=off in the env file skips this, for example if GitHub Actions stop.
+if [ "${GITHUB_CHECKS:-on}" != off ]; then
+  git -C $NEXO_DIR show $SHA:.github/workflows/lab-checks.yml > $RUN/lab-checks.yml 2>/dev/null || rm -f $RUN/lab-checks.yml
+  CHECKS=$(python3 "$HERE/github_checks.py" "$REPO" "$SHA" --workflow $RUN/lab-checks.yml --state $A/github-checks.json); rc=$?
+  case $rc in
+    0) echo "GitHub checks: $CHECKS" >> $LOG ;;
+    3) status waiting "${CHECKS#wait: } (commit ${SHA:0:8})"; exit 0 ;;
+    4) status waiting "${CHECKS#wait: } (commit ${SHA:0:8})"; exit 1 ;;
+    5) status failed "GitHub checks of ${SHA:0:8} failed: ${CHECKS#fail: }"; exit 0 ;;
+    *) status failed "GitHub checks of ${SHA:0:8} failed: ${CHECKS#fail: }"; exit 1 ;;
+  esac
+fi
 echo "commit $SHA $SUBJECT (previous Nexo $PREV, Admin $PREV_ADMIN)" >> $LOG
 
-# Admin migrations in this commit that this env has not applied yet (production: only ones staging applied).
+# Admin migrations in this commit that this env has not applied yet (production: only ones staging applied). Without the
+# list of what this database already has, every migration would look applied and be skipped in silence: stop instead.
+[ -s $A/migrations-applied ] || fail "no list of the migrations this $ENV_NAME database has (migrations-applied, see the lab-autodeploy README)"
 NEW_MIGRATIONS=$(git -C $NEXO_DIR ls-tree --name-only $SHA db/admin/migrations/ | xargs -n1 basename | sort | grep -vxF -f $A/migrations-applied || true)
 if [ "$ENV_NAME" = production ] && [ -n "$NEW_MIGRATIONS" ]; then
   for m in $NEW_MIGRATIONS; do grep -qx "$m" $STAGING_STATE/migrations-applied || fail "migration $m has not run on staging"; done
@@ -114,13 +135,18 @@ if [ "$FORCE" = "--check-only" ]; then status checked "all checks passed (not de
 echo "== $(date +%T) deploy" >> $LOG
 status deploying "backup"
 BK=$A/backup; rm -rf "${BK:?}"; mkdir -p $BK
-rsync -a --delete $NEXO_DIST/ $BK/nexo-dist/
-rsync -a --delete $ADMIN_DIR/frontends/admin/.next/ $BK/admin-next/
-[ -n "${COLLAB_DATA_DIR:-}" ] && tar czf $BK/collab-data.tgz -C "$(dirname $COLLAB_DATA_DIR)" "$(basename $COLLAB_DATA_DIR)"
+# Nothing is deployed yet: if this backup fails, stop here rather than deploy without a way back.
+rsync -a --delete $NEXO_DIST/ $BK/nexo-dist/ >> $LOG 2>&1 || fail "backup of the live Nexo client"
+rsync -a --delete $ADMIN_DIR/frontends/admin/.next/ $BK/admin-next/ >> $LOG 2>&1 || fail "backup of the live Admin build"
+if [ -n "${COLLAB_DATA_DIR:-}" ]; then
+  tar czf $BK/collab-data.tgz -C "$(dirname $COLLAB_DATA_DIR)" "$(basename $COLLAB_DATA_DIR)" >> $LOG 2>&1 || fail "backup of the collaboration data"
+fi
 
 migrate() {  # each new migration in one transaction, after a full database backup
   [ -n "$NEW_MIGRATIONS" ] || return 0
-  docker exec $ADMIN_DB pg_dumpall -U postgres | gzip > $ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz || return 1
+  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz
+  docker exec $ADMIN_DB pg_dumpall -U postgres | gzip > $dump || return 1
+  cp $A/migrations-applied ${dump%.sql.gz}.migrations-applied || return 1   # the list that matches the dump (RESTORE-DB.md)
   for m in $NEW_MIGRATIONS; do
     echo "applying $m"
     git -C $NEXO_DIR show $SHA:db/admin/migrations/$m | docker exec -i $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -1 -q || return 1
@@ -153,7 +179,23 @@ put_admin() {  # sha [next-dir to restore instead of building]
       NEXT_PUBLIC_BUILD_COMMIT=$1 NEXT_PUBLIC_DEPLOY_STATUS_PATH=${NEXO_BASE%/}/deploy-status.json npm run build); fi &&
     systemctl --user restart $ADMIN_UNIT
 }
-wait_up() {  # sha: Nexo API on that commit, collaboration service, nginx serves Nexo, Admin answers its sign-in page
+admin_up() {  # [commit]: Admin's health route reads the database (api/health) and, given a commit, this build answers
+  local out code body
+  for i in $(seq 1 40); do
+    out=$(curl -s -m 10 -w '\n%{http_code}' http://127.0.0.1:$ADMIN_PORT$ADMIN_BASE/api/health 2>/dev/null)
+    code=${out##*$'\n'}; body=${out%$'\n'*}
+    if [ "$code" = 404 ] && [ -z "${1:-}" ]; then
+      # A rollback to a build from before the health route: its sign-in page, as the probe was before. A forward deploy
+      # always has the route, so there a 404 is a failure.
+      [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:$ADMIN_PORT$ADMIN_BASE/sign-in)" = 200 ] && { echo "Admin up (no health route: sign-in page)"; return 0; }
+    elif [ "$code" = 200 ] && printf '%s' "$body" | grep -q '"status":"ok"'; then
+      if [ -z "${1:-}" ] || printf '%s' "$body" | grep -q "\"commit\":\"$1\""; then return 0; fi
+    fi
+    sleep 3
+  done
+  echo "Admin health did not answer ok${1:+ on ${1:0:8}} (last answer: $code $body)"; return 1
+}
+wait_up() {  # nexo-sha [admin-commit]: Nexo API on that commit, collaboration service, nginx serves Nexo, Admin reads its database
   for i in $(seq 1 100); do
     curl -fsS -m 5 http://127.0.0.1:$NEXO_API_PORT/api/v1/health 2>/dev/null | grep -q "\"commit\":\"$1" && break
     sleep 3
@@ -162,15 +204,11 @@ wait_up() {  # sha: Nexo API on that commit, collaboration service, nginx serves
   curl -fsS -m 5 http://127.0.0.1:$NEXO_COLLAB_PORT/collab/health >/dev/null || { echo "collaboration service down"; return 1; }
   code=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $HOST" $NGINX$NEXO_BASE)
   { [ "$code" = 200 ] || [ "$code" = 401 ]; } || { echo "nginx $NEXO_BASE answered $code"; return 1; }
-  for i in $(seq 1 40); do
-    [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$ADMIN_PORT$ADMIN_BASE/sign-in)" = 200 ] && return 0
-    sleep 3
-  done
-  echo "Admin sign-in page did not answer 200"; return 1
+  admin_up "${2:-}"
 }
 
 status deploying "deploy Nexo and Admin"
-if put_nexo $SHA $BUILD/frontends/nexo/dist >> $LOG 2>&1 && put_admin $SHA >> $LOG 2>&1 && wait_up $SHA >> $LOG 2>&1; then
+if put_nexo $SHA $BUILD/frontends/nexo/dist >> $LOG 2>&1 && put_admin $SHA >> $LOG 2>&1 && wait_up $SHA $SHA >> $LOG 2>&1; then
   echo "$SHA" > $A/deployed-sha
   echo "$SHA" >> $A/deployed-list
   rm -f $A/failed-sha
