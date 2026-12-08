@@ -118,6 +118,10 @@ def admin_backups():
     t, n = newest(HOME/'lab-deploy'/'db-backups', '*.sql.gz')
     add('Backups', 'Admin pre-deploy dumps', f'newest {when(t)}, {n} on the server')
 
+def one_backup(item, folder, pattern):
+    t, n = newest(folder, pattern)
+    add('Backups', item, f'newest {when(t)}, {n} kept', fresh(t, 26))
+
 def other_backups():
     for item, folder, pattern in (
         ('Nexo collaboration', HOME/'backups'/'nexo-collab-daily', '*'),
@@ -125,7 +129,7 @@ def other_backups():
         ('Atlas, copy on disk D', Path('/mnt/d/behaviour-atlas-backups'), 'atlas-*.sqlite'),
         ('Atlas renamed instance, copy on disk D', Path('/mnt/d/behaviour-atlas-renamed-backups'), 'atlas-*.sqlite'),
     ):
-        check('Backups', item, lambda item=item, folder=folder, pattern=pattern: (lambda t_n: add('Backups', item, f'newest {when(t_n[0])}, {t_n[1]} kept', fresh(t_n[0], 26)))(newest(folder, pattern)))
+        check('Backups', item, lambda: one_backup(item, folder, pattern))   # check() calls it at once
 
 # ---- deploys
 def admin_deploys():
