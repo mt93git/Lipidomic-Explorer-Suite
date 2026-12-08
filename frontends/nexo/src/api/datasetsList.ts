@@ -1,7 +1,12 @@
 import { adminHeaders, AdminSignInRequired } from './adminToken';
 import { mockMembersPrepare, mockReleased } from '../mock/entry';
-/** A dataset released to the caller (C2, GET /api/v1/datasets). */
-export interface ReleasedDataset { adminDatasetId: string; orderCode: string; version: number; clientId: string; clientName: string; releasedAt: string; membersPrepare: boolean }
+import type { DatasetKind, ListedDatasetKind } from './types';
+/** A dataset released to the caller (C2, GET /api/v1/datasets). datasetKind: absent from an API before phase 1 (lipidomics). */
+export interface ReleasedDataset { adminDatasetId: string; orderCode: string; version: number; clientId: string; clientName: string; releasedAt: string; membersPrepare: boolean; datasetKind?: ListedDatasetKind }
+const knownKinds: readonly unknown[] = ['lipidomics', 'behaviour'] satisfies DatasetKind[];
+/** The wire datasetKind as Nexo reads it: a kind it knows as it is, anything else (another string, null, a number) 'other'. */
+export const listedKind = (value: unknown): ListedDatasetKind => knownKinds.includes(value) ? value as DatasetKind : 'other';
+type WireDataset = Omit<ReleasedDataset, 'datasetKind'> & { datasetKind?: unknown };
 let membersPrepare = false;
 /** Whether the caller, a client member, prepares for a client (the last list's membersPrepare): Start's Excel upload. */
 export const knownMembersPrepare = () => membersPrepare;
@@ -12,7 +17,8 @@ export async function listDatasets(signal?: AbortSignal): Promise<ReleasedDatase
   const response = await fetch(`${import.meta.env.VITE_API_BASE ?? '/api/v1'}/datasets`, { headers, signal });
   if (response.status === 401) throw new AdminSignInRequired();
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
-  const value = (await response.json()) as { datasets: ReleasedDataset[]; membersPrepare?: boolean };
+  const value = (await response.json()) as { datasets: WireDataset[]; membersPrepare?: boolean };
   membersPrepare = value.membersPrepare === true;
-  return value.datasets;
+  // A row without datasetKind (an API before phase 1) stays without it; any other value is read as a kind Nexo knows or 'other'.
+  return value.datasets.map(row => 'datasetKind' in row ? { ...row, datasetKind: listedKind(row.datasetKind) } : row as ReleasedDataset);
 }

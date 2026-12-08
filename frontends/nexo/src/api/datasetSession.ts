@@ -4,6 +4,7 @@ import { AdminSignInRequired, adminHeaders } from './adminToken';
 import { mockDatasetPreview, mockDatasetRecord } from '../mock/dataset';
 // Every answer of POST /datasets/sessions for an Admin dataset (docs/integration/admin-nexo-open.md): 200 the session,
 // 422 preparation_choices_required the choices to ask, 401 (admin_auth_required) a sign-in to Admin (admin-identity.md),
+// 422 kind_not_supported (a dataset that is not lipidomics, decision G1) a plain sentence and nothing opened,
 // anything else a sentence the person can act on.
 const byCode: Record<string, string> = { dataset_not_found: d.notFound, dataset_integrity_failed: d.integrityFailed, admin_datasets_unavailable: d.unavailable };
 const byStatus: Record<number, string> = { 404: d.notFound, 502: d.unavailable };
@@ -12,6 +13,7 @@ export function interpretDatasetResponse(status: number, body: unknown): Dataset
   if (status >= 200 && status < 300) return { status: 'ready', session: value as unknown as DatasetSession };
   if (status === 401) throw new AdminSignInRequired();
   if (status === 422 && value.reason === 'preparation_choices_required') return { status: 'choices', choices: value as unknown as PreparationChoices };
+  if (status === 422 && value.reason === 'kind_not_supported') throw Object.assign(new Error(d.kindNotSupported), { code: 'kind_not_supported' });
   // The code goes with the sentence: Start opens an existing board whose source was retired on its shared session (main.tsx).
   throw Object.assign(new Error((value.error !== undefined ? byCode[value.error] : undefined) ?? byStatus[status] ?? value.message ?? `Request failed (${status})`),
     typeof value.error === 'string' ? { code: value.error } : {});

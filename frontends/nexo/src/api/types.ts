@@ -76,6 +76,13 @@ export interface DatasetPreviewRequest { adminDatasetId: string; samples: string
 export interface DatasetPreview { kept: number; total: number; leftOut: string[]; histogram: { detectedIn: number; kept: number; leftOut: number }[]; samples: number; missing: { values: number; cells: number } }
 /** The explicit preparation settings sent back: the selected samples plus every required setting, as received. */
 export type DatasetSettings = { samples: string[] } & Record<string, unknown>;
-/** A session prepared from a released Admin dataset: a checkpoint session plus where it came from. */
-export interface DatasetSession extends Session { dataset: { availableSamples?: string[]; sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number } }
+/** What an Admin dataset holds: lipidomics, or behaviour from the Behaviour Atlas, which this Nexo does not open yet. The Nexo API
+ *  derives it from which Admin lookup answered (decision G1, docs/integration/nexo-behaviour/P0-ANSWERS.md), never from a column. */
+export type DatasetKind = 'lipidomics' | 'behaviour';
+/** A dataset kind as Nexo reads it from the datasets list: one it knows, or 'other' for any value it does not know (a kind
+ *  a newer Admin adds, or an explicit null), never passed on as if it were one of the known kinds. */
+export type ListedDatasetKind = DatasetKind | 'other';
+/** A session prepared from a released Admin dataset: a checkpoint session plus where it came from. datasetKind: absent is
+ *  lipidomics (a lipidomics session is answered exactly as before phase 1). Not the API session field kind (legacy or collab). */
+export interface DatasetSession extends Session { dataset: { availableSamples?: string[]; sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number; datasetKind?: DatasetKind } }
 export type DatasetOpen = { status: 'choices'; choices: PreparationChoices } | { status: 'ready'; session: DatasetSession };

@@ -664,3 +664,28 @@ test('a fresh load of a retired dataset keeps the released-only refusal, even fo
   expect(shown(screens.App)).toBeUndefined();
   expect(posts()).toEqual([]);
 });
+
+// Decision G1: a dataset of another kind (behaviour) is refused by the API with 422 kind_not_supported. The open screen shows
+// the plain sentence with no board, no Prepare and no project, also for lab staff on an existing board. The open answers
+// with the API's own 422 body, read by the real datasetSession.ts (not an Error made here), so the screen depends on it.
+for (const search of ['?dataset=synthetic-dataset', '?project=0a000000-0000-4000-8000-000000000021']) {
+  test(`a dataset of another kind shows the plain message and opens nothing (${search})`, async () => {
+    const { datasetStrings } = await import('./ui/strings');
+    page(search);
+    edge.fetch.mockImplementation(async () => search.startsWith('?dataset')
+      ? new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 })
+      : new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000021', workspace: 'nexo-client-synthetic',
+        origin: { kind: 'dataset', id: 'synthetic-dataset' }, settings: prepared }), { status: 200 }));
+    const { interpretDatasetResponse } = await vi.importActual<typeof import('./api/datasetSession')>('./api/datasetSession');
+    edge.openDatasetSession.mockImplementation(async () => interpretDatasetResponse(422,
+      { error: 'unprocessable', reason: 'kind_not_supported', message: 'Synthetic API sentence, not shown.' }));
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    await vi.waitFor(() => expect(view().some(e => e.props?.role === 'alert')).toBe(true));
+    expect(view().find(e => e.props?.role === 'alert')!.props.children).toBe(datasetStrings.kindNotSupported);
+    expect(shown(screens.App)).toBeUndefined();
+    expect(shown(screens.PrepareScreen)).toBeUndefined();
+    expect(edge.openShared).not.toHaveBeenCalled();
+    expect(posts()).toEqual([]);
+  });
+}
