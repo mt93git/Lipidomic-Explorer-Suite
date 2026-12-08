@@ -6,7 +6,8 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { getEnvironment } from "@/lib/environment";
 import { createAdminClient } from "@/lib/supabase/server";
-import { listBuilderSamples } from "@/lib/data/batches";
+import { listBuilderChoices, listBuilderSamples } from "@/lib/data/batches";
+import { fakePostgrest } from "./helpers/fake-postgrest";
 import { listClients } from "@/lib/data/orders";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
@@ -45,38 +46,98 @@ const injections = [
   injection("a704-1", { status: "sequence_exported", archived_at: null }, ARCHIVED),
 ];
 
-let marks: { sample_id: string; destination: string; unmarked_at: string | null }[] = [];
+type Row = Record<string, unknown>;
+let marks: Row[] = [];
+let extraSamples: Row[] = [];
+let extraInjections: Row[] = [];
+let marksFail = false;
+let markIds: unknown[] = [];
+
+// The tables behind the user's client, read through the fake PostgREST (it applies every filter, order and range it
+// receives, and caps each answer at 1000 rows as PostgREST's max-rows does), so a removed filter or a single-page read
+// shows (ASTR12). Embeds (ord, aliquot, batch_version) are pre-shaped. markIds records the sample ids the Atlas read asks for.
+const db = () => {
+  const fake = fakePostgrest({
+    sample: [...samples, ...extraSamples], injection: [...injections, ...extraInjections].map((row, index) => ({ id: `i-${String(index).padStart(5, "0")}`, ...row })),
+    sample_destination: marks,
+  }, {}, { maxRows: 1000 });
+  return {
+    from: (table: string) => {
+      if (table === "sample_destination" && marksFail) {
+        const failing: Record<string, unknown> = {};
+        for (const step of ["select", "in", "eq", "is", "order", "range"]) failing[step] = () => failing;
+        failing.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { code: "42501", message: "permission denied for table sample_destination" } }).then(resolve);
+        return failing;
+      }
+      const query = fake.from(table);
+      if (table !== "sample_destination") return query;
+      const filter = query.in.bind(query);
+      return Object.assign(query, { in: (column: string, values: unknown[]) => { markIds.push(...values); return filter(column, values); } });
+    },
+  };
+};
 
 beforeEach(() => {
   marks = [];
+  extraSamples = [];
+  extraInjections = [];
+  marksFail = false;
+  markIds = [];
   vi.clearAllMocks();
   vi.mocked(listClients).mockResolvedValue([{ id: "c1", name: "Synthetic Client" }] as never);
   vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "example" });
-  // admin.sample_destination (0044), read page by page: the live marks for the Behaviour Atlas (risk 30).
-  const result = (table: string, from: number) => table === "sample" ? { data: samples, error: null }
-    : table === "sample_destination" ? { data: from === 0 ? marks.filter(row => row.destination === "behaviour_atlas" && row.unmarked_at === null).map(row => ({ sample_id: row.sample_id })) : [], error: null }
-    : { data: injections, error: null };
-  const from = vi.fn((table: string) => {
-    const chain: Record<string, unknown> = {};
-    let start = 0;
-    for (const step of ["select", "is", "not", "order", "eq"]) chain[step] = () => chain;
-    chain.range = (begin: number) => { start = begin; return chain; };
-    chain.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result(table, start)).then(resolve);
-    return chain;
-  });
-  vi.mocked(createAdminClient).mockResolvedValue({ schema: vi.fn(() => ({ from })) } as never);
+  vi.mocked(createAdminClient).mockImplementation(async () => ({ schema: vi.fn(() => db()) }) as never);
 });
 
+const OFFERED = ["ORD694-S001", "ORD696-S002", "ORD698-S001", "ORD701-S002", "ORD703-S001", "ORD704-S001"];
+
 test("live: samples in a planned, exported or acquired batch are not offered; the rest of their orders are", async () => {
-  expect((await listBuilderSamples()).map(item => item.code)).toEqual(["ORD694-S001", "ORD696-S002", "ORD698-S001", "ORD701-S002", "ORD703-S001", "ORD704-S001"]);
+  expect((await listBuilderSamples()).map(item => item.code)).toEqual(OFFERED);
 });
 
 test("live: a sample marked for the Behaviour Atlas is still offered, flagged; an unmarked one is not flagged (risk 30)", async () => {
   marks = [
-    { sample_id: "s-ORD694-S001", destination: "behaviour_atlas", unmarked_at: null },
-    { sample_id: "s-ORD698-S001", destination: "behaviour_atlas", unmarked_at: ARCHIVED },
+    { id: "m-1", sample_id: "s-ORD694-S001", destination: "behaviour_atlas", unmarked_at: null },
+    { id: "m-2", sample_id: "s-ORD698-S001", destination: "behaviour_atlas", unmarked_at: ARCHIVED },
   ];
-  const list = await listBuilderSamples();
-  expect(list.map(item => item.code)).toEqual(["ORD694-S001", "ORD696-S002", "ORD698-S001", "ORD701-S002", "ORD703-S001", "ORD704-S001"]);
+  const { samples: list, atlasChecked } = await listBuilderChoices();
+  expect(atlasChecked).toBe(true);
+  expect(list.map(item => item.code)).toEqual(OFFERED);
   expect(list.filter(item => item.atlas).map(item => item.code)).toEqual(["ORD694-S001"]);
+});
+
+test("live: the Atlas marks are read only for the samples the builder offers (ASTR6)", async () => {
+  marks = [
+    { id: "m-1", sample_id: "s-ORD696-S001", destination: "behaviour_atlas", unmarked_at: null }, // in a planned batch: not offered
+    { id: "m-2", sample_id: "s-ORD703-S001", destination: "behaviour_atlas", unmarked_at: null },
+  ];
+  const { samples: list } = await listBuilderChoices();
+  expect([...new Set(markIds)].sort()).toEqual(OFFERED.map(code => `s-${code}`).sort());
+  expect(list.filter(item => item.atlas).map(item => item.code)).toEqual(["ORD703-S001"]);
+});
+
+test("live: past 1000 rows, samples and injections are read page by page (ASTR6)", async () => {
+  // 1200 older samples (ORD100-…, listed first by code), each in a planned batch; their injections come before the
+  // ones of the fixture, so a one-page read would miss both the free samples and some of these injections.
+  const many = Array.from({ length: 1200 }, (_, i) => `ORD100-S${String(i + 1).padStart(4, "0")}`);
+  extraSamples = many.map(code => sample(code, "in_batch", `a-${code}`));
+  extraInjections = many.map(code => injection(`a-${code}`, { status: "planned", archived_at: null })).reverse();
+  marks = [{ id: "m-1", sample_id: "s-ORD704-S001", destination: "behaviour_atlas", unmarked_at: null }];
+  expect((await listBuilderSamples()).map(item => item.code)).toEqual(OFFERED);
+  const { samples: list } = await listBuilderChoices();
+  expect(list.filter(item => item.atlas).map(item => item.code)).toEqual(["ORD704-S001"]);
+});
+
+test("live: the Atlas marks could not be read: the list is still offered, unflagged, and says so; saving never reads them (ASTR7)", async () => {
+  marksFail = true;
+  marks = [{ id: "m-1", sample_id: "s-ORD694-S001", destination: "behaviour_atlas", unmarked_at: null }];
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { samples: list, atlasChecked } = await listBuilderChoices();
+  expect(atlasChecked).toBe(false);
+  expect(list.map(item => item.code)).toEqual(OFFERED);
+  expect(list.some(item => item.atlas)).toBe(false);
+  expect(error.mock.calls.map(([text]) => String(text))).toEqual([expect.stringMatching(/^\[batch-builder\] Atlas marks: not read \(/)]);
+  error.mockRestore();
+  // The save action checks the plan against listBuilderSamples, which does not depend on the marks.
+  expect((await listBuilderSamples()).map(item => item.code)).toEqual(OFFERED);
 });

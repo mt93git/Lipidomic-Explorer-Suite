@@ -74,6 +74,8 @@ export function parseBuilderForm(source: Source, available: readonly BuilderSamp
 // Risk 30 (2026-12-08): destinations are not exclusive, so a sample marked for the Behaviour Atlas may also go in a
 // lipids batch. The builder says so next to the sample and above the save; it never blocks.
 export const ATLAS_NOTE = "Marked for the Behaviour Atlas";
+// ASTR7 (2026-12-08): the marks could not be read; the builder and its save stay available.
+export const ATLAS_UNCHECKED = "The Behaviour Atlas marks could not be checked, so a sample marked for the Atlas is not flagged here. You can still build and save the batch.";
 export function atlasWarning(sampleIds: readonly string[], available: readonly BuilderSample[]): string | null {
   const chosen = new Set(sampleIds);
   const marked = available.filter(item => item.atlas && chosen.has(item.id));

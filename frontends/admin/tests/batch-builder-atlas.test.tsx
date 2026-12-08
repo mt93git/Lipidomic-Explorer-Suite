@@ -13,11 +13,16 @@ vi.mock("@/lib/environment", () => ({ getEnvironment: () => ({ mock: true, url: 
 const session = { userId: "example-staff", role: "Operator", view: "staff", displayName: "Demo lab person", mock: true, clients: [], selectedClient: null };
 vi.mock("@/lib/session", () => ({ getAppSession: vi.fn(async () => session), requireWorkspace: vi.fn(async () => session) }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
+// The demo studies (with their Atlas marks) can be made unreadable once (ASTR7).
+vi.mock("@/lib/data/demo-store", async original => {
+  const actual = await original<typeof import("@/lib/data/demo-store")>();
+  return { ...actual, readDemoStudies: vi.fn(actual.readDemoStudies) };
+});
 
-const { readDemoState, writeDemoState, writeDemoStudies } = await import("@/lib/data/demo-store");
+const { readDemoState, readDemoStudies, writeDemoState, writeDemoStudies } = await import("@/lib/data/demo-store");
 const { seedDemoStudies } = await import("@/lib/study");
 const { default: Page } = await import("@/app/(workspace)/batch-builder/page");
-import { ATLAS_NOTE, atlasWarning, planBatch, type BuilderSample, type BuilderValues } from "@/lib/batch-builder";
+import { ATLAS_NOTE, ATLAS_UNCHECKED, atlasWarning, planBatch, type BuilderSample, type BuilderValues } from "@/lib/batch-builder";
 import type { DemoSample } from "@/lib/samples-demo";
 
 const demo = (n: number): DemoSample => ({
@@ -72,5 +77,44 @@ describe("Batch builder page (demo)", () => {
   it("no warning when the chosen samples are not marked", async () => {
     render(await page({ preview: "1", panelId: "Panel A · broad lipidome", sample: ["s-1", "s-3"], blanksAtStart: "1", pooledQcEvery: "0", seed: "syn" }));
     expect(screen.queryByText(/also marked for the Behaviour Atlas/)).toBeNull();
+  });
+});
+
+describe("Batch builder page: the Atlas marks could not be read (ASTR7)", () => {
+  beforeEach(async () => {
+    jar.clear();
+    await writeDemoState({ ...await readDemoState(), samples: [demo(1), demo(2), demo(3)] });
+    await writeDemoStudies({ ...seedDemoStudies(), atlas: ["ORD041-S002"] });
+  });
+
+  it("says so above the samples and above the save; the samples are offered and the save is still there", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.mocked(readDemoStudies).mockRejectedValueOnce(new Error("synthetic unreadable store"));
+    render(await page({ preview: "1", panelId: "Panel A · broad lipidome", sample: ["s-1", "s-2"], blanksAtStart: "1", pooledQcEvery: "0", seed: "syn" }));
+    expect(screen.getAllByText(new RegExp(ATLAS_UNCHECKED.slice(0, 40)))).toHaveLength(2);
+    expect(screen.getByRole("checkbox", { name: /Synthetic_2/ })).toBeEnabled();
+    expect(screen.queryByText(new RegExp(ATLAS_NOTE))).toBeNull();
+    const preview = screen.getByRole("region", { name: /injections/ });
+    expect(within(preview).getByRole("status")).toHaveTextContent(ATLAS_UNCHECKED);
+    expect(within(preview).getByRole("button", { name: "Save planned batch" })).toBeEnabled();
+    error.mockRestore();
+  });
+});
+
+describe("Batch builder page: a fresh demo (ASTR11)", () => {
+  beforeEach(() => { jar.clear(); });
+
+  it("offers the example studies' samples and flags the seeded Atlas sample ORD044-S001", async () => {
+    render(await page());
+    const box = screen.getByRole("checkbox", { name: /ORD044-S001/ });
+    expect(box).toBeEnabled();
+    expect(box.closest("label")).toHaveTextContent(ATLAS_NOTE);
+    expect(screen.getByRole("checkbox", { name: /ORD044-S002/ }).closest("label")).not.toHaveTextContent(ATLAS_NOTE);
+  });
+
+  it("warns above the save when ORD044-S001 is chosen", async () => {
+    render(await page({ preview: "1", panelId: "Panel A · broad lipidome", sample: ["ORD044-S001", "ORD044-S002"], blanksAtStart: "1", pooledQcEvery: "0", seed: "syn" }));
+    const preview = screen.getByRole("region", { name: /injections/ });
+    expect(within(preview).getByRole("status")).toHaveTextContent("1 selected sample is also marked for the Behaviour Atlas: ORD044-S001.");
   });
 });

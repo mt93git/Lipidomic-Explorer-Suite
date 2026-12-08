@@ -6,8 +6,8 @@ import { PlateMap } from "@/components/plate-map";
 import { SequenceTable } from "@/components/sequence-table";
 import { StatTiles } from "@/components/stat-tiles";
 import styles from "@/components/batch-plan.module.css";
-import { ATLAS_NOTE, atlasWarning, formatRunTime, parseBuilderForm, planBatch, planKey, PLATE, problemText, type BuilderErrors, type BuilderSample, type BuilderValues } from "@/lib/batch-builder";
-import { listBuilderSamples } from "@/lib/data/batches";
+import { ATLAS_NOTE, ATLAS_UNCHECKED, atlasWarning, formatRunTime, parseBuilderForm, planBatch, planKey, PLATE, problemText, type BuilderErrors, type BuilderSample, type BuilderValues } from "@/lib/batch-builder";
+import { listBuilderChoices } from "@/lib/data/batches";
 import { activeBuilderDefaults } from "@/lib/data/instrument-profiles";
 import { listPanels } from "@/lib/data/orders";
 import { LAB_TIME_ZONE } from "@/lib/lab-time";
@@ -54,7 +54,7 @@ function groupByOrder(samples: BuilderSample[]) {
 export default async function BatchBuilderPage({ searchParams }: { searchParams: Promise<Params> }) {
   await requireWorkspace("staff");
   const search = searchOf(await searchParams);
-  const [samples, panels, defaults] = await Promise.all([listBuilderSamples(), listPanels(), activeBuilderDefaults()]);
+  const [{ samples, atlasChecked }, panels, defaults] = await Promise.all([listBuilderChoices(), listPanels(), activeBuilderDefaults()]);
   const previewing = search.has("preview");
   const parsed = previewing ? parseBuilderForm(search, samples, defaults) : null;
   const plan = parsed?.ok ? planBatch(parsed.value, samples) : null;
@@ -92,6 +92,8 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
       <section className="panel" aria-labelledby="pick-title">
         <div className="panel-heading"><div><div className="eyebrow">Samples</div><h2 id="pick-title">Choose the samples</h2></div>
           <Link className="button secondary" href={`/batch-builder?${groupByOrder(samples).map(([code]) => `order=${code}`).join("&")}`}>Select all</Link></div>
+        {/* ASTR7: the Atlas marks could not be read; the builder and the save still work. */}
+        {!atlasChecked && <p className="notice warning" role="status">⚠ {ATLAS_UNCHECKED}</p>}
         <div id="batch-samples" tabIndex={-1} aria-describedby={errors.samples ? "batch-samples-error" : undefined}>
           {groupByOrder(samples).map(([code, list]) => <fieldset key={code} className={styles.pickGroup}>
             <legend><span className="mono">{code}</span> · {list[0].clientName} · {plural(list.length, "sample")}</legend>
@@ -195,7 +197,7 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
       <PlateMap injections={plan.injections} clients={new Map(samples.map(sample => [sample.orderCode, sample.clientName]))} />
       <h3>Sequence</h3>
       <SequenceTable label="Sequence preview" rows={plan.injections} detail={row => { const sample = row.aliquot_id ? byId.get(row.aliquot_id) : null; return sample ? `${sample.fullName} · ${sample.clientName}` : "—"; }} />
-      {atlas && <p className="notice warning" role="status">⚠ {atlas}</p>}
+      {!atlasChecked ? <p className="notice warning" role="status">⚠ {ATLAS_UNCHECKED}</p> : atlas && <p className="notice warning" role="status">⚠ {atlas}</p>}
       <ActionForm action={saveBatchAction} submit="Save planned batch" pendingLabel="Saving…" className="form-actions">
         <Carried values={parsed.value} />
         <input type="hidden" name="plan" value={planKey(plan.injections)} />
