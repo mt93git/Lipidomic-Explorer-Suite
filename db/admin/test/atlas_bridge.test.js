@@ -752,6 +752,10 @@ test('registration, order linking and clinical import retain their 0050 outcomes
 
   async function outcomes(database) {
     await database.query('INSERT INTO admin.visit(id, client_id, patient_id) VALUES ($1, $2, $3)', [pending, C.A, id(116)]);
+    // 0066 dates a patient's ONLY pending tube (or the one received on the order's day) instead of creating the order's
+    // dated visit (one_draw_one_visit.test.js). A second pending tube without a date keeps this comparison on the
+    // outcomes 0051 must not change: with two candidates nothing is guessed, as before 0066.
+    await database.query('INSERT INTO admin.visit(client_id, patient_id) VALUES ($1, $2)', [C.A, id(116)]);
     await database.query('UPDATE admin.sample SET visit_id = $1 WHERE id = $2', [pending, id(104)]);
     await database.query(`INSERT INTO admin.sample_destination(client_id, sample_id, destination, marked_by)
       VALUES ($1, $2, 'behaviour_atlas', $3)`, [C.A, id(104), U.operator]);

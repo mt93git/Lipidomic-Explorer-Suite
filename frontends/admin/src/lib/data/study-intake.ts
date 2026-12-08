@@ -245,13 +245,20 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     // A live patient stored only as the bare number: the database's own words, and Confirm a new person on the page.
     if (answer.error?.hint === "person_bare_number") throw new NewPersonConfirmError(answer.error.message);
     if (answer.error) throw new DataError(refusalMessage(answer.error));
-    const row = answer.data as { patient_id: string; visit_id: string; patient_created: boolean; visit_created: boolean; received_on?: string | null; tube_token?: string | null; tube_issue?: string | null };
+    const row = answer.data as { patient_id: string; visit_id: string; patient_created: boolean; visit_created: boolean; received_on?: string | null; tube_token?: string | null; tube_issue?: string | null; archived?: boolean };
+    // ASTR2 (0067): the first answer of a retried reception whose tube was merged or archived since, or a tube no longer
+    // live when read back: its token and label are never offered, and nothing more is written on it.
+    const gone = (): TubeResult => ({ patient: null, day, patientCreated: row.patient_created, visitCreated: row.visit_created, archived: true,
+      receivedOn: null, token: null, issue: null, requestedFor: null, readBack: false, storedCode: null });
+    if (row.archived === true) return gone();
     // The receipt comes from ONE read of what the database stored: the visit's date, token, issue and requests with its
     // patient's code as stored (review round 2, A22: never the date of the call mixed with requests read later). When
     // that read fails, the receipt has only the call's own answer: no patient code (never the typed one), no requests,
     // no file name, and it says the tube was saved (review A4, S4).
-    const read = await db.from("visit").select("received_on, tube_token, tube_issue, requested_for, patient:patient(code)").eq("id", row.visit_id).maybeSingle()
+    // ASTR2: only a live tube (archived_at null); a read that answers no row means it was merged or archived since.
+    const read = await db.from("visit").select("received_on, tube_token, tube_issue, requested_for, patient:patient(code)").eq("id", row.visit_id).is("archived_at", null).maybeSingle()
       .then(result => result, () => ({ data: null, error: { message: "unreadable" } }));
+    if (!read.error && !read.data) return gone();
     const stored = (read.error ? null : read.data) as { received_on?: unknown; tube_token?: unknown; tube_issue?: unknown; requested_for?: unknown; patient?: { code?: unknown } | null } | null;
     // The comment already on the visit (a second reception): the lab-only admin.visit_comment (0054); unreadable, none.
     const noted = await db.from("visit_comment").select("comment, comment_by, comment_at").eq("visit_id", row.visit_id).maybeSingle()

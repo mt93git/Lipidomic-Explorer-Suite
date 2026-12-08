@@ -66,9 +66,10 @@ describe("demo mode", () => {
       sample("donor_live", "D-005", "D7", "live PMN"), sample("syn_live", "SYN-003", "D7", "live PMN"),
     ] };
     expect(await redirected(registerSamplesAction({}, payload))).toEqual({
-      // Both day 7 visits are created by the link, without a reception date (0051 gives assign_order_visits none), so
-      // the automatic path cannot request them. 0064: D-005 has an Atlas label (Donor-5), so its reason is the date too.
-      redirect: `/sample-registry?order=ORD043&saved=2&linked=2&visits=2&noday=0&nopatient=0&atlasskip=${encodeURIComponent("date.ORD043-S001,date.ORD043-S002")}`,
+      // SYN-003's day 7 visit is created by the link, without a reception date (0051 gives assign_order_visits none), so
+      // the automatic path cannot request it. 0066 (ASTR6): a donor's tube has no day, so D-005's sample goes to a new
+      // tube without a day, which the automatic path leaves alone without a reason (as auto_mark_atlas_samples does).
+      redirect: `/sample-registry?order=ORD043&saved=2&linked=2&visits=2&noday=0&nopatient=0&atlasskip=${encodeURIComponent("date.ORD043-S002")}`,
     });
     const marks = (await getStudyOverview("STD003"))!.samples.map(item => [item.code, item.atlas]);
     expect(marks).toEqual([["ORD043-S001", false], ["ORD043-S002", false]]);
@@ -117,11 +118,13 @@ describe("live mode", () => {
       sample: [
         { id: "x-1", sample_code: "ORD061-S001", order_id: "o-1", visit_id: "v-1", archived_at: null, matrix: "live PMN" },
         { id: "x-2", order_id: "o-1", visit_id: "v-1", archived_at: null, matrix: "neutrophils" },
-        { id: "x-3", order_id: "o-1", visit_id: null, archived_at: null, matrix: "live neutrophils" },
+        { id: "x-3", sample_code: "ORD061-S003", order_id: "o-1", visit_id: null, archived_at: null, matrix: "live neutrophils", sample_number: 3, time_point_term: "Crisis" },
       ],
     });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: db.from }) } as never);
-    expect(await getOrderStudy("ORD061")).toEqual({ study: { id: "s-1", clientId: "c-1", code: "STD004", title: "Synthetic follow-up" }, choices: [{ id: "s-1", clientId: "c-1", code: "STD004", title: "Synthetic follow-up" }], linked: { samples: 2, visits: 1 } });
+    // 0066 (risk 13): the order's sample without a visit is listed for "Link again".
+    expect(await getOrderStudy("ORD061")).toEqual({ study: { id: "s-1", clientId: "c-1", code: "STD004", title: "Synthetic follow-up" }, choices: [{ id: "s-1", clientId: "c-1", code: "STD004", title: "Synthetic follow-up" }], linked: { samples: 2, visits: 1 },
+      unlinked: [{ code: "ORD061-S003", patientTerm: null, timePointTerm: "Crisis" }] });
     rpc.mockResolvedValueOnce({ data: { linked: 2, visits: 1, patients_created: 1, visits_created: 1, without_day: [{ sample_code: "ORD061-S003", time_point_term: "Crisis" }], without_patient: [] }, error: null });
     rpc.mockResolvedValueOnce({ data: { marked: 0, skipped: [{ sample_id: "x-1", reason: "The patient code is not an Atlas bridge code" }] }, error: null });
     expect(await assignOrderVisits("ORD061")).toEqual({
@@ -333,7 +336,7 @@ describe("receive a tube, live (0051)", () => {
     tube_issue: "00000000-0000-4000-8000-000000000051" }, error: null };
   // A read that the database refuses, for one table.
   const failing = (table: string, tables: ReturnType<typeof fakePostgrest>) => (name: string) => name !== table ? tables.from(name) : {
-    select() { return this; }, eq() { return this; }, maybeSingle() { return this; },
+    select() { return this; }, eq() { return this; }, is() { return this; }, maybeSingle() { return this; },
     then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data: null, error: { code: "42501", message: "permission denied for table synthetic" } }).then(resolve),
   };
 

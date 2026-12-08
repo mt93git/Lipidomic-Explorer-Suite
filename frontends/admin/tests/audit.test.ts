@@ -101,6 +101,14 @@ describe("auditSummary: one human line per event", () => {
     expect(auditEntities).toContainEqual({ value: "audit_export", label: "Audit log export" });
   });
 
+  it("names a tube dated by hand and two tubes merged (0066); listed in the entity menu", () => {
+    expect(auditSummary(event({ entity: "visit_day", entityId: null, after: { day: 5, reason: "Synthetic reason text" } }), ctx)).toBe("Tube dated by hand: day 5");
+    expect(auditSummary(event({ entity: "visit_merge", entityId: null, after: { day: 7, samples_moved: 2, reason: "Synthetic reason text" } }), ctx)).toBe("Two tubes merged (2 samples moved), day 7");
+    expect(auditSummary(event({ entity: "visit_merge", entityId: null, after: { day: null, samples_moved: 1 } }), ctx)).toBe("Two tubes merged (1 sample moved)");
+    expect(auditEntities).toContainEqual({ value: "visit_day", label: "Tube day set by hand" });
+    expect(auditEntities).toContainEqual({ value: "visit_merge", label: "Tubes merged" });
+  });
+
   it("reads the client's Nexo switches as on/off in the changed fields", () => {
     const cedar = { name: "Example Cedar", nexo_access: false, members_prepare: false };
     expect(auditChanges(event({ entity: "client", action: "UPDATE", before: cedar, after: { ...cedar, nexo_access: true } }), ctx)).toEqual([{ field: "Nexo access", before: "off", after: "on" }]);

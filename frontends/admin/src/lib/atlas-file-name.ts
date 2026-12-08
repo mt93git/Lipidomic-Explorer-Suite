@@ -18,8 +18,20 @@ export const ATLAS_MAX_ID = 40;
 // a typographic dash, a middle dot, a space, an underscore...). The one check of every text field and name of these
 // screens (review round 2, A9 and A10).
 export function looksLikeRecordNumber(text: string | null | undefined): boolean {
-  return /\p{Nd}{7}/u.test((text ?? "").normalize("NFKC").replace(/[^\p{L}\p{Nd}]+/gu, ""));
+  return /\p{Nd}{7}/u.test(folded(text));
 }
+const folded = (text: string | null | undefined) => (text ?? "").normalize("NFKC").replace(/[^\p{L}\p{Nd}]+/gu, "");
+// admin.is_long_bare_number (0061): a bare number of five digits or more once folded as above ("00031", "12 345").
+export function isLongBareNumber(text: string | null | undefined): boolean {
+  return /^\p{Nd}{5,}$/u.test(folded(text));
+}
+// admin.refuses_patient_code (0061): a text that never creates or links a patient.
+export const refusesPatientCode = (text: string | null | undefined): boolean => looksLikeRecordNumber(text) || isLongBareNumber(text);
+// ASTR7: a sample's term as a page shows it (as admin.shown_term, 0067): never one that looks like a record number,
+// and for a patient term never one the database refuses as a patient code. The term stays on the sample.
+export const RECORD_NUMBER_HIDDEN = "hidden: it looks like a record number";
+export const shownTerm = (term: string | null | undefined): string | null => term == null ? null : looksLikeRecordNumber(term) ? RECORD_NUMBER_HIDDEN : term;
+export const shownPatientTerm = (term: string | null | undefined): string | null => term == null ? null : refusesPatientCode(term) ? RECORD_NUMBER_HIDDEN : term;
 // A value as a message may repeat it: never one that looks like a record number.
 const quoted = (text: string, otherwise: string) => looksLikeRecordNumber(text) ? otherwise : text;
 

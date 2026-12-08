@@ -33,13 +33,14 @@ export const AUDIT_PAGE_SIZE = 50;
 // order the menu lists them. (admin.notification_log, 0028, is its own append-only record and is not audited.) Plus
 // activation_email (0029): no table, a row written by admin.record_activation_email when an activation email was sent.
 // audit_export (0042): no table, a row written by admin.record_audit_export each time Export CSV is downloaded.
+// visit_day and visit_merge (0066): no table, a row written by admin.set_visit_day and admin.merge_visits with the reason.
 const entityLabels: Record<string, string> = {
   order: "Order", shipment: "Shipment", sample: "Sample", aliquot: "Aliquot", box_position: "Box position", exclusion: "Exclusion",
   batch: "Batch", batch_version: "Batch version", injection: "Injection", result_file: "Results file", name_map: "Name dictionary entry",
   dataset: "Dataset", signature: "Signature", release_policy: "Release policy", shipping_instructions: "Shipping instructions", client_contact: "Contact for clients", job: "Job",
   client: "Client", client_member: "Client member", lab_staff: "Lab staff", instrument: "Instrument", panel: "Panel",
   access_request: "Access request", deliverable: "Deliverable", notification_pref: "Email notification", activation_email: "Activation email",
-  audit_export: "Audit log export",
+  audit_export: "Audit log export", visit_day: "Tube day set by hand", visit_merge: "Tubes merged",
 };
 export const auditEntities = Object.entries(entityLabels).map(([value, label]) => ({ value, label }));
 
@@ -103,6 +104,8 @@ function specific(event: AuditEvent, ctx: AuditContext): string | null {
       const filter = [text(row.entity) ? `entity ${entityLabel(row.entity as string).toLowerCase()}` : null, text(row.order)].filter(Boolean);
       return `Audit log exported: ${[rows, ...(filter.length ? filter : ["all events"])].join(", ")}`;
     }
+    case "visit_day": return typeof row.day === "number" ? `Tube dated by hand: day ${row.day}` : "Tube dated by hand";
+    case "visit_merge": return `Two tubes merged${typeof row.samples_moved === "number" ? ` (${plural(row.samples_moved, "sample")} moved)` : ""}${typeof row.day === "number" ? `, day ${row.day}` : ""}`;
     case "access_request": {
       const name = typeof row.number === "number" ? `Access request ${accessReference(row.number)}` : "Access request";
       if (insert) return `${name} received`;

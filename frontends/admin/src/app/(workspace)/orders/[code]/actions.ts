@@ -3,10 +3,12 @@
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { answerOrderRequest } from "@/lib/data/order-requests";
 import { confirmDeliverable, retireDeliverable, setDeliverableVisibility } from "@/lib/data/deliverables";
-import { addOrderToStudy } from "@/lib/data/studies";
+import { revalidatePath } from "next/cache";
+import { addOrderToStudy, assignOrderVisits } from "@/lib/data/studies";
 import { parseDeclineReason } from "@/lib/order-request";
 import { DataError } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
+import { relinkMessage } from "@/lib/study";
 
 export type AnswerState = { error?: string; reason?: string; title?: string };
 const CODE = /^ORD\d{3,}$/;
@@ -90,4 +92,25 @@ export async function addToStudyAction(_previous: StudyState, form: FormData): P
     await addOrderToStudy(code, studyId ? { studyId } : { title });
     return `/orders/${code}?added=study`;
   }, { title });
+}
+
+// "Link again" (0066, risk 13): the order's samples not linked to a visit (a link that failed after a save, or a refused
+// sample) are linked again with admin.assign_order_visits for this order (lab writers; the database checks the role
+// again). The answer says what the link did; the list on the page is read again.
+export type RelinkState = { error?: string; done?: string };
+export async function relinkOrderAction(_previous: RelinkState, form: FormData): Promise<RelinkState> {
+  const session = await getAppSession();
+  if (!session) return redirectAfterAction("/sign-in");
+  if (session.view !== "staff") return redirectAfterAction("/client/home");
+  const code = String(form.get("code") ?? "");
+  if (!CODE.test(code)) return { error: "That order code is not valid." };
+  try {
+    const report = await assignOrderVisits(code);
+    if (!report) return { error: `Order ${code} is not in a study: there is nothing to link.` };
+    revalidatePath(`/orders/${code}`);
+    return { done: relinkMessage(report) };
+  } catch (error) {
+    if (error instanceof DataError) return { error: error.message };
+    throw error;
+  }
 }
