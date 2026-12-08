@@ -289,9 +289,12 @@ test('atlas_expectations() is identical before and after 0061 on existing data, 
   const before = (await one('SELECT admin.atlas_expectations() AS r')).r;
   expect(before.count).toBe(4);
   const people = (await db.query('SELECT id, code, archived_at FROM admin.patient ORDER BY id')).rows;
-  await applyMigrations(db, '0061');
+  await applyMigrations(db, '0061', '0066');
   expect((await one('SELECT admin.atlas_expectations() AS r')).r).toEqual(before);
   expect((await db.query('SELECT id, code, archived_at FROM admin.patient ORDER BY id')).rows).toEqual(people);
+  // 0066 (F2) adds only the key conditions to each row ([] here: no visit has registered conditions).
+  await applyMigrations(db, '0066');
+  expect((await one('SELECT admin.atlas_expectations() AS r')).r).toEqual({ ...before, rows: before.rows.map((row) => ({ ...row, conditions: [] })) });
 });
 
 test('finding 9: the comment RPC refuses a seven-digit run split by a control character, as the browser does', async () => {
