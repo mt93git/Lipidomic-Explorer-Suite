@@ -72,6 +72,13 @@ step() {  # name command...: run in a subshell, log everything, stop at the firs
   ( "$@" ) >> $LOG 2>&1 || fail "$name"
 }
 
+# A migration outcome that left migrations-applied unreliable (migrate: unlisted or unknown) stops every deploy until
+# someone checks the database, fixes the list and deletes the file. Said again, without a new alert.
+if [ -f $A/migrations-blocked ]; then
+  status broken "deploys stopped: $(head -1 $A/migrations-blocked); fix migrations-applied, then remove migrations-blocked"
+  exit 0
+fi
+
 # Production: only what staging already runs.
 if [ "$ENV_NAME" = production ] && ! grep -qx "$SHA" $STAGING_STATE/deployed-list 2>/dev/null; then
   status waiting "commit ${SHA:0:8} is not on staging yet; publish a commit that staging has deployed"
@@ -144,16 +151,19 @@ fi
 
 # The new migrations go to the database in ONE transaction: a single server-side EXECUTE of all of them inside psql -1,
 # so nothing (the Atlas, for one) reads a database with half of a deploy's migrations, and a failure changes nothing.
-# The server itself refuses what cannot share one transaction: transaction commands, CONCURRENTLY, VACUUM, a psql
-# backslash command, an enum value used before its ALTER TYPE ... ADD VALUE commits. When it refuses for one of those
-# (SQLSTATE 25001 or 55P04, or "EXECUTE of transaction commands"), nothing was applied, and the deploy applies the
-# migrations one transaction each, as before. A lock is waited for 60 s at most, so the old Admin, still serving, is
-# not held up behind a long wait.
+# The function catches the error and raises it again with a marker that carries this run's random tag and the SQLSTATE,
+# so the failed statement's code is read without ambiguity (an error's CONTEXT quotes the whole script). When the
+# database refuses for a reason of EXECUTE itself, not of the SQL (25001 not in a transaction block, 55P04 an enum value
+# used before it commits, 0A000 not supported in EXECUTE: transaction commands, SELECT INTO, COPY to the client; 42601
+# at a psql backslash command), nothing was applied, and the migrations are applied one transaction each, as before.
+# So are migrations that change how SQL text is read (standard_conforming_strings, backslash_quote), because EXECUTE
+# reads the whole script before running any of it. psql ending other than 0 or 3 (connection or docker lost) leaves the
+# outcome unknown: MIGRATE_MODE=unknown, and deploys stop until someone checks. A lock is waited for 60 s at most.
 psql_mig() { docker exec -i -e PGOPTIONS='-c lock_timeout=60s' $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -q "$@"; }
 migrate() {  # after a full database backup; MIGRATE_MODE says how far it got (the caller's status)
   MIGRATE_MODE=preparing
   [ -n "$NEW_MIGRATIONS" ] || return 0
-  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz m tag files=()
+  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz m tag rc code files=() direct=""
   docker exec $ADMIN_DB pg_dumpall -U postgres | gzip > $dump || return 1
   cp $A/migrations-applied ${dump%.sql.gz}.migrations-applied || return 1   # the list that matches the dump (RESTORE-DB.md)
   mkdir -p $RUN/migrations || return 1
@@ -162,26 +172,43 @@ migrate() {  # after a full database backup; MIGRATE_MODE says how far it got (t
     files+=("$RUN/migrations/$m")
   done
   tag="lab_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"   # quotes the migrations as one string; must not occur in them
-  if grep -qF "\$$tag\$" "${files[@]}"; then echo "the quoting tag occurs in a migration"; return 1; fi
-  ( printf '%s\n' 'CREATE FUNCTION pg_temp.lab_migrations(script text) RETURNS void LANGUAGE plpgsql AS $f$ BEGIN EXECUTE script; END $f$;'
-    printf 'SELECT pg_temp.lab_migrations($%s$\n' "$tag"
-    for m in "${files[@]}"; do cat "$m" || exit 1; printf '\n' || exit 1; done
-    printf '$%s$);\n' "$tag" ) > $RUN/migrations.sql || return 1
-  MIGRATE_MODE=together
-  echo "applying in one transaction: $(echo $NEW_MIGRATIONS)"
-  if psql_mig -1 < $RUN/migrations.sql > $RUN/migrations.out 2>&1; then
-    cat $RUN/migrations.out
-    printf '%s\n' $NEW_MIGRATIONS >> $A/migrations-applied || { MIGRATE_MODE=unlisted; return 1; }
-    return 0
+  [ ${#tag} = 20 ] || return 1
+  if grep -qF "$tag" "${files[@]}"; then echo "the quoting tag occurs in a migration"; return 1; fi
+  if grep -q -i -E 'standard_conforming_strings|backslash_quote' "${files[@]}"; then
+    direct=1; echo "a migration changes how SQL text is read: one transaction each"
   fi
-  cat $RUN/migrations.out
-  grep -q -E 'ERROR:  (25001|55P04): |ERROR:  0A000: EXECUTE of transaction commands' $RUN/migrations.out || return 1
-  echo "these migrations cannot share one transaction (above); nothing was applied; one transaction each, as before"
+  if [ -z "$direct" ]; then
+    ( printf '%s\n' "CREATE FUNCTION pg_temp.lab_migrations(script text) RETURNS void LANGUAGE plpgsql AS \$f\$ BEGIN EXECUTE script; EXCEPTION WHEN OTHERS THEN RAISE EXCEPTION 'LAB_MIGRATIONS_FAILED_$tag %', SQLSTATE USING ERRCODE = SQLSTATE, DETAIL = SQLERRM; END \$f\$;" || exit 1
+      printf 'SELECT pg_temp.lab_migrations($%s$\n' "$tag" || exit 1
+      for m in "${files[@]}"; do cat "$m" || exit 1; printf '\n' || exit 1; done
+      printf '$%s$);\n' "$tag" || exit 1 ) > $RUN/migrations.sql || return 1
+    MIGRATE_MODE=together
+    echo "applying in one transaction: $(echo $NEW_MIGRATIONS)"
+    psql_mig -1 < $RUN/migrations.sql > $RUN/migrations.out 2>&1; rc=$?
+    cat $RUN/migrations.out
+    case $rc in
+      0) printf '%s\n' $NEW_MIGRATIONS >> $A/migrations-applied || { MIGRATE_MODE=unlisted; return 1; }
+         return 0 ;;
+      3) ;;
+      *) MIGRATE_MODE=unknown; return 1 ;;
+    esac
+    code=$(sed -n -E "s/^(psql:[^ ]*: )?ERROR:  [0-9A-Z]{5}: LAB_MIGRATIONS_FAILED_$tag ([0-9A-Z]{5})\$/\2/p" $RUN/migrations.out | head -1)
+    case "$code" in
+      25001|55P04|0A000) ;;
+      42601) grep -q -F 'DETAIL:  syntax error at or near "\"' $RUN/migrations.out || return 1 ;;
+      *) return 1 ;;   # the SQL itself failed (or the wrapper did): rolled back together
+    esac
+    echo "these migrations cannot run inside one EXECUTE ($code, above); nothing was applied; one transaction each, as before"
+  fi
   MIGRATE_MODE=separate
   for m in "${files[@]}"; do
     echo "applying $(basename "$m")"
-    psql_mig -1 < "$m" || return 1
-    basename "$m" >> $A/migrations-applied || { MIGRATE_MODE=unlisted; return 1; }
+    psql_mig -1 < "$m"; rc=$?
+    case $rc in
+      0) basename "$m" >> $A/migrations-applied || { MIGRATE_MODE=unlisted; return 1; } ;;
+      3) return 1 ;;
+      *) MIGRATE_MODE=unknown; return 1 ;;
+    esac
   done
 }
 mkdir -p $ROOT/db-backups
@@ -192,7 +219,11 @@ if ! migrate >> $LOG 2>&1; then
   case "$MIGRATE_MODE" in
     preparing) status failed "the migrations could not be prepared (backup or reading them); the database did not change" $LOG ;;
     together) status failed "the migrations failed and were rolled back together; the database did not change" $LOG ;;
-    unlisted) status broken "the migrations were applied but could not be added to migrations-applied: add them by hand before any deploy" $LOG ;;
+    unlisted|unknown)
+      if [ "$MIGRATE_MODE" = unlisted ]; then why="the migrations were applied but could not be added to migrations-applied"
+      else why="the database's answer to the migrations was lost: they may or may not have been applied"; fi
+      printf '%s\n%s\n' "$why (commit ${SHA:0:8}: $(echo $NEW_MIGRATIONS))" "check the database, fix migrations-applied, then delete this file" > $A/migrations-blocked
+      status broken "$why; deploys are stopped until migrations-applied is checked and migrations-blocked is removed" $LOG ;;
     *) status broken "a database migration failed; nothing else was deployed (database backup in db-backups)" $LOG ;;
   esac
   cleanup; exit 1

@@ -28,14 +28,15 @@ Every 5 minutes, for each environment, `autodeploy.sh <env>`:
    If a backup of the live code fails, nothing is deployed.
 6. **Applies new Admin migrations** (`db/admin/migrations`): all of the deploy's new migrations in ONE transaction (one
    server-side `EXECUTE` of all of them inside `psql -1`), so nothing, the Atlas for one, reads a database with half of
-   them, and a failure changes nothing (*failed*). The database itself refuses what cannot share a transaction
-   (transaction commands, CONCURRENTLY, VACUUM, a psql backslash command, an enum value used before its ADD VALUE
-   commits); then nothing was applied, and the deploy applies them one transaction each, as before, and says so in its
-   log (a failure there can leave some applied: *broken*). A lock is waited for 60 s at most. If the migrations were
-   applied but `migrations-applied` could not be written, the status says *broken* and names the fix. Production
-   applies only migrations that staging applied.
-   It needs `~/lab-deploy/<env>/migrations-applied` (the migrations that database already has): without it the run stops.
-   Each pre-migration dump gets a copy of that list next to it (`<env>-<time>-before-<sha>.migrations-applied`).
+   them, and a failure changes nothing (*failed*). When the database refuses because of `EXECUTE` itself rather than
+   the SQL (a statement that cannot run in a transaction block, an enum value used before its ADD VALUE commits,
+   transaction commands, SELECT INTO, COPY to the client, a psql backslash command), nothing was applied, and the
+   deploy applies them one transaction each, as before, and says so in its log (a failure there can leave some
+   applied: *broken*). Migrations that change how SQL text is read (`standard_conforming_strings`, `backslash_quote`)
+   go one transaction each from the start. A lock is waited for 60 s at most. If the migrations were applied but
+   `migrations-applied` could not be written, or the database's answer was lost, the status says *broken* and
+   `~/lab-deploy/<env>/migrations-blocked` stops every later deploy until someone checks the database, fixes the list
+   and deletes that file. Production applies only migrations that staging applied.
 7. **Deploys:**
    - Nexo: API, collaboration service and client;
    - Admin: rebuilt with the environment's settings.
