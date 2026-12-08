@@ -289,3 +289,38 @@ allocating, and load the Cells and Background sheets lazily, only when a cell ro
 largest workbook the contract allows stays under 1.5 GiB resident in the API process. If that cannot be met at 1,000
 samples, the P4 fix reports the largest sample count that meets it; the coordinator then lowers the workbook limit in
 `behaviour-dataset.md` (and the Admin build refuses above it).
+
+# G6: P4 decisions after the second Sol and Astra reviews (coordinator, 2026-12-08)
+
+Round 2 of P4 (fix 2: c204046d6 to 2f4717c03): Sol 27 closed, 9 partly, 15 findings (5 alta); Astra 24 closed,
+12 partly, 24 findings (17 BLOCKING) (`reviews/p4/round2/`). This is the LAST fix round for P4 (Gerardo's campaign
+rule: at most two Astra rounds per branch; only serious findings block, the rest goes to a list he decides on).
+
+1. **Scope.** Fix every finding of severity "alta" and every "media" finding that puts data, privacy, access control,
+   unsaved work or a correct number at risk, plus the "partly" round 1 findings in those categories. List every other
+   finding in `docs/integration/nexo-behaviour/FOLLOWUPS-P4.md`, one line each (id, what, why it can wait, effort
+   S/M/L).
+2. **Opening a workbook never blocks the API.** Validation of an uploaded or Admin workbook and the first load of Cells
+   and Background run outside the shared request lock, in a separate bounded R process when the production
+   environment has a package for it (check `callr` or `processx` in the image the API runs on, and say which). The
+   lock is taken only to install the ready session. One open at a time per user; a second open while one runs answers a
+   fixed 503 "busy, retry". If no background-process package is available in production, stop and report: do not
+   lower the 1,000-sample limit on your own.
+3. **Memory guard.** The soft eviction after a request never discards a dirty or leased session, lipid or behaviour,
+   including after a refused open (the same protection as the strict admission).
+4. **Exact integers on the wire.** Counts are integers in the workbook contract: serialise them exactly (no 15
+   significant digit rounding) in every route; singleton transition cells are arrays, never scalars.
+5. **Errors.** Malformed JSON syntax answers a fixed 400; a decoded value that fails validation a fixed 422; no parser
+   diagnostic or workbook text ever reaches a log, including from UTF-16 or other encodings and unhandled errors.
+6. **Listings.** A failing behaviour lookup or listing never hides or fails the lipid list (R and sidecar alike). A
+   sidecar 5xx from the behaviour lookup stays "Admin unavailable" (fail closed); a 404 is not cached as a definitive
+   denial. Client checkpoint authorisation also asks the behaviour lookup (P3 review P3SOL-6), behind the same
+   setting.
+7. **Workbook conformance.** A workbook with no sample is valid under the workbook contract (the "at least one sample"
+   rule is the P3 publication gate). Remove the reader's empty check if any remains; the coordinator aligns
+   `check.mjs` and `behaviour-dataset.md` (G2 and the empty check) in one place, so do not edit those two files.
+   Ceilings implied by sections 3.4 and 3.5 answer their own row codes (`behaviours_rows`, `transitions_rows`), not
+   `size`.
+8. **Tests.** The repository's static dependency check must pass: every optional package used by a test is guarded
+   (`requireNamespace` with SKIP and `quit(status = 0)`), including plumber in the new behaviour tests. Every fixed
+   failure gets a test that fails before the fix.
