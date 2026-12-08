@@ -62,11 +62,10 @@ clients are ignored. The user chip shows `lab_staff.display_name`, else the acco
 `user_metadata` no longer grant anything. Accounts without memberships have no client access.
 
 Sign-in is email + password against GoTrue, then the six-digit code when the account has a verified TOTP
-factor (assurance level `aal2` required); a missing or wrong code ends the partial session. Every lab-role
-account (Owner, Admin, Operator or lab Member) must have one: a lab-role session at `aal1` with no verified factor
-gets no app session (no workspace page, server action or session token) and is sent to `/two-step-setup`, which
-enrolls a TOTP factor (QR code + key, then the six-digit code; `src/lib/two-step.ts`, `src/lib/auth-service.ts`).
-Client users keep password sign-in. Lab staff land on the global pipeline; a client user lands on the client home
+factor (assurance level `aal2` required); a missing or wrong code ends the partial session. Two-step sign-in is off
+for everyone (decision of 2026-11-11): no account, lab role or client, is made to enroll a TOTP factor, and an account
+without one signs in with its password alone (`src/lib/two-step.ts`). An account that still has a verified factor is
+asked for its code. Lab staff land on the global pipeline; a client user lands on the client home
 and may open only their clients' orders.
 
 ## Scheduled results check
@@ -75,14 +74,14 @@ The "No results TXT N days after acquisition" email runs from `POST /api/cron/re
 (`src/app/api/cron/results-missing/route.ts`), protected by `Authorization: Bearer <ADMIN_CRON_SECRET>`: without
 `ADMIN_CRON_SECRET` in the environment the route answers 404, with a wrong secret 401. An hourly systemd user timer
 that calls it is in `frontends/deploy/results-check` (example, not installed). Opening the Pipeline still runs the
-same check at most every 10 minutes. An order is marked sent only after its email went out (or nobody was to be
-emailed); a failed send is retried by a later run (0040).
+same check at most every 10 minutes. An order is marked sent only after at least one of its emails went out; a failed
+send, or emails skipped because sending is off or the address is not allowed, leave it due, and a later run tries again
+once its 15-minute claim has run out (0040).
 
 ## Screens and routes
 
 - `/sign-in`, `/choose-client`: password/TOTP sign-in, demo entry, and validated client selection. `next` is
   followed only for an invitation link (`/invite/<64 hex>`).
-- `/two-step-setup`: first enrollment of an app authenticator for a lab-role account without one (above).
 - `/pipeline`: the lab's home. A global, all-clients overview: six attention tiles that act as filters
   (blocked, ready, awaiting checks, on the instrument, waiting for results, released this week), a
   per-client strip (open and blocked counts, multi-select), stage/panel/owner menus, free-text search
@@ -142,7 +141,7 @@ emailed); a failed send is retried by a later run (0040).
 - `/invite/[token]` (public, no session): who is invited for what (`invitation_preview` with the anon key); the
   person sets a password (at least 12 characters); the server creates the account with
   `SUPABASE_SERVICE_ROLE_KEY` (server-only, `src/lib/supabase/service.ts`) and calls `accept_invitation`, removing
-  the account again if accepting fails; then **Sign in →**. Lab staff then sign in and enroll two-step on first use.
+  the account again if accepting fails; then **Sign in →**. Two-step sign-in is off (above): nobody enrolls on first use.
   If that removal fails too, the server logs it (ids and messages, never the password) and the person is told to
   contact the lab. An email that already has an account (`has_account` in the preview, including one left by a
   failed removal) is asked to sign in (returning to the link) and accepts with one button: `accept_my_invitation`
