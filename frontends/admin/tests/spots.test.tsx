@@ -71,7 +71,7 @@ describe("the three illustrations", () => {
   });
 
   it("are 200 px on a desktop and 150 px on a phone, and the theme shows one drawing (print stays light)", () => {
-    const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
+    const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8").replace(/\r\n/g, "\n");
     const part = css.slice(css.indexOf("/* Step 4 of the prototype plan (2026-12-04): the three small illustrations"));
     expect(part).toMatch(/\n\.spot \{[^}]*width: 200px;/);
     expect(part).toMatch(/@media \(max-width: 760px\) \{\n {2}\.spot \{ width: 150px; \}/);

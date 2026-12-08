@@ -2,7 +2,7 @@
 // the 4 December sweep measured 10 px text inside the page on 199 of 223 screenshots, a median of 30 controls under
 // 44 px per phone screen, and 13 px check boxes.
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const src = resolve(process.cwd(), "src");
@@ -24,7 +24,7 @@ describe("type scale", () => {
   it("no stylesheet sets a font size under 13 px, except the ADMIN and CLIENT PORTAL badge at 12 px and the printed box map", () => {
     const small = cssFiles(src).flatMap(file => rules(readFileSync(file, "utf8")).flatMap(({ selector, body }) =>
       [...body.matchAll(/font-size: *([0-9.]+)px/g)].map(match => Number(match[1]))
-        .filter(size => size < 13).map(size => `${relative(src, file)} ${selector} ${size}`)));
+        .filter(size => size < 13).map(size => `${relative(src, file).split(sep).join("/")} ${selector} ${size}`)));
     // The box map is printed on paper and keeps the sizes that fit 81 positions on a page.
     expect(small).toEqual(["app/(workspace)/storage/print/print.module.css .position 11", "app/(workspace)/storage/print/print.module.css .code 9", "app/globals.css .badge 12"]);
   });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 
@@ -25,7 +25,7 @@ const importsOf = (path: string) => [...read(path).matchAll(/(?:import|export)[^
 
 test("the service-role key is read only in supabase/service.ts, which is server-only, and never under a public name", () => {
   expect(read(service).trimStart().startsWith('import "server-only";')).toBe(true);
-  const readers = sources.filter(path => read(path).includes("SUPABASE_SERVICE_ROLE_KEY")).map(path => relative(src, path));
+  const readers = sources.filter(path => read(path).includes("SUPABASE_SERVICE_ROLE_KEY")).map(path => relative(src, path).split(sep).join("/"));
   expect(readers).toEqual(["lib/supabase/service.ts"]);
   expect(sources.filter(path => /NEXT_PUBLIC_[A-Z_]*SERVICE/.test(read(path)))).toEqual([]);
 });

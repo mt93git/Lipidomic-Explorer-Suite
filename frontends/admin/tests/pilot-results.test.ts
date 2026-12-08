@@ -10,7 +10,7 @@ import { resultsForBatch } from "../e2e/live/pilot-results.mjs";
 
 // The pilot (e2e/live/pilot.spec.ts) uploads the synthetic SCIEX export renamed to the injections of the batch it
 // planned: Unknown columns by sample code (through the bench sheet's FullName), controls by the batch's own names.
-const fixture = readFileSync(join(__dirname, "../../../packages/admin-ingest/test/fixtures/sciex-synthetic.txt"), "utf8");
+const fixture = readFileSync(join(__dirname, "../../../packages/admin-ingest/test/fixtures/sciex-synthetic.txt"), "utf8").replace(/\r\n/g, "\n");
 const unknown = (seq: number, code: string, fullName: string, vial: string): Injection =>
   ({ seq, sample_type: "Unknown", sample_name: code, FullName: fullName, client_id: "client-1", aliquot_id: `sample-${seq}`, plate: "Plate 1", vial });
 const control = (seq: number, sample_type: "Blank" | "Quality Control", sample_name: string, vial: string): Injection =>
