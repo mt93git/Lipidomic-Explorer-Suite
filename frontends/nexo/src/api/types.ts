@@ -83,6 +83,7 @@ export type DatasetKind = 'lipidomics' | 'behaviour';
  *  a newer Admin adds, or an explicit null), never passed on as if it were one of the known kinds. */
 export type ListedDatasetKind = DatasetKind | 'other';
 /** A session prepared from a released Admin dataset: a checkpoint session plus where it came from. datasetKind: absent is
- *  lipidomics (a lipidomics session is answered exactly as before phase 1). Not the API session field kind (legacy or collab). */
-export interface DatasetSession extends Session { dataset: { availableSamples?: string[]; sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number; datasetKind?: DatasetKind } }
+ *  lipidomics (a lipidomics session is answered exactly as before phase 1); read as the list reads it (unknown values 'other').
+ *  Not the API session field kind (legacy or collab). */
+export interface DatasetSession extends Session { dataset: { availableSamples?: string[]; sha256?: string; format?: number; settings?: DatasetSettings; adminDatasetId: string; orderCode: string; version: number; datasetKind?: ListedDatasetKind } }
 export type DatasetOpen = { status: 'choices'; choices: PreparationChoices } | { status: 'ready'; session: DatasetSession };

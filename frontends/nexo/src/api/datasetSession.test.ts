@@ -40,10 +40,11 @@ describe('interpretDatasetResponse', () => {
   const kindRefusal = { error: 'unprocessable', reason: 'kind_not_supported', message: 'This dataset is not a lipidomics dataset. Nexo cannot open this kind of dataset yet.' };
   it('says plainly, from its own strings, that a dataset of another kind is not opened (422 kind_not_supported)', () => {
     expect(() => interpretDatasetResponse(422, kindRefusal)).toThrow(expect.objectContaining({ code: 'kind_not_supported', message: d.kindNotSupported }));
-    expect(d.kindNotSupported).toMatch(/lipidomics/);
+    expect(d.kindNotSupported).toMatch(/can’t be opened in Nexo yet/);
     expect(d.kindNotSupported).toMatch(/nothing was opened/);
-    // The same sentence for every kind the API refuses (behaviour, proteomics, an explicit null): it names none of them.
-    expect(d.kindNotSupported).not.toMatch(/behaviou?r|proteom/i);
+    // The same sentence for every kind the API refuses (behaviour, proteomics, an explicit null): it names no kind at all,
+    // not even the one Nexo opens.
+    expect(d.kindNotSupported).not.toMatch(/lipid|behaviou?r|proteom|kind/i);
   });
   it('turns a 401 into the sign-in request', () => {
     expect(() => interpretDatasetResponse(401, { error: 'admin_auth_required', message: 'x' })).toThrow(AdminSignInRequired);
@@ -66,9 +67,34 @@ describe('dataset kind (decision G1)', () => {
   it('is datasetKind, lipidomics or behaviour, optional on the dataset session and a session; a released row may also say other (absent: lipidomics)', () => {
     expectTypeOf<DatasetKind>().toEqualTypeOf<'lipidomics' | 'behaviour'>();
     expectTypeOf<ListedDatasetKind>().toEqualTypeOf<'lipidomics' | 'behaviour' | 'other'>();
-    expectTypeOf<DatasetSession['dataset']['datasetKind']>().toEqualTypeOf<DatasetKind | undefined>();
-    expectTypeOf<NonNullable<Session['dataset']>['datasetKind']>().toEqualTypeOf<DatasetKind | undefined>();
+    // Checked by tsc (npx tsc --noEmit); plain vitest does not check types, so the cases below check the values at run time.
+    expectTypeOf<DatasetSession['dataset']['datasetKind']>().toEqualTypeOf<ListedDatasetKind | undefined>();
+    expectTypeOf<NonNullable<Session['dataset']>['datasetKind']>().toEqualTypeOf<ListedDatasetKind | undefined>();
     expectTypeOf<ReleasedDataset['datasetKind']>().toEqualTypeOf<ListedDatasetKind | undefined>();
+  });
+  // A 2xx session goes through the list's decoder (listedKind, datasetsList.ts): a kind Nexo knows as it is, any other
+  // value (another kind, null, a number) 'other'; a session without datasetKind (lipidomics, as before phase 1) stays without it.
+  const opened = (datasetKind: unknown) => interpretDatasetResponse(200, { sessionId: 's', design, dataset: { orderCode: 'ORD041', version: 1, datasetKind } });
+  const kindOf = (open: ReturnType<typeof interpretDatasetResponse>) => open.status === 'ready' ? open.session.dataset.datasetKind : 'not ready';
+  it.each([
+    ['lipidomics', 'lipidomics'], ['behaviour', 'behaviour'], ['proteomics', 'other'], [null, 'other'], [3, 'other'], ['', 'other'], [{}, 'other']
+  ] as [unknown, ListedDatasetKind][])('reads a session\'s datasetKind %j as %s', (wire, read) => {
+    expect(kindOf(opened(wire))).toBe(read);
+  });
+  it('keeps the rest of the session as it came, and a session without datasetKind without it', () => {
+    const body = { sessionId: 's', design, dataset: { orderCode: 'ORD041', version: 1, datasetKind: 'proteomics', sha256: 'x' } };
+    expect(interpretDatasetResponse(200, body)).toStrictEqual({ status: 'ready', session: { ...body, dataset: { ...body.dataset, datasetKind: 'other' } } });
+    expect(body.dataset.datasetKind).toBe('proteomics');
+    const plain = { sessionId: 's', design, dataset: { orderCode: 'ORD041', version: 1 } };
+    const read = interpretDatasetResponse(200, plain);
+    expect(read).toStrictEqual({ status: 'ready', session: plain });
+    expect(kindOf(read) === undefined && !('datasetKind' in (read.status === 'ready' ? read.session.dataset : {}))).toBe(true);
+  });
+  it('is read the same way after openDatasetSession', async () => {
+    const fetch = routes(signedIn, json(200, { sessionId: 'next', design, dataset: { orderCode: 'ORD041', version: 1, datasetKind: 3 } }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(openDatasetSession(id, { samples: ['A'] })).resolves.toMatchObject({ status: 'ready', session: { dataset: { datasetKind: 'other' } } });
+    forgetAdminToken();
   });
 });
 

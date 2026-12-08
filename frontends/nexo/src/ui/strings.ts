@@ -185,7 +185,7 @@ export const datasetStrings = {
   notFound: 'This dataset is not available to Nexo: it is not released, or it was withdrawn or superseded. Ask the lab for the current release.',
   integrityFailed: 'The dataset file does not match its signed record, so Nexo did not open it. Ask the lab to check the release.',
   unavailable: 'Nexo cannot reach the lab’s dataset store right now. Try again in a moment, or open a checkpoint.',
-  kindNotSupported: 'Nexo opens lipidomics datasets only, and this dataset is of another kind, so nothing was opened. Choose another dataset or a checkpoint.',
+  kindNotSupported: 'This dataset can’t be opened in Nexo yet, so nothing was opened. Choose another dataset or a checkpoint.',
   signedOut: 'Nexo opens lab datasets with your Admin account, and you are not signed in to Admin. Sign in, and Nexo opens this dataset again.',
   signedOutCheckpoints: 'Nexo keeps checkpoints with your Admin account, and you are not signed in to Admin. Sign in, then come back to this page.',
   signIn: 'Sign in to Admin',
