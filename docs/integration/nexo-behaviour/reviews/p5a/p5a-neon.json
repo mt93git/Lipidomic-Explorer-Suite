@@ -1,0 +1,173 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 46,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "conditionResponse pools all groups into one summary and hides per-group medians, ranges, and n < 3 warnings",
+   "evidence": "groups.ts:46-55 displays only answer.summary (line 50 medianLine(answer.summary, 'change') and line 53 summaryNote(answer.summary)) across all groups combined, ignoring per-group summaries. behaviour-dataset.md:466 specifies 'Response: per patient share(c) - share(Control) in percentage points, then median and range per group', and CONTEXT.md:149 amends /pairs to return summaries per group. In fixtures.ts:76-80, Healthy donor (n = 2) and Septic shock (n = 2) are both below 3 subjects yet trigger zero too-small notes because pooled summary.n = 4, and pooling heterogeneous groups hides opposing group responses (+6/+2 vs -5/+7). Additionally, because CONTEXT.md:149 defines summary as '(all pairs)', printing answer.summary while filtering out Diagnosis pending on line 47 risks reporting a headline n/median/range that includes excluded pending patients."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 81,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "visitTrajectories draws min-max range as T-capped error_y bars that look like confidence intervals or SEM",
+   "evidence": "visits.ts:80-82 renders the Median and range trace with Plotly error_y (symmetric: false, thickness: 1.5, width: 6) and marker symbol 'line-ew-open'. Horizontal T-bar caps (width: 6) on a connected line plot visually invite scientists to read the whiskers as +/- SEM, +/- SD, or 95% confidence intervals rather than observed min-max range, unlike dotStrip (style.ts:78-79) which uses a capless vertical segment. This directly conflicts with the no-test / no-CI presentation rule (charts.test.ts:108-109 currently locks in error_y)."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 85,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Hollow low-sample markers in dotStrip stroke light B1 yellow (#E8E654) on white (1.32:1 contrast)",
+   "evidence": "style.ts:10 defines B1 as '#E8E654' (relative luminance 0.744). In style.ts:85, hollow low-sample dots (symbol: 'circle-open') set marker.line.color to s.colour ('#E8E654' when groupDots is called for B1 at groups.ts:33-34) with no fill on a white plot background, giving a 1.32:1 contrast ratio (virtually invisible on screen/projector; B2 #5EC468 at 2.09:1, B5 #5DACF5 at 2.38:1, and B3 #C780CF at 2.90:1 also fall below WCAG 3:1 non-text contrast). charts.test.ts:28 only tests groupDots with B3, missing B1 completely."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 101,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "changeFromD0 and conditionResponse do not mark low samples and reuse hollow circles for the reference condition/D0",
+   "evidence": "BehaviourPair (types.ts:37) carries no low-sample flag for a or b, and both changeFromD0 (visits.ts:101-106) and conditionResponse (groups.ts:46-55) call pairedFigure (followUpCharts/pairedChange.ts:35-36), which draws the reference draw (D0 or Control) as 'circle-open' and the target draw as solid 'circle'. Consequently: (1) low samples (< 30 cells) are completely unmarked (e.g., PX-13 at D2 has 25 cells and low: true in fixtures.ts:29, yet appears unmarked as a solid dot in changePairs at fixtures.ts:40), violating behaviour-dataset.md:451-452; and (2) hollow circles mean 'reference draw' here while meaning 'low sample (< 30 cells)' on groupDots (groups.ts:40, style.ts:38-39) and visitTrajectories (visits.ts:74,90), creating a direct visual contradiction across cards."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 60,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "donorDifference omits n < 3 warnings and visible sample sizes, and silently drops Diagnosis pending without counting",
+   "evidence": "groups.ts:62 filters Diagnosis pending out of order via orderOf(...) without counting or annotating how many pending patients were excluded (violating behaviour-dataset.md:458: 'such patients are counted apart'). Furthermore, groups.ts:63-73 colours every cell where both medians have n >= 2 and appends only 'Blank: fewer than 2 patients on a side' (line 73), emitting zero warning when any group or the Healthy donor reference has n = 2 (or n = 1), violating behaviour-dataset.md:455-456 and CONTEXT.md:153-155. Sample sizes n are hidden exclusively inside hover customdata (line 68-71), so a static or projected slide shows no n at all."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/transitions.ts",
+   "line": 55,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "switchesByVisit hides all y-axis ('From', B1..B5) row labels whenever the first visit panel is missing",
+   "evidence": "transitions.ts:51-55 sets layout['yaxis' + s] with showticklabels: !i, title: i ? '' : {text: 'From', font: {size: 10}}, and visible: drawn. When panel i = 0 (e.g., D0) has no draw or status === 'missing', yaxis has visible: false while every later drawn panel (i >= 1, e.g., D2 or D5) has showticklabels: false and title: '', leaving every rendered transition matrix without any 'From' B1..B5 row labels. charts.test.ts:26 only tests the case where D0 is ok."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 18,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "mixByGroup drops the Diagnosis pending patient count, omits n < 3 notes, and labels hatched multi-patient bars as 'low sample (< 30 cells)'",
+   "evidence": "groups.ts:19 computes pending = rows.length - shown.length (counting rows, not r.n) and line 22 emits 'Diagnosis pending is not a group and is not shown' without reporting the number of pending patients (even though fixtures.ts:59 provides n: 1), violating behaviour-dataset.md:458. groups.ts:18-23 never checks r.n < 3 to add the small-n warning (behaviour-dataset.md:455-456). Finally, line 22 uses hatchKey(minCells) -> 'Hatched: low sample (< 30 cells)' on group bars such as Septic shock in fixtures.ts:58 (n = 4, cells = 1280, low = true), which contradicts the 1,280 cells shown on hover (a hatched group bar means the group includes a low sample, not that the bar itself has < 30 cells); the subtitle (line 21) also omits that bars are cell-pooled (counts / cells, weighted by each draw's cell count per CONTEXT.md:156-157) rather than equal-weighted across patients."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 81,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "dotStrip hardcodes :.1f hover precision, collapsing small-scale cell measures to 0.0 (and omits % on range hover)",
+   "evidence": "style.ts:81 and style.ts:86 format every dotStrip hover value with :.1f (Median %{y:.1f} · range %{customdata[0]:.1f} to %{customdata[1]:.1f}, and %{y:.1f}). While appropriate for percent shares, measuresByBehaviour (sample.ts:64) passes the 27 cell measures rounded to 4 significant digits (behaviour-dataset.md:220,222-226), including small-magnitude quantities such as StdSphericity (~0.02-0.05), MeanSphericity (~0.75-0.90), MeanProlateEllipt, CVvelocity, and voxel_frame velocities; :.1f collapses distinct distributions and medians to '0.0' or '0.8' on hover. Also, line 81 omits hoverUnit after %{customdata[1]:.1f}, dropping '%' from the range readout in groupDots."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 76,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "dotStrip draws median bar and range line beneath up to 400 opaque dots, burying the summary in measuresByBehaviour",
+   "evidence": "style.ts:76-86 pushes the thin range line (width: 1.2) and median bar (width: 3.5) before the points scatter trace (size: 7, opacity unset = 1.0). In measuresByBehaviour (sample.ts:56-67), where a sample carries up to 400 cells spread across +/-0.22 around each column, opaque size-7 circles render on top of and obscure both the vertical range line and the middle of the median bar, making the summary hard to read and hover."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 44,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "mixAcrossVisits 'low' label at y = 100 collides with top note lines and low draws are not visually marked on the area or bars",
+   "evidence": "visits.ts:44 places low-sample marks at {xref: 'x', yref: 'y', x: d.day, y: 100, yanchor: 'bottom'} on a yaxis with range [0, 100] (line 51), so the label extends upward from the exact top edge of the plot (paper y = 1). frame() / withLensNotes() (followUpCharts/frame.ts:25) places the bottom note line ('1 undated draw is not on the day axis' / 'low: fewer than 30 cells') at paper y = 1, yanchor = 'bottom', yshift = 6 (charts.test.ts.snap:25), directly overlapping 'low'. In addition, unlike mixBars (style.ts:49), visits.ts:37-39 applies no hatching or hollow marker to low draws in either stacked-area runs or single-visit stacked bars."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/sample.ts",
+   "line": 65,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "measuresByBehaviour omits any 'Units not confirmed' disclaimer when answer.unitsNote is null",
+   "evidence": "sample.ts:65 adds answer.unitsNote only when truthy (...(answer.unitsNote ? [answer.unitsNote] : [])), so when unitsNote is null the figure displays bare measure names like 'MeanVelocity' on the y-axis with no units disclaimer at all (locked in by charts.test.ts:238-239). CONTEXT.md:40 and behaviour-dataset.md:226-227 require Nexo to show 'units not confirmed' so scientists do not assume standard physical units."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/sample.ts",
+   "line": 48,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "measuresByBehaviour recomputes medians and ranges client-side instead of reading API statistics",
+   "evidence": "sample.ts:48-53 defines medianRange(values) and line 62 calls it locally, while types.ts:51 omits n, median, min, and max on MeasuresAnswer.byBehaviour. This violates the P5a interface amendment in CONTEXT.md:150-151 ('/measures returns byBehaviour: [{behaviour, values: [..], n, median|null, min|null, max|null}] (the API computes them with the section 11 rule; the client never recomputes a median)') and types.ts:3-4."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 35,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "TOO_SMALL fallback diverges from CONTEXT.md amendment, while the amended Atlas sentence carries 'too small to test' wording risk",
+   "evidence": "style.ts:35 defines TOO_SMALL = 'Too small to compare: fewer than 3 patients' and fixtures.ts:44,71,72 use a third variant 'Too small: fewer than 3 subjects', whereas CONTEXT.md:153-155 binds the fallback to Atlas compare.ts:449 ('A group has fewer than 3 people: shown, but too small to test.'). Note the scientific caveat for resolving this alignment: verbatim 'too small to test' implies a statistical test is run when n >= 3 (conflicting with the no-test rule of CONTEXT.md decision 3), and 'A group...' reads awkwardly on Level 3 day notes (visits.ts:87)."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 69,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "donorDifference sends mismatched y: [] with non-empty z when no donor median exists and hardcodes 'donors' in colorbar",
+   "evidence": "groups.ts:69 sets y: haveDonors ? order : [] while still passing the order.length x 5 z and customdata matrices (seen in charts.test.ts.snap:21 where y is [] and z has 3 rows of nulls) and line 73 still attaches 'Blank: fewer than 2 patients on a side' on an empty plot. Line 69 also hardcodes colorbar: 'Group − donors<br>(points)' even if the donor argument (line 61) is set to another referenceGroup."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 22,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Dated draws outside the days list are handled inconsistently across Level 3 builders, and isolated bar width is fixed in day units",
+   "evidence": "visits.ts:22 (mixAcrossVisits) counts every row not matching days as 'undated', falsely reporting a dated draw outside days as an undated draw; visits.ts:65 (visitTrajectories) silently drops dated points whose day is not in days without plotting or counting them; transitions.ts:82 (switchesByVisit) appends extra dated items at the end of panels, breaking chronological day order (contradicting line 73). Additionally, visits.ts:39 sets isolated stacked-bar width to a fixed 0.6 day units, which shrinks to a thin sliver on studies spanning weeks (e.g., D0 to D28)."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 73,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Reused followUpCharts hover templates omit % units and cell/change details, base margin.t is tight on visitTrajectories, and per-day n is absent from x-ticks",
+   "evidence": "visitTrajectories (visits.ts:73) calls trajectories (followUpCharts/trajectories.ts:55,62), whose patient hovertemplate '%{meta.patient} · %{text}<br>%{y:.3g}' drops '%', cell count, and '(low)', and whose base margin.t is 24 (vs 46 in other behaviour charts, leaving margin.t = 80 for 5 note rows in charts.test.ts.snap:35 vs 102 in groupDots). Likewise, pairedFigure (followUpCharts/pairedChange.ts:37, used by visits.ts:102 and groups.ts:50) hovers '%{y}<br>%{x:.3g}' without '%' or paired change, and style.ts:31 / groups.ts:69,72 write 'points' instead of 'percentage points'. Finally, visits.ts:72 omits per-day n from x-axis tick labels (unlike groupDots), hiding n on static views and making n = 1 counts unreachable by hover."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/types.ts",
+   "line": 17,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "types.ts is missing the P5a interface amendments for BehaviourSummary, PairsAnswer, and MeasuresAnswer",
+   "evidence": "BehaviourSummary (types.ts:17-21) lacks referenceGroup: string (CONTEXT.md:152); PairsAnswer (types.ts:39) lacks summaries: SummaryRow[] (CONTEXT.md:149); and MeasuresAnswer.byBehaviour (types.ts:51) lacks n, median, min, and max (CONTEXT.md:150-151)."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/fixtures.ts",
+   "line": 10,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Synthetic fixtures contain an even windowFrames value and a contradictory D5 summary count",
+   "evidence": "fixtures.ts:10 sets windowFrames: 10, violating behaviour-dataset.md:115 ('odd, 3 to 15'). In fixtures.ts:27-35, visitPoints.points contains two patients at day 5 (PX-11 at 0.41 and PX-12 at 0.28), contradicting visitPoints.summaries[2] which declares {key: 'D5', n: 1, median: null, min: null, max: null}."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 56,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Track-behaviour charts omit explicit 'Track behaviour' labels and transitions hover labels pairs as 'windows'",
+   "evidence": "While transitions.ts:21 explicitly labels window matrices 'Window behaviours, not track behaviours', none of the track-level plots label B1..B5 as 'Track behaviour' (mixBars style.ts:56 and mixAcrossVisits visits.ts:48 use legend title 'Behaviour'; cellMap sample.ts:37 has no legend title; measuresByBehaviour sample.ts:66 says 'by behaviour'). In transitions.ts:65, hovertemplate reads '%{customdata} windows' rather than 'window transitions' or 'window pairs' (behaviour-dataset.md:195: 'Consecutive window pairs from -> to')."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 49,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "B1 yellow (#E8E654) traces rely on implicit hoverlabel contrast and lack dark outlines on stacked-area segments",
+   "evidence": "No B1 trace sets explicit dark hoverlabel styling (font.color: INK, bordercolor: INK) in style.ts:46-50,83-86, sample.ts:32-34, or visits.ts:35-39, relying on Plotly default auto-contrast on #E8E654. In addition, mixAcrossVisits multi-day area traces (visits.ts:37-38) draw B1 lines and markers in #E8E654 without a dark INK border (1.32:1 contrast against white), unlike mixBars (style.ts:49), cellMap (sample.ts:33), and single-day bars (visits.ts:39)."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/sample.ts",
+   "line": 10,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Minor edge-case bugs in Level 1 and paired builders (pluralization, zero-cell hatch key, unfiltered background count, all-null measure strip, changeFromD0 layout/wording)",
+   "evidence": "sample.ts:10 and sample.ts:61 emit '1 cells' (asserted in charts.test.ts:231 as 'B3<br>1 cells'); sample.ts:11 and groups.ts:22 show the hatch key if any row has low: true even when that row has cells === 0 (no bar drawn); sample.ts:24 omits Number.isFinite on cellMap placed coordinates and line 36 passes raw answer.background.length instead of filtered background.length to backgroundNote; sample.ts:59-61 keeps an all-null behaviour as an empty '0 cells' column while omitting []; and changeFromD0 (visits.ts:102-103) omits yaxis.automargin = true (unlike groups.ts:52) and states 'No patient has B2 at both D0 and D5', conflating missing samples with absence of behaviour B2."
+  }
+ ]
+}

@@ -159,6 +159,19 @@ Interface amendments after P5a (coordinator, 2026-12-08), binding for P4 and P5b
 - P5b titles behaviour cards with `withBehaviourTitle` (frontends/nexo/src/behaviourCharts/style.ts), not `withTitle`;
   the follow-up builders' log2 titles are now defaults (`trajectories.ts:9`, `pairedChange.ts:30` `pairedFigure`).
 
+Interface amendments after the P5a review (coordinator, 2026-12-08), binding for P4 and P5:
+- `/pairs` items also carry `cellsA`, `cellsB`, `lowA`, `lowB` so low samples stay drawn and marked on both ends.
+- `/transitions` gains `level: "group"`: body `{level: "group", condition}` -> `{groups: [{key, n, missing, note|null,
+  cells: [[{median, min, max}|null x5] x5]}]}`: per-cell median and range of the patients' row shares (rows with a sum
+  of 0 skipped for that row), one draw per patient by the first-draw rule, samples with missing transitions counted
+  in `missing`, never as zeros (behaviour-dataset.md section 11).
+- `/mix` with `level: "visit"` returns one row per numbered day of the patient with `status: "exported" | "withheld" |
+  "nothing" | "absent"` and `reasons: [..]` (closed-list codes from the Draws sheet); `counts` and `cells` are null
+  unless `status = "exported"`. Clients show "no behaviour" with the reason for withheld or nothing, "missing" only for absent.
+- Group mix keeps the "Diagnosis pending" row with its `n`; clients show that count apart, never inside a group.
+- Notes: clients show the API's `note` whenever it is non-null (n = 0 included) and fall back only to the exact Atlas
+  sentence quoted above; a plot built from two summaries (difference from donors) shows each side's note.
+
 ## Phases (plan approved for preparation on 2026-12-08)
 
 - P0 contracts: bridge contract 1.7 (ATLAS `CONTRACT-1.7-behaviour.md`; 1.8 if another bridge change lands first),
