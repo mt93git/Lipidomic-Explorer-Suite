@@ -18,6 +18,7 @@ const arrangeLabels = { left: s.alignLeft, right: s.alignRight, top: s.alignTop,
 import { canComment, isReadOnly } from '../state/readonly';
 import { collab } from '../collab/mode';
 import { clipboard, onClipboard } from '../clipboard';
+import { isBehaviourSession } from '../behaviour/session';
 export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAnalysis?:()=>void;onSave:()=>void;onDownload:()=>void;onShortcuts:()=>void;report?:ReportInfo}) {
   const ref = useRef<HTMLDivElement>(null), [width, setWidth] = useState(0), handle = useContext(CanvasHandleContext), [helpOpen, setHelpOpen] = useState(false), [removing, setRemoving] = useState(false), [exporting, setExporting] = useState<ExportScope | null>(null);
   useEffect(() => { const el = ref.current!.parentElement!; const observer = new ResizeObserver(() => setWidth(el.clientWidth)); observer.observe(el); return () => observer.disconnect(); }, []);
@@ -39,6 +40,9 @@ export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAna
     if (strip && strip.scrollWidth > strip.clientWidth + 1 && strip.clientWidth < MIN_STRIP && overflowGroups(width, more).length < 6) setMore(m => m + 1);
   });
   const collapsed = overflowGroups(width, more), readOnly = isReadOnly();
+  // A behaviour board (decision G7.3) has no lipid or Team workflow: no publication export (Team's Export studio), no
+  // Figure page with its lipidomics Figure 1, no page export and no report. Its cards export one by one.
+  const behaviour = isBehaviourSession(handle?.getSession());
   // Journey review 6.2: how many plots still need finishing before the figure page is complete.
   const pending = readOnly || !handle ? 0 : handle.getSession().canvas.nodes.filter(n => n.kind === 'plot' && !n.finished).length;
   // Figure page export from the one Export menu: the saved page, or the default page built from the canvas (as the Figure page does).
@@ -48,7 +52,7 @@ export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAna
     try { await exportPage(kind, saved ?? syncDocument(initialDocument(), nodes), nodes, handle.presentedPlot); } catch (error) { notifyFailure(s.failPage, error); }
   };
   // The report: title block + Figure 1 + the figure page, A4.
-  const reportButton = <ReportButton disabled={!handle} onExport={() => exportCanvasReport(handle, report)} onFail={notifyFailure}/>;
+  const reportButton = !isBehaviourSession(handle?.getSession()) && <ReportButton disabled={!handle} onExport={() => exportCanvasReport(handle, report)} onFail={notifyFailure}/>;
   // View only keeps viewing, exporting and help; every editing or saving item is left out.
   const add = !readOnly && <button onClick={() => openLibrary('plots')}>{s.add}</button>;
   // Phase 6: comment mode drops a pin at the next canvas click (canvas/pins.ts); shared projects only. Pressed while on.
@@ -60,10 +64,10 @@ export function Toolbar({onSave,onDownload,onShortcuts,onAnalysis,report}:{onAna
   const [mine, setMine] = useState(false);
   useEffect(() => { const told = (e: Event) => setMine((e as CustomEvent<boolean>).detail); addEventListener('nexo-undo-mine', told); return () => removeEventListener('nexo-undo-mine', told); }, []);
   const history = !readOnly && <><button disabled={!handle?.canUndo && !mine} onClick={() => { if (handle?.canUndo) handle.undo(); else void import('../collab/intents').then(m => m.undoMine()); }}><Icon name="undo"/>{s.undoTool}</button><button disabled={!handle?.canRedo} onClick={() => handle?.redo()}><Icon name="redo"/>{s.redoTool}</button></>;
-  const exports = <><button disabled={!handle} onClick={() => setExporting('publication')}>{s.publicationExport}</button><button disabled={!handle} onClick={() => setExporting('plot')}>{s.exportSelected}</button>{!readOnly && <><button onClick={onSave}>{s.saveCheckpoint}</button><button onClick={onDownload}>{s.downloadZip}</button></>}{(['svg','pdf','print'] as const).map(kind => <button key={kind} disabled={!handle} onClick={() => void pageExport(kind)}>{kind==='svg'?s.pageSvg:kind==='pdf'?s.pagePdf:s.pagePrint}</button>)}</>;
+  const exports = <>{!behaviour && <button disabled={!handle} onClick={() => setExporting('publication')}>{s.publicationExport}</button>}<button disabled={!handle} onClick={() => setExporting('plot')}>{s.exportSelected}</button>{!readOnly && <><button onClick={onSave}>{s.saveCheckpoint}</button><button onClick={onDownload}>{s.downloadZip}</button></>}{!behaviour && (['svg','pdf','print'] as const).map(kind => <button key={kind} disabled={!handle} onClick={() => void pageExport(kind)}>{kind==='svg'?s.pageSvg:kind==='pdf'?s.pagePdf:s.pagePrint}</button>)}</>;
   // A behaviour session has no Team analysis settings (App passes no onAnalysis).
   const analysis = !readOnly && onAnalysis && <button data-analysis-trigger disabled={!handle} onClick={onAnalysis}>{s.analysisSettings}</button>;
-  const figure = <button disabled={!handle} onClick={() => { if(handle?.figureMode)handle.exitFigureMode();else handle?.enterFigureMode(); }}>{handle?.figureMode ? <><Icon name="arrow-left"/>{s.backToDraft}</> : <>{s.figure}<Icon name="arrow-right"/></>}</button>;
+  const figure = !behaviour && <button disabled={!handle} onClick={() => { if(handle?.figureMode)handle.exitFigureMode();else handle?.enterFigureMode(); }}>{handle?.figureMode ? <><Icon name="arrow-left"/>{s.backToDraft}</> : <>{s.figure}<Icon name="arrow-right"/></>}</button>;
   return <div ref={ref} className="toolbar" role="toolbar" aria-label={s.tools}>
     {!collapsed.includes('analysis') && analysis}
     {!collapsed.includes('add') && add}{comment}{!collapsed.includes('arrange') && tidy}{!collapsed.includes('history') && history}

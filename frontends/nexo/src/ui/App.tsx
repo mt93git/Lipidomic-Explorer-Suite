@@ -20,6 +20,7 @@ import { DatasetVersionNotice } from './entry/DatasetVersionNotice';
 import type { DatasetUpdate } from './datasetVersion';
 import { prepareDatasetUpdate } from './reopenDatasetVersion';
 import { reopenSession } from './sessionRecovery';
+import { copyCatalog } from './copyCatalog';
 import { checkpointLabel } from './topBarLabel';
 import { datasetSummary, datasetTitle } from './datasetPrepare';
 import { Inspector } from './Inspector/Inspector';
@@ -393,7 +394,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     if (!handle) return;
     const originals = handle.getSession().canvas.nodes.filter(n => ids.includes(n.id));
     if (handle.getSession().canvas.nodes.length + originals.length > 40) { notify(s.cardLimit, true); return; }
-    const catalog = (await getCatalog()).outputs;
+    const catalog = await copyCatalog(session, getCatalog);
     const copies = [];
     for (const node of originals) {
       const duplicate = duplicateNode(node);
@@ -429,7 +430,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     redraw={handle && !readOnly && !collaborating ? redrawDataset : undefined} dismiss={() => setDismissed(true)}/>
     : redrawnVersion !== undefined && <div className="board-notice" role="status">Plots redrawn with version {redrawnVersion}.</div>;
 
-  return <CanvasHandleContext.Provider value={handle}><TopBar nearLimit={nearLimit} projectName={projectName} onCheckpoints={()=>setCheckpointsOpen(true)} saveText={collaborating?(engineText||collabText):saveText} saveStatus={collaborating?collabDot(engineText,collabText):saveStatus} saveFailure={saveFailure} onRetrySave={()=>void saver.current?.flush()} onReopen={saveLost?()=>void reopenNow():undefined} view={view} onView={behaviour ? undefined : setView}/><div className={`shell ${state.ui.libraryOpen && !readOnly ? '' : 'library-closed'} ${state.ui.inspectorOpen || figureMode ? 'inspector-open' : ''}`}>
+  return <CanvasHandleContext.Provider value={handle}><TopBar nearLimit={nearLimit} projectName={projectName} onCheckpoints={()=>setCheckpointsOpen(true)} saveText={collaborating?(engineText||collabText):saveText} saveStatus={collaborating?collabDot(engineText,collabText):saveStatus} saveFailure={saveFailure} onRetrySave={()=>void saver.current?.flush()} onReopen={saveLost?()=>void reopenNow():undefined} view={view} onView={behaviour ? undefined : setView} behaviour={behaviour}/><div className={`shell ${state.ui.libraryOpen && !readOnly ? '' : 'library-closed'} ${state.ui.inspectorOpen || figureMode ? 'inspector-open' : ''}`}>
     <Rail/>{!readOnly && <Library/>}<main className="canvas-column" aria-label={s.canvasArea}><div className="canvas-header"><TabsBar editTabs={edit} activate={id => {
         if (!handle) return;
         const next = tabs.clone(store.get().tabs); if (!tabs.setActive(next, id)) return;

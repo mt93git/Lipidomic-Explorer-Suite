@@ -33,7 +33,7 @@ export const strings = {
   nexoSolid:'Solid',nexoDotted:'Dotted',nexoDashed:'Dashed',nexoLongDash:'Long dash',nexoDashDot:'Dash dot',nexoLongDashDot:'Long dash dot',
   nexoSeries:'Series style', nexoLegendOrder:'Legend order', nexoReversed:'Reversed', nexoGrouped:'Grouped', nexoGroupedReversed:'Grouped, reversed', nexoDash:'Line dash', nexoDataCoordinates:'Positions use data coordinates on the primary axes.', nexoReferenceLine:'Reference line', nexoBand:'Shaded band', nexoReference:'Reference', nexoXStart:'x start', nexoXEnd:'x end', nexoYStart:'y start', nexoYEnd:'y end', nexoColor:'Colour', nexoLineWidth:'Line width', nexoOpacity:'Opacity', nexoRemove:'Remove', nexoAnnotation:'Annotation', nexoArrowAnnotation:'Arrow annotation', nexoText:'Text', nexoXCoordinate:'x coordinate', nexoYCoordinate:'y coordinate', nexoArrowX:'Arrow x (px)', nexoArrowY:'Arrow y (px)', nexoFontSize:'Font size', 
   nexoBadge:'Nexo style', nexoTeamView:'Show as Team draws it', nexoAuto:'auto', nexoScale:'Scale', nexoLinear:'Linear', nexoLog:'Log', nexoMin:'Minimum', nexoMax:'Maximum', nexoTickFormat:'Tick format', nexoTickSpacing:'Tick spacing', nexoTickCount:'Tick count', nexoBold:'Bold', nexoNormal:'Normal', nexoTitle:'Title weight', nexoAxisTitles:'Axis title weight', nexoLegend:'Legend weight', nexoMargin:'Margin', nexoLeft:'left', nexoRight:'right', nexoTop:'top', nexoBottom:'bottom', nexoPadding:'padding', 
-  app: 'Lipidomic Explorer', yourBoard: 'your board', logo: 'Libreros Lab', project: 'Checkpoints', checkpointsTitle: 'Open or save a checkpoint', accountLabel: 'Account', data: 'Data', review: 'Review', canvas: 'Canvas', diagnostics: 'Diagnostics',
+  app: 'Lipidomic Explorer', behaviourApp: 'Nexo', yourBoard: 'your board', logo: 'Libreros Lab', project: 'Checkpoints', checkpointsTitle: 'Open or save a checkpoint', accountLabel: 'Account', data: 'Data', review: 'Review', canvas: 'Canvas', diagnostics: 'Diagnostics',
   steps: 'Analysis steps', ready: 'Autosave ready', dirty: 'Unsaved changes · Autosave on',
   viewOnly: 'View only', viewOnlyDevice: 'View only on this device. Open Nexo on a computer to edit.',
   viewOnlyLink: 'View only link. Open Nexo without ?mode=view to edit.', dismissViewOnly: 'Dismiss view-only notice',
@@ -232,3 +232,6 @@ export const inspectorStrings = {
   summaryShown: (n: number, of: number, outlines: boolean) => `${n} of ${of} shown${outlines ? ' · outlines' : ''}`, summarySaved: (n: number) => `${n} saved`,
   summaryAnnotations: (n: number) => n ? `${n} ${n === 1 ? 'item' : 'items'}` : 'none',
 };
+
+/** The app's name in the top bar: a behaviour dataset's screens never say "Lipidomic" (decision G7.3). */
+export const appName = (behaviour: boolean) => behaviour ? strings.behaviourApp : strings.app;

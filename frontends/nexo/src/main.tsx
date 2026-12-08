@@ -324,7 +324,7 @@ function Boot() {
   if (screen.name === 'signin') return <SignInScreen onSignedIn={() => void retry()} signedOutFrom={signedOutFrom()}/>;
   const step = screen.name === 'prepare' || screen.name === 'check' || screen.name === 'behaviour-prepare' || screen.name === 'behaviour-check' ? 'review' : 'data';
   return <div className="entry-page"><EntryBar step={step} account={adminDisplayName()} companion={screen.name === 'prepare' || screen.name === 'behaviour-prepare' ? 'data' : screen.name === 'check' || screen.name === 'behaviour-check' ? 'review' : 'start'}
-    diagnostics={screen.name !== 'behaviour-prepare' && screen.name !== 'behaviour-check'}/>{
+    diagnostics={screen.name !== 'behaviour-prepare' && screen.name !== 'behaviour-check'} behaviour={screen.name === 'behaviour-prepare' || screen.name === 'behaviour-check'}/>{
     screen.name === 'start' ? <StartScreen view={knownAdminView()} onOpenProject={id => void openProject(id)} onPrepareDataset={prepareDataset} onImportCheckpoint={importCheckpoint}/>
     : screen.name === 'prepare' ? <PrepareScreen dataset={{ adminDatasetId: screen.id, ...screen.row }} choices={screen.choices} saved={screen.saved} onCancel={() => { setError(false); setScreen({ name: 'start' }); }}
         onPrepared={(settings, _sessionId, opened) => setScreen({ name: 'check', id: screen.id, choices: screen.choices, row: screen.row, settings, session: opened })}/>

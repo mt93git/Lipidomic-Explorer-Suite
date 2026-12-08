@@ -1,6 +1,7 @@
 import { chartKind } from '../../followUpCharts/model';
 import { chartCsv } from '../../followUpCharts/data';
 import { behaviourKind } from '../../behaviour/catalog';
+import { isBehaviourSession } from '../../behaviour/session';
 import { exportReceipts } from '../../export/changedNotice';
 import { useEffect, useId, useRef, useState } from 'react';
 import { cardCsv, exportBundle, getExportPresets, type FileDownload, type Node } from '../../api';
@@ -76,7 +77,9 @@ const pxSummary = (widthMm: number, heightMm: number, dpi: number) => {
 };
 export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: { handle: CanvasHandle; scope: ExportScope; nodeId?: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null), open = useRef(true), title = useId();
-  const [scope, setScope] = useState<ExportScope>(initialScope), [presets, setPresets] = useState<ExportPresets>(), [form, setForm] = useState<ExportForm>();
+  // A behaviour board exports its plots one by one: Team's publication figures are lipid figures (decision G7.3).
+  const behaviour = isBehaviourSession(handle.getSession());
+  const [scope, setScope] = useState<ExportScope>(behaviour ? 'plot' : initialScope), [presets, setPresets] = useState<ExportPresets>(), [form, setForm] = useState<ExportForm>();
   const [plot, setPlot] = useState({ widthMm: 120, heightMm: 90, dpi: 300 }), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const session = handle.getSession(), id = nodeId ?? handle.selection()[0];
   const node = session.canvas.nodes.find(n => n.id === id);
@@ -124,10 +127,10 @@ export function ExportDialog({ handle, scope: initialScope, nodeId, onClose }: {
     <label>Height (mm)<input type="number" min={limits?.heightMm[0]} max={limits?.heightMm[1]} step={1} value={Number.isFinite(h) ? h : ''} disabled={busy} onChange={e => set({ heightMm: number(e.target.value) })}/></label></div>;
   return <dialog ref={ref} tabIndex={-1} className="export-dialog" aria-labelledby={title} aria-busy={busy} onCancel={e => { e.preventDefault(); onClose(); }}>
     <h2 id={title}>{s.exportTitle}</h2>
-    <fieldset className="export-scope"><legend>Scope</legend>
+    {!behaviour && <fieldset className="export-scope"><legend>Scope</legend>
       {(['plot', 'publication'] as const).map(value => <label key={value}><input type="radio" name="export-scope" checked={scope === value} disabled={busy} onChange={() => { setScope(value); setError(''); }}/>{value === 'plot' ? selectedScope : s.exportPublicationScope}</label>)}
-    </fieldset>
-    {scope === 'plot' ? <section aria-label={selectedScope}>
+    </fieldset>}
+    {scope === 'plot' || behaviour ? <section aria-label={selectedScope}>
       {node ? <p><strong>{node.label}</strong>{node.finished ? ' · finished snapshot' : ''}</p> : <p>{s.exportSelectPlot}</p>}
       {presented && <p className="export-summary">{presented.caption}</p>}
       {size(plot.widthMm, plot.heightMm, patch => setPlot(v => ({ ...v, ...patch })))}
