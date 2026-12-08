@@ -153,8 +153,8 @@ Interface amendments after P5a (coordinator, 2026-12-08), binding for P4 and P5b
 - Notes: when a summary covers fewer than 3 subjects the API sets `note` to the Atlas wording
   "A group has fewer than 3 people: shown, but too small to test." (ATLAS `app/lib/core/compare.ts:449`); clients show
   the API's note and only fall back to that same sentence.
-- Visit keys are the day labels ("D0", "D2", ...); group mix `counts` are summed over the subjects' first draws so that
-  `counts / cells` is the pooled share, and `n` is the number of subjects.
+- Visit keys are the day labels ("D0", "D2", ...). (Group mix: see the correction below; the earlier "summed counts"
+  rule is withdrawn.)
 - One draw per patient and numbered day is guaranteed by the workbook (no duplicates to resolve).
 - P5b titles behaviour cards with `withBehaviourTitle` (frontends/nexo/src/behaviourCharts/style.ts), not `withTitle`;
   the follow-up builders' log2 titles are now defaults (`trajectories.ts:9`, `pairedChange.ts:30` `pairedFigure`).
@@ -171,6 +171,17 @@ Interface amendments after the P5a review (coordinator, 2026-12-08), binding for
 - Group mix keeps the "Diagnosis pending" row with its `n`; clients show that count apart, never inside a group.
 - Notes: clients show the API's `note` whenever it is non-null (n = 0 included) and fall back only to the exact Atlas
   sentence quoted above; a plot built from two summaries (difference from donors) shows each side's note.
+
+Interface correction after P4 (coordinator, 2026-12-08), binding for P4 and P5:
+- **Group mix is the mean of per-subject shares, never pooled counts** (each patient counts once, as the Atlas does:
+  ATLAS `app/lib/core/compare.ts:1-6`). Group rows of `/mix` carry `shares: [b1..b5]` (mean over subjects of each
+  subject's pooled share in the first draw with the condition), `n` (subjects), `cells` (total, for information) and
+  `counts: null`. Sample and visit rows keep `counts`.
+- The overall `/pairs` `summary` leaves out "Diagnosis pending" patients, like the per-group summaries.
+- `quality.positionsAgree` is not available in workbook v1 (positions are pooled): the route returns it empty with
+  `positionsAgreeNote: "Not available: positions are pooled in the dataset."`, and the quality panel shows that note.
+- The API's extra fields (`summary.drawList`, `summary.sampleList`, per-group `pairs.summaries`, measures statistics) are
+  part of the interface.
 
 ## Phases (plan approved for preparation on 2026-12-08)
 
