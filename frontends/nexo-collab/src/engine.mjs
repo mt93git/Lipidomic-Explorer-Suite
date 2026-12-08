@@ -98,17 +98,20 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       ...(origin.adminDatasetId ? { adminDatasetId: origin.adminDatasetId } : { datasetId: origin.datasetId }), settings: settings ?? origin.settings,
       collab: { ...collab, ...(reopen && { reopen: 'staff' }) },
     };
+    // P4: R opens a behaviour dataset or checkpoint only outside a shared project (422 kind_not_supported), on the first
+    // open as on the one after a checkpoint_source answer. The board says so (meta engineStatus 'unsupported',
+    // engineReason) and renewals stop asking R until everyone has left.
+    const refusal = error => {
+      if (error.status !== 422 || error.reason !== 'kind_not_supported') return error;
+      state.unsupported = true;
+      write(state, { engineStatus: 'unsupported', engineReason: 'kind_not_supported' });
+      return Object.assign(error, { code: 'kind_not_supported' });
+    };
     let opened;
     try {
       opened = await call(state, checkpointId ? '/sessions' : '/datasets/sessions', body);
-    } catch (error) {
-      // P4: R opens a behaviour dataset or checkpoint only outside a shared project (422 kind_not_supported). The board
-      // says so (meta engineStatus 'unsupported', engineReason) and renewals stop asking R until everyone has left.
-      if (error.status === 422 && error.reason === 'kind_not_supported') {
-        state.unsupported = true;
-        write(state, { engineStatus: 'unsupported', engineReason: 'kind_not_supported' });
-        throw Object.assign(error, { code: 'kind_not_supported' });
-      }
+    } catch (first) {
+      const error = refusal(first);
       // R records the source of every checkpoint saved since Review 2 and opens one only with that source named (409
       // checkpoint_source). A board that did not know it (a pruned version row, a checkpoint saved outside Collab) takes
       // it once the person the session is for is allowed it; a board whose own source differs opens nothing.
@@ -116,7 +119,7 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       if (source) throw notAllowed();
       await authorise(state, error.source, meta.get('workspace'), by);
       write(state, { origin: { ...meta.get('origin'), sourceDatasetId: error.source } });
-      opened = await call(state, '/sessions', { checkpointId, collab: { ...collab, source: error.source } });
+      opened = await call(state, '/sessions', { checkpointId, collab: { ...collab, source: error.source } }).catch(e => { throw refusal(e); });
     }
     if (!opened) return;
     const prefix = `/sessions/${encodeURIComponent(opened.sessionId)}`;
@@ -195,7 +198,8 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       // The first connection after everyone left asks R again (an unsupported kind may open after an update).
       if (!state.connections) state.unsupported = false;
       state.doc = doc; state.connections++;
-      if (!state.timer) state.timer = setInterval(() => { void queue(state, () => renew(state)).catch(() => write(state, { engineStatus: 'error' })); }, 60_000);
+      // A renewal that ended with the board unsupported (P4SOL-14) keeps that status: it is not an engine error.
+      if (!state.timer) state.timer = setInterval(() => { void queue(state, () => renew(state)).catch(() => { if (!state.unsupported) write(state, { engineStatus: 'error' }); }); }, 60_000);
       // Each connect asks for the person connecting (Admin 0058; second review, finding 3), also when the session a staff
       // member opened is running: a refused person never reuses it and never becomes who the session is for.
       return queue(state, async () => {

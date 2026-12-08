@@ -183,3 +183,18 @@ test('the members of a lab board name the caller with the name Admin gives', asy
   const { members } = await (await request('GET', `/${projectId}/members`)).json();
   assert.deepEqual(members, [{ userId: 'staff-id', displayName: 'Staff Example', kind: 'staff', role: 'owner' }]);
 });
+// P4SOL-13 / P4ASTRA-14: a behaviour dataset Admin answers through its own lookup gets its project (R then says the board
+// is unsupported); with no behaviour lookup on the Admin (before P3), a dataset Admin does not know stays not found.
+test('a behaviour dataset is admitted through the behaviour lookup', async t => {
+  const id = 'be000000-0000-4000-8000-0000000000b2';
+  const admin = await fakePostgrest({ staff: [{ caller: 'staff-id', caller_view: 'staff', members_prepare: null }] },
+    { behaviour: [{ dataset_id: id, client_id: client }] });
+  const server = await start({ port: 0, dbPath: ':memory:', restUrl: admin.url, anonKey: 'test' });
+  t.after(async () => { await server.close(); await admin.close(); });
+  const create = body => fetch(`${server.httpUrl}/collab/projects`, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', 'X-Nexo-Admin-Token': 'staff' } });
+  assert.equal((await create({ workspace, origin: { kind: 'dataset', id } })).status, 201);
+  const unknown = await create({ workspace, origin: { kind: 'dataset', id: 'e0000000-0000-4000-8000-0000000000e0' } });
+  assert.equal(unknown.status, 404);
+  assert.deepEqual(await unknown.json(), { error: 'dataset_not_found' });
+});
