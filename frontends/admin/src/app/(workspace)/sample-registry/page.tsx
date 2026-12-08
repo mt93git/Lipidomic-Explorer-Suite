@@ -14,7 +14,8 @@ import { visitLinkMessage } from "@/lib/study";
 export const metadata: Metadata = { title: "Sample registry" };
 // linked, visits, noday, nopatient: the follow-up study counts after a save (0043), only when the order is in a study.
 // atlasfail, linkfail: the automatic Atlas path, or the link itself, failed after the samples were saved (review A13).
-type Params = { order?: string; received?: string; saved?: string; linked?: string; visits?: string; noday?: string; nopatient?: string; atlasskip?: string; atlasfail?: string; linkfail?: string };
+// refused (0066): how many samples the link refused (the others were linked); the order page lists them with why.
+type Params = { order?: string; received?: string; saved?: string; linked?: string; visits?: string; noday?: string; nopatient?: string; atlasskip?: string; atlasfail?: string; linkfail?: string; refused?: string };
 
 function shipmentLine(shipment: ShipmentRecord): string {
   const parts = [[shipment.carrier, shipment.trackingNumber].filter(Boolean).join(" ") || "carrier not recorded"];
@@ -42,7 +43,7 @@ function OrderList({ orders, label }: { orders: OrderSummary[]; label: string })
 // ?order=ORD042 opens one order's registry; ?received= and ?saved= come from the two actions and only choose the banner.
 export default async function SampleRegistryPage({ searchParams }: { searchParams: Promise<Params> }) {
   await requireWorkspace("staff");
-  const { order: code, received, saved, linked, visits, noday, nopatient, atlasskip, atlasfail, linkfail } = await searchParams;
+  const { order: code, received, saved, linked, visits, noday, nopatient, atlasskip, atlasfail, linkfail, refused } = await searchParams;
   const count = (value?: string) => (/^\d{1,6}$/.test(value ?? "") ? Number(value) : 0);
   const visitLine = linked !== undefined && /^\d{1,6}$/.test(linked) ? visitLinkMessage({ linked: count(linked), visits: count(visits), withoutDay: count(noday), withoutPatient: count(nopatient) }) : null;
   const atlasLine = atlasSkipMessage(decodeAtlasSkips(atlasskip));
@@ -68,7 +69,8 @@ export default async function SampleRegistryPage({ searchParams }: { searchParam
       {visitLine && <><br />Follow-up study: {visitLine}.</>}
       {atlasLine && <><br />Behaviour Atlas: {atlasLine}.</>}
       {atlasfail === "1" && <><br />Behaviour Atlas: the automatic path could not run for these samples; they are saved. Mark the live neutrophil samples by hand on their patient&apos;s page.</>}
-      {linkfail === "1" && <><br />Follow-up study: the samples are saved, but they could not be linked to their visits. The link runs again the next time samples of this order are saved; ask the lab admin if it keeps failing.</>}
+      {linkfail === "1" && <><br />Follow-up study: the samples are saved, but they could not be linked to their visits. Use <Link href={`/orders/${detail.order.code}`}>Link again</Link> on the order page; ask the lab admin if it keeps failing.</>}
+      {count(refused) > 0 && <><br />Follow-up study: {plural(count(refused), "sample")} could not be linked. See why on the <Link href={`/orders/${detail.order.code}`}>order page</Link>.</>}
     </p>}
   </>;
   const facts = detail && <section className="panel facts-strip" aria-label="Order facts">

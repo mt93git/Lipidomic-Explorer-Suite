@@ -1,5 +1,8 @@
 import { parsePatientId } from "@/lib/sample-label";
 
+// Several draws match a pending tube: staff date it by hand with "Set day" on the patient page (0066, admin.set_visit_day).
+export const SET_DAY_BY_HAND = "Several draws match the order's received date: set the tube's day on the patient page (Set day)";
+
 // Reads the clinicians' workbook: a paste from Excel (tab-separated, header row) or the rows of an uploaded .xlsx (read
 // in memory by clinical-workbook.ts). Patient rows "Yale-003" and draw rows "Yale-003-D5" may be mixed.
 // PRIVACY BY DESIGN: the hospital workbook has PHI. Only the APPROVED allowlist leaves this parser, per patient
@@ -345,7 +348,7 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
     const candidates = [...new Set((memoryDraws.get(patientKey(visit.patient)) ?? [])
       .filter(draw => draw.collectedDay !== null && received - draw.collectedDay >= 0 && received - draw.collectedDay <= MATCH_WINDOW_DAYS && !visit.takenDays.includes(draw.day))
       .map(draw => draw.day))];
-    if (candidates.length > 1) { conflicts.push({ patient: visit.patient, field: "visit day", values: candidates.map(String), message: "Several draws match the order's received date: pick the day by hand" }); continue; }
+    if (candidates.length > 1) { conflicts.push({ patient: visit.patient, field: "visit day", values: candidates.map(String), message: SET_DAY_BY_HAND }); continue; }
     if (candidates.length === 1) {
       const key = `${patientKey(visit.patient)} ${candidates[0]}`;
       claimed.set(key, [...(claimed.get(key) ?? []), { visitId: visit.visitId, patient: visit.patient, day: candidates[0] }]);

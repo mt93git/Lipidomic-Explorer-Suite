@@ -26,14 +26,14 @@ export const CLIENT_TABLES = {
   injection: 'client_id', name_map: 'client_id', dataset: 'client_id', signature: 'client_id',
   job: 'client_id', audit_event: 'client_id', deliverable: 'client_id', shipment_tube: 'client_id',
   study: 'client_id', patient: 'client_id', visit: 'client_id', sample_destination: 'client_id', clinical_workbook: 'client_id',
-  client_pseudonym: 'client_id', checked_workbook: 'client_id', dataset_privacy: 'client_id',
+  client_pseudonym: 'client_id', checked_workbook: 'client_id', dataset_privacy: 'client_id', sample_link_refusal: 'client_id',
 };
 // Lab-only tables: no client member reads a row of them, not even of its own client (0004 instrument, 0054
 // visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's; 0056 patient and
 // visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
-// and dataset_privacy, likewise).
+// and dataset_privacy, likewise; 0067 sample_link_refusal, why the lab's link of a sample was refused).
 export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
-  'checked_workbook', 'dataset_privacy', 'visit_condition'];
+  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -42,15 +42,16 @@ export const ALL_TABLES = [
   'client_contact', 'notification_pref', 'notification_log', 'shipment_tube', 'panel_rate', 'order_draft', 'instrument_profile', 'notification_rule', 'notification_event',
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
-  'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request', 'visit_condition',
+  'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request', 'visit_condition', 'sample_link_refusal', 'lipidomics_request_move',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
 // Internal state updated by triggers and covered by its own tests; visit_comment (0054): the lab's comment on a tube,
 // kept out of the audit trail on purpose (its own comment_by and comment_at say who and when); reception_request (0061):
 // a reception's idempotency key and first answer, written by admin.receive_tube beside the audited visit;
-// visit_condition (0065): a tube's conditions, written once (its own set_by and set_at say who and when).
-export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition'];
+// visit_condition (0065): a tube's conditions, written once (its own set_by and set_at say who and when);
+// lipidomics_request_move (0068): a merge's leave to move a Lipidomics request, read only inside that merge.
+export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition', 'lipidomics_request_move'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 
@@ -230,6 +231,17 @@ export async function seedAll(db) {
     // version reaches the client only then). A database stopped before 0059 has no such column.
     if ((await q("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'deliverable' AND column_name = 'confirmed_at') AS present")).rows[0].present) {
       await q('UPDATE admin.deliverable SET confirmed_by = $2, confirmed_at = now() WHERE id = $1', [id(b + 13), U.operator]);
+    }
+    // 0067: a refused link of the second sample (k04), cleared since (id k29, lab-only). A database stopped before 0067
+    // has no such table.
+    if ((await q("SELECT to_regclass('admin.sample_link_refusal') IS NOT NULL AS present")).rows[0].present) {
+      await q(`INSERT INTO admin.sample_link_refusal(id, client_id, order_id, sample_id, reason, refused_by, refused_at, cleared_at)
+        VALUES ($1, $2, $3, $4, 'Synthetic refused link', $5, now() - interval '1 day', now())`, [id(b + 29), c, id(b + 1), id(b + 4), U.operator]);
+    }
+    // 0068: a merge's leave to move a Lipidomics request, of a past transaction (k17 names both sides: the seed has one
+    // tube per client; the row is never read outside its own transaction). A database stopped before 0068 has no such table.
+    if ((await q("SELECT to_regclass('admin.lipidomics_request_move') IS NOT NULL AS present")).rows[0].present) {
+      await q(`INSERT INTO admin.lipidomics_request_move(kept, dropped, xact) VALUES ($1, $1, '1'::xid8)`, [id(b + 17)]);
     }
   }
 }

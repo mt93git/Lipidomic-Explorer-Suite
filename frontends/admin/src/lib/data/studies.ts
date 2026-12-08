@@ -2,12 +2,14 @@ import "server-only";
 import { cleanNote, excludeDemoVisit, exclusionProblem, isExclusionReason, type AtlasExclusion, type ExclusionInput } from "../atlas-exclusion";
 import { atlasSkips, goesToAtlasByMatrix, type AtlasSkip } from "../atlas-matrix";
 import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, otherPatientCodes, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
-import { isCalendarDate } from "../atlas-file-name";
+import { mergeDemoVisits, parseDay, reasonProblem, setDemoVisitDay, DAY_INVALID, MERGE_TRY_AGAIN } from "../visit-fix";
+import { isCalendarDate, RECORD_NUMBER_HIDDEN, shownPatientTerm, shownTerm } from "../atlas-file-name";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
+import { labToday } from "../lab-time";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
-import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type Visit, type VisitReport } from "../study";
+import { assignVisits, seedDemoStudies, studyCode, type DemoStudyState, type Patient, type Study, type UnlinkedSample, type Visit, type VisitReport } from "../study";
 import { commentProblem, type TubeComment } from "../study-intake";
 import { getClient } from "./clients";
 import { readPaged } from "./study-intake";
@@ -22,9 +24,11 @@ import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 const live = () => !getEnvironment().mock;
 
 // The order's study (or none), the client's live studies it may join, and how many of its samples point at a visit.
-export type OrderStudy = { study: Study | null; choices: Study[]; linked: { samples: number; visits: number } };
+// unlinked (0066, risk 13): the order's live samples not linked to a visit while the order is in a study, for the order
+// page's "Samples not linked to a visit" list and its "Link again".
+export type OrderStudy = { study: Study | null; choices: Study[]; linked: { samples: number; visits: number }; unlinked?: UnlinkedSample[] };
 
-type DbError = { code?: string; message: string };
+type DbError = { code?: string; message: string; hint?: string | null };
 type StudyRow = { id: string; client_id: string; code: string; title: string };
 const toStudy = (row: StudyRow): Study => ({ id: row.id, clientId: row.client_id, code: row.code, title: row.title });
 
@@ -67,6 +71,10 @@ async function demoOrderSamples(code: string) {
 
 // ---------------------------------------------------------------- reads and writes
 
+// ASTR7: a sample's terms are shown with lib/atlas-file-name.ts's rule (shownPatientTerm, shownTerm): the term the
+// client typed is kept on the sample, but one the database refuses never reaches the browser.
+export { RECORD_NUMBER_HIDDEN };
+
 export async function getOrderStudy(code: string): Promise<OrderStudy> {
   if (live()) {
     const { db, order } = await liveOrder(code);
@@ -84,16 +92,34 @@ export async function getOrderStudy(code: string): Promise<OrderStudy> {
       study = archived.data ? toStudy(archived.data as StudyRow) : null;
     }
     const visits = ((samples.data ?? []) as { visit_id: string }[]).map(row => row.visit_id);
-    return { study, choices, linked: { samples: visits.length, visits: new Set(visits).size } };
+    let unlinked: UnlinkedSample[] = [];
+    if (order.study_id) {
+      // ASTR9: the samples without a visit, and those whose last link the database refused (0066, sample_link_refusal,
+      // lab-only) even when they keep the visit they had, with why.
+      const [rows, refusals] = await Promise.all([
+        readPaged<{ id: string; sample_code: string; patient_term: string | null; time_point_term: string | null; visit_id: string | null }>(() => db.from("sample")
+          .select("id, sample_code, patient_term, time_point_term, visit_id").eq("order_id", order.id).is("archived_at", null).order("sample_number")),
+        readPaged<{ sample_id: string; reason: string }>(() => db.from("sample_link_refusal")
+          .select("sample_id, reason").eq("order_id", order.id).is("cleared_at", null).order("sample_id")),
+      ]);
+      const why = new Map(refusals.map(row => [row.sample_id, refusalMessage({ code: "22023", message: row.reason })]));
+      unlinked = rows.filter(row => !row.visit_id || why.has(row.id)).map(row => ({
+        code: row.sample_code, patientTerm: shownPatientTerm(row.patient_term), timePointTerm: shownTerm(row.time_point_term),
+        ...(why.has(row.id) ? { reason: why.get(row.id)!, ...(row.visit_id ? { keepsLink: true } : {}) } : {}),
+      }));
+    }
+    return { study, choices, linked: { samples: visits.length, visits: new Set(visits).size }, ...(unlinked.length ? { unlinked } : {}) };
   }
   const [order, state] = await Promise.all([demoOrder(code), demoState()]);
   const studyId = state.orderStudy[code];
   const prefix = `${code}-S`;
   const visits = Object.entries(state.sampleVisit).filter(([sample]) => sample.startsWith(prefix)).map(([, visit]) => visit);
+  const unlinked = studyId ? (await demoOrderSamples(code)).filter(sample => !state.sampleVisit[sample.code])
+    .map(sample => ({ code: sample.code, patientTerm: shownPatientTerm(sample.patient_term), timePointTerm: shownTerm(sample.time_point_term) })) : [];
   return {
     study: state.studies.find(item => item.id === studyId) ?? null,
     choices: state.studies.filter(item => item.clientId === order.clientId),
-    linked: { samples: visits.length, visits: new Set(visits).size },
+    linked: { samples: visits.length, visits: new Set(visits).size }, ...(unlinked.length ? { unlinked } : {}),
   };
 }
 
@@ -124,7 +150,8 @@ export async function addOrderToStudy(code: string, target: { studyId: string } 
   await writeDemoStudies({ ...state, studies, orderStudy: { ...state.orderStudy, [code]: study!.id } });
 }
 
-type ReportRow = { linked: number; visits: number; patients_created: number; visits_created: number; without_day: { sample_code: string; time_point_term: string | null }[]; without_patient: string[] };
+type ReportRow = { linked: number; visits: number; patients_created: number; visits_created: number; without_day: { sample_code: string; time_point_term: string | null }[]; without_patient: string[];
+  visits_dated?: number; refused?: { sample_code: string; reason: string }[]; pending_kept?: { sample_code: string; reason: string }[] };
 
 // admin.assign_order_visits for an order in a study; null when the order is in no study (nothing to link).
 export async function assignOrderVisits(code: string): Promise<VisitReport | null> {
@@ -143,7 +170,10 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
       try {
         const samples = await db.from("sample").select("id, sample_code, matrix").eq("order_id", order.id).is("archived_at", null).not("visit_id", "is", null);
         if (samples.error) throw samples.error;
-        const eligible = ((samples.data ?? []) as Pick<SampleRow, "id" | "sample_code" | "matrix">[]).filter(sample => goesToAtlasByMatrix(sample.matrix));
+        // ASTR18: a sample whose link this call refused keeps its previous visit: it never asks the Atlas for that one.
+        const refused = new Set((row.refused ?? []).map(item => item.sample_code));
+        const eligible = ((samples.data ?? []) as Pick<SampleRow, "id" | "sample_code" | "matrix">[])
+          .filter(sample => goesToAtlasByMatrix(sample.matrix) && !refused.has(sample.sample_code));
         if (eligible.length) {
           const marks = await db.rpc("auto_mark_atlas_samples", { p_sample_ids: eligible.map(sample => sample.id) });
           if (marks.error) atlasFailed = true;
@@ -161,12 +191,21 @@ export async function assignOrderVisits(code: string): Promise<VisitReport | nul
       linked: row.linked, visits: row.visits, patientsCreated: row.patients_created, visitsCreated: row.visits_created,
       withoutDay: row.without_day.map(item => ({ sampleCode: item.sample_code, timePointTerm: item.time_point_term })), withoutPatient: row.without_patient,
       ...(atlasSkipped.length ? { atlasSkipped } : {}), ...(atlasFailed ? { atlasFailed } : {}),
+      // 0066: present only when there is something to say (the database adds the keys only then).
+      ...(row.visits_dated ? { visitsDated: row.visits_dated } : {}),
+      ...(row.refused?.length ? { refused: row.refused.map(item => ({ sampleCode: item.sample_code, reason: refusalMessage({ code: "22023", message: item.reason }) })) } : {}),
+      ...(row.pending_kept?.length ? { pendingKept: row.pending_kept.map(item => ({ sampleCode: item.sample_code, reason: refusalMessage({ code: "22023", message: item.reason }) })) } : {}),
     };
   }
   const [order, state] = await Promise.all([demoOrder(code), demoState()]);
   if (!state.orderStudy[code]) return null;
   const samples = await demoOrderSamples(code);
-  const result = assignVisits(state, order.clientId, samples, () => crypto.randomUUID());
+  // ASTR15: each sample's proof for a pending tube, as admin.pending_draw: its own shipment's lab day, else the order's.
+  const shipments = (await readDemoState()).shipments.filter(item => item.orderCode === code);
+  const dayOf = new Map(shipments.map(item => [item.id, labToday(new Date(item.receivedAt))]));
+  const orderDays = [...new Set(dayOf.values())];
+  const result = assignVisits(state, order.clientId, samples.map(sample => ({ ...sample,
+    receptionDays: sample.shipmentId && dayOf.has(sample.shipmentId) ? [dayOf.get(sample.shipmentId)!] : orderDays })), () => crypto.randomUUID());
   const atlas = new Set(state.atlas ?? []);
   const unmarked = new Set(state.atlasUnmarked ?? []);
   const visits = [...result.state.visits];
@@ -264,7 +303,7 @@ async function atlasMarks(db: Db, rows: SampleRow[]): Promise<Set<string>> {
 }
 const toSample = (row: SampleRow, orders: Map<string, OrderRef>, marked: Set<string>, visitIds: Set<string>): DerivedSample => ({
   code: row.sample_code, orderCode: orders.get(row.order_id)?.code ?? "", matrix: row.matrix, visitId: row.visit_id && visitIds.has(row.visit_id) ? row.visit_id : null,
-  patientTerm: row.patient_term, timePointTerm: row.time_point_term, atlas: marked.has(row.id), studyId: orders.get(row.order_id)?.study_id ?? null,
+  patientTerm: shownPatientTerm(row.patient_term), timePointTerm: shownTerm(row.time_point_term), atlas: marked.has(row.id), studyId: orders.get(row.order_id)?.study_id ?? null,
 });
 
 // Índice de estudios (A1-08, auditoría del 2026-12-04): los estudios no archivados, por código. En vivo se leen con el
@@ -570,6 +609,52 @@ export async function requestLipidomics(clientId: string, patientCode: string, v
   const next = requestDemoLipidomics(visit, author);
   if (next !== visit) await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? next : item) });
 }
+
+// "Set day" (0066, admin.set_visit_day; lab writers): a tube whose day is pending gets its study day by hand, with a
+// reason (audited). The token, the requests and the reception date stay. Refused for a day the patient already has (the
+// answer points to "Merge into..."), a donor's tube, and a day outside 0-999 on a tube with an Atlas token. Only a visit
+// of THAT patient of THAT client, as above.
+export async function setVisitDay(clientId: string, patientCode: string, visitId: string, dayText: string, reason: string): Promise<void> {
+  const day = parseDay(dayText);
+  if (day === null) throw new DataError(DAY_INVALID);
+  const problem = reasonProblem(reason);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { error } = await db.rpc("set_visit_day", { p_visit: visitId, p_day: day, p_reason: reason });
+    if (error) throw fixRefusal(error);
+    return;
+  }
+  const state = await demoState();
+  const { patient } = demoVisit(state, clientId, patientCode, visitId);
+  await writeDemoStudies({ ...state, visits: setDemoVisitDay(state.visits, patient.code, visitId, day) });
+}
+
+// "Merge into..." (0066, admin.merge_visits; lab writers): the duplicate tube (dropId) is merged into the one that stays
+// (keepId), both tubes of THAT patient of THAT client: its samples, comment, conditions and requests move, and it is
+// archived (its Atlas token, if any, is then withdrawn for the Atlas). The database says why it refuses.
+export async function mergeVisits(clientId: string, patientCode: string, dropId: string, keepId: string, reason: string): Promise<void> {
+  const problem = reasonProblem(reason);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    await liveVisitOf(clientId, patientCode, keepId);
+    const db = await liveVisitOf(clientId, patientCode, dropId);
+    const { error } = await db.rpc("merge_visits", { p_keep: keepId, p_drop: dropId, p_reason: reason });
+    // ASTR19: a link in progress on these tubes (0067 aborts with 40001): our sentence, with its retry hint.
+    if (error?.code === "40001") throw new DataError(MERGE_TRY_AGAIN);
+    if (error) throw fixRefusal(error);
+    return;
+  }
+  const state = await demoState();
+  const { patient } = demoVisit(state, clientId, patientCode, keepId);
+  demoVisit(state, clientId, patientCode, dropId);
+  const visits = mergeDemoVisits(state.visits, keepId, dropId, patient.code);
+  const sampleVisit = Object.fromEntries(Object.entries(state.sampleVisit).map(([sample, visit]) => [sample, visit === dropId ? keepId : visit]));
+  await writeDemoStudies({ ...state, visits, sampleVisit });
+}
+// A day taken by another tube is said with its pointer to the merge (0066 raises it as a unique violation with a hint).
+const fixRefusal = (error: DbError) => error.code === "23505" && error.hint === "visit_day_taken" && /^This patient already has a tube of day -?\d{1,5}: merge the two tubes instead \(Merge into\.\.\.\)$/.test(error.message)
+  ? new DataError(error.message) : atlasRefusal(error);
 
 function demoVisit(state: DemoStudyState, clientId: string, patientCode: string, visitId: string) {
   const visit = state.visits.find(item => item.id === visitId);

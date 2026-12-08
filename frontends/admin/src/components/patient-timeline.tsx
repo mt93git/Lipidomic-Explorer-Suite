@@ -6,11 +6,13 @@ import { AtlasToggle } from "@/components/atlas-toggle";
 import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { Spot } from "@/components/spot";
 import { RemoveAtlasRequest, VisitAtlasActions } from "@/components/visit-atlas-actions";
+import { MergeVisit, SetVisitDay } from "@/components/visit-fix";
 import { atlasLabel } from "@/lib/atlas-file-name";
 import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
 import { formatLabInstant } from "@/lib/lab-time";
 import { donorWithoutDay, NO_DAY_DONOR, tubeComment } from "@/lib/study-intake";
 import { dayHeading, patientTubes, statusLabel, type PatientOverview } from "@/lib/study-view";
+import { offersSetDay } from "@/lib/visit-fix";
 import styles from "./study.module.css";
 
 // "8 Mar 2099" for a reception date (an ISO day, read as that calendar day).
@@ -43,6 +45,9 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
     ["Diagnosis", patient.diagnosis], ["Died in hospital", yesNo(patient.diedInHospital)], ["Days to discharge", patient.daysToDischarge],
   ];
   const complete = patient.status === "complete";
+  // 0066: each tube named for "Merge into..." (the day, or "Day pending" with its reception date: two pending tubes differ).
+  const tubeName = (visit: PatientOverview["visits"][number]) => donorWithoutDay(patient.code, visit.day) ? `${NO_DAY_DONOR}${visit.receivedOn ? ` · received ${showDay(visit.receivedOn)}` : ""}`
+    : visit.day === null ? `Day pending${visit.receivedOn ? ` · received ${showDay(visit.receivedOn)}` : ""}` : dayHeading(visit.day);
   // P6 of the visual proposal (2026-12-04): the tubes lead and the clinical data sit beside them (below on a phone).
   return <div className={styles.patientGrid}>
     <section className="panel" aria-labelledby="visits-title">
@@ -93,6 +98,10 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
               quiet={requested ? <RemoveAtlasRequest client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} /> : null}
               edit={<VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
                 requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={atlasLabel(patient.code) !== null} lipidomics={lipidomics} />} />
+            {/* 0066: a pending tube is dated by hand; a duplicate tube of the same draw is merged into another one. */}
+            {offersSetDay(patient.code, visit) && <SetVisitDay client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} />}
+            <MergeVisit client={overview.clientId} patient={patient.code} visit={visit.id} heading={tubeName(visit)}
+              others={tubes.filter(other => other.visit.id !== visit.id).map(other => ({ id: other.visit.id, heading: tubeName(other.visit) }))} />
             {/* Print label (2026-12-04): on the tube, not behind Edit; the label page opens in a new tab. */}
             <Link className={styles.quietLink} href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer" aria-label={printLabelName(patient.code, visit.day, visit.receivedOn)}>Print label</Link>
             </div>

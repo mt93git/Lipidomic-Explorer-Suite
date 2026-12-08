@@ -3,8 +3,9 @@
 Before it applies new migrations, `autodeploy.sh` writes the whole database (`pg_dumpall | gzip`) to
 `~/lab-deploy/db-backups/<env>-<time>-before-<sha>.sql.gz`, and next to it, as
 `<env>-<time>-before-<sha>.migrations-applied` (the same name with `.migrations-applied` in place of `.sql.gz`), the list of
-migrations that database had at that moment. Each migration runs in one transaction, so a migration that fails
-changes nothing and needs no restore. This page is for a migration that ran and did something wrong.
+migrations that database had at that moment. A deploy's new migrations run in one transaction (one each only when the
+database refuses to share it), so migrations that fail change nothing and need no restore. This page is for a
+migration that ran and did something wrong.
 
 **A restore puts the whole database back to the moment of the dump.** Everything written after it is lost: Admin edits,
 new users and password changes, uploaded files' records. The person in charge of the lab decides it; write down what

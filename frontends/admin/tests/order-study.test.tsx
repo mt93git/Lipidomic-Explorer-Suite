@@ -4,7 +4,8 @@ import { OrderStudyLine } from "@/components/order-study";
 import { seedDemoStudies, type Study } from "@/lib/study";
 import { demoOverview, demoStudyPool, orderAtlasLines } from "@/lib/study-view";
 
-vi.mock("@/app/(workspace)/orders/[code]/actions", () => ({ addToStudyAction: vi.fn() }));
+// ASTR25: the order's study line holds Link again's answer, so it uses relinkOrderAction too.
+vi.mock("@/app/(workspace)/orders/[code]/actions", () => ({ addToStudyAction: vi.fn(), relinkOrderAction: vi.fn() }));
 
 const study: Study = { id: "example-study-1", clientId: "example-cedar", code: "STD001", title: "Synthetic follow-up study" };
 

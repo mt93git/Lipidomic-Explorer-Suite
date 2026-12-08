@@ -45,7 +45,11 @@ export type TubeResult = {
   // Step 4 (0065): the conditions stored for the tube (a second reception keeps the first ones); null when they were
   // sent but could not be saved (the tube is saved); absent when none were sent.
   conditions?: string[] | null;
+  // ASTR2 (0067): a retried reception (same request key) whose tube was merged or archived since: no token, no tube
+  // (visitId absent), nothing to print or name; the page says RECEPTION_ARCHIVED.
+  archived?: boolean;
 };
+export const RECEPTION_ARCHIVED = "This reception was already recorded, but its tube was merged or archived since: its token is no longer valid. Check the patient page.";
 
 // The client's usual gap between two visits of a patient: the most frequent difference between consecutive dated visits
 // (the smaller one on a tie), or null while no patient has two dated visits.
@@ -152,6 +156,7 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
 // "Yale-012 · day pending" or "SYN-001 · day 21" for "Last recorded: …" after Confirm (the side panel shows a new patient);
 // "Tube saved · day pending" when the stored code could not be read back.
 export function tubeMessage(result: TubeResult): string {
+  if (result.archived) return RECEPTION_ARCHIVED;
   const visit = result.day === null ? (result.patient && donorWithoutDay(result.patient, null) ? "no day" : "day pending") : `day ${result.day}${result.visitCreated ? "" : " (visit already there)"}`;
   return `${result.patient ?? "Tube saved"} · ${visit}`;
 }
