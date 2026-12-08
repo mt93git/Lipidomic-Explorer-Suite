@@ -1,0 +1,13 @@
+[Unit]
+Description=Copy the Admin production backups to other disks (verified), with wrapped keys only, and rotate there
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/lipidomic-admin-prod
+# ADMIN_BACKUP_TARGETS, ADMIN_BACKUP_MASTER_PUBLIC_KEY, ADMIN_BACKUP_DUMP_DIRS, rotation: backup.env.example.
+EnvironmentFile=%h/.config/admin-backup/backup.env
+ExecStart=/usr/bin/python3 %h/lipidomic-admin-prod/backup.py --offsite
+UMask=0077
+Nice=10
+MemoryMax=256M
+TimeoutStartSec=60min

@@ -4,6 +4,8 @@ Description=Encrypted backup of Lipidomic Admin production (database, auth, file
 [Service]
 Type=oneshot
 WorkingDirectory=%h/lipidomic-admin-prod
+# Rotation settings (ADMIN_BACKUP_ROTATE_FROM, ADMIN_BACKUP_KEEP_*): backup.env.example. Optional: without it, no rotation.
+EnvironmentFile=-%h/.config/admin-backup/backup.env
 ExecStart=/usr/bin/sg docker -c "/usr/bin/python3 %h/lipidomic-admin-prod/backup.py"
 ExecStopPost=/usr/bin/sg docker -c "cd %h/lipidomic-admin-prod && docker compose -p lipidomic-admin-prod -f compose.yml -f compose.admin.yml -f compose.mail.yml up -d --wait rest storage auth"
 UMask=0077
