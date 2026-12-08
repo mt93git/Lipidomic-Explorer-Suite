@@ -129,3 +129,62 @@ Done when, in `frontends/admin`: `npx tsc --noEmit` and `npx vitest run` pass (p
 ## For both
 Commit on your branch with a message `type(area): what changed`; add files one by one. Do not push, do not open a
 pull request, do not touch staging or production. Synthetic data only: no real patient, client, person, host or path.
+
+## v1.7 behaviour (number provisional)
+Status: P0 round 2 draft (2026-12-08), the Admin side of the behaviour amendment the Atlas writes as its contract 1.7
+(`docs/integration/nexo-behaviour/P0-ANSWERS.md`, decisions 8 to 20). Everything above stays in force: points 1 to 6,
+the limits, `tube_status` and `meta` column for column, and today's reader (`frontends/admin/src/lib/data/atlas-status.ts`),
+which selects only `meta.written_at`, `meta.registry_read_at` and the `tube_status` columns (`:41-46`) and therefore does
+not change. The Atlas's document governs the writer; table and column names below are provisional until it is final.
+Who uses it: the behaviour build of phase P3 (`docs/integration/behaviour-admin.md`), which writes the workbook of
+`docs/integration/behaviour-dataset.md`.
+
+**What the Admin reads.** Two files in the status file's directory, each opened read-only, once per build, and closed:
+- `registry_status.sqlite`, adding to `tube_status` and `meta`: a per-token table (token, issue, conditions filmed,
+  conditions exported, group label, group status `single` or `mixed`, withheld reason or none: decisions 12, 14, 20), a
+  per-condition table `tube_behaviour` (token, issue, condition, cells in B1..B5, `cells`, `movies`, `positions`,
+  minutes since the first recording or none, transitions status `ok` or `missing`: decisions 13, 15, 17, 18) and a
+  one-row `behaviour_meta` (`publication_id`, `atlas_version` as an integer id, `min_cells`, `failure`: decisions 8, 19).
+- `behaviour_export.sqlite`: `meta` (`publication_id`, `written_at`, `atlas_version`, `cells_cap` 400, `background_cap`
+  2000, window size in frames, smoothing `on` or `off`, `measure_units`, `missing_measures`: decision 16), `transitions`
+  (25 rows per `ok` row, none per `missing` row), `cells` (at most 400 per row, tracks by Atlas track id,
+  `evenSubsample`, `seq` 1-based: decision 25) and `atlas_background` (`seq`, `behaviour`, `umap_x`, `umap_y`: 2,000
+  cells of the active atlas, no subject information).
+- Times on both sides are ISO 8601 UTC with milliseconds, `YYYY-MM-DDTHH:MM:SS.sssZ` (decision 8).
+
+**How the two files are paired.** By `publication_id` only: the status file's and the export's must be equal (a new id
+per write attempt, so a rolled-back sequence or a repeated clock can never pair two publications). `written_at` must
+also be equal and is used for freshness only; `status_seq` is never a pair key. `atlas_version` must be the same in
+`behaviour_meta`, in every row used and in the export's `meta`.
+
+**Freshness.** The status file's `written_at` passes today's predicate (missing, malformed, unzoned, future or older
+than 2 hours is unavailable: `frontends/admin/src/lib/atlas-status.ts:43-51`) and the canonical form above. The status
+file's `meta.registry_revision` must be at least the Admin's `admin.atlas_registry_revision` read in the build's own
+snapshot (`docs/integration/behaviour-admin.md` section 5): otherwise the Atlas credited movies from an older registry
+and the build waits for its next read. `registry_read_at` keeps its meaning and its notice (point 5).
+
+**Which rows the Admin uses.** A row or per-token fact only when its token and issue equal the visit's `tube_token` and
+`tube_issue` (ignoring case, as point 5), and only for visits the build includes (`behaviour-admin.md` section 3). A row
+with the visit's token and another issue, or a token the Admin does not know, is ignored (the second counted, never
+listed by token in a mail). A token's facts and rows must carry one issue; a token with a withheld reason has no rows
+and is counted as a withheld draw with its reason code.
+
+**What the Admin refuses (the build is blocked, nothing is published):** a missing or unreadable export; different
+`publication_id`, `written_at` or `atlas_version`; a non-null `behaviour_meta.failure`; a stale, future or
+non-canonical `written_at`; an older registry revision; `cells_cap` other than 400 or `background_cap` other than 2000;
+a group label outside the seven (`Healthy donor`, `Hospitalized control`, `Infection without sepsis`, `Severe sepsis`,
+`Septic shock`, `Flu A`, `Diagnosis pending`; a new label is a contract change); `mixed` with a label other than
+`Diagnosis pending`; a condition outside `^[A-Za-z0-9+]{1,30}$` (0065), without a letter, record-number-like, shaped
+like a date, file name, token or code, or carrying a client code or term; a raw control label (`Vehicle`, `PBS`: every
+control crosses as `Control`); `cells` below 1, counts that do not sum to `cells`, a behaviour outside B1..B5; an `ok`
+row without its 25 transitions or a `missing` row with any; a `seq` that is not 1..n; more exported conditions than
+filmed ones. The build's messages name the visit and the check, never the offending text.
+
+**Losses the Admin passes on** (decision 20): per draw, conditions filmed and exported (a withheld condition is not a
+single-condition draw), `group_status`, `transitions_status`; per study, the number of withheld draws; per visit, for
+the lab only, the withheld reason codes.
+
+**Rollout and rollback on the Admin side.** Nothing of the Admin has to change before the Atlas writes the second file:
+the status screens read the same columns as before. If the Atlas goes back to a writer without the export, behaviour
+builds are blocked ("Behaviour export not ready") while every status screen keeps working. The Admin never writes
+either file and never opens the Atlas database.
