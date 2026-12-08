@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,6 +95,72 @@ describe("readBehaviourPair", () => {
     vi.stubEnv("ATLAS_STATUS_PATH", "");
     expect(readBehaviourPair()).toEqual({ readable: false });
   }, 120_000);
+});
+
+// G5.9 (P3ASTRA-13, P3ASTRA-16): nothing large is read before it is needed, and every table has a row bound.
+describe("readBehaviourPair reads only what the build needs", () => {
+  const exported = () => {
+    const bt = input.bridge.registry_status.behaviour_token;
+    return bt.rows.filter((r: unknown[]) => r[bt.columns.indexOf("status")] === "exported").map((r: unknown[]) => String(r[0]));
+  };
+  it("a foreign export gives its application_id only; none of its tables is read", () => {
+    writeFile(statusPath, statusTables());
+    writeFile(exportPath, exportTables(), 0x42415253);
+    const read = readBehaviourPair();
+    expect(read.readable && read.bridge.behaviour_export).toMatchObject({ application_id: 0x42415253, meta: { rows: [] }, cells: { rows: [] }, transitions: { rows: [] }, atlas_background: { rows: [] } });
+  });
+
+  it("a status file that is not fresh leaves the export unopened; a pair whose publication ids differ leaves its large tables unread", () => {
+    writeFile(statusPath, statusTables());
+    writeFile(exportPath, exportTables(), input.bridge.behaviour_export.application_id);
+    opens.length = 0;
+    const late = new Date(Date.parse(input.bridge.registry_status.meta.rows[0][1]) + 3 * 3600_000);
+    let read = readBehaviourPair({ now: late });
+    expect(opens).toHaveLength(1);
+    expect(read.readable && read.bridge.behaviour_export).toBeNull();
+    const other = structuredClone(input.bridge.behaviour_export.meta);
+    other.rows[0][other.columns.indexOf("publication_id")] = "0".repeat(32);
+    writeFile(exportPath, { ...exportTables(), meta: other }, input.bridge.behaviour_export.application_id);
+    read = readBehaviourPair({ now: now() });
+    expect(read.readable && read.bridge.behaviour_export).toMatchObject({ meta: { rows: [expect.any(Array)] }, cells: { rows: [] }, transitions: { rows: [] } });
+  });
+
+  it("reads the cells and transitions of the study's tokens only, and the build of those tokens is the fixture's", async () => {
+    writeFile(statusPath, statusTables());
+    writeFile(exportPath, exportTables(), input.bridge.behaviour_export.application_id);
+    const tokens = input.admin.visits.map((v: { tube_token: string }) => v.tube_token);
+    const read = readBehaviourPair({ tokens: [exported()[0]], now: now() });
+    if (!read.readable || !read.bridge.behaviour_export) throw new Error("unreadable");
+    const cells = read.bridge.behaviour_export.cells;
+    expect(cells.rows.length).toBeGreaterThan(0);
+    expect(new Set(cells.rows.map(r => r[0]))).toEqual(new Set([exported()[0]]));
+    const all = readBehaviourPair({ tokens, now: now() });
+    if (!all.readable) throw new Error("unreadable");
+    expect((await buildBehaviourWorkbook({ admin: input.admin, bridge: all.bridge, now: now() })).sha256).toBe("4b4c34dca4ba7a4f96efdb2a289ab1e15486655a6067c41e120a51ed752b41c3");
+  }, 120_000);
+
+  it("a cells table over its bound is reported, never read whole, and the build blocks on size", async () => {
+    writeFile(statusPath, statusTables());
+    writeFile(exportPath, exportTables(), input.bridge.behaviour_export.application_id);
+    const db = new DatabaseSync(exportPath);
+    const token = exported()[0];
+    db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400001)
+             INSERT INTO cells (token, issue, condition, seq, behaviour) SELECT '${token}', 'x', 'Bulk', i, 'B1' FROM n`);
+    db.close();
+    const read = readBehaviourPair({ now: now() });
+    if (!read.readable || !read.bridge.behaviour_export) throw new Error("unreadable");
+    expect(read.bridge.behaviour_export).toMatchObject({ truncated: true, cells: { rows: [] } });
+    expect((await buildBehaviourWorkbook({ admin: input.admin, bridge: read.bridge, now: now() })).blockers.join(" ")).toMatch(/check: size/);
+  }, 120_000);
+
+  it("an export that is the status file under another name (a link) is not opened", () => {
+    writeFile(statusPath, statusTables());
+    symlinkSync(statusPath, exportPath);
+    opens.length = 0;
+    const read = readBehaviourPair({ now: now() });
+    expect(opens).toHaveLength(1);
+    expect(read.readable && read.bridge.behaviour_export).toBeNull();
+  });
 });
 
 // Atlas R8 and R7 (behaviour-admin.md section 7): the groups the status file gives now, and the lab's notes.

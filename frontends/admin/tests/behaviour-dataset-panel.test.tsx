@@ -49,7 +49,7 @@ describe("the behaviour block", () => {
     }
     expect(within(screen.getByTestId("behaviour-dataset-v2")).getByText("DR004 group changed; DR013 added; DR014 added")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Sign v/ })).toBeNull();
-    expect(screen.getByText(/Only a lab release signer \(Owner or Admin\) can sign/)).toBeInTheDocument();
+    expect(screen.getByText(/Only an eligible release signer under the release policy can sign/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Build behaviour version 3" })).toBeInTheDocument();
   });
 
@@ -69,7 +69,7 @@ describe("the behaviour block", () => {
     await expect(buildBehaviourDatasetAction({}, form({ code: "STD001" }))).rejects.toThrow("redirect:/studies/STD001?behaviour=3#behaviour-dataset-title");
     let view = (await getBehaviourDatasets("STD001"))!;
     expect(view.versions.find(item => item.version === 3)).toMatchObject({ status: "built", builtBy: "Demo Operator", releasedAt: null });
-    expect(await signBehaviourDatasetAction({}, form({ code: "STD001", version: "3" }))).toEqual({ error: "Only an eligible release signer (a lab Owner or Admin) signs a behaviour dataset." });
+    expect(await signBehaviourDatasetAction({}, form({ code: "STD001", version: "3" }))).toEqual({ error: "Only an eligible release signer under the current release policy signs a behaviour dataset." });
     as(admin);
     await expect(signBehaviourDatasetAction({}, form({ code: "STD001", version: "3" }))).rejects.toThrow("redirect:/studies/STD001?signed=3#behaviour-dataset-title");
     view = (await getBehaviourDatasets("STD001"))!;

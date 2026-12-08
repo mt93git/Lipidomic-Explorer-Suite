@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildBehaviourWorkbook, canonicalJson, type BehaviourBridge, type BehaviourBuildInput, type BehaviourSnapshot } from "@/lib/behaviour-dataset-build";
+import JSZip from "jszip";
+import { buildBehaviourWorkbook, canonicalJson, conditionCodeProblems, packageProblem, type BehaviourBridge, type BehaviourBuildInput, type BehaviourSnapshot } from "@/lib/behaviour-dataset-build";
 
 // The behaviour workbook build (docs/integration/behaviour-dataset.md sections 3-8; behaviour-admin.md section 9) on the
 // synthetic fixture tests/fixtures/behaviour-dataset-v1: the same bytes as the fixture (same sha256), accepted by its
@@ -144,5 +145,132 @@ describe("the bridge rules on a broken copy (admin-atlas-bridge.md A2-A10)", () 
       const [a, b] = dated.filter(v => v.patient_id === dated[0].patient_id);
       b.day = a.day;
     })).toMatch(/two draws on one numbered day/);
+  });
+});
+
+// P3 fix (G5.8, G2; P3SOL-1, -2, -3, -13, -14, -15, -16, -17, -21, P3ASTRA-10, -11, -12, -17): integrity blockers on a broken
+// copy of the fixture, each refused before anything is stored, with a fixed code and no Atlas text.
+describe("the P3 fix blockers (G5.8)", () => {
+  const blockersOf = async (mutate: (f: Fixture) => void) => {
+    const f = fresh();
+    mutate(f);
+    const built = await buildBehaviourWorkbook(input(f));
+    for (const message of built.blockers) for (const condition of CONDITION_TEXTS) expect(message).not.toContain(condition);
+    expect(built.bytes).toBeNull();
+    return built.blockers.join(" | ");
+  };
+  const t = (f: Fixture) => f.bridge.registry_status;
+  const exportedToken = (f: Fixture, minRows = 1) => {
+    const tb = t(f).tube_behaviour!;
+    const counts = new Map<string, number>();
+    for (const r of tb.rows) counts.set(String(r[col(tb, "token")]), (counts.get(String(r[col(tb, "token")])) ?? 0) + 1);
+    return [...counts].find(([, n]) => n >= minRows)![0];
+  };
+
+  it("G2: min_cells 1 to 10,000 is accepted, 0 and 10,001 are refused", async () => {
+    for (const value of [1, 1000, 1001, 10000]) {
+      const f = fresh();
+      const m = t(f).behaviour_meta!;
+      m.rows[0][col(m, "min_cells")] = value;
+      const built = await buildBehaviourWorkbook(input(f));
+      expect(built.blockers, String(value)).toEqual([]);
+      if (value === 10000) {
+        // check.mjs (the workbook contract's checker) accepts the same range.
+        const dir = mkdtempSync(join(tmpdir(), "behaviour-g2-"));
+        try {
+          writeFileSync(join(dir, "g2.xlsx"), built.bytes!);
+          expect(execFileSync(process.execPath, [join(FIXTURE, "check.mjs"), join(dir, "g2.xlsx")], { encoding: "utf8" })).toMatch(/^ok [0-9a-f]{64}/m);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+      }
+    }
+    for (const value of [0, 10001]) expect(await blockersOf(f => { const m = t(f).behaviour_meta!; m.rows[0][col(m, "min_cells")] = value; })).toMatch(/min_cells is outside/);
+  }, 120_000);
+
+  it("a condition listed twice for one draw is refused (draw records, draw_condition_duplicate)", async () => {
+    expect(await blockersOf(f => { const tb = t(f).tube_behaviour!; tb.rows.push([...tb.rows[0]]); })).toMatch(/check: draw records/);
+  });
+
+  it("cells that disagree with the Behaviours counts are refused (cells_behaviour)", async () => {
+    expect(await blockersOf(f => {
+      const tb = t(f).tube_behaviour!, cells = f.bridge.behaviour_export.cells;
+      // An uncapped sample with at least one B1 and one B2 cell: one B1 cell relabelled B2.
+      const row = tb.rows.find(r => Number(r[col(tb, "cells")]) <= 400 && Number(r[col(tb, "b1")]) > 0)!;
+      const own = cells.rows.filter(c => c[col(cells, "token")] === row[col(tb, "token")] && c[col(cells, "condition")] === row[col(tb, "condition")]);
+      own.find(c => c[col(cells, "behaviour")] === "B1")![col(cells, "behaviour")] = "B2";
+    })).toMatch(/check: cells_behaviour/);
+  });
+
+  it("missing or duplicate draw records are refused: no tube_status, two behaviour_token rows, an orphan cell, a NULL or numeric condition", async () => {
+    expect(await blockersOf(f => { const ts = t(f).tube_status; const token = exportedToken(f); ts.rows = ts.rows.filter(r => r[col(ts, "token")] !== token); })).toMatch(/check: draw records/);
+    expect(await blockersOf(f => { const bt = t(f).behaviour_token!; bt.rows.push([...bt.rows[0]]); })).toMatch(/check: draw records/);
+    expect(await blockersOf(f => { const c = f.bridge.behaviour_export.cells; c.rows[0][col(c, "condition")] = "Other"; })).toMatch(/check: draw records/);
+    expect(await blockersOf(f => { const tb = t(f).tube_behaviour!; tb.rows[0][col(tb, "condition")] = null; })).toMatch(/check: draw records/);
+    expect(await blockersOf(f => { const tb = t(f).tube_behaviour!; tb.rows[0][col(tb, "condition")] = 7 as never; })).toMatch(/check: draw records/);
+  });
+
+  it("a token-wide window-settings loss with an accepted matrix is refused (window_settings)", async () => {
+    expect(await blockersOf(f => {
+      const tb = t(f).tube_behaviour!, tr = f.bridge.behaviour_export.transitions, loss = t(f).behaviour_loss!;
+      const token = exportedToken(f, 2);
+      const mine = tb.rows.filter(r => r[col(tb, "token")] === token && r[col(tb, "transitions_status")] === "ok");
+      const [first] = mine;
+      first[col(tb, "transitions_status")] = "missing";
+      tr.rows = tr.rows.filter(r => !(r[col(tr, "token")] === token && r[col(tr, "condition")] === first[col(tb, "condition")]));
+      const issue = first[col(tb, "issue")];
+      const existing = loss.rows.find(r => r[col(loss, "token")] === token && String(r[col(loss, "reason")]).startsWith("window_settings"));
+      if (existing) existing[col(loss, "n")] = Number(existing[col(loss, "n")]) + 1;
+      else loss.rows.push([token, issue, "window_settings_unknown", 1]);
+    })).toMatch(/check: window_settings/);
+  });
+
+  it("malformed revisions, singleton ids and tokens are refused", async () => {
+    const setBoth = (f: Fixture, value: unknown) => { const m = t(f).meta, e = f.bridge.behaviour_export.meta; m.rows[0][col(m, "registry_revision")] = value as never; e.rows[0][col(e, "registry_revision")] = value as never; };
+    expect(await blockersOf(f => setBoth(f, 1.5))).toMatch(/check: registry_revision/);
+    expect(await blockersOf(f => setBoth(f, -1))).toMatch(/check: registry_revision/);
+    expect(await blockersOf(f => { const m = t(f).behaviour_meta!; m.rows[0][col(m, "id")] = 2; })).toMatch(/check: meta/);
+    expect(await blockersOf(f => { const e = f.bridge.behaviour_export.meta; e.rows[0][col(e, "id")] = 2; })).toMatch(/check: export meta/);
+    expect(await blockersOf(f => {
+      const token = exportedToken(f);
+      for (const table of [t(f).tube_status, t(f).behaviour_token!, t(f).tube_behaviour!, t(f).behaviour_loss!, f.bridge.behaviour_export.transitions, f.bridge.behaviour_export.cells]) {
+        for (const r of table.rows) if (r[col(table, "token")] === token) r[col(table, "token")] = "T-AAAAA";
+      }
+    })).toMatch(/check: token and issue/);
+  });
+
+  it("an Atlas failure outside the six codes is shown as unknown, never echoed (P3ASTRA-17)", async () => {
+    const message = await blockersOf(f => { const m = t(f).behaviour_meta!; m.rows[0][col(m, "failure")] = "synthetic_status"; });
+    expect(message).toMatch(/\(unknown\)/);
+    expect(message).not.toContain("synthetic_status");
+  });
+
+  it("the package check: the fixture passes; an extra part, other metadata or a moved date fail (P3SOL-17)", async () => {
+    const bytes = readFileSync(join(FIXTURE, "behaviour-dataset-v1.xlsx"));
+    expect(await packageProblem(bytes)).toBeNull();
+    // The fixture's entries in their order, one of them changed (or one more at the end).
+    const date = new Date(Date.UTC(1980, 0, 1));
+    const rezip = async (name: string, change: (text: string) => string, entryDate = date) => {
+      const zip = await JSZip.loadAsync(bytes), out = new JSZip();
+      for (const entry of Object.values(zip.files)) {
+        const content = await entry.async("string");
+        out.file(entry.name, entry.name === name ? change(content) : content, { date: entry.name === name ? entryDate : date, createFolders: false });
+      }
+      if (!zip.file(name)) out.file(name, change(""), { date, createFolders: false });
+      return packageProblem(await out.generateAsync({ type: "uint8array" }));
+    };
+    expect(await rezip("docProps/custom.xml", () => "<x/>")).toBe("package_part");
+    expect(await rezip("docProps/core.xml", text => text.replace("<dc:title></dc:title>", "<dc:title>P-31</dc:title>"))).toBe("metadata");
+    expect(await rezip("docProps/app.xml", text => text, new Date(Date.UTC(2026, 0, 1)))).toBe("zip_date");
+  });
+});
+
+// The full identifier scan of a condition unit, pinned on both sides (G5.5): the same cases as db/admin/test/
+// behaviour_dataset.test.js UNIT_SCAN_CASES against admin.behaviour_unit_keys. [unit, the client's code or term, carries]
+const UNIT_SCAN_CASES: [string, string, boolean][] = [
+  ["P31D7", "P-31", true], ["P31D7", "P-3", false], ["P031", "Patient-31", true], ["P31T2", "P-31", true], ["D31D2", "Donor-31", true],
+  ["TL0259", "TL-0259", true], ["SerumP01", "P-1", false], ["P31X", "P-31", false], ["fMLP", "fmlp", true], ["LTB4", "Patient-4", false],
+];
+describe("the full identifier scan of the conditions (G5.5)", () => {
+  it.each(UNIT_SCAN_CASES)("%s against %s carries it: %s", (unit, code, carries) => {
+    expect(conditionCodeProblems([{ name: "SYN-001 D0", conditions: [unit] }], [code]).length).toBe(carries ? 1 : 0);
   });
 });

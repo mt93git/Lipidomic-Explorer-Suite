@@ -1,8 +1,9 @@
 import "server-only";
 import { atlasGroupChanges, leftOutReason } from "../behaviour-atlas-groups";
-import { buildBehaviourWorkbook, conditionUnits, sha256Hex, type BehaviourSnapshot } from "../behaviour-dataset-build";
+import { buildBehaviourWorkbook, conditionCodeProblems, sha256Hex, type BehaviourSnapshot } from "../behaviour-dataset-build";
 import { getEnvironment } from "../environment";
-import { carriesCode, keysOf } from "../identifier-check";
+import { patientTermsOf, pseudonymCollisions } from "../pseudonym";
+import { defaultPolicy, isEligibleSigner, type LabRole, type ReleasePolicy } from "../release";
 import { DataError } from "../samples";
 import { requireWorkspace } from "../session";
 import type { DemoBehaviourDataset, DemoStudyState, Study } from "../study";
@@ -20,16 +21,22 @@ import { adminDb, demoStudyState, readPaged, refusal } from "./study-intake";
 //   its frozen manifest (lib/behaviour-dataset-build.ts), upload, read back with the same sha256, the service role's
 //   attestation (admin.record_checked_behaviour_workbook) and admin.publish_behaviour_dataset: version N, built, which
 //   lab staff may open in Nexo ("not signed") and client members may not.
-// - Sign (release signers; the builder may sign, F11 default): the stored object's digest compared with the version's,
-//   the condition texts checked again against the client's codes and terms, then admin.sign_behaviour_dataset, which
-//   re-checks the frozen manifest and releases the version to client members in the same transaction.
+// - Sign (release signers under the current release policy, Operators it lists included; the builder may sign, F11
+//   default; G5.4): the stored object read back by the server and its digest compared with the
+//   version's, recorded by the service role (admin.record_checked_behaviour_bytes), the condition texts and pseudonyms
+//   checked again against the client's codes and terms read now, then admin.sign_behaviour_dataset, which locks what it
+//   reads, re-checks the frozen manifest with the same full scan in SQL and releases the version to client members in
+//   the same transaction.
+// - Messages to staff are fixed texts with codes (G5.8; P3ASTRA-17): never a Storage path, a Storage or database
+//   message, or a text of the Atlas.
 // - Lab notes: for a released version, how many draws the Atlas now groups otherwise (Atlas R8, from the status file);
 //   for lab writers, the study's visits with an Atlas tube that the latest version does not carry, with why (Atlas R7).
 // Demo: STD001 shows a signed v1 and an unsigned v2 (synthetic records, no workbook); Build and Sign change only this
 // browser's demo state.
 const live = () => !getEnvironment().mock;
 const WRITERS = ["Owner", "Admin", "Operator"];
-// The default release policy (0005: lab Owner and Admin). The database decides at signing time.
+// Demo only: the default release policy (0005: lab Owner and Admin). Live: the current admin.release_policy, as
+// admin.is_release_signer reads it (lib/release.ts isEligibleSigner); the database decides again at signing time.
 const SIGNERS = ["Owner", "Admin"];
 
 export type BehaviourVersion = {
@@ -46,7 +53,17 @@ export type BehaviourDatasetView = {
 
 async function staff() {
   const session = await requireWorkspace("staff");
-  return { session, writer: WRITERS.includes(session.role), signer: SIGNERS.includes(session.role) };
+  const writer = WRITERS.includes(session.role);
+  if (!live()) return { session, writer, signer: SIGNERS.includes(session.role) };
+  return { session, writer, signer: isEligibleSigner(await currentPolicy(), { userId: session.userId, name: session.displayName, role: session.role.toLowerCase() as LabRole }) };
+}
+// The current release policy (lab staff read admin.release_policy, 0005), or the default when the lab never set one.
+async function currentPolicy(): Promise<ReleasePolicy> {
+  const db = await adminDb();
+  const { data, error } = await db.from("release_policy").select("eligible_signers, required_signatures, set_by, created_at").is("archived_at", null).maybeSingle();
+  if (error) throw refusal(error);
+  const row = data as { eligible_signers: string[] | null; required_signatures: number; set_by: string | null; created_at: string } | null;
+  return row ? { eligibleSigners: row.eligible_signers ?? [], requiredSignatures: row.required_signatures, setBy: row.set_by, setAt: row.created_at } : defaultPolicy;
 }
 
 // ---------------------------------------------------------------- demo (synthetic)
@@ -138,7 +155,17 @@ async function snapshot(db: Db, studyId: string): Promise<BehaviourSnapshot & { 
   if (!data) throw new DataError("The study was not found.");
   return data as BehaviourSnapshot & { client_id: string };
 }
-const problemText = (detail: string | null | undefined) => detail ? ` (${detail})` : "";
+const problemText = (detail: string | null | undefined) => detail && /^(DR\d{3,}:[a-z_]+)(, DR\d{3,}:[a-z_]+)*$/.test(detail) ? ` (${detail})` : "";
+// A refusal written by the build, the server's checks or the behaviour functions (fixed texts with codes).
+class BuildRefusal extends DataError {}
+// The pseudonyms and condition texts of a manifest against the client's codes and terms read now (G5.5): the full scan,
+// fresh, right before the attestation and before a signature. Null when nothing carries a code.
+function freshScanProblem(now: BehaviourSnapshot, entries: readonly { pseudonym: string; conditions: readonly string[] }[]): string | null {
+  const texts = [...now.patients.map(p => p.code ?? null), ...(now.client_terms ?? [])];
+  if (pseudonymCollisions(entries.map(e => e.pseudonym), texts).length) return "a pseudonym of this version is now also how this client writes a patient code or term (check: pseudonym collision)";
+  if (conditionCodeProblems(entries.map((e, i) => ({ name: String(i), conditions: e.conditions })), texts).length) return "a condition of this version now carries one of the client's patient codes or terms (check: condition_text)";
+  return null;
+}
 
 // ---------------------------------------------------------------- the seam
 
@@ -187,33 +214,44 @@ export async function buildBehaviourDataset(code: string): Promise<{ id: string;
   if (!study) throw new DataError(`Study ${code} was not found.`);
   for (let attempt = 1; ; attempt++) {
     // Pseudonyms first (ASTRA3-9), for the included patients that have none; then the build's one snapshot.
+    // Every eligible patient goes to the allocator with its own samples' terms (0059 Review 7; G5.5), as the lipid build
+    // does: one person keeps one pseudonym, a patient already numbered is checked against its terms, a conflict refuses.
     const first = await snapshot(db, study.id);
-    const eligible = new Set(first.visits.filter(v => v.state === "expected" && !v.excluded).map(v => v.patient_id));
-    const missing = first.patients.filter(p => eligible.has(p.patient_id) && !p.pseudonym).map(p => p.patient_id);
-    if (missing.length) await assignLivePseudonyms(db, study.clientId, { patientIds: missing, termKeys: [], patientTerms: [] }, refusal);
-    const admin = missing.length ? await snapshot(db, study.id) : first;
-    const pair = readBehaviourPair();
+    const included = first.visits.filter(v => (v.relation === "order" || v.relation === "sample") && v.state === "expected" && !v.excluded);
+    const eligible = [...new Set(included.map(v => v.patient_id))].sort();
+    if (eligible.length) {
+      const patientTerms = patientTermsOf((first.patient_terms ?? []).filter(([patientId]) => eligible.includes(patientId)).map(([patientId, term]) => ({ patientId, term })));
+      await assignLivePseudonyms(db, study.clientId, { patientIds: eligible, termKeys: [], patientTerms }, refusal);
+    }
+    const admin = eligible.length ? await snapshot(db, study.id) : first;
+    const now = new Date();
+    const pair = readBehaviourPair({ tokens: [...new Set(admin.visits.map(v => v.tube_token))], now });
     if (!pair.readable) throw new DataError("Atlas status unavailable: the behaviour dataset cannot be built now.");
-    const built = await buildBehaviourWorkbook({ admin, bridge: pair.bridge, now: new Date() });
+    const built = await buildBehaviourWorkbook({ admin, bridge: pair.bridge, now });
     if (built.blockers.length || !built.bytes || !built.sha256) throw new DataError(`Not built: ${built.blockers.join(" ")}`);
     const path = `${study.clientId}/${study.code}/behaviour-datasets/${built.sha256}/behaviour-dataset-v${admin.behaviour_version}.xlsx`;
     const files = [{ path, bytes: built.bytes }];
     const id = await uploadThenRecord("admin-files", files, async () => {
       await verifyStored("admin-files", files);
+      // The full scan again, on the client's codes and terms read now (G5.5); the attestation repeats it in SQL.
+      const problem = freshScanProblem(await snapshot(db, study.id), built.manifest);
+      if (problem) throw new BuildRefusal(`Not built: ${problem}; change that code or term in Admin, or build again.`);
       const attested = await service.rpc("record_checked_behaviour_workbook", {
         p_user: session.userId, p_study_id: study.id, p_version: admin.behaviour_version, p_sha256: built.sha256, p_size_bytes: built.sizeBytes,
         p_manifest: built.manifest, p_bridge: built.bridge,
       });
-      if (attested.error?.code === "BH409") throw new DataError(`Not built: the study changed while it was being built; build it again${problemText(attested.error.details)}.`);
-      if (attested.error) throw new DataError(`Not built: ${attested.error.message}`);
+      if (attested.error?.code === "BH409") throw new BuildRefusal(`Not built: the study changed while it was being built; build it again${problemText(attested.error.details)}.`);
+      if (attested.error) throw new BuildRefusal("Not built: the Admin server could not record its check of the workbook; build it again (check: attestation).");
       const { data, error } = await db.rpc("publish_behaviour_dataset", { p_study_id: study.id, p_expected_version: admin.behaviour_version, p_sha256: built.sha256 });
       if (!error) return String(data);
       if (error.code === "PT409") throw new StaleVersion();
-      if (error.code === "BH409") throw new DataError(`Not built: ${error.message}${problemText(error.details)}.`);
-      throw refusal(error);
+      if (error.code === "BH409") throw new BuildRefusal(`Not built: the study changed since this version was built; build it again${problemText(error.details)}.`);
+      throw new BuildRefusal("Not built: the database refused to publish this version; build it again (check: publish).");
     }).catch((error: unknown) => {
       if (error instanceof StaleVersion) return null;
-      throw error;
+      if (error instanceof BuildRefusal) throw error;
+      // Storage's own messages carry the object path and the backend's text: never shown (P3ASTRA-17).
+      throw new BuildRefusal("Not built: the workbook could not be stored and read back; build it again (check: storage).");
     });
     if (id !== null) return { id, version: admin.behaviour_version };
     if (attempt >= 3) throw new DataError(`Other builds of ${study.code} kept taking the next behaviour version; nothing was recorded. Try again.`);
@@ -221,8 +259,8 @@ export async function buildBehaviourDataset(code: string): Promise<{ id: string;
 }
 
 export async function signBehaviourDataset(code: string, version: number): Promise<void> {
-  const { signer } = await staff();
-  if (!signer) throw new DataError("Only an eligible release signer (a lab Owner or Admin) signs a behaviour dataset.");
+  const { session, signer } = await staff();
+  if (!signer) throw new DataError("Only an eligible release signer under the current release policy signs a behaviour dataset.");
   if (!live()) {
     const state = await demoStudyState();
     const records = demoRecords(state);
@@ -232,24 +270,30 @@ export async function signBehaviourDataset(code: string, version: number): Promi
     await writeDemoStudies({ ...state, behaviourDatasets: records.map(item => item === record ? { ...item, status: "released", releasedAt: new Date().toISOString(), releasedBy: session.displayName } : item) });
     return;
   }
+  const service = createServiceClient();
+  if (!service) throw new DataError("The Admin server cannot record its read-back (its service key is not configured); nothing was signed.");
   const db = await adminDb();
   const study = await liveStudy(db, code);
   if (!study) throw new DataError(`Study ${code} was not found.`);
   const { rows } = await liveVersions(db, study);
   const row = rows.find(item => item.version === version);
   if (!row || row.status !== "built") throw new DataError("This version can no longer be signed.");
-  // The signer signs the bytes Storage holds.
-  const stored = await download("admin-files", row.storage_path);
-  if (sha256Hex(stored) !== row.sha256) throw new DataError("The stored behaviour workbook does not match the digest recorded when it was built; it cannot be signed.");
-  // The server's full scan of the condition texts against the client's codes and terms as they are now.
-  const now = await snapshot(db, study.id);
-  const keys = keysOf([...now.patients.map(p => p.code ?? null), ...(now.client_terms ?? [])]);
-  const conditions = (await readPaged<{ id: string; conditions: string[] }>(() => db.from("behaviour_draw").select("id, conditions").eq("behaviour_dataset_id", row.id).order("id")))
-    .flatMap(item => item.conditions);
-  if (conditions.some(condition => conditionUnits(condition).some(unit => carriesCode(unit, keys, null)))) {
-    throw new DataError("Not signed: a condition of this version now carries one of the client's patient codes or terms; build a new version.");
+  // The signer signs the bytes Storage holds: read back by the server (service role), their digest recorded for this
+  // signer (G5.4); the signature function accepts only that read-back of that same object, within ten minutes.
+  let stored: Buffer;
+  try {
+    stored = await download("admin-files", row.storage_path);
+  } catch {
+    throw new DataError("Not signed: the stored behaviour workbook could not be read back (check: storage).");
   }
+  if (sha256Hex(stored) !== row.sha256) throw new DataError("Not signed: the stored behaviour workbook does not match the digest recorded when it was built (check: sha256).");
+  const readBack = await service.rpc("record_checked_behaviour_bytes", { p_user: session.userId, p_behaviour_dataset_id: row.id, p_sha256: sha256Hex(stored) });
+  if (readBack.error) throw new DataError("Not signed: the Admin server could not record its read-back of the stored workbook (check: read_back).");
+  // The full scan of the pseudonyms and condition texts against the client's codes and terms as they are now (G5.5).
+  const draws = await readPaged<{ id: string; pseudonym: string; conditions: string[] }>(() => db.from("behaviour_draw").select("id, pseudonym, conditions").eq("behaviour_dataset_id", row.id).order("id"));
+  const problem = freshScanProblem(await snapshot(db, study.id), draws);
+  if (problem) throw new DataError(`Not signed: ${problem}; build a new version.`);
   const { error } = await db.rpc("sign_behaviour_dataset", { p_behaviour_dataset_id: row.id, p_sha256: row.sha256, p_note: null });
-  if (error?.code === "BH409") throw new DataError(`Not signed: ${error.message}${problemText(error.details)}.`);
+  if (error?.code === "BH409") throw new DataError(`Not signed: the study changed since this version was built; build a new version${problemText(error.details)}.`);
   if (error) throw refusal(error);
 }

@@ -88,7 +88,7 @@ export function BehaviourDatasetPanel({ view, nexoUrl = process.env.NEXT_PUBLIC_
       <p>Visits of {study.code} with an Atlas tube that v{view.leftOut.version} does not carry (lab only):</p>
       <ul>{view.leftOut.visits.map(line => <li key={line}>{line}</li>)}</ul>
     </div>}
-    {versions.some(item => item.status === "built") && !view.canSign && <p className="muted">Only a lab release signer (Owner or Admin) can sign a behaviour version.</p>}
+    {versions.some(item => item.status === "built") && !view.canSign && <p className="muted">Only an eligible release signer under the release policy can sign a behaviour version.</p>}
     {view.canBuild
       ? <ActionForm action={buildBehaviourDatasetAction} submit={`Build behaviour version ${view.nextVersion}`} pendingLabel="Building…" secondary>
         <input type="hidden" name="code" value={study.code} />
