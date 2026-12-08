@@ -30,14 +30,15 @@ plots at three levels: one patient at one visit, groups of patients, and the sam
 6. The group (diagnosis) label comes **from the Atlas diagnosis rule, sent over the bridge**; not from the Admin's
    own clinical workbook. "Diagnosis pending" stays out of group plots.
 
-## Open points (proposed defaults, PENDING GERARDO — write them as defaults, clearly marked, never as decided)
+## Decided by Gerardo on 2026-12-08 (the former open points) — do not reopen
 
 - Cells per sample in the cell sheet: **400**, taken at regular intervals with no randomness.
-- Signatures before a client sees a behaviour dataset: lipid study datasets need none because their sources were
-  already signed (LES `db/admin/migrations/0048_study_dataset.sql:83-139`); proposed: **one lab signature**.
+- Signatures before a client sees a behaviour dataset: **one lab signature** (lipid study datasets need none because
+  their sources were already signed, LES `db/admin/migrations/0048_study_dataset.sql:83-139`; behaviour datasets have
+  no signed source, so the version itself gets one signature from a lab release signer before clients can open it).
 - Who prepares a client's behaviour dataset: **same rule as lipids** (`members_prepare`, LES `0024_nexo_members_prepare.sql:16`).
-- Units of the 27 measures: **not confirmed** by Max (ATLAS `app/lib/core/measureInfo.ts:7`); show "units not confirmed".
-- Storage: **reuse `admin.study_dataset` with a `kind` column** (not a new table).
+- Units of the 27 measures: **left without units**; Nexo shows "units not confirmed" (ATLAS `app/lib/core/measureInfo.ts:7`).
+- Storage (coordinator's call, Gerardo may overrule): **reuse `admin.study_dataset` with a `kind` column**, not a new table.
 
 ## Rules that bind every phase
 
