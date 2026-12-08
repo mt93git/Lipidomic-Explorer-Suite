@@ -1,0 +1,13 @@
+[Unit]
+Description=Nexo collaboration sidecar (staging, port 3975, Phase 1B F0 proof)
+After=network.target
+[Service]
+Type=simple
+WorkingDirectory=%h/nexo-collab-staging-data
+EnvironmentFile=%h/nexo-collab-staging.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning %h/nexo-collab-staging/frontends/nexo-collab/src/server.mjs
+MemoryMax=512M
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=default.target

@@ -1,0 +1,19 @@
+# Admin (production; staging the same): GoTrue recovery email through Resend (SMTP). The template is served to GoTrue by the gateway.
+# RESEND_API_KEY and ADMIN_MAIL_FROM live only in .env.
+services:
+  auth:
+    environment:
+      GOTRUE_SITE_URL: <the site's public origin, https://<host>>
+      GOTRUE_SMTP_HOST: smtp.resend.com
+      GOTRUE_SMTP_PORT: "465"
+      GOTRUE_SMTP_USER: resend
+      GOTRUE_SMTP_PASS: ${RESEND_API_KEY:?set RESEND_API_KEY in .env}
+      GOTRUE_SMTP_ADMIN_EMAIL: <the sender address of ADMIN_MAIL_FROM>
+      GOTRUE_SMTP_SENDER_NAME: Lipidomics · Libreros Lab
+      GOTRUE_MAILER_SUBJECTS_RECOVERY: Reset your password
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: <https://<host>/admin/auth-email/recovery.html, through the gateway>
+      GOTRUE_MAILER_OTP_EXP: "3600"
+  gateway:
+    volumes:
+      - ./gateway.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./auth-email:/srv/auth-email:ro

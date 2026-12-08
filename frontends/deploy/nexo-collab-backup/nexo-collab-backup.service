@@ -1,0 +1,6 @@
+[Unit]
+Description=Daily backup of the Nexo collab sidecar database and the Nexo checkpoint store (production)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning %h/nexo-prod/frontends/nexo-collab/scripts/backup.mjs backup %h/nexo-collab-prod-data/collab.sqlite %h/nexo-storage %h/backups/nexo-collab-daily
+ExecStartPost=/usr/bin/node %h/nexo-prod/frontends/nexo-collab/scripts/backup.mjs prune %h/backups/nexo-collab-daily 14

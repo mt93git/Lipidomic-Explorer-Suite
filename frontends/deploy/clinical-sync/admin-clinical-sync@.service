@@ -1,0 +1,8 @@
+[Unit]
+Description=Admin clinical workbook sync: read the hospital workbook through the RTX browser and apply allowlisted fields (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/admin-results-check/%i.env
+ExecStart=/bin/sh -c 'printf "header = \\"Authorization: Bearer %%s\\"\\n" "$$ADMIN_CRON_SECRET" | curl --fail --silent --show-error --max-time 300 --config - -X POST "$$ADMIN_URL/api/cron/clinical-workbook"'

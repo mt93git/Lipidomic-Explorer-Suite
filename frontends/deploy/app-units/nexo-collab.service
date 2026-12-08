@@ -1,0 +1,17 @@
+[Unit]
+Description=Nexo collaboration sidecar
+After=network.target
+
+[Service]
+Type=simple
+# Create this persistent directory owned by the service user.
+WorkingDirectory=%h/nexo-collab-prod-data
+# Create this file with mode 600; never commit it.
+EnvironmentFile=%h/nexo-collab-prod.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning %h/nexo-prod/frontends/nexo-collab/src/server.mjs
+MemoryMax=512M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
