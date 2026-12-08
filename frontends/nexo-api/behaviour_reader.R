@@ -262,14 +262,13 @@ api_behaviour_capture <- function(x, pattern) {
   out <- substring(x, cs, cs + cl - 1L); out[m < 0L] <- NA_character_
   out
 }
-api_behaviour_column_number <- function(letters) {
-  col <- rep(0, length(letters))
-  for (k in 1:3) {
-    has <- nchar(letters) >= k
-    col[has] <- col[has] * 26 + match(substr(letters[has], k, k), LETTERS)
-  }
-  col
-}
+# Column letters A..XFD and their numbers, looked up in one table.
+api_behaviour_column_letters <- local({
+  one <- LETTERS; two <- paste0(rep(LETTERS, each = 26L), LETTERS); three <- paste0(rep(LETTERS, each = 676L), two)
+  c(one, two, three)[seq_len(16384L)]
+})
+api_behaviour_column_number <- function(letters) as.numeric(match(letters, api_behaviour_column_letters))
+api_behaviour_quotes <- function(x) if (any(grepl("'", x, fixed = TRUE))) gsub("'", "\"", x, fixed = TRUE, useBytes = TRUE) else x
 
 # Streams one worksheet (P4SOL-6, P4ASTRA-6/7, decision G3): the part is inflated in chunks of complete rows, never
 # extracted to disk (P4ASTRA-4) and never parsed into a tree; each chunk becomes a dense block of the contract's width
@@ -346,13 +345,15 @@ api_behaviour_rows <- function(S, st, width, sst, cap, consume) {
   m <- gregexpr(api_behaviour_re_row, S, perl = TRUE, useBytes = TRUE)[[1L]]
   if (m[[1L]] == -1L) { if (grepl("[^ \t\r\n]", S, useBytes = TRUE)) st$markup <- TRUE; return(st) }
   start <- as.integer(m); len <- attr(m, "match.length")
-  gaps <- substring(S, c(1L, start + len), c(start - 1L, nchar(S, type = "bytes")))
-  if (any(grepl("[^ \t\r\n]", gaps, useBytes = TRUE))) st$markup <- TRUE
+  if (sum(len) != nchar(S, type = "bytes")) {   # only whitespace between rows
+    gaps <- substring(S, c(1L, start + len), c(start - 1L, nchar(S, type = "bytes")))
+    if (any(grepl("[^ \t\r\n]", gaps, useBytes = TRUE))) st$markup <- TRUE
+  }
   cs <- attr(m, "capture.start"); cl <- attr(m, "capture.length")
-  rattr <- gsub("'", "\"", substring(S, cs[, 1L], cs[, 1L] + cl[, 1L] - 1L), fixed = TRUE, useBytes = TRUE)
+  rattr <- api_behaviour_quotes(substring(S, cs[, 1L], cs[, 1L] + cl[, 1L] - 1L))
   content <- substring(S, cs[, 2L], cs[, 2L] + cl[, 2L] - 1L)
-  rest <- gsub('\\s+(?:r|spans|x14ac:dyDescent|ht|customHeight|s|customFormat)\\s*=\\s*"[0-9.: ]*"', "", rattr, perl = TRUE, useBytes = TRUE)
-  if (any(grepl("[^ \t\r\n]", rest, useBytes = TRUE))) st$markup <- TRUE
+  if (!all(grepl('^(?:\\s+(?:r|spans|x14ac:dyDescent|ht|customHeight|s|customFormat)\\s*=\\s*"[0-9.: ]*")*\\s*$', rattr, perl = TRUE, useBytes = TRUE)))
+    st$markup <- TRUE
   r <- as.numeric(api_behaviour_capture(rattr, '(?:^|\\s)r\\s*=\\s*"([1-9][0-9]{0,7})"'))
   if (anyNA(r)) {   # rows without r follow the row before them; a malformed r is a broken package
     if (any(grepl('(?:^|\\s)r\\s*=', rattr[is.na(r)], perl = TRUE, useBytes = TRUE))) fail("xlsx")
@@ -374,20 +375,23 @@ api_behaviour_rows <- function(S, st, width, sst, cap, consume) {
   if (length(has)) {
     ri <- rep(has, count[has])
     cstart <- unlist(lapply(cm[has], as.integer)); clen <- unlist(lapply(cm[has], attr, "match.length"))
-    first <- !duplicated(ri); lastc <- !duplicated(ri, fromLast = TRUE)
-    gstart <- c(1L, utils::head(cstart + clen, -1L)); gstart[first] <- 1L
-    between <- substring(content[ri], gstart, cstart - 1L)
-    after <- substring(content[ri[lastc]], (cstart + clen)[lastc], nchar(content[ri[lastc]], type = "bytes"))
-    if (any(grepl("[^ \t\r\n]", c(between, after), useBytes = TRUE))) st$markup <- TRUE
+    covered <- rowsum(clen, ri, reorder = FALSE)[, 1L]
+    if (any(covered != nchar(content[has], type = "bytes"))) {   # only whitespace between cells
+      first <- !duplicated(ri); lastc <- !duplicated(ri, fromLast = TRUE)
+      gstart <- c(1L, utils::head(cstart + clen, -1L)); gstart[first] <- 1L
+      between <- substring(content[ri], gstart, cstart - 1L)
+      after <- substring(content[ri[lastc]], (cstart + clen)[lastc], nchar(content[ri[lastc]], type = "bytes"))
+      if (any(grepl("[^ \t\r\n]", c(between, after), useBytes = TRUE))) st$markup <- TRUE
+    }
     ccs <- do.call(rbind, lapply(cm[has], attr, "capture.start")); ccl <- do.call(rbind, lapply(cm[has], attr, "capture.length"))
-    cattr <- gsub("'", "\"", substring(content[ri], ccs[, 1L], ccs[, 1L] + ccl[, 1L] - 1L), fixed = TRUE, useBytes = TRUE)
+    cattr <- api_behaviour_quotes(substring(content[ri], ccs[, 1L], ccs[, 1L] + ccl[, 1L] - 1L))
     inner <- substring(content[ri], ccs[, 2L], ccs[, 2L] + ccl[, 2L] - 1L)
     ref <- api_behaviour_capture(cattr, '(?:^|\\s)r\\s*=\\s*"([^"]*)"')
     type <- api_behaviour_capture(cattr, '(?:^|\\s)t\\s*=\\s*"([^"]*)"')
     style <- api_behaviour_capture(cattr, '(?:^|\\s)s\\s*=\\s*"([^"]*)"')
-    rest <- gsub('\\s+[rts]\\s*=\\s*"[^"]*"', "", cattr, perl = TRUE, useBytes = TRUE)
-    n_attr <- nchar(gsub("[^=]", "", cattr, useBytes = TRUE), type = "bytes")
-    if (any(grepl("[^ \t\r\n]", rest, useBytes = TRUE)) || any(n_attr != (!is.na(ref)) + (!is.na(type)) + (!is.na(style))))
+    # Only r, t and s, each at most once (an attribute's value holds no "=" once checked below).
+    if (!all(grepl('^(?:\\s+[rts]\\s*=\\s*"[^"=]*")*\\s*$', cattr, perl = TRUE, useBytes = TRUE)) ||
+        any(nchar(gsub("[^=]", "", cattr, useBytes = TRUE), type = "bytes") != (!is.na(ref)) + (!is.na(type)) + (!is.na(style))))
       st$markup <- TRUE
     row <- r[ri]
     well <- !is.na(ref) & grepl("^[A-Z]{1,3}[1-9][0-9]{0,7}$", ref, useBytes = TRUE)

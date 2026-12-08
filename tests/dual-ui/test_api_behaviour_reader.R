@@ -283,7 +283,11 @@ results <- list(
       write_text(dir, sheet_file("Draws"), sub('<row r="2".*</sheetData>', paste0(row, "</sheetData>"), x, perl = TRUE)); NULL }
     z <- mutate(edits(one_draw, keep_header("Samples"), keep_header("Behaviours"), keep_header("Transitions"), keep_header("Cells")))
     got <- tryCatch(api_behaviour_read(z), api_behaviour_error = function(e) NULL)
-    !is.null(got) && nrow(got$samples) == 0L && nrow(got$draws) == 1L },
+    # Its summary and quality panel answer too (no sample, no condition, no cell).
+    shown <- if (is.null(got)) NULL else tryCatch(list(summary = api_behaviour_summary(list(data = got)),
+      quality = api_behaviour_quality(list(data = got))), error = function(e) NULL)
+    !is.null(got) && nrow(got$samples) == 0L && nrow(got$draws) == 1L && !is.null(shown) && shown$summary$samples == 0L &&
+      !length(shown$summary$conditions) && !length(shown$quality$cellsPerSample) },
   # P4SOL-5 / P4ASTRA-20: whole counts above 2^31 - 1 stay counts.
   `P4SOL-5 large counts` = {
     s_row <- big + 1L; b_ref <- function(b) paste0(letter("Behaviours", b), s_row)
