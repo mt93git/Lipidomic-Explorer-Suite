@@ -24,7 +24,7 @@ configuration comes from the environment (the units' EnvironmentFile, see backup
   ADMIN_BACKUP_KEEP_DAILY, ADMIN_BACKUP_KEEP_WEEKLY   keep the newest backup of each of the last 14 days and of each
                                   of the last 8 ISO weeks (each rule on its own, as restic does); 14 and 8 by default.
 """
-import argparse, datetime, fcntl, getpass, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, datetime, fcntl, getpass, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -86,6 +86,16 @@ def unwrap(blob, private_pem):
     except TypeError:   # a passphrase-protected key: asked on the terminal, never taken from a file or the environment
         private = serialization.load_pem_private_key(data, password=getpass.getpass('Master key passphrase: ').encode())
     return private.decrypt(blob, OAEP)
+
+def rename(src, dst, attempts=8):
+    """Rename, retried for a while: a network share can refuse to rename a folder for a moment after files were
+    written in it (the lab's NAS answered Permission denied, then took the same rename)."""
+    for attempt in range(attempts):
+        try:
+            return src.rename(dst)
+        except PermissionError:
+            if attempt == attempts - 1: raise
+            time.sleep(1 + attempt)
 
 def env_list(name):
     return [Path(item) for item in os.environ.get(name, '').split(':') if item.strip()]
@@ -182,7 +192,7 @@ def copy_backup(src, keydir, target, public_pem):
     if (final/'COMPLETE').is_file():
         wrapped = final/'admin-prod-backup.key.wrapped'
         if public_pem and keypath.is_file() and not wrapped.is_file():
-            tmp = final/'.key.wrapped.partial'; tmp.write_bytes(wrap(keypath.read_bytes(), public_pem)); tmp.rename(wrapped)
+            tmp = final/'.key.wrapped.partial'; tmp.write_bytes(wrap(keypath.read_bytes(), public_pem)); rename(tmp, wrapped)
         return False
     part = target/'nightly'/('.'+src.name+'.partial')
     if part.exists(): shutil.rmtree(part)
@@ -193,7 +203,7 @@ def copy_backup(src, keydir, target, public_pem):
     if public_pem and keypath.is_file(): (part/'admin-prod-backup.key.wrapped').write_bytes(wrap(keypath.read_bytes(), public_pem))
     (part/'COMPLETE').write_text('verified\n')
     if final.exists(): shutil.rmtree(final)   # an incomplete copy from an earlier run
-    part.rename(final)
+    rename(part, final)
     return True
 
 def copy_dump(dump, target, public_pem, work):
