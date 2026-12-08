@@ -14,6 +14,17 @@ same body as `POST /api/v1/sessions` with an empty canvas, and answers 422 `prep
 with the missing choices when the request does not carry them. Design and Team analysis:
 `docs/integration/admin-dataset-session.md`.
 
+Dataset kind (decision G1, `docs/integration/nexo-behaviour/P0-ANSWERS.md`): the API derives a dataset's kind from
+which Admin lookup answered its row, never from a field of the row. `api_dataset_lookups` names each kind's lookups
+(today only `lipidomics`: `nexo_dataset`, `nexo_dataset_for_caller`, `nexo_dataset_reopen`, `nexo_datasets_for_caller`)
+and `api_dataset_kind_of(lookup)` is the one place a kind is derived. A row from a lipid lookup takes the path below
+with the same requests and the same answers as before. A row of another kind (behaviour, whose own lookups phase P3
+registers beside the lipid ones) answers 422 `{"error": "unprocessable", "reason": "kind_not_supported", "message": ...}`
+after the client-workspace check and before its workbook is downloaded. `GET /api/v1/datasets` adds
+`"datasetKind": "lipidomics"` to each row of its own answer; the request to the Admin and the Admin rows it reads are
+unchanged. The API's session field `kind` (legacy or collab) is a different thing and is never used for this
+(`tests/dual-ui/test_api_dataset_kind.R`).
+
 Files: `datasets.R` (reader, choices, session, route handler), route in `plumber.R`.
 
 Tests (from the repository root; on the RTX use `<home>/miniforge3/envs/nexo-api/bin/Rscript`):
@@ -22,6 +33,7 @@ Tests (from the repository root; on the RTX use `<home>/miniforge3/envs/nexo-api
     Rscript tests/dual-ui/test_api_dataset_session.R                   # parity with Team's path
     Rscript tests/dual-ui/test_api_dataset_route.R                     # the route through plumber and checkpoint round trip
     Rscript tests/dual-ui/test_api_dataset_http.R                      # real httpuv transport limits (Unix fork)
+    Rscript tests/dual-ui/test_api_dataset_kind.R                      # dataset kind from the lookup, 422 kind_not_supported
 
 JSON also accepts `{ "adminDatasetId": "<uuid>", "settings": {...} }` for a released,
 current Admin dataset. Configure `LIPIDOMIC_ADMIN_SUPABASE_URL` (gateway base URL),
