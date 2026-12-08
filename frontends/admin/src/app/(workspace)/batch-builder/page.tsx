@@ -6,8 +6,8 @@ import { PlateMap } from "@/components/plate-map";
 import { SequenceTable } from "@/components/sequence-table";
 import { StatTiles } from "@/components/stat-tiles";
 import styles from "@/components/batch-plan.module.css";
-import { formatRunTime, parseBuilderForm, planBatch, planKey, PLATE, problemText, type BuilderErrors, type BuilderSample, type BuilderValues } from "@/lib/batch-builder";
-import { listBuilderSamples } from "@/lib/data/batches";
+import { ATLAS_NOTE, ATLAS_UNCHECKED, atlasWarning, formatRunTime, parseBuilderForm, planBatch, planKey, PLATE, problemText, type BuilderErrors, type BuilderSample, type BuilderValues } from "@/lib/batch-builder";
+import { listBuilderChoices } from "@/lib/data/batches";
 import { activeBuilderDefaults } from "@/lib/data/instrument-profiles";
 import { listPanels } from "@/lib/data/orders";
 import { LAB_TIME_ZONE } from "@/lib/lab-time";
@@ -54,7 +54,7 @@ function groupByOrder(samples: BuilderSample[]) {
 export default async function BatchBuilderPage({ searchParams }: { searchParams: Promise<Params> }) {
   await requireWorkspace("staff");
   const search = searchOf(await searchParams);
-  const [samples, panels, defaults] = await Promise.all([listBuilderSamples(), listPanels(), activeBuilderDefaults()]);
+  const [{ samples, atlasChecked }, panels, defaults] = await Promise.all([listBuilderChoices(), listPanels(), activeBuilderDefaults()]);
   const previewing = search.has("preview");
   const parsed = previewing ? parseBuilderForm(search, samples, defaults) : null;
   const plan = parsed?.ok ? planBatch(parsed.value, samples) : null;
@@ -64,6 +64,8 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
   const value = <K extends keyof typeof defaults>(name: K): string => search.get(name) ?? String(defaults[name]);
   const checked = (name: "blankAfterQc" | "qcAtEnd" | "randomize") => previewing ? search.has(name) : defaults[name];
   const byId = new Map(samples.map(sample => [sample.id, sample]));
+  // Risk 30: a chosen sample also marked for the Behaviour Atlas is said above the save; nothing is blocked.
+  const atlas = parsed?.ok ? atlasWarning(parsed.value.sampleIds, samples) : null;
   const counts = plan && (["Unknown", "Blank", "Quality Control"] as const).map(type => plan.injections.filter(row => row.sample_type === type).length);
   const problem = (field: keyof BuilderErrors) => errors[field] ? <small id={`batch-${field}-error`} className="field-error">{errors[field]}</small> : null;
   const describe = (field: keyof BuilderErrors) => errors[field] ? { "aria-invalid": true as const, "aria-describedby": `batch-${field}-error` } : {};
@@ -90,13 +92,16 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
       <section className="panel" aria-labelledby="pick-title">
         <div className="panel-heading"><div><div className="eyebrow">Samples</div><h2 id="pick-title">Choose the samples</h2></div>
           <Link className="button secondary" href={`/batch-builder?${groupByOrder(samples).map(([code]) => `order=${code}`).join("&")}`}>Select all</Link></div>
+        {/* ASTR7: the Atlas marks could not be read; the builder and the save still work. */}
+        {!atlasChecked && <p className="notice warning" role="status">⚠ {ATLAS_UNCHECKED}</p>}
         <div id="batch-samples" tabIndex={-1} aria-describedby={errors.samples ? "batch-samples-error" : undefined}>
           {groupByOrder(samples).map(([code, list]) => <fieldset key={code} className={styles.pickGroup}>
             <legend><span className="mono">{code}</span> · {list[0].clientName} · {plural(list.length, "sample")}</legend>
             <Link href={`/batch-builder?order=${code}`}>Select all of {code}</Link>
             <ul className={styles.pickList}>{list.map(sample => <li key={sample.id}><label>
               <input type="checkbox" name="sample" value={sample.id} defaultChecked={picked.has(sample.id)} />
-              <span><span className="mono">{sample.fullName}</span> <small className="muted">{sample.code}</small></span>
+              <span><span className="mono">{sample.fullName}</span> <small className="muted">{sample.code}</small>
+                {sample.atlas && <small className={styles.atlasNote}>⚠ {ATLAS_NOTE}</small>}</span>
             </label></li>)}</ul>
           </fieldset>)}
           {problem("samples")}
@@ -192,6 +197,7 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
       <PlateMap injections={plan.injections} clients={new Map(samples.map(sample => [sample.orderCode, sample.clientName]))} />
       <h3>Sequence</h3>
       <SequenceTable label="Sequence preview" rows={plan.injections} detail={row => { const sample = row.aliquot_id ? byId.get(row.aliquot_id) : null; return sample ? `${sample.fullName} · ${sample.clientName}` : "—"; }} />
+      {!atlasChecked ? <p className="notice warning" role="status">⚠ {ATLAS_UNCHECKED}</p> : atlas && <p className="notice warning" role="status">⚠ {atlas}</p>}
       <ActionForm action={saveBatchAction} submit="Save planned batch" pendingLabel="Saving…" className="form-actions">
         <Carried values={parsed.value} />
         <input type="hidden" name="plan" value={planKey(plan.injections)} />

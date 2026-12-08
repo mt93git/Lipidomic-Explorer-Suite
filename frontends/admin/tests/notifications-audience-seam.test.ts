@@ -141,7 +141,30 @@ describe("item 3: a receipt with tubes missing or not intact", () => {
 describe("item 4: the results check", () => {
   const due = [{ order_id: "o-59", code: "ORD059", title: "Plasma lipids", client_id: "c-1", client_name: "Example Cedar", requested_by: "u-rowan", acquired_at: "2026-11-09T15:00:00Z", days: 3 }];
   const call = async (secret?: string) => (await import("@/app/api/cron/results-missing/route")).POST(new Request("http://localhost/admin/api/cron/results-missing", { method: "POST", headers: secret === undefined ? {} : { authorization: `Bearer ${secret}` } }));
-  const claimRpc = () => vi.fn(async (fn: string) => fn === "claim_results_missing" ? { data: due, error: null } : fn === "notification_audience" ? { data: audienceRows, error: null } : { data: null, error: null });
+  // admin.claim_results_missing and mark_results_missing_sent as 0040 writes them (ASTR12): a due order is claimed once,
+  // then handed out again only while unsent and once its claim is at least 15 minutes old; marking it sent ends it.
+  // `clock` stands for the database's now().
+  const LEASE_MS = 15 * 60 * 1000;
+  let clock = Date.parse("2026-11-13T09:00:00Z");
+  const sendingOn = () => { for (const [name, value] of [["ADMIN_NOTIFY_ENABLED", "true"], ["RESEND_API_KEY", "re_test"], ["ADMIN_MAIL_FROM", "lab@example.test"]]) vi.stubEnv(name, value); };
+  const claimRpc = () => {
+    const events = new Map<string, { claimedAt: number; sentAt: number | null }>();
+    return vi.fn(async (fn: string, args?: { p_order_id?: string }) => {
+      if (fn === "claim_results_missing") return { data: due.filter(row => {
+        const event = events.get(row.order_id);
+        if (!event) { events.set(row.order_id, { claimedAt: clock, sentAt: null }); return true; }
+        if (event.sentAt !== null || event.claimedAt > clock - LEASE_MS) return false;
+        event.claimedAt = clock;
+        return true;
+      }), error: null };
+      if (fn === "mark_results_missing_sent") {
+        const event = events.get(args?.p_order_id ?? "");
+        if (event && event.sentAt === null) event.sentAt = clock;
+        return { data: null, error: null };
+      }
+      return fn === "notification_audience" ? { data: audienceRows, error: null } : { data: null, error: null };
+    });
+  };
 
   it("the route: 404 while no secret is configured, 401 without the right secret; nothing is claimed", async () => {
     rpc = claimRpc();
@@ -154,6 +177,8 @@ describe("item 4: the results check", () => {
 
   it("the route with the secret runs the check now and marks the order sent", async () => {
     vi.stubEnv("ADMIN_CRON_SECRET", "synthetic-cron-secret-0001");
+    for (const [name, value] of [["ADMIN_NOTIFY_ENABLED", "true"], ["RESEND_API_KEY", "re_test"], ["ADMIN_MAIL_FROM", "lab@example.test"]]) vi.stubEnv(name, value);
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
     rpc = claimRpc();
     const response = await call("synthetic-cron-secret-0001");
     expect(response.status).toBe(200);
@@ -164,23 +189,51 @@ describe("item 4: the results check", () => {
     expect(after).not.toHaveBeenCalled();
   });
 
-  it("every send failed: the order is not marked, so the next run sends it again", async () => {
+  it("every send failed: the order is not marked; it is handed out again only once its 15-minute claim ran out", async () => {
     vi.stubEnv("ADMIN_CRON_SECRET", "synthetic-cron-secret-0001");
-    for (const [name, value] of [["ADMIN_NOTIFY_ENABLED", "true"], ["RESEND_API_KEY", "re_test"], ["ADMIN_MAIL_FROM", "lab@example.test"]]) vi.stubEnv(name, value);
+    sendingOn();
     fetchSpy.mockResolvedValue(new Response(JSON.stringify({ message: "unavailable" }), { status: 503 }));
     rpc = claimRpc();
+    const start = clock;
     const response = await call("synthetic-cron-secret-0001");
     expect(await response.json()).toEqual({ claimed: 1, sent: 0, retry: 1 });
     expect(rpc.mock.calls.map(([fn]) => fn)).not.toContain("mark_results_missing_sent");
     expect(logged[0].map(row => row.status)).toEqual(["failed", "failed"]);
-    // The next run: Resend is back, the same order is handed out again and is marked once it went out.
+    // Resend is back. Inside the claim (minute 14:59) the order is not handed out, so nothing is sent or logged.
     fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
+    clock = start + LEASE_MS - 1000;
+    expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 0, sent: 0, retry: 0 });
+    expect(logged).toHaveLength(1);
+    // At minute 15 the same order is handed out again and is marked once it went out; then never again.
+    clock = start + LEASE_MS;
     expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 1, sent: 1, retry: 0 });
     expect(rpc).toHaveBeenCalledWith("mark_results_missing_sent", { p_order_id: "o-59" });
+    clock = start + 3 * LEASE_MS;
+    expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 0, sent: 0, retry: 0 });
+    expect(logged.map(rows => rows.map(row => row.status))).toEqual([["failed", "failed"], ["sent", "sent"]]);
+  });
+
+  it("sending off (ASTR3): nothing is claimed or logged, however often it runs; once sending is on, the next run sends and marks it", async () => {
+    vi.stubEnv("ADMIN_CRON_SECRET", "synthetic-cron-secret-0001");
+    rpc = claimRpc();
+    const start = clock;
+    for (const minutes of [0, 15, 30, 60 * 24]) {
+      clock = start + minutes * 60_000;
+      expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 0, sent: 0, retry: 0, sendingOff: true });
+    }
+    expect(rpc).not.toHaveBeenCalled();
+    expect(logged).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    sendingOn();
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
+    expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 1, sent: 1, retry: 0 });
+    expect(rpc.mock.calls.map(([fn]) => fn)).toEqual(["claim_results_missing", "notification_audience", "mark_results_missing_sent"]);
+    expect(logged.map(rows => rows.map(row => row.status))).toEqual([["sent", "sent"]]);
   });
 
   it("the audience could not be read: nothing sent, not marked", async () => {
     vi.stubEnv("ADMIN_CRON_SECRET", "synthetic-cron-secret-0001");
+    sendingOn();
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     rpc = vi.fn(async (fn: string) => fn === "claim_results_missing" ? { data: due, error: null } : { data: null, error: { code: "57014" } });
     expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 1, sent: 0, retry: 1 });

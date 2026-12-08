@@ -35,11 +35,13 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 test("demo: save, download, mark exported, mark acquired; the order follows and other demo records stay", async () => {
   await writeDemoState({ ...await readDemoState(), samples: [sample(1), sample(2, '=HYPERLINK("x")')] });
-  expect((await listBuilderSamples()).map(item => item.code)).toEqual(["ORD041-S001", "ORD041-S002"]);
+  // ORD041's registered samples (the demo also offers the example studies' samples, ASTR11).
+  const ord041 = async () => (await listBuilderSamples()).filter(item => item.orderCode === "ORD041").map(item => item.code);
+  expect(await ord041()).toEqual(["ORD041-S001", "ORD041-S002"]);
 
   const { name } = await createBatch(await plan(["s-1", "s-2"]));
   expect(name).toBe("B2026-033");
-  expect((await listBuilderSamples())).toEqual([]); // both samples are in a planned batch now
+  expect(await ord041()).toEqual([]); // both samples are in a planned batch now
   expect(await listBatches()).toEqual([expect.objectContaining({ name, status: "planned", panel: "Panel A · broad lipidome", injectionCount: 4 })]);
   expect((await listOrders()).find(order => order.code === "ORD041")).toMatchObject({ stage: 4, batch: name });
 

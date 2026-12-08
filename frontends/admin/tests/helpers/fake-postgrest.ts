@@ -42,6 +42,8 @@ class Query implements PromiseLike<Result> {
   eq(column: string, value: unknown) { return this.where(column, found => found === value); }
   is(column: string, value: null) { return this.where(column, found => nil(found) === value); }
   in(column: string, values: unknown[]) { this.filters.push(row => values.includes(row[column])); return this; }
+  // contains("requested_for", ["lipidomics"]): an array column holding every value (Postgres @>).
+  contains(column: string, values: unknown[]) { return this.where(column, found => Array.isArray(found) && values.every(value => found.includes(value))); }
   gte(column: string, value: string | number) { return this.where(column, found => found !== null && found !== undefined && (found as string | number) >= value); }
   // or("day.is.null,received_on.gte.2099-03-03"): one of the simple clauses (is.null, eq, gte) holds; any other clause
   // (and(...), ->> paths) matches nothing here.

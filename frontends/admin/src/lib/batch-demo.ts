@@ -5,6 +5,7 @@
 import type { BatchDetail, BatchInjection, BatchStatus } from "./batch-run";
 import { batchStatusLabel } from "./batch-run";
 import type { BuilderSample, SaveInjection, StoredRules } from "./batch-builder";
+import { demoSampleCatalogue } from "./demo-sample-catalogue";
 import { LAB_TIME_ZONE } from "./lab-time";
 import type { Client, Gate, HistoryEvent, Order } from "./models";
 import { DataError, dbStages } from "./samples";
@@ -35,10 +36,11 @@ const find = (state: DemoState, name: string): DemoBatch => {
 const replace = (state: DemoState, next: DemoBatch): DemoState => ({ ...state, batches: batches(state).map(item => item.id === next.id ? next : item) });
 
 // The registered samples a batch may take: orders from Registered to Acquired, and not already in a batch of any status
-// (the demo cannot cancel a batch), as the live builder (data/batches.ts listBuilderSamples) offers them.
+// (the demo cannot cancel a batch), as the live builder (data/batches.ts listBuilderSamples) offers them. Taken from the
+// demo's sample catalogue (the registered ones and the example studies' ones), the same one recordBatch saves from (ASTR11).
 export function demoBuilderSamples(state: DemoState, orders: Order[], clients: Client[]): BuilderSample[] {
   const taken = new Set(batches(state).flatMap(batch => batch.injections.map(row => row.aliquot_id)));
-  return state.samples.flatMap(item => {
+  return demoSampleCatalogue(state).flatMap(item => {
     const order = orders.find(candidate => candidate.code === item.orderCode);
     const client = order && clients.find(candidate => candidate.id === order.clientId);
     if (!order || !client || order.released || order.stage < REGISTERED || order.stage > ACQUIRED || taken.has(aliquotOf(item.id))) return [];
@@ -55,9 +57,10 @@ export function recordBatch(state: DemoState, { panel, injections, rules, orders
   if (!injections.length) throw new DataError("Add at least one injection.");
   // Any batch holds its samples, whatever its status (0039); demo batches are never archived.
   const held = batches(state);
+  const catalogue = demoSampleCatalogue(state);
   const rows: BatchInjection[] = injections.map(row => {
     if (row.sample_type === "Unknown") {
-      const found = state.samples.find(item => item.id === row.sample_id);
+      const found = catalogue.find(item => item.id === row.sample_id);
       const order = found && orders.find(candidate => candidate.code === found.orderCode);
       if (!found || !order) throw new DataError(`Sample ${row.sample_id ?? "(none)"} was not found or is archived.`);
       if (order.released || order.stage < REGISTERED || order.stage > ACQUIRED) throw new DataError(`Order ${order.code} is at ${dbStages[order.stage] ?? "released"}; samples can be batched from Registered to Acquired.`);

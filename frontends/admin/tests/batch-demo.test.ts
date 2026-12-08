@@ -13,6 +13,8 @@ const sample = (orderCode: string, n: number): DemoSample => ({
 // ORD041 (Example Atlas) is at Registered in the examples; ORD048 is already Processed, so its samples are not batchable.
 const withSamples = (): DemoState => ({ ...emptyDemoState(), samples: [sample("ORD041", 1), sample("ORD041", 2), sample("ORD048", 1)] });
 const orders = (state: DemoState) => applyDemoState(demoOrders, state);
+// The registered ORD041 samples of a list (the demo's catalogue also offers the example studies' samples, ASTR11).
+const ord041 = (list: { code: string; orderCode: string }[]) => list.filter(item => item.orderCode === "ORD041").map(item => item.code);
 const values = (ids: string[]): BuilderValues => ({
   panelId: "Panel A · broad lipidome", sampleIds: ids, blanksAtStart: 1, pooledQcEvery: 0, blanksBetween: 0, blanksBetweenEvery: 0, blankAfterQc: false, qcAtEnd: true, randomize: false, seed: "", minutesPerInjection: 12, plateOrder: "column-major",
 });
@@ -31,18 +33,37 @@ const save = (state: DemoState, ids: string[], opts: { panel?: string; at?: Date
 describe("demo batch builder samples", () => {
   it("offers the registered samples of orders from Registered to Acquired, with their client", () => {
     const list = demoBuilderSamples(withSamples(), orders(withSamples()), demoClients);
-    expect(list.map(item => item.code)).toEqual(["ORD041-S001", "ORD041-S002"]);
+    expect(ord041(list)).toEqual(["ORD041-S001", "ORD041-S002"]);
+    expect(list.some(item => item.orderCode === "ORD048")).toBe(false);
     expect(list[0]).toMatchObject({ id: "s-ORD041-1", fullName: "Synthetic_ORD041_1", orderCode: "ORD041", clientId: "example-atlas", clientName: "Example Atlas" });
   });
 
   it("stops offering a sample once it is in a batch, exported or acquired too, but keeps the order's other samples", () => {
     const { state: planned } = save(withSamples(), ["s-ORD041-1"]);
-    expect(demoBuilderSamples(planned, orders(planned), demoClients).map(item => item.code)).toEqual(["ORD041-S002"]);
+    expect(ord041(demoBuilderSamples(planned, orders(planned), demoClients))).toEqual(["ORD041-S002"]);
     // Exporting moves the whole order past In batch; its sample not in the batch must still be offered.
     const exported = recordExported(planned, "B2026-033", "a".repeat(64), "Demo Operator", now);
-    expect(demoBuilderSamples(exported, orders(exported), demoClients).map(item => item.code)).toEqual(["ORD041-S002"]);
+    expect(ord041(demoBuilderSamples(exported, orders(exported), demoClients))).toEqual(["ORD041-S002"]);
     const acquired = recordAcquired(exported, "B2026-033", now);
-    expect(demoBuilderSamples(acquired, orders(acquired), demoClients).map(item => item.code)).toEqual(["ORD041-S002"]);
+    expect(ord041(demoBuilderSamples(acquired, orders(acquired), demoClients))).toEqual(["ORD041-S002"]);
+  });
+});
+
+describe("the demo sample catalogue (ASTR11)", () => {
+  it("a fresh demo offers the example studies' samples, and saves them from the same catalogue", () => {
+    const fresh = emptyDemoState();
+    const list = demoBuilderSamples(fresh, orders(fresh), demoClients);
+    expect(list.find(item => item.code === "ORD044-S001")).toMatchObject({ id: "ORD044-S001", orderCode: "ORD044", clientId: "example-cedar" });
+    const { injections } = injectionsFor(fresh, ["ORD044-S001"]);
+    const { state, batch } = recordBatch(fresh, { panel: "Panel A · broad lipidome", injections, rules: rulesRecord(values(["ORD044-S001"])), orders: orders(fresh), actor: "Demo Operator", now, id: "batch-1" });
+    expect(batch.injections.filter(row => row.sample_type === "Unknown").map(row => [row.sampleCode, row.aliquot_id])).toEqual([["ORD044-S001", "aliquot-ORD044-S001"]]);
+    expect(demoBuilderSamples(state, orders(state), demoClients).some(item => item.code === "ORD044-S001")).toBe(false);
+  });
+
+  it("a seeded code registered in this browser is offered once, as the registered sample", () => {
+    const registered = { ...sample("ORD044", 1), code: "ORD044-S001" };
+    const state = { ...emptyDemoState(), samples: [registered] };
+    expect(demoBuilderSamples(state, orders(state), demoClients).filter(item => item.code === "ORD044-S001").map(item => item.id)).toEqual(["s-ORD044-1"]);
   });
 });
 

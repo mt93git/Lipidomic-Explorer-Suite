@@ -407,22 +407,26 @@ export async function runNotification(event: NotificationEvent, deps: NotifyDeps
   return (await runNotificationOutcome(event, deps)).entries;
 }
 
-// The same, saying whether the event is done with (0040, the results check): done unless the rule or the audience could
-// not be read, or every email that was tried failed. Skipped emails (turned off, sending off) count as done; with some
-// sent and some failed it is done too, so nobody gets the email twice.
+// The same, saying whether the event is done with (0040, the results check): done only when at least one email was
+// actually sent (with some sent and some failed it is done, so nobody gets the email twice). Skipped-only (sending off,
+// not on the allowlist, turned off), nobody to email, every send failed, or the rule or audience not read: not done, so
+// the reminder stays due and a later run, once its 15-minute claim runs out, tries again (risk 35, 2026-12-08). With
+// sending off on the server the results check does not even claim (data/notifications.ts runResultsMissingCheck), so
+// the append-only log gets no skipped rows from it (ASTR3).
+export const reminderSent = (entries: readonly Pick<LogEntry, "status">[]) => entries.some(entry => entry.status === "sent");
 export async function runNotificationOutcome(event: NotificationEvent, deps: NotifyDeps): Promise<{ entries: LogEntry[]; done: boolean }> {
   const report = deps.report ?? (message => console.error(message));
   try {
     const row = deps.rule ? await deps.rule(event.kind) : defaultRules[event.kind];
     const recipients = selectRecipients(event, await deps.audience(eventClientId(event)), row);
-    if (!recipients.length) return { entries: [], done: true };
+    if (!recipients.length) return { entries: [], done: false };
     const entries = await deliver(event, recipients, deps);
     try {
       await deps.log(entries);
     } catch (error) {
       report(`[notifications] ${event.kind}: the send log could not be written (${error instanceof Error ? error.message : error})`);
     }
-    return { entries, done: entries.some(entry => entry.status === "sent") || !entries.some(entry => entry.status === "failed") };
+    return { entries, done: reminderSent(entries) };
   } catch (error) {
     report(`[notifications] ${event.kind}: nothing sent (${error instanceof Error ? error.message : error})`);
     return { entries: [], done: false };

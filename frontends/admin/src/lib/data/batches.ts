@@ -8,10 +8,12 @@ import { demoClients, demoOrders, demoSession } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
+import { seedDemoStudies } from "../study";
 import { createAdminClient } from "../supabase/server";
-import { readDemoState, writeDemoState } from "./demo-store";
+import { readDemoState, readDemoStudies, writeDemoState } from "./demo-store";
 import { notifyBatch } from "./notifications";
 import { listClients, listPanels } from "./orders";
+import { readPaged } from "./study-intake";
 
 export { DataError };
 
@@ -48,36 +50,80 @@ type SampleRow = {
   id: string; sample_code: string; full_name: string; client_id: string;
   ord: One<{ code: string; stage: string; archived_at: string | null }>; aliquot: { id: string; archived_at: string | null }[] | null;
 };
-type PlannedRow = { aliquot_id: string; batch_version: One<{ archived_at: string | null; batch: One<{ status: string; archived_at: string | null }> }> };
+type PlannedRow = { id: string; aliquot_id: string; batch_version: One<{ archived_at: string | null; batch: One<{ status: string; archived_at: string | null }> }> };
 
 // Registered samples that can go into a batch: not archived, order batchable, and not already in a live batch of any
 // status (planned, sequence exported, acquired, ...). A batch is cancelled by archiving it or its version (there is no
-// cancelled status), so only an injection of a live version of a live batch holds its sample.
+// cancelled status), so only an injection of a live version of a live batch holds its sample. Samples and injections
+// are read page by page in a stable order (ASTR6, 2026-12-08): past PostgREST's 1000-row cap, old samples must not hide
+// newer free ones, and a cut injection read must not offer a sample that is in a batch. Saving uses this list; the
+// Atlas marks play no part in a save.
 export async function listBuilderSamples(): Promise<BuilderSample[]> {
   if (!live()) {
     const state = await readDemoState();
     return demoBuilderSamples(state, applyDemoState(demoOrders, state), demoClients);
   }
+  return liveBuilderSamples(await admin());
+}
+
+// The builder page's list: the same samples, each flagged when it is marked for the Behaviour Atlas
+// (admin.sample_destination with unmarked_at NULL, 0044). Destinations are not exclusive, so the builder only warns next
+// to it (risk 30, 2026-12-08); it never hides or refuses the sample. The marks are read only for these samples. A
+// failed marks read leaves atlasChecked false: the page says the marks could not be checked and the builder and its
+// save still work (ASTR7).
+export type BuilderChoices = { samples: BuilderSample[]; atlasChecked: boolean };
+export async function listBuilderChoices(): Promise<BuilderChoices> {
+  if (!live()) {
+    // The demo's marks are by sample code (the demo studies' atlas list).
+    const samples = await listBuilderSamples();
+    return withAtlasMarks(samples, async () => new Set(((await readDemoStudies()) ?? seedDemoStudies()).atlas ?? []), item => item.code);
+  }
   const db = await admin();
+  const samples = await liveBuilderSamples(db);
+  return withAtlasMarks(samples, () => atlasMarked(db, samples.map(item => item.id)), item => item.id);
+}
+async function withAtlasMarks(samples: BuilderSample[], read: () => Promise<Set<string>>, key: (item: BuilderSample) => string): Promise<BuilderChoices> {
+  try {
+    const marked = await read();
+    return { samples: samples.map(item => marked.has(key(item)) ? { ...item, atlas: true } : item), atlasChecked: true };
+  } catch (error) {
+    console.error(`[batch-builder] Atlas marks: not read (${error instanceof Error ? error.message : error})`);
+    return { samples, atlasChecked: false };
+  }
+}
+
+type Admin = Awaited<ReturnType<typeof admin>>;
+// Ids per in() filter, so the request line stays short.
+const ID_CHUNK = 150;
+
+async function liveBuilderSamples(db: Admin): Promise<BuilderSample[]> {
   const [samples, planned, clients] = await Promise.all([
-    db.from("sample").select("id, sample_code, full_name, client_id, ord:order(code, stage, archived_at), aliquot(id, archived_at)").is("archived_at", null).order("sample_code"),
-    db.from("injection").select("aliquot_id, batch_version(archived_at, batch(status, archived_at))").is("archived_at", null).not("aliquot_id", "is", null),
+    readPaged<SampleRow>(() => db.from("sample").select("id, sample_code, full_name, client_id, ord:order(code, stage, archived_at), aliquot(id, archived_at)")
+      .is("archived_at", null).order("sample_code").order("id")),
+    readPaged<PlannedRow>(() => db.from("injection").select("id, aliquot_id, batch_version(archived_at, batch(status, archived_at))")
+      .is("archived_at", null).not("aliquot_id", "is", null).order("id")),
     listClients(),
   ]);
-  if (samples.error) throw readFailure("Samples", samples.error);
-  if (planned.error) throw readFailure("Planned batches", planned.error);
-  const busy = new Set(((planned.data ?? []) as unknown as PlannedRow[]).filter(row => {
+  const busy = new Set(planned.filter(row => {
     const version = one(row.batch_version);
     const batch = version && one(version.batch);
     return version && !version.archived_at && batch && !batch.archived_at;
   }).map(row => row.aliquot_id));
   const names = new Map(clients.map(client => [client.id, client.name]));
-  return ((samples.data ?? []) as unknown as SampleRow[]).flatMap(row => {
+  return samples.flatMap(row => {
     const order = one(row.ord);
     if (!order || order.archived_at || !BATCHABLE.includes(order.stage)) return [];
     if ((row.aliquot ?? []).some(aliquot => !aliquot.archived_at && busy.has(aliquot.id))) return [];
     return [{ id: row.id, code: row.sample_code, fullName: row.full_name, orderCode: order.code, clientId: row.client_id, clientName: names.get(row.client_id) ?? "Client" }];
   });
+}
+
+// The live Behaviour Atlas marks of these samples, page by page.
+async function atlasMarked(db: Admin, sampleIds: readonly string[]): Promise<Set<string>> {
+  const chunks = Array.from({ length: Math.ceil(sampleIds.length / ID_CHUNK) }, (_, i) => sampleIds.slice(i * ID_CHUNK, (i + 1) * ID_CHUNK));
+  const pages = await Promise.all(chunks.map(ids => readPaged<{ id: string; sample_id: string }>(() => db.from("sample_destination").select("id, sample_id")
+    .in("sample_id", ids).eq("destination", "behaviour_atlas").is("unmarked_at", null).order("id"))));
+  return new Set(pages.flat().map(row => row.sample_id));
 }
 
 type InjectionRow = {

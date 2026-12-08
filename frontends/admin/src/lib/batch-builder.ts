@@ -7,7 +7,8 @@ import { buildBatch, type Injection, type ValidationMessage } from "./batch";
 // A registered sample the lab may put in a batch. Before the batch is saved the sample's id stands in for its aliquot
 // (create_batch uses the sample's live aliquot or records one), so the engine keeps each sample tied to its own row.
 // The engine names an Unknown injection by `code`; `fullName` (client-written) only travels along for the bench sheet.
-export type BuilderSample = { id: string; code: string; fullName: string; orderCode: string; clientId: string; clientName: string };
+// atlas: also marked for the Behaviour Atlas (risk 30): shown as a warning only, it never changes the plan.
+export type BuilderSample = { id: string; code: string; fullName: string; orderCode: string; clientId: string; clientName: string; atlas?: boolean };
 export type PlateOrder = "column-major" | "row-major";
 
 export type BuilderValues = {
@@ -68,6 +69,19 @@ export function parseBuilderForm(source: Source, available: readonly BuilderSamp
       seed: String(source.get("seed") ?? ""), plateOrder: text(source, "plateOrder") === "row-major" ? "row-major" : "column-major",
     },
   };
+}
+
+// Risk 30 (2026-12-08): destinations are not exclusive, so a sample marked for the Behaviour Atlas may also go in a
+// lipids batch. The builder says so next to the sample and above the save; it never blocks.
+export const ATLAS_NOTE = "Marked for the Behaviour Atlas";
+// ASTR7 (2026-12-08): the marks could not be read; the builder and its save stay available.
+export const ATLAS_UNCHECKED = "The Behaviour Atlas marks could not be checked, so a sample marked for the Atlas is not flagged here. You can still build and save the batch.";
+export function atlasWarning(sampleIds: readonly string[], available: readonly BuilderSample[]): string | null {
+  const chosen = new Set(sampleIds);
+  const marked = available.filter(item => item.atlas && chosen.has(item.id));
+  if (!marked.length) return null;
+  const these = marked.length === 1 ? "1 selected sample is" : `${marked.length} selected samples are`;
+  return `${these} also marked for the Behaviour Atlas: ${marked.map(item => item.code).join(", ")}. Saving keeps the Atlas mark; check there is enough sample for both.`;
 }
 
 // problems are the engine's validation messages with their codes; an invalid plan has no injections and zero minutes.
