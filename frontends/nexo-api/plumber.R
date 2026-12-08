@@ -40,7 +40,9 @@ api_handle <- function(res, expr) {
     # whose source R recorded; the answer names it so the sidecar can authorise the person for it.
     api_checkpoint_source = function(e) { body <- api_error(res, 409L, "checkpoint_source", conditionMessage(e)); body$source <- e$source; body },
     # The Admin caller lookup (datasets.R): 401 admin_auth_required, 503 when Admin cannot answer.
-    api_dataset_admin_error = function(e) api_error(res, e$status, e$error, e$error))
+    api_dataset_admin_error = function(e) api_error(res, e$status, e$error, e$error),
+    # A behaviour session's 422 (behaviour.R): {error: "unprocessable", reason, message} with a fixed reason code.
+    api_behaviour_error = function(e) { res$status <- 422L; e$payload })
 }
 api_busy <- FALSE
 api_exclusive <- function(res, expr, id = NULL) {
@@ -167,6 +169,8 @@ function(id, req, res) api_exclusive(res, id = id, {
   caller <- api_session_caller(req)
   body <- api_body(req)
   s <- api_session_get(id, caller)
+  # A behaviour session may carry its settings with the save (behaviour.R).
+  if (identical(s$datasetKind, "behaviour") && "settings" %in% names(body)) s$settings <- api_behaviour_settings_check(body$settings)
   # Only a collab session (opened by the sidecar's service identity) may mark a save as collab.
   api_checkpoint_save_revision(s, req, res, body$label, body$canvas, api_nexo_from_body(body, s), caller,
     collab = identical(s$kind, "collab") && isTRUE(body$collab), handle = api_handle)
@@ -179,6 +183,7 @@ function(req, res) api_exclusive(res, {
   caller <- api_collab_open(req, body$collab)
   if (is.null(caller)) caller <- api_checkpoint_caller(req)
   s <- api_checkpoint_session(body$checkpointId, caller, body$workspace, body$collab)
+  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_session_response(s))
   list(sessionId = s$sessionId, workspace = s$workspace, generation = api_session_generation, engineRevision = s$engineRevision %||% 0L, checkpointSha256 = s$sha256, near_limit = api_project_records_near_limit(s$project_records),
     preparation = list(revision = s$revision, check = s$receipt), samples = s$samples, lipids = s$lipids,
     inputs = s$inputs, canvas = s$canvas, nexo = s$nexo, design = api_design_state(s), deState = api_de_state(s),
@@ -217,6 +222,8 @@ function(id, req, res) api_exclusive(res, id = id, {
   s <- api_session_get(id, api_session_caller(req), touch = FALSE)
   idle <- as.numeric(difftime(Sys.time(), s$last_used, units = "secs"))
   s$last_used <- Sys.time()
+  if (identical(s$datasetKind, "behaviour"))
+    return(list(engineRevision = s$engineRevision, datasetKind = "behaviour", cards = list(), idleSeconds = idle, rssMb = api_rss_mb()))
   list(engineRevision = s$engineRevision, revision = api_read(s, s$shared$preparation_state()$revision),
     cards = unname(as.list(s$cards)), idleSeconds = idle, rssMb = api_rss_mb())
 })
@@ -228,6 +235,37 @@ function(id, req, res) api_exclusive(res, id = id, {
   api_mutation(s, req, res, api_session_close(s), handle = api_handle)
   list(ok = TRUE)
 })
+
+#* Behaviour session (behaviour.R; docs/integration/nexo-behaviour/CONTEXT.md, "P4/P5 interface")
+#* @get /api/v1/sessions/<id>/behaviour/summary
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_summary(api_behaviour_session_get(id, api_session_caller(req))))
+
+#* @get /api/v1/sessions/<id>/behaviour/quality
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_quality(api_behaviour_session_get(id, api_session_caller(req))))
+
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/behaviour/mix
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_mix(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/behaviour/points
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_points(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/behaviour/pairs
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_pairs(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/behaviour/transitions
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_transitions(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/behaviour/cells
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_cells(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+
+#* @parser json list(simplifyVector = FALSE)
+#* @post /api/v1/sessions/<id>/behaviour/measures
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_measures_route(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
 
 #* Confirm study design
 #* @parser json list(simplifyVector = FALSE)

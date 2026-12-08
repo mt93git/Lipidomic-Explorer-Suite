@@ -156,11 +156,13 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
 }
 # Team's validated board with the cards only Nexo draws back in place (nexo_store.R api_canvas_split).
 api_canvas_current <- function(s) {
+  if (identical(s$datasetKind, "behaviour")) return(s$canvas)
   state <- api_read(s, s$domain$userData$team_canvas_export())
   if (is.null(state) && length(s$nexo_cards)) state <- list(version = "1", libraryHidden = FALSE, nodes = list())
   api_canvas_join(state, s$nexo_cards)
 }
 api_canvas_validate <- function(s, token, state) {
+  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_canvas_validate(s, token, state))
   if (!is.character(token) || length(token) != 1L || is.na(token) ||
       !grepl("^[A-Za-z0-9_.:-]{1,160}$", token)) api_abort("api_bad_request", "Invalid canvas checkpoint token.")
   # Team validates the board without the cards it does not list; those get Team's checks one by one (nexo_store.R).
@@ -219,6 +221,8 @@ api_checkpoint_preserve_inputs <- function(path, s) {
   invisible(path)
 }
 api_checkpoint_save <- function(s, label, canvas, nexo = s$nexo, caller = NULL, collab = FALSE) {
+  # A behaviour session saves its own checkpoint (behaviour.R): never Team's export or canvas validation.
+  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_checkpoint_save(s, label, canvas, nexo, caller, collab))
   project <- api_scope_allow(caller, api_session_workspace(s, caller))
   api_storage_label(label)
   if (!is.list(canvas)) api_abort("api_bad_request", "Expected canvas with token and state.")
@@ -264,6 +268,11 @@ api_checkpoint_upload <- function(req) {
   api_storage_label(label)
   tmp <- tempfile(fileext = ".zip"); on.exit(unlink(tmp))
   writeBin(file$value, tmp)
+  # A behaviour checkpoint gets its own envelope check, never Team's archive reader.
+  if (exists("api_behaviour_checkpoint_is", mode = "function") && api_behaviour_checkpoint_is(tmp)) {
+    api_behaviour_checkpoint_read(tmp)
+    return(api_checkpoint_record(api_store()$save(api_workspace(), tmp, label)))
+  }
   archive <- tryCatch(read_session_archive(tmp, include_team_canvas = TRUE),
     error = function(e) api_abort("api_unprocessable", conditionMessage(e)))
   on.exit(unlink(archive$directory, recursive = TRUE), add = TRUE)

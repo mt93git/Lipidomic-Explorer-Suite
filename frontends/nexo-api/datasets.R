@@ -324,7 +324,9 @@ api_dataset_workbooks <- new.env(parent = emptyenv())
 # docs/admin/nexo-client-enable-checklist.md): the reader asks admin.nexo_dataset_reopen (Admin 0060), which answers any
 # version that was released only while the service identity's actor is lab staff, and opens its Storage read. A person's
 # own token, a fresh load, or an actor that is not a user id keep the released-only admin.nexo_dataset.
-api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE, reopen = FALSE) {
+# kinds: the dataset kinds the caller opens (phase P4: the dataset open route and a behaviour checkpoint's reopen also take
+# behaviour; every other caller keeps lipidomics alone and refuses any other kind before the download, as in phase 1).
+api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE, reopen = FALSE, kinds = "lipidomics") {
   if (exists("api_upload_id", mode = "function") && api_upload_id(id)) return(api_upload_resolve(id, path, authorization, service, cache))
   caller <- is.character(authorization) && length(authorization) == 1L && !is.na(authorization) &&
     grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)
@@ -402,10 +404,11 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
       if (tolower(row$client_id) != sub("^nexo-client-", "", workspace)) api_dataset_admin_fail(404L, "dataset_not_found")
     }
   }
-  # Decision G1: the kind of the lookup that answered. Refused here, after the client-workspace check (another client's
-  # dataset stays a 404 whatever its kind) and before the workbook is downloaded or read: a behaviour dataset opens only
-  # once its own session exists (phase P4). A lipid lookup's row takes the path below, unchanged.
-  if (!identical(api_dataset_kind_of(lookup), "lipidomics")) api_dataset_kind_refused()
+  # Decision G1: the kind of the lookup that answered. A kind the caller does not open is refused here, after the
+  # client-workspace check (another client's dataset stays a 404 whatever its kind) and before the workbook is downloaded
+  # or read. A lipid lookup's row takes the path below, unchanged.
+  kind <- api_dataset_kind_of(lookup)
+  if (!kind %in% kinds) api_dataset_kind_refused()
   segments <- strsplit(row$storage_path, "/", fixed = TRUE)[[1L]]
   if (startsWith(row$storage_path, "/") || any(segments %in% c("", ".", ".."))) fail()
   encoded <- paste(vapply(segments, utils::URLencode, character(1), reserved = TRUE, repeated = TRUE), collapse = "/")
@@ -433,6 +436,8 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
   accepted <- TRUE
   provenance <- list(adminDatasetId = row$dataset_id, orderCode = row$order_code, version = row$version)
   if (caller) provenance$openedBy <- list(userId = row$caller, view = row$caller_view, clientId = row$client_id)
+  # Phase P4: a behaviour row says so (the lipid provenance stays exactly as before, without the field).
+  if (!identical(kind, "lipidomics")) provenance$datasetKind <- kind
   provenance
 }
 
@@ -545,6 +550,14 @@ api_dataset_route <- function(req, res) tryCatch({
     if (length(file$value) > 90 * 1024^2) api_abort("api_too_large", "Dataset exceeds 90 MiB.")
     writeBin(file$value, tmp)
     name <- basename(file$filename %||% "dataset.xlsx")
+    # Phase P4: a staff upload of a behaviour workbook (no Admin lookup classified it, so its format probe does) opens a
+    # behaviour session; the workbook is kept in the store's datasets project so its checkpoints can reopen it.
+    if (api_behaviour_probe(tmp)) {
+      raw <- part("settings")
+      settings <- if (is.null(raw)) NULL else tryCatch(jsonlite::fromJSON(rawToChar(raw$value), simplifyVector = FALSE),
+        error = function(e) api_abort("api_bad_request", "settings must be a JSON object."))
+      return(api_behaviour_session_response(api_behaviour_session(tmp, settings, name, store = TRUE)))
+    }
     raw <- part("settings")
     settings <- if (is.null(raw)) list() else tryCatch(jsonlite::fromJSON(rawToChar(raw$value), simplifyVector = FALSE),
       error = function(e) api_abort("api_bad_request", "settings must be a JSON object."))
@@ -560,9 +573,14 @@ api_dataset_route <- function(req, res) tryCatch({
           !(api_upload_id(id) || grepl("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$", id)) ||
           !is.null(body$datasetId)) api_abort("api_bad_request", "Expected one adminDatasetId (uuid).")
       # A staff rebuild of an existing collab project (engine.mjs open, Quick check 2): the staff reopen read.
+      # Phase P4: a behaviour lookup's row opens a behaviour session (never in a shared project yet: refused before the
+      # download, as in phase 1).
       admin <- api_dataset_admin(id, tmp, api_admin_authorization(req), collab_caller,
-        reopen = !is.null(collab_caller) && identical(collab$reopen, "staff"))
+        reopen = !is.null(collab_caller) && identical(collab$reopen, "staff"),
+        kinds = if (is.null(collab_caller)) c("lipidomics", "behaviour") else "lipidomics")
       name <- paste0(admin$orderCode, "-v", admin$version, ".xlsx")
+      if (identical(admin$datasetKind, "behaviour"))
+        return(api_behaviour_session_response(api_behaviour_session(tmp, body$settings, name, admin)))
     } else {
       if (is.null(collab_caller)) api_admin_staff_only(api_admin_authorization(req))
       id <- body$datasetId
@@ -571,6 +589,12 @@ api_dataset_route <- function(req, res) tryCatch({
           api_storage_project(paste0(body$collab$workspace, "-datasets")), id), tmp, overwrite = TRUE))
         api_abort("api_unavailable", "Cannot read the stored dataset.")
       name <- paste0("dataset-", substr(id, 1L, 12L), ".xlsx")
+      if (api_behaviour_probe(tmp)) {
+        if (!is.null(collab_caller)) api_dataset_kind_refused()
+        s <- api_behaviour_session(tmp, body$settings, name)
+        s$dataset$datasetId <- id
+        return(api_behaviour_session_response(s))
+      }
     }
     settings <- body$settings
   }
@@ -695,3 +719,4 @@ api_dataset_quality <- function(s) {
 }
 
 source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("dataset_upload.R")) "." else "frontends/nexo-api", "dataset_upload.R"))
+source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("behaviour.R")) "." else "frontends/nexo-api", "behaviour.R"))

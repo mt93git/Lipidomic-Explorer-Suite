@@ -253,6 +253,7 @@ api_guard <- function(s, expr) api_time_limited({
 })
 api_inputs <- function(s, ...) {
   api_alive(s)
+  api_behaviour_refuse(s)
   values <- list(...)
   if (!is.null(s$changed_inputs) && !isTRUE(s$restoring))
     s$changed_inputs <- union(s$changed_inputs, names(values))
@@ -286,6 +287,7 @@ api_domain <- function(mock, bus) {
 
 api_flush <- function(s, until = NULL, max = 8L) {
   api_alive(s)
+  api_behaviour_refuse(s)
   api_time_limited(tryCatch(api_with_loop(s, for (i in seq_len(max)) {
     api_debug("flush ", i, " queue=", length(s$bus$queue))
     if (is.function(s$on_flush)) s$on_flush()
@@ -353,7 +355,10 @@ api_output_want <- function(s, name) {
   invisible(FALSE)
 }
 # getOutput() also flushes (and drains the current later loop): keep reads on the private loop.
-api_read <- function(s, expr) api_guard(s, api_with_loop(s, shiny::isolate(expr)))
+# A behaviour session (behaviour.R) has no Team session: the lipid routes answer 422 instead of reaching into it.
+api_behaviour_refuse <- function(s) if (identical(s$datasetKind, "behaviour"))
+  api_abort("api_unprocessable", "This route is not available for a behaviour dataset.")
+api_read <- function(s, expr) { api_behaviour_refuse(s); api_guard(s, api_with_loop(s, shiny::isolate(expr))) }
 api_require <- function(ok, reason) if (!isTRUE(ok)) api_abort("api_unprocessable", reason)
 
 # Team's QC module also hands shared data its PCA settings (R/modules/2_qc_boxplot_module.R settings_out, through
@@ -474,6 +479,7 @@ api_session_open <- function(zip) {
 
 
 api_session_close <- function(s) {
+  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_session_close(s))
   if (!isTRUE(s$closed) && !is.null(s$engineRevision)) api_session_dirty(s)
   api_mutation(s, NULL, NULL, (function() {
   on.exit({
@@ -624,6 +630,9 @@ api_session_dirty <- function(s) {
   invisible(s)
 }
 api_session_for_checkpoint <- function(path, collab = NULL) {
+  # A behaviour checkpoint (behaviour.R) never reaches Team, the render pool or its reuse rule.
+  if (exists("api_behaviour_checkpoint_is", mode = "function") && api_behaviour_checkpoint_is(path))
+    return(api_behaviour_session_for_checkpoint(path, collab))
   if (!is.null(collab)) api_session_admit()
   sha <- digest::digest(file = path, algo = "sha256")
   for (id in ls(api_sessions)) {

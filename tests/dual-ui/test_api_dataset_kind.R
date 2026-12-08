@@ -2,7 +2,8 @@
 # which Admin lookup answered its row (api_dataset_kind_of), never from a column of the row and never from the session field
 # kind (legacy or collab). Today's four lipid lookups are lipidomics; their requests and the Admin answers the API reads are
 # exactly today's, and GET /datasets adds datasetKind to its own answer. A behaviour row (a synthetic lookup registered here
-# as phase P3 will) answers 422 kind_not_supported after the client-workspace check and before any download.
+# as phase P3 will) answers 422 kind_not_supported after the client-workspace check and before any download, wherever the
+# caller opens lipid datasets only (every caller of api_dataset_admin but the open route, from phase P4).
 # Synthetic workbook, fake Admin boundary; the checks read the fixture's bytes only (no Excel package).
 # A missing dependency is a failure, never a pass.
 for (pkg in c("jsonlite", "digest"))
@@ -143,22 +144,33 @@ none <- open_admin(who$person)
 stopifnot(inherits(none$error, "api_dataset_admin_error"), none$error$status == 404L, identical(requests, list(expected_rpc$person)))
 pass("another client's behaviour dataset answers 404 before the kind check; no row anywhere is 404")
 
-# 6. The routes: POST /datasets/sessions and /datasets/preview answer exactly the 422 body Nexo reads; no session opens.
+# 6. The routes. Phase P4: POST /datasets/sessions opens a behaviour lookup's row with the behaviour reader (here the
+#    bytes served are a lipid workbook, so the reader refuses it: 422 dataset_invalid, check provenance_keys, named by the
+#    row as other 422s); in a shared project (the collaboration sidecar) it still answers kind_not_supported before any
+#    download. POST /datasets/preview (lipid detection) keeps the 422 kind_not_supported. No session opens.
 behaviour_on()
 serve(behaviour_only)
 res <- new.env(); res$status <- 200L
 request <- function(body) { req <- new.env(); req$HTTP_CONTENT_TYPE <- "application/json"; req$HTTP_X_NEXO_ADMIN_TOKEN <- "synthetic-person"; req$body <- body; req }
 sessions_before <- ls(api_sessions)
 answer <- api_dataset_route(request(list(adminDatasetId = admin_id)), res)
-stopifnot(res$status == 422L, identical(answer, list(error = "unprocessable", reason = "kind_not_supported",
-  message = "This dataset is not a lipidomics dataset. Nexo cannot open this kind of dataset yet.")),
-  identical(ls(api_sessions), sessions_before))
+stopifnot(res$status == 422L, identical(answer$reason, "dataset_invalid"), identical(answer$check, "provenance_keys"),
+  identical(answer$orderCode, "SYN041"), identical(answer$version, 1L), identical(ls(api_sessions), sessions_before),
+  any(vapply(requests, function(r) identical(r$method, "GET"), logical(1))))
+refused_body <- list(error = "unprocessable", reason = "kind_not_supported",
+  message = "This dataset is not a lipidomics dataset. Nexo cannot open this kind of dataset yet.")
+api_collab_open <- function(req, collab) if (is.null(collab)) NULL else list(service = TRUE, workspaces = collab$workspace)
+res$status <- 200L; requests <- list()
+shared <- api_dataset_route(request(list(adminDatasetId = admin_id, collab = list(workspace = "nexo-pilot", project = "p1"))), res)
+stopifnot(res$status == 422L, identical(shared, refused_body), identical(ls(api_sessions), sessions_before),
+  !any(vapply(requests, function(r) identical(r$method, "GET"), logical(1))))
+api_collab_open <- function(req, collab) NULL
 res$status <- 200L
 preview <- api_dataset_preview_route(request(list(adminDatasetId = admin_id, samples = list("A"), minDetectionPct = 0,
   detectionScope = "global", dropNonDetected = TRUE)), res)
-stopifnot(res$status == 422L, identical(preview, answer))
+stopifnot(res$status == 422L, identical(preview, refused_body))
 behaviour_off()
-pass("the open and preview routes answer 422 {error, reason: kind_not_supported, message}")
+pass("open route: a behaviour row is read by the behaviour reader (shared projects and the preview refuse kind_not_supported)")
 
 # 7. GET /datasets: the same request to the Admin as today, the same Admin rows read, each mapped as today plus
 #    datasetKind = lipidomics in the API's own answer. Fields named kind or dataset_kind in a row change nothing.
