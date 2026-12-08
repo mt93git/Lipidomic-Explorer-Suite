@@ -142,20 +142,56 @@ if [ -n "${COLLAB_DATA_DIR:-}" ]; then
   tar czf $BK/collab-data.tgz -C "$(dirname $COLLAB_DATA_DIR)" "$(basename $COLLAB_DATA_DIR)" >> $LOG 2>&1 || fail "backup of the collaboration data"
 fi
 
-migrate() {  # each new migration in one transaction, after a full database backup
+# Statements that cannot share one transaction with other migrations (top-level transaction control, CONCURRENTLY,
+# VACUUM, an enum value used after ALTER TYPE ... ADD VALUE, databases, ALTER SYSTEM, psql backslash commands): with
+# any of them, the deploy applies its migrations one transaction each, as before. Comments are left out of the search.
+together_ok() {  # migration-file...
+  local f
+  for f in "$@"; do
+    sed -e 's/--.*$//' "$f" | perl -0pe 's{/\*.*?\*/}{ }gs' \
+      | grep -q -i -E '^[[:space:]]*(begin|commit|rollback|abort|start[[:space:]]+transaction)[[:space:]]*;|concurrently|^[[:space:]]*vacuum|add[[:space:]]+value|(create|drop)[[:space:]]+database|alter[[:space:]]+system|^[[:space:]]*\\' \
+      && { echo "$(basename "$f") cannot share a transaction: one transaction per migration for this deploy"; return 1; }
+  done
+  return 0
+}
+migrate() {  # the new migrations, after a full database backup: all in ONE transaction, so nothing reads a database with
+             # half of a deploy's migrations (and a failure changes nothing); one transaction each when together_ok says no
   [ -n "$NEW_MIGRATIONS" ] || return 0
-  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz
+  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz m files=()
   docker exec $ADMIN_DB pg_dumpall -U postgres | gzip > $dump || return 1
   cp $A/migrations-applied ${dump%.sql.gz}.migrations-applied || return 1   # the list that matches the dump (RESTORE-DB.md)
-  for m in $NEW_MIGRATIONS; do
-    echo "applying $m"
-    git -C $NEXO_DIR show $SHA:db/admin/migrations/$m | docker exec -i $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -1 -q || return 1
-    echo "$m" >> $A/migrations-applied
+  mkdir -p $RUN/migrations
+  for m in $NEW_MIGRATIONS; do   # every file read whole before psql sees any of it
+    git -C $NEXO_DIR show $SHA:db/admin/migrations/$m > $RUN/migrations/$m || return 1
+    files+=("$RUN/migrations/$m")
   done
+  if together_ok "${files[@]}"; then
+    MIGRATE_MODE=together
+    echo "applying in one transaction: $NEW_MIGRATIONS" | tr '\n' ' '; echo
+    for m in "${files[@]}"; do cat "$m"; printf '\n'; done > $RUN/migrations.sql
+    docker exec -i $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -1 -q < $RUN/migrations.sql || return 1
+    printf '%s\n' $NEW_MIGRATIONS >> $A/migrations-applied
+  else
+    MIGRATE_MODE=separate
+    for m in "${files[@]}"; do
+      echo "applying $(basename "$m")"
+      docker exec -i $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -1 -q < "$m" || return 1
+      basename "$m" >> $A/migrations-applied
+    done
+  fi
 }
 mkdir -p $ROOT/db-backups
 status deploying "Admin database migrations"
-migrate >> $LOG 2>&1 || { status broken "a database migration failed; nothing else was deployed (database backup in db-backups)" $LOG; echo "$SHA" > $A/failed-sha; cleanup; exit 1; }
+MIGRATE_MODE=""
+if ! migrate >> $LOG 2>&1; then
+  echo "$SHA" > $A/failed-sha
+  if [ "$MIGRATE_MODE" = together ]; then
+    status failed "the migrations failed and were rolled back together; the database did not change" $LOG
+  else
+    status broken "a database migration failed; nothing else was deployed (database backup in db-backups)" $LOG
+  fi
+  cleanup; exit 1
+fi
 
 put_nexo() {  # sha dist-dir
   for d in $NEXO_DIR $NEXO_COLLAB_DIR; do

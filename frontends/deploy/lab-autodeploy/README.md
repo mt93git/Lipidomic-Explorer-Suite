@@ -26,7 +26,11 @@ Every 5 minutes, for each environment, `autodeploy.sh <env>`:
    - the whole database before applying migrations.
 
    If a backup of the live code fails, nothing is deployed.
-6. **Applies new Admin migrations** (`db/admin/migrations`), each in one transaction. Production applies only migrations that staging applied.
+6. **Applies new Admin migrations** (`db/admin/migrations`), all of the deploy's new migrations in ONE transaction, so
+   nothing (the Atlas, for one) reads a database with half of them, and a failure changes nothing (*failed*). If one of
+   them cannot share a transaction (its own BEGIN/COMMIT, CONCURRENTLY, VACUUM, ALTER TYPE ... ADD VALUE, a database,
+   ALTER SYSTEM, a psql backslash command), that deploy applies them one transaction each, as before, and says so in
+   its log; a failure there can leave some applied (*broken*). Production applies only migrations that staging applied.
    It needs `~/lab-deploy/<env>/migrations-applied` (the migrations that database already has): without it the run stops.
    Each pre-migration dump gets a copy of that list next to it (`<env>-<time>-before-<sha>.migrations-applied`).
 7. **Deploys:**
@@ -61,7 +65,7 @@ user added to `docker` later has no docker access from the timer (migrations fai
 and the environment shows *broken*). A manual run from a fresh login shell needs no `sg`. After a broken run, fix the
 cause and retry with `--force`.
 
-Tests: `bash test_admin_up.sh` and `python3 -m unittest discover -s tests` (no server, no network).
+Tests: `bash test_admin_up.sh`, `bash test_migrate.sh` and `python3 -m unittest discover -s tests` (no server, no network).
 
 ## Commands
 
