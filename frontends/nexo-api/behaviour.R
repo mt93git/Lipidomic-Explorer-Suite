@@ -555,12 +555,14 @@ api_behaviour_probe <- function(path) tryCatch({
 }, error = function(e) FALSE)
 
 # ------------------------------------------------------------------------------------------------------ the statistics
-# Section 11: median (R median, quantile type 7 at 0.5) and range; from 2 subjects; "too_small" below 3; one subject is
-# the point alone. Low samples are included and marked, never dropped. Never a test or a p-value.
+# Section 11: median (R median, quantile type 7 at 0.5) and range; from 2 subjects; below 3 the Atlas's own sentence
+# (ATLAS app/lib/core/compare.ts:449-450, MIN_SUBJECTS = 3 at :255); one subject is the point alone. Low samples are
+# included and marked, never dropped. Never a test or a p-value.
+api_behaviour_too_small <- "A group has fewer than 3 people: shown, but too small to test."
 api_behaviour_stats <- function(key, values) {
   n <- length(values)
   list(key = key, n = n, median = if (n >= 2L) stats::median(values) else NA, min = if (n >= 2L) min(values) else NA,
-    max = if (n >= 2L) max(values) else NA, note = if (n < 3L) "too_small" else NA)
+    max = if (n >= 2L) max(values) else NA, note = if (n < 3L) api_behaviour_too_small else NA)
 }
 api_behaviour_number <- function(patient) suppressWarnings(as.integer(sub("^PX-", "", patient)))
 # Conditions: Control first, then by code point (never by locale).
@@ -630,8 +632,8 @@ api_behaviour_quality <- function(s) {
   sm <- s$data$samples
   list(cellsPerSample = lapply(seq_len(nrow(sm)), function(i) list(sampleId = sm$sample_id[[i]], cells = sm$cells[[i]], low = sm$low[[i]])),
     # Workbook v1 pools a sample's positions (section 3.3): it carries no per-position counts, so the gap between
-    # positions cannot be computed; null for every sample (reported as not implementable from v1).
-    positionsAgree = lapply(sm$sample_id, function(id) list(sampleId = id, maxGapPoints = NA)),
+    # positions cannot be computed (CONTEXT.md, interface correction after P4): empty, with the note the panel shows.
+    positionsAgree = list(), positionsAgreeNote = "Not available: positions are pooled in the dataset.",
     minutes = lapply(seq_len(nrow(sm)), function(i) list(sampleId = sm$sample_id[[i]], condition = sm$condition[[i]],
       minutes = sm$minutes[[i]])))
 }
@@ -639,8 +641,8 @@ api_behaviour_quality <- function(s) {
 api_behaviour_mix <- function(s, body) {
   d <- s$data; sm <- d$samples
   level <- api_behaviour_choice_arg(body$level, c("sample", "group", "visit"), "level")
-  row_of <- function(key, label, rows, n = NULL) c(list(key = key, label = label, counts = api_behaviour_counts(rows),
-    cells = as.integer(sum(rows$cells)), low = any(rows$low)), if (!is.null(n)) list(n = n))
+  row_of <- function(key, label, rows) list(key = key, label = label, counts = api_behaviour_counts(rows),
+    cells = as.integer(sum(rows$cells)), low = any(rows$low))
   if (identical(level, "sample")) {
     draw <- api_behaviour_draw_arg(d, body$drawId)
     condition <- api_behaviour_condition_arg(d, body$condition, required = FALSE)
@@ -652,22 +654,39 @@ api_behaviour_mix <- function(s, body) {
   }
   condition <- api_behaviour_condition_arg(d, body$condition)
   if (identical(level, "group")) {
-    # One sample per subject: each patient's first draw with the condition; its group; Diagnosis pending stays out.
+    # Each patient counts once (ATLAS compare.ts:1-6): the patient's first draw with the condition, its pooled share
+    # per behaviour, then the mean of those shares over the group's subjects; never counts pooled across patients
+    # (CONTEXT.md, interface correction after P4). Diagnosis pending keeps its own row with its n, for the client to
+    # show apart (interface amendments after the P5a review).
     first <- api_behaviour_first_draws(sm, condition)
     chosen <- sm[sm$draw_id %in% first$draw_id & sm$condition == condition, , drop = FALSE]
-    groups <- setdiff(api_behaviour_groups[api_behaviour_groups %in% chosen$group], "Diagnosis pending")
+    groups <- api_behaviour_groups[api_behaviour_groups %in% chosen$group]
     return(list(rows = lapply(groups, function(g) {
       rows <- chosen[chosen$group == g, , drop = FALSE]
-      row_of(g, g, rows, n = length(unique(rows$patient)))
+      shares <- vapply(api_behaviour_states, function(b) mean(rows[[b]] / rows$cells), numeric(1), USE.NAMES = FALSE)
+      list(key = g, label = g, shares = as.list(shares), counts = NULL, cells = as.integer(sum(rows$cells)),
+        low = any(rows$low), n = length(unique(rows$patient)))
     })))
   }
   patient <- body$patient
   if (!is.character(patient) || length(patient) != 1L || !patient %in% d$draws$patient)
     api_behaviour_fail("unknown_patient", "This dataset has no such patient.")
-  # Over visits: numbered days only, one draw per day; undated draws are never on the day axis.
-  mine <- sm[sm$patient == patient & sm$condition == condition & !is.na(sm$day), , drop = FALSE]
-  mine <- mine[order(mine$day), , drop = FALSE]
-  list(rows = lapply(seq_len(nrow(mine)), function(i) row_of(mine$draw_id[[i]], paste0("D", mine$day[[i]]), mine[i, , drop = FALSE])))
+  # Over visits: one row per numbered day of the patient (one draw per day, guaranteed by the workbook), whatever the
+  # draw's status; undated draws are never on the day axis. exported: the draw's sample in this condition; absent: the
+  # draw was exported without this condition; withheld or nothing: the draw's status. reasons: the draw's loss codes
+  # (Draws.losses, closed list, in its order). counts, cells and low only for an exported row.
+  draws <- d$draws[d$draws$patient == patient & !is.na(d$draws$day), , drop = FALSE]
+  draws <- draws[order(draws$day), , drop = FALSE]
+  list(rows = lapply(seq_len(nrow(draws)), function(i) {
+    draw <- draws$draw_id[[i]]
+    sample <- sm[sm$draw_id == draw & sm$condition == condition, , drop = FALSE]
+    status <- if (nrow(sample)) "exported" else if (identical(draws$status[[i]], "exported")) "absent" else draws$status[[i]]
+    reasons <- I(names(draws$losses[[i]]) %||% character())
+    if (nrow(sample)) c(row_of(paste0("D", draws$day[[i]]), paste0("D", draws$day[[i]]), sample),
+      list(drawId = draw, day = draws$day[[i]], status = status, reasons = reasons))
+    else list(key = paste0("D", draws$day[[i]]), label = paste0("D", draws$day[[i]]), counts = NULL, cells = NULL, low = NULL,
+      drawId = draw, day = draws$day[[i]], status = status, reasons = reasons)
+  }))
 }
 
 api_behaviour_point <- function(rows, behaviour) lapply(seq_len(nrow(rows)), function(i) list(patient = rows$patient[[i]],
@@ -707,7 +726,12 @@ api_behaviour_pairs <- function(s, body) {
   d <- s$data; sm <- d$samples
   behaviour <- api_behaviour_state_arg(body$behaviour)
   mode <- api_behaviour_choice_arg(body$mode, c("condition", "visit"), "mode")
-  pair <- function(patient, group, draw, a, b) list(patient = patient, group = group, drawId = draw, a = a, b = b, change = b - a)
+  # Each end carries its cells and low mark, so a low sample stays drawn and marked on both ends (never dropped).
+  pair <- function(patient, group, draw, ra, rb) {
+    a <- api_behaviour_share(ra, behaviour); b <- api_behaviour_share(rb, behaviour)
+    list(patient = patient, group = group, drawId = draw, a = a, b = b, change = b - a, cellsA = ra$cells, cellsB = rb$cells,
+      lowA = ra$low, lowB = rb$low)
+  }
   if (identical(mode, "condition")) {
     a <- api_behaviour_condition_arg(d, body$a); b <- api_behaviour_condition_arg(d, body$b)
     if (identical(a, b)) api_behaviour_fail("request_invalid", "Expected two different conditions.")
@@ -716,7 +740,7 @@ api_behaviour_pairs <- function(s, body) {
     pairs <- lapply(seq_len(nrow(first)), function(i) {
       ra <- sm[sm$draw_id == first$draw_id[[i]] & sm$condition == a, , drop = FALSE]
       rb <- sm[sm$draw_id == first$draw_id[[i]] & sm$condition == b, , drop = FALSE]
-      pair(first$patient[[i]], ra$group, first$draw_id[[i]], api_behaviour_share(ra, behaviour), api_behaviour_share(rb, behaviour))
+      pair(first$patient[[i]], ra$group, first$draw_id[[i]], ra, rb)
     })
   } else {
     condition <- api_behaviour_condition_arg(d, body$condition)
@@ -728,14 +752,16 @@ api_behaviour_pairs <- function(s, body) {
       ra <- rows[rows$patient == p & rows$day == a, , drop = FALSE]; rb <- rows[rows$patient == p & rows$day == b, , drop = FALSE]
       # No day a sample in this condition: no change shown, never imputed.
       if (nrow(ra) != 1L || nrow(rb) != 1L) return(NULL)
-      pair(p, rb$group, rb$draw_id, api_behaviour_share(ra, behaviour), api_behaviour_share(rb, behaviour))
+      pair(p, rb$group, rb$draw_id, ra, rb)
     }))
   }
   change <- vapply(pairs, `[[`, numeric(1), "change")
   groups <- vapply(pairs, `[[`, character(1), "group")
   in_groups <- setdiff(api_behaviour_groups[api_behaviour_groups %in% groups], "Diagnosis pending")
-  list(pairs = pairs, summary = api_behaviour_stats(NA, change)[c("n", "median", "min", "max", "note")],
-    # Addition beyond the interface (reported): the response per group (section 11, level 2), pending left out.
+  # Diagnosis pending patients stay in `pairs` (counted apart) and out of every summary, the overall one included
+  # (decision 6; CONTEXT.md, interface correction after P4).
+  list(pairs = pairs, summary = api_behaviour_stats(NA, change[groups != "Diagnosis pending"])[c("n", "median", "min", "max", "note")],
+    # The response per group (section 11, level 2), pending left out.
     summaries = lapply(in_groups, function(g) api_behaviour_stats(g, change[groups == g])))
 }
 
@@ -744,9 +770,42 @@ api_behaviour_transition_reason <- function(d, draw) {
   codes <- intersect(names(loss), api_behaviour_transition_codes)
   if (length(codes) == 1L) codes else "transitions_missing"
 }
+# Between groups (section 11, level 2): each patient's first draw with the condition (one draw per patient, never a later
+# one when that sample's transitions are missing); a sample with missing transitions is counted in `missing`, never
+# read as zeros. Per patient the row shares count / row sum of each `from` row with a sum above 0 (a row with sum 0 is
+# skipped for that row only); per matrix cell the median and range over the patients that have that row (`n` of them;
+# null when none; one patient: no median and no range). Diagnosis pending stays out (decision 6).
+api_behaviour_transitions_group <- function(d, condition) {
+  sm <- d$samples
+  first <- api_behaviour_first_draws(sm, condition)
+  chosen <- sm[sm$draw_id %in% first$draw_id & sm$condition == condition, , drop = FALSE]
+  groups <- setdiff(api_behaviour_groups[api_behaviour_groups %in% chosen$group], "Diagnosis pending")
+  list(groups = lapply(groups, function(g) {
+    rows <- chosen[chosen$group == g, , drop = FALSE]
+    ok <- rows[rows$transitions_status == "ok", , drop = FALSE]
+    shares <- lapply(ok$sample_id, function(id) {
+      m <- d$transitions[[id]]
+      sums <- rowSums(m)
+      out <- m / sums
+      out[sums == 0, ] <- NA
+      out
+    })
+    cells <- lapply(seq_len(5L), function(i) lapply(seq_len(5L), function(j) {
+      values <- vapply(shares, function(x) x[i, j], numeric(1))
+      values <- values[!is.na(values)]
+      if (!length(values)) return(NULL)
+      api_behaviour_stats(NA, values)[c("n", "median", "min", "max")]
+    }))
+    n <- length(unique(ok$patient))
+    list(key = g, n = n, missing = sum(rows$transitions_status == "missing"),
+      note = if (n < 3L) api_behaviour_too_small else NA, cells = cells)
+  }))
+}
 api_behaviour_transitions <- function(s, body) {
   d <- s$data; sm <- d$samples
   condition <- api_behaviour_condition_arg(d, body$condition)
+  level <- if (is.null(body$level)) "sample" else api_behaviour_choice_arg(body$level, c("sample", "visit", "group"), "level")
+  if (identical(level, "group")) return(api_behaviour_transitions_group(d, condition))
   if (!is.null(body$drawId)) {
     draws <- api_behaviour_draw_arg(d, body$drawId)
   } else if (!is.null(body$patient)) {
@@ -798,8 +857,9 @@ api_behaviour_measures_route <- function(s, body) {
   list(measure = measure, unitsNote = unname(api_behaviour_units_notes[[d$provenance$measureUnits]]),
     byBehaviour = lapply(api_behaviour_states, function(b) {
       values <- cells[[measure]][cells$behaviour == b & !is.na(cells[[measure]])]
-      # Addition beyond the interface (reported): the median and range of these cells (section 11, level 1).
-      c(list(behaviour = b, values = I(values)), api_behaviour_stats(b, values)[c("n", "median", "min", "max", "note")])
+      # The median and range of these cells (section 11, level 1; interface amendments after P5a). Cells of one
+      # sample, not people: no "fewer than 3 people" note (the amended interface has none here).
+      c(list(behaviour = b, values = I(values)), api_behaviour_stats(b, values)[c("n", "median", "min", "max")])
     }))
 }
 

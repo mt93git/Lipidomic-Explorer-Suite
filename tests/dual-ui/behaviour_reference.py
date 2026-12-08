@@ -3,7 +3,8 @@
 # Python standard library only (zipfile, xml.etree): it shares no parser and no code with frontends/nexo-api/behaviour.R.
 # It trusts the workbook (the R reader checks it) and answers each request of a JSON list:
 #   python3 -I tests/dual-ui/behaviour_reference.py <workbook.xlsx> <requests.json>
-# prints a JSON list with one answer per request ({"refused": reason} where the route answers a 422).
+# prints a JSON list with one answer per request ({"refused": reason} where the route answers a 422). A group transitions
+# request may carry "missingTransitions" (sample ids read as missing), a test variant the R test applies to its session.
 import json
 import re
 import statistics
@@ -16,6 +17,8 @@ STATES = ["B1", "B2", "B3", "B4", "B5"]
 GROUPS = ["Healthy donor", "Hospitalized control", "Infection without sepsis", "Severe sepsis", "Septic shock", "Flu A",
           "Diagnosis pending"]
 PENDING = "Diagnosis pending"
+# The Atlas's own sentence below 3 subjects (ATLAS app/lib/core/compare.ts:449-450, MIN_SUBJECTS = 3).
+TOO_SMALL = "A group has fewer than 3 people: shown, but too small to test."
 TRANSITION_CODES = ["window_settings_unknown", "window_settings_differ", "transitions_bad_state", "transitions_no_windows"]
 MEASURES = ["TraveledDistance", "MeanVelocity", "StdVelocity", "MaxVelocity", "MinVelocity", "CVvelocity", "LinearDistance",
             "Tortuosity", "MeanVolume", "MeanSurfaceArea", "MeanSphericity", "MeanProlateEllipt", "MeanOblateEllipt",
@@ -84,7 +87,7 @@ def number(patient):
 
 def stats(key, values):
     n = len(values)
-    out = {"key": key, "n": n, "median": None, "min": None, "max": None, "note": "too_small" if n < 3 else None}
+    out = {"key": key, "n": n, "median": None, "min": None, "max": None, "note": TOO_SMALL if n < 3 else None}
     if n >= 2:
         out.update(median=statistics.median(values), min=min(values), max=max(values))
     return out
@@ -118,12 +121,9 @@ def ordered_conditions(names):
     return (["Control"] if "Control" in names else []) + [c for c in names if c != "Control"]
 
 
-def mix_row(key, label, rows, n=None):
-    out = {"key": key, "label": label, "counts": [sum(r["counts"][k] for r in rows) for k in range(5)],
-           "cells": sum(r["cells"] for r in rows), "low": any(r["low"] for r in rows)}
-    if n is not None:
-        out["n"] = n
-    return out
+def mix_row(key, label, rows):
+    return {"key": key, "label": label, "counts": [sum(r["counts"][k] for r in rows) for k in range(5)],
+            "cells": sum(r["cells"] for r in rows), "low": any(r["low"] for r in rows)}
 
 
 def answer(d, q):
@@ -144,7 +144,8 @@ def answer(d, q):
                 "missingMeasures": (p.get("missing_measures") or "").split(",") if p.get("missing_measures") else []}
     if route == "quality":
         return {"cellsPerSample": [{"sampleId": s["sample_id"], "cells": s["cells"], "low": s["low"]} for s in samples],
-                "minutes": [{"sampleId": s["sample_id"], "condition": s["condition"], "minutes": s["minutes"]} for s in samples]}
+                "minutes": [{"sampleId": s["sample_id"], "condition": s["condition"], "minutes": s["minutes"]} for s in samples],
+                "positionsAgree": [], "positionsAgreeNote": "Not available: positions are pooled in the dataset."}
     if route == "mix":
         if q["level"] == "sample":
             rows = [s for s in samples if s["draw_id"] == q["drawId"]]
@@ -154,16 +155,31 @@ def answer(d, q):
             rows.sort(key=lambda s: order.index(s["condition"]))
             return {"rows": [mix_row(s["sample_id"], s["condition"], [s]) for s in rows]}
         if q["level"] == "group":
+            # Each subject once: the mean over subjects of each subject's share; Diagnosis pending keeps its own row.
             chosen = [find(samples, dr, q["condition"]) for _, dr in first_draw(samples, [q["condition"]])]
             out = []
             for g in GROUPS:
                 rows = [s for s in chosen if s["group"] == g]
-                if rows and g != PENDING:
-                    out.append(mix_row(g, g, rows, n=len({s["patient"] for s in rows})))
+                if rows:
+                    out.append({"key": g, "label": g, "counts": None, "cells": sum(r["cells"] for r in rows),
+                                "low": any(r["low"] for r in rows), "n": len({r["patient"] for r in rows}),
+                                "shares": [statistics.fmean(share(r, b) for r in rows) for b in STATES]})
             return {"rows": out}
-        rows = sorted((s for s in samples if s["patient"] == q["patient"] and s["condition"] == q["condition"]
-                       and s["day"] is not None), key=lambda s: s["day"])
-        return {"rows": [mix_row(s["draw_id"], "D%d" % s["day"], [s]) for s in rows]}
+        # One row per numbered day of the patient, whatever the draw's status.
+        out = []
+        for x in sorted((x for x in draws if x["patient"] == q["patient"] and x["day"] is not None), key=lambda x: x["day"]):
+            label = "D%d" % x["day"]
+            reasons = [pair.split(":")[0] for pair in x["losses"].split(",")] if x["losses"] else []
+            s = find(samples, x["draw_id"], q["condition"])
+            if s is not None:
+                row = mix_row(label, label, [s])
+                status = "exported"
+            else:
+                row = {"key": label, "label": label, "counts": None, "cells": None, "low": None}
+                status = "absent" if x["status"] == "exported" else x["status"]
+            row.update(drawId=x["draw_id"], day=x["day"], status=status, reasons=reasons)
+            out.append(row)
+        return {"rows": out}
     if route == "points":
         b = q["behaviour"]
 
@@ -186,7 +202,8 @@ def answer(d, q):
             for p, dr in first_draw(samples, [q["a"], q["b"]]):
                 sa, sb = find(samples, dr, q["a"]), find(samples, dr, q["b"])
                 pairs.append({"patient": p, "group": sa["group"], "drawId": dr, "a": share(sa, b), "b": share(sb, b),
-                              "change": share(sb, b) - share(sa, b)})
+                              "change": share(sb, b) - share(sa, b), "cellsA": sa["cells"], "cellsB": sb["cells"],
+                              "lowA": sa["low"], "lowB": sb["low"]})
         else:
             rows = [s for s in samples if s["condition"] == q["condition"] and s["day"] is not None]
             for p in sorted({s["patient"] for s in rows}, key=number):
@@ -194,12 +211,38 @@ def answer(d, q):
                 sb = [s for s in rows if s["patient"] == p and s["day"] == q["b"]]
                 if len(sa) == 1 and len(sb) == 1:
                     pairs.append({"patient": p, "group": sb[0]["group"], "drawId": sb[0]["draw_id"], "a": share(sa[0], b),
-                                  "b": share(sb[0], b), "change": share(sb[0], b) - share(sa[0], b)})
-        summary = stats(None, [x["change"] for x in pairs])
+                                  "b": share(sb[0], b), "change": share(sb[0], b) - share(sa[0], b),
+                                  "cellsA": sa[0]["cells"], "cellsB": sb[0]["cells"], "lowA": sa[0]["low"], "lowB": sb[0]["low"]})
+        summary = stats(None, [x["change"] for x in pairs if x["group"] != PENDING])
         del summary["key"]
         return {"pairs": pairs, "summary": summary,
                 "summaries": [stats(g, [x["change"] for x in pairs if x["group"] == g]) for g in GROUPS
                               if g != PENDING and any(x["group"] == g for x in pairs)]}
+    if route == "transitions" and q.get("level") == "group":
+        chosen = [find(samples, dr, q["condition"]) for _, dr in first_draw(samples, [q["condition"]])]
+        groups = []
+        for g in GROUPS:
+            rows = [s for s in chosen if s["group"] == g]
+            if not rows or g == PENDING:
+                continue
+            # missingTransitions: a test variant (sample ids read as transitions_status missing), so a first draw with
+            # missing transitions is reached; the fixture has none.
+            ok = [s for s in rows if s["transitions_status"] == "ok" and s["sample_id"] not in q.get("missingTransitions", [])]
+            matrices = [d["transitions"][s["sample_id"]] for s in ok]
+            cells = []
+            for i in range(5):
+                line = []
+                for j in range(5):
+                    values = [m[i * 5 + j] / sum(m[i * 5:(i + 1) * 5]) for m in matrices if sum(m[i * 5:(i + 1) * 5]) > 0]
+                    if values:
+                        st = stats(None, values)
+                        line.append({"n": st["n"], "median": st["median"], "min": st["min"], "max": st["max"]})
+                    else:
+                        line.append(None)
+                cells.append(line)
+            groups.append({"key": g, "n": len(ok), "missing": len(rows) - len(ok),
+                           "note": TOO_SMALL if len(ok) < 3 else None, "cells": cells})
+        return {"groups": groups}
     if route == "transitions":
         if "drawId" in q:
             wanted = [q["drawId"]]
@@ -239,7 +282,7 @@ def answer(d, q):
             values = [c[m] for c in cells if c["behaviour"] == b and c[m] is not None]
             st = stats(b, values)
             out.append({"behaviour": b, "values": values, "n": st["n"], "median": st["median"], "min": st["min"],
-                        "max": st["max"], "note": st["note"]})
+                        "max": st["max"]})
         return {"measure": m, "byBehaviour": out}
     raise SystemExit("unknown route " + route)
 

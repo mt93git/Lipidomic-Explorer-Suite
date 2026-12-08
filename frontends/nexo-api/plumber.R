@@ -240,9 +240,11 @@ function(id, req, res) api_exclusive(res, id = id, {
 #* @get /api/v1/sessions/<id>/behaviour/summary
 function(id, req, res) api_exclusive(res, id = id, api_behaviour_summary(api_behaviour_session_get(id, api_session_caller(req))))
 
+#* Cells per sample, minutes; positionsAgree empty with positionsAgreeNote (workbook v1 pools positions)
 #* @get /api/v1/sessions/<id>/behaviour/quality
 function(id, req, res) api_exclusive(res, id = id, api_behaviour_quality(api_behaviour_session_get(id, api_session_caller(req))))
 
+#* Mix by sample (counts), group (mean of per-subject shares, counts null, n subjects) or visit (one row per numbered day with status and reasons)
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/mix
 function(id, req, res) api_exclusive(res, id = id, api_behaviour_mix(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
@@ -251,10 +253,12 @@ function(id, req, res) api_exclusive(res, id = id, api_behaviour_mix(api_behavio
 #* @post /api/v1/sessions/<id>/behaviour/points
 function(id, req, res) api_exclusive(res, id = id, api_behaviour_points(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
 
+#* Pairs with cellsA, cellsB, lowA, lowB; summary and per-group summaries leave Diagnosis pending out
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/pairs
 function(id, req, res) api_exclusive(res, id = id, api_behaviour_pairs(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
 
+#* Transitions per draw or patient, or with level "group": per-cell median and range of the patients' row shares
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/transitions
 function(id, req, res) api_exclusive(res, id = id, api_behaviour_transitions(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
