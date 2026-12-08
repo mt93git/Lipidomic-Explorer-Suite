@@ -270,3 +270,112 @@ guard that plain psql skips, a database-first rollback that breaks lipid lists).
 - P3: in `GET /datasets`, a failing behaviour list must not hide the lipid list: skip the failing non-lipid list, keep
   the lipid rows, and report the gap; a failing lipid list fails the route as today. The API's internal 422 message
   ("not a lipidomics dataset") is never shown to people (Nexo shows its own plain sentence); leave it or neutralise it in P4.
+
+# G2: the minimum-cells bound follows the Atlas setting (coordinator, 2026-12-08, after the P2 review)
+
+Lowering the Atlas setting `followup.min_cells` to a maximum of 1,000 would invalidate stored and frozen settings that
+are valid today (up to 10,000; Astra P2ASTRA-11). So: the Atlas setting schema stays as it is (revert that change in
+P2), and `min_cells` is 1 to 10,000 on both sides: the Atlas contract's DDL and section 2.0, and the workbook contract
+and its checker. This replaces the "1 to 1,000" of F6 and the P2 instruction to lower the setting. Contract number: the
+behaviour amendment becomes **1.8** if the other campaign's bridge change (W3, `admin_exclusion`) lands first as 1.7.
+- G2 consequence for LES: the workbook contract (`behaviour-dataset.md`), its checker (`check.mjs`), the P3 build and
+  the P4 reader accept `min_cells` 1 to 10,000. To be applied in the next LES fix round of each phase.
+
+# G3: the Nexo API must read the largest allowed workbook within its memory budget (coordinator, 2026-12-08)
+
+A valid 160-sample workbook took 3.5 GiB in the P4 reader (P4ASTRA-7); the contract allows 1,000 samples. The reader
+must stream the sheets into typed column vectors (never dense character matrices), check row and size limits before
+allocating, and load the Cells and Background sheets lazily, only when a cell route is first called. Target: the
+largest workbook the contract allows stays under 1.5 GiB resident in the API process. If that cannot be met at 1,000
+samples, the P4 fix reports the largest sample count that meets it; the coordinator then lowers the workbook limit in
+`behaviour-dataset.md` (and the Admin build refuses above it).
+
+# G4: P2 decisions after the second Sol and Astra reviews (coordinator, 2026-12-08)
+
+Round 2 of P2 (fix commits 4f4ba41, 1b68c38, 685bd1d): Sol 25 closed, 8 partly, 10 new BLOCKING; Astra 19 closed,
+14 partly, 17 new BLOCKING (`reviews/p2/round2/`). These decisions answer the fix report's open questions and close
+the design points the reviewers disagreed on. They bind the P2 fix 3 and the contract text.
+
+1. **Code guard, fail-closed at every length (question a).** No minimum code length. A registered condition is
+   withheld when, after Unicode case folding, it contains a known subject or sample code as a literal substring, OR
+   its zero-normalised form contains the zero-normalised code. Check both forms; normalise both sides the same way
+   (Astra round 2: `P0` inside `SerumP01` escaped because stripping zeros erased the literal match). The same rule in
+   the writer, the validator and the cross-check.
+2. **Tokens the Admin stops sending (question b).** Follow R7 and make the contract tell the cases apart:
+   (i) a visit the Admin marks withdrawn is still sent and keeps exporting Control and its registered conditions at
+   its revision; (ii) a token sent without registered conditions exports eligible Control only; (iii) a live token
+   omitted from an answer rejects the answer (`missing_token`) and keeps the previous revision and rows; (iv) an
+   audited reset retires it. A condition list is used only when its stored revision equals the applied revision; two
+   missing revisions (NULL and NULL) never authorise a list.
+3. **Migration (question c).** Keep `0028_registry_conditions_revision.sql` as written (the runner records applied
+   file names, so editing 0027 would skip the column on a database that already ran it). Section 10 names both
+   migrations.
+4. **Validation order (question d).** Validate the export completely BEFORE renaming it into place: every invariant
+   of `assertPublication`, condition eligibility and the privacy guards on every value that will be serialised. A
+   failed export validation publishes the legacy status with `behaviour_failed` and leaves no new export readable.
+   The status validation and R5's failure check stay. Sections 2.2, 4.4 and 4.6 are rewritten so they agree.
+5. **Rollback that the previous tree cannot tolerate (question e): quarantine, never FAILED_APP_KEPT.**
+   - `rollback.sh` and the automatic rollback in `deploy.sh` first take the publication lock (or stop every unit that
+     can publish: timer, app, watcher actions) and hold it until the swap is done, so nothing publishes between the
+     check and the swap.
+   - If the previous tree does not tolerate the export, the export artefacts are MOVED into a dated quarantine folder
+     next to them (mode 700), then the rollback proceeds normally, so today's Admin keeps a fresh legacy status.
+     Artefacts are only: files whose full SQLite header carries the BAEX application_id, plus their exact journal,
+     -wal, -shm and temporary names. Never the configured status file. Nothing is deleted; the RUNBOOK says where the
+     quarantine folder is and when it may be removed. `FAILED_APP_KEPT` and the "keep the failed tree live" path go.
+   - A status path whose name equals an export name, journal, -wal, -shm or temporary (Unicode case folding,
+     including aliases such as the long s) is refused when a unit starts and by the guard.
+   - The guard resolves paths exactly like the units do (quoted values, relative to each unit's working directory,
+     last assignment wins, atlas.env then watcher.env) and checks the directories of both the outgoing and the
+     incoming tree.
+   - A failed app move during deploy never writes a deployment record that names a tree not present in `app/`.
+6. **Cross-check script.** It stays a rollout aid the coordinator runs on a copy. It prints fixed codes only (also for
+   malformed counts and SQLite exceptions), leaves nothing on disk after a FAIL except a mode-600 detail file of fixed
+   codes and pseudo-keys (no condition text), covers its checksum sidecar with the same identity check as the
+   database, treats old backups (0024 to 0026 layouts) as "nothing registered", never invents pseudo-tokens when all
+   stored tokens are retired, and fails when pseudo-token coverage falls to zero.
+7. **Timing.** The reported behaviour time includes the status commit and fsync done under the lock. Informational.
+
+Contract number: stays **1.7**. The other bridge change (`admin_exclusion`, Atlas PR 6, migration 0026) is on main
+without renumbering the contract, which still says v1.5.
+
+# G5: P3 decisions after the Sol and Astra reviews (coordinator, 2026-12-08)
+
+P3 review (`reviews/p3/`): Sol 28 findings (14 BLOCKING), Astra 24 (15 BLOCKING). These decisions bind the P3 fix.
+
+1. **Base and number.** The fix works on `nexo-behaviour/p3-1610`: lab/main 8082b4352 (with the other campaign's
+   migrations 0066 to 0068, one draw one visit, and the one-transaction deploy) merged under the campaign, and P3
+   merged on top with its migration renamed `0069_behaviour_dataset.sql`. Every reference to the behaviour migration
+   as "0066" in the P3 tests and comments becomes 0069; lab/main's own 0066 to 0068 keep theirs.
+   `admin.atlas_expectations()` in 0069 starts from lab/main 0066's definition and adds only the `conditions` key
+   (decision F2); every key it already has stays. `admin.set_visit_conditions` starts from 0065.
+2. **Scope.** db/admin, frontends/admin, docs/integration/behaviour-admin.md, docs/integration/behaviour-dataset.md
+   and tests/fixtures/behaviour-dataset-v1 (G2 only). Review items in frontends/nexo-api (the behaviour lookups in
+   datasets.R, listing isolation, checkpoint authorisation) and frontends/nexo (StartScreen labels) belong to P4 and
+   P5; leave them and list them in the report.
+3. **G2 everywhere on this side.** `min_cells` 1 to 10,000 in the build, behaviour-dataset.md (sections 3.1 and 17)
+   and check.mjs; the fixture bytes do not change. The "empty" check stays until the P4 round 2 review says otherwise.
+4. **Signing.** One lab release signer. The builder may sign (F11 default, pending Gerardo). Who may sign is exactly
+   the release policy's eligibility (Operators it authorises included), checked in the database function and in the
+   server action alike. Signing re-checks the stored bytes (sha256 of the Storage object) against the attested
+   manifest, and the client-wide pseudonym collision check, client privacy changes, study archive and signer
+   revocation are serialised with signing (lock the rows they read).
+5. **Attestation.** The full patient-identifier scan runs fresh at attestation and again at signature; it is not
+   optional. Pseudonyms come from the same rule as the lipid side, including linked sample terms: one person never
+   gets a second pseudonym.
+6. **Links and withdrawal.** No link, bearer or otherwise, to an unsigned, unpublished or withdrawn version. The panel
+   gets a Withdraw action for staff who may sign. Visits of archived patients appear in the R7 list as "patient
+   archived". R8 says nothing when the Atlas supplies no current group for a draw.
+7. **Replay safety.** Applying 0069 twice stays safe: CREATE OR REPLACE and DROP POLICY IF EXISTS are allowed only for
+   the objects 0069 itself creates (G1 still forbids replacing, dropping or altering any lipid object); behaviour-
+   admin.md says so instead of "CREATE only". 0069 runs inside one transaction (lab/main's deploy now applies a
+   deploy's migrations in one transaction); no privileged function is ever exposed half-installed. Installing the
+   conditions projection advances the registry revision so the Atlas re-reads the answer.
+8. **Build integrity.** Duplicate conditions, cells that disagree with the Behaviours sheet, missing or duplicate draw
+   records, a token-wide window-settings loss with an accepted matrix, malformed conditions and malformed registry
+   revisions are blockers. The package and its metadata are checked before Storage. Build errors shown to staff use
+   fixed codes, never Atlas text or Storage paths.
+9. **Memory (G3 applies to the build).** The build of the largest allowed workbook (1,000 samples, 400 cells each)
+   stays within 1.5 GiB resident; measure and report it. The Atlas export reader rejects a stale, foreign or oversized
+   SQLite file before reading it into memory, and compares file identity, not path spelling.
+10. **Lipid page safe.** A failing behaviour query never takes down the lipid study page.

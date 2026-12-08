@@ -1,0 +1,197 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 700,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Applying P3 last drops other bridge keys and revives archived tubes",
+   "evidence": "In PGlite I applied the other branch through 0068 at bc635afaf, added the supplied admin_exclusion field to its projection, then applied P3. The same archived tube changed from withdrawn/archived to expected/null, lost admin_exclusion and gained conditions. Lines 703–719 rebuild the entire row from a fixed field list and omit visit.archived_at. Renumbering alone preserves this regression. With both provisional 0066 files on a fresh install, filename order instead lets the other definition overwrite conditions."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 686,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Staff can issue bearer links to unsigned or withdrawn workbooks",
+   "evidence": "The new download restrictions apply only to nexo_reader. The existing authenticated staff policy covers every admin-files object regardless of state or operation at db/admin/migrations/0006_wave2_fixes.sql:309. On a withdrawn synthetic version, PGlite returned the object to an Operator for list, sign-URL and download operations, without a reopen audit. A lab member and a client viewer each got zero rows. A staff-issued Storage URL is redeemable by its bearer and survives withdrawal, as documented at db/admin/migrations/0063_client_files_through_route.sql:4."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 537,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "An eligible signer can release a version whose stored bytes were never verified at signing",
+   "evidence": "The user-callable signature RPC compares its argument with the digest already on the version. Only the frontend downloads and hashes the object. The passing test at db/admin/test/behaviour_dataset.test.js:252 releases a synthetic digest without a Storage object for that version. This can also arise after a genuine attestation: the orphan predicate at migration line 579 protects only published paths, leaving the verified upload removable before publication. The signature can therefore exist for a missing or replaced object."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 203,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The full patient-identifier scan is missing at attestation and optional at signature",
+   "evidence": "After upload, line 202 verifies the bytes and line 203 records the check without refreshing the client's identifiers. The last full scan used the pre-build snapshot at frontends/admin/src/lib/behaviour-dataset-build.ts:321. The sign action repeats it at line 245, but an eligible caller can invoke the signature RPC directly. Its SQL comparison at db/admin/migrations/0066_behaviour_dataset.sql:348 checks whole keys and normalized equality, while carriesCode also recognizes a patient label embedded with a day. A newly registered identifier of that form can reach a released condition. The repeat scan is required at docs/integration/behaviour-admin.md:183."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 363,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Signing can race a client-wide privacy change, study archive or signer revocation",
+   "evidence": "The re-check reads every patient code and sample term for the client at lines 319–326. The locks cover only manifest patients and samples linked to manifest visits. An unrelated sample's term can change after that check and commit before release. Signing also checks the signer at line 527 and reads the study without a lock at line 535, before waiting on manifest locks. Neither decision is checked again. The race test at db/admin/test/behaviour_dataset.test.js:200 verifies ordering of strings in function source. It does not exercise competing transactions."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 256,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Nexo never calls the four new behaviour lookups",
+   "evidence": "The production registry contains only lipidomics. An authorized behaviour open falls through to 404 at line 385 instead of the required pre-P4 422. GET /datasets omits the signed version and its members_prepare value. Checkpoint authorization hard-codes the lipid RPC at line 469. Registering the new list alone would also let its failure discard the lipid list at line 647. The existing 422 test registers behaviour inside the test itself at tests/dual-ui/test_api_dataset_kind.R:31."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 193,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The behaviour build can give one person a second permanent pseudonym",
+   "evidence": "The allocator receives patientTerms: [] and only patients missing a pseudonym. The snapshot at db/admin/migrations/0066_behaviour_dataset.sql:286 returns distinct terms without their patient associations. In PGlite, with an existing term numbered PX-02, P3's inputs assigned the linked patient PX-03. Supplying the patient's own sample term to the same allocator retained PX-02. Existing numbered patients also skip the allocator's conflict check."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 755,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Installing the conditions projection changes the registry answer without advancing its revision",
+   "evidence": "The revision advances only when a future set_visit_conditions call inserts a row. Existing registrations immediately appear in atlas_expectations at line 711. The migration probe returned different registry contents at the identical revision 1796763684029. A bridge produced before installation can therefore pass the build's freshness gate while omitting already registered conditions. This breaks the equal-revision guarantee at docs/integration/admin-atlas-bridge.md:156."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 766,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A nontransactional manual install temporarily exposes privileged definers",
+   "evidence": "The migration creates the functions with default PUBLIC execution and revokes it at the end. Immediately before line 766, the PGlite catalog confirmed anon had schema usage and execution on the service-only attestation recorder, and authenticated could execute the raw reader lookup. Both privileges disappeared after the final grants. The completed schema's 14 behaviour definers were postgres-owned with pinned search paths. Autodeploy uses a single transaction at frontends/deploy/lab-autodeploy/autodeploy.sh:152, while the general manual command at db/admin/README.md:177 does not."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 308,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The builder accepts workbooks that fail two mandatory scientific integrity checks",
+   "evidence": "Changing one synthetic cell from one valid behaviour class to another produced 46 draws and 84 samples with zero blockers. The independent checker rejected Samples row 2 with cells_behaviour for B1 and B2. Separately, duplicating a draw's condition with consistent aggregate counts passed line 293 and produced 85 samples. The checker rejected row 3 with draw_condition_duplicate. The unmodified fixture did reproduce SHA-256 4b4c34dca4ba7a4f96efdb2a289ab1e15486655a6067c41e120a51ed752b41c3 and passed the fixed ZIP-date and identifier checks."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 244,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Incomplete bridge tables and malformed registry revisions pass validation",
+   "evidence": "The issue map checks agreement among rows that exist, without requiring the corresponding tube_status row. Removing that row for an exported fixture tube still produced 46 draws and 84 samples with zero blockers. Atlas requires the parent relationship at docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:342. In a separate probe, equal fractional registry revisions passed lines 202–204 and produced workbook bytes. The later SQL bigint conversion at db/admin/migrations/0066_behaviour_dataset.sql:429 happens after upload."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 208,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "P3 still rejects valid G2 minimum-cell settings",
+   "evidence": "A synthetic input with min_cells = 1001 was refused. G2 sets the inclusive maximum to 10000 and explicitly names the P3 builder and checker at e92906c8c:docs/integration/nexo-behaviour/P0-ANSWERS.md:274. The checker in this checkout also enforces 1000 at tests/fixtures/behaviour-dataset-v1/check.mjs:213 and :434."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/atlas-behaviour.ts",
+   "line": 44,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A stale, foreign or oversized SQLite file can exhaust the Admin process before rejection",
+   "evidence": "The reader synchronously loads and copies whole tables with .all(), including every study's Cells rows. Lines 55–62 read the export tables before enforcing application_id, and lines 80–96 load the pair before checking freshness or failure. There is no input byte or row bound. The 100 ms SQLite setting limits lock waits, not result allocation or query execution. Even a build for one small study incurs the cost of the entire export."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 33,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The Admin sign action rejects Operators explicitly authorized by the release policy",
+   "evidence": "The page and action hard-code Owner/Admin at lines 33, 49 and 225. The actual policy at db/admin/migrations/0005_wave2.sql:60 allows an explicit list that can include an Operator and exclude an Owner. A listed Operator cannot use the action that performs the Storage and privacy checks. An excluded Owner is offered Sign and reaches the database refusal."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 370,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "A valid 1,000-sample Admin build also exceeds 1.5 GiB resident memory",
+   "evidence": "With 1,000 synthetic samples, 400,000 cells and 27 populated measures, Node 22 used 343 MiB after input creation and reached 1,539.7 MiB after 23.5 seconds. I stopped the probe there, before it returned bytes, so this is a lower bound. Lines 306, 349 and 385 repeatedly scan the full cell set. Lines 370–374 materialize the rows, ExcelJS workbook and ZIP before enforcing the output limit. G3 sets the 1.5 GiB target for Nexo specifically."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/atlas-behaviour.ts",
+   "line": 96,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The distinct-file check compares path spellings instead of file identity",
+   "evidence": "Paths are server-configured, URI-escaped and opened read-only, with handles closed in finally. However, line 96 compares strings and lines 52–55 follow filesystem links. A normalized alias, symlink or hard link can refer to the same file or an unrelated SQLite database. The reader can open that target before checking its application ID, contrary to the file boundary at docs/integration/admin-atlas-bridge.md:165."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 180,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Build errors return untrusted Atlas text and Storage paths to the staff panel",
+   "evidence": "The six documented failure codes are checked with a general lowercase-text regex. A synthetic unknown value, synthetic_status, appeared verbatim in the blocker. Storage failures also include the full object path and backend message at frontends/admin/src/lib/data/release.ts:263 and :273. The action returns DataError.message unchanged at frontends/admin/src/app/(workspace)/studies/[code]/actions.ts:43. This staff-facing disclosure violates the message rule at docs/integration/admin-atlas-bridge.md:214."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-atlas-groups.ts",
+   "line": 21,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "R8 reports group changes when Atlas supplied no current group",
+   "evidence": "R8 correctly opens only the status file. However, frontends/admin/src/lib/data/atlas-behaviour.ts:114 treats the presence of behaviour_token as a successful publication and skips behaviour_meta.failure. A valid failed publication has empty behaviour tables. Missing tokens and mismatched issues then become null at line 21, so every previously grouped draw is reported as changed. An unavailable comparison should not prompt the lab to rebuild."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 218,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The lab loses required build notices and incomplete R7 reasons",
+   "evidence": "The builder records unknown tokens, older issuances, unseen tubes and undated draws at frontends/admin/src/lib/behaviour-dataset-build.ts:261 and :269–272. The successful action returns only the version and ID. The R7 panel filters out visits already carried as nothing at line 131, and the snapshot filters out archived patients at db/admin/migrations/0066_behaviour_dataset.sql:281 before their archive reason can reach the panel. For undated visits the staff panel does show, line 132 includes the patient code and full reception date."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 190,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The general audit log duplicates the private draw mapping",
+   "evidence": "The generic trigger copies the whole row into audit_event at db/admin/migrations/0003_rules.sql:24. PGlite confirmed a behaviour_draw audit entry contained the reception date and tube issue. The attestation audit entry also carries the full manifest, including visit and patient IDs, pseudonyms and conditions. The audit log is staff-only under db/admin/migrations/0004_policies.sql:139, but it retains a second copy of information intended for the lab's visit mapping."
+  },
+  {
+   "file": "frontends/admin/src/app/(workspace)/studies/[code]/actions.ts",
+   "line": 51,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "An eligible signer has no withdrawal action on the study page",
+   "evidence": "The action module exports Build and Sign. The panel at frontends/admin/src/components/study-dataset-panel.tsx:76 exposes Open and Sign. The database withdrawal RPC correctly requires an eligible signer and a reason at db/admin/migrations/0066_behaviour_dataset.sql:553, but staff cannot invoke it through the Admin workflow to pull a mistaken release."
+  },
+  {
+   "file": "frontends/admin/src/app/(workspace)/studies/[code]/page.tsx",
+   "line": 34,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "A behaviour query failure takes down the existing lipid study page",
+   "evidence": "The page awaits the behaviour panel before rendering any of the already-loaded lipid data. A missing P3 relation during rollout or rollback therefore fails the entire page. There is also a steady-state failure path: frontends/admin/src/lib/data/behaviour-datasets.ts:84 and :115 put every version UUID into one PostgREST URL, even though the response rows are paged."
+  },
+  {
+   "file": "db/admin/test/behaviour_dataset.test.js",
+   "line": 511,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The G1 comparisons are real, but their trigger and result guarantees are narrower than claimed",
+   "evidence": "Lines 483–500 compare actual function definitions and ACLs in separate pre/post PGlite databases. The behaviour names produced no lipid overload or policy collision on 0065, and the replay test passed. The trigger comparison excludes all internal triggers. A catalog diff found four new FK triggers on admin.study and two on admin.visit. The contract itself requires a study FK at docs/integration/behaviour-admin.md:64, so this exception needs to be explicit. Line 550 also replaces every released_at, including NULL, with the same value. All 52 P3 database tests and 23 P3 frontend tests passed. The 103 additional role and Storage tests passed after rerunning one setup timeout."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 32,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The production rollout gate and selective rollback are unverified",
+   "evidence": "The migration declares the Atlas gate satisfied. The checked-in evidence at docs/integration/nexo-behaviour/P0-ANSWERS.md:236 confirms the running app. The contract also requires the rollback tree, app-prev, at docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:702. P3 supplies no selective rollback that removes conditions while retaining another branch's bridge fields and signed history. The new FKs and policy DDL at migration lines 59, 123, 581 and 685 also take locks on existing shared tables. I verified replay locally. Production lock duration and deployed tree contents were outside this read-only review."
+  }
+ ]
+}
