@@ -362,7 +362,7 @@ if (behaviourMeta.atlas_version !== exportMeta.atlas_version) blocked("atlas_ver
 if (statusMeta.written_at !== exportMeta.written_at) blocked("written_at");
 if (statusMeta.registry_revision === null || statusMeta.registry_revision !== exportMeta.registry_revision) blocked("registry_revision of the pair");
 if (statusMeta.registry_revision < input.admin.registry_revision) blocked("the Atlas has not read the latest registry");
-if (!Number.isInteger(behaviourMeta.min_cells) || behaviourMeta.min_cells < 1 || behaviourMeta.min_cells > 1000) blocked("min_cells");
+if (!Number.isInteger(behaviourMeta.min_cells) || behaviourMeta.min_cells < 1 || behaviourMeta.min_cells > 10000) blocked("min_cells"); // G2: 1 to 10,000
 if (exportMeta.cells_cap !== CAP || exportMeta.background_cap !== BACKGROUND_CAP) blocked("caps");
 if (exportMeta.smoothing !== 0 && exportMeta.smoothing !== 1) blocked("smoothing");
 const missingMeasures = JSON.parse(exportMeta.missing_measures);

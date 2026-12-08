@@ -210,7 +210,7 @@ pv(isInt(P.study_version, 1), "study_version");
 pv(isInt(P.atlas_version, 1), "atlas_version");
 pv(typeof P.bridge_publication_id === "string" && PUBLICATION_ID.test(P.bridge_publication_id), "bridge_publication_id");
 pv(validInstant(P.bridge_written_at), "bridge_written_at");
-pv(isInt(P.min_cells, 1) && P.min_cells <= 1000, "min_cells");
+pv(isInt(P.min_cells, 1) && P.min_cells <= 10000, "min_cells"); // G2: 1 to 10,000
 pv(P.cells_per_sample_cap === 400, "cells_per_sample_cap");
 pv(P.background_cap === 2000, "background_cap");
 pv(["ok", "none", "withheld"].includes(P.background_status), "background_status");
@@ -431,7 +431,7 @@ if (isFixture) {
   const SM = T.meta[0] ?? {}, BM = T.behaviour_meta[0] ?? {}, XM = T["export meta"][0] ?? {};
   fmt(T.meta.length === 1 && validInstant(SM.written_at) && validInstant(SM.registry_read_at) && isInt(SM.registry_revision, 0), "meta");
   fmt(T.behaviour_meta.length === 1 && BM.id === 1 && PUBLICATION_ID.test(BM.publication_id ?? "") && isInt(BM.atlas_version, 1) &&
-    (BM.failure === null ? isInt(BM.min_cells, 1) && BM.min_cells <= 1000 : true), "behaviour_meta");
+    (BM.failure === null ? isInt(BM.min_cells, 1) && BM.min_cells <= 10000 : true), "behaviour_meta");
   fmt(T["export meta"].length === 1 && XM.id === 1 && PUBLICATION_ID.test(XM.publication_id ?? "") && validInstant(XM.written_at) &&
     isInt(XM.atlas_version, 1) && (XM.registry_revision === null || isInt(XM.registry_revision, 0)) && XM.cells_cap === 400 &&
     XM.background_cap === 2000 && ["ok", "none", "withheld"].includes(XM.background_status) && isInt(XM.window_frames, 3) &&
