@@ -49,6 +49,8 @@ export async function registerSamplesAction(_previous: RegisterSamplesState, pay
     // 0051: why the automatic path did not request a live neutrophil sample's visit for the Atlas, or that it could not run.
     if (report?.atlasSkipped?.length) linked += `&atlasskip=${encodeURIComponent(encodeAtlasSkips(report.atlasSkipped))}`;
     if (report?.atlasFailed) linked += "&atlasfail=1";
+    // 0066: samples whose link the database refused (the others are linked); the order page lists them with why.
+    if (report?.refused?.length) linked += `&refused=${report.refused.length}`;
   } catch {
     linked = "&linkfail=1";
   }

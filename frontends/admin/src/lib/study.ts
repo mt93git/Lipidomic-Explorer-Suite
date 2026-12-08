@@ -5,9 +5,15 @@
 import type { AtlasExclusion } from "./atlas-exclusion";
 import type { AtlasSkip } from "./atlas-matrix";
 import { dayLabel } from "./sample-checks";
+import { refusesPatientCode } from "./atlas-file-name";
+import { personKey, personParts, standardName } from "./sample-label";
 import { plural } from "./samples";
 
 export type Study = { id: string; clientId: string; code: string; title: string };
+// 0066: an order sample not linked to a visit, with the terms that should have linked it (order page, "Link again").
+// reason (ASTR9): why the database refused its last link, kept until a link succeeds; keepsLink: the sample still points
+// at the visit it had before (so it is listed although it is linked).
+export type UnlinkedSample = { code: string; patientTerm: string | null; timePointTerm: string | null; reason?: string; keepsLink?: boolean };
 export type Patient = { id: string; clientId: string; code: string; status: "pending_clinical" | "complete"; diseaseCategory: string | null } & Partial<PatientClinical>;
 // 0045: day null is "Day pending" (a tube received before its day is known); orderCode: the order it arrived with.
 export type Visit = { id: string; patientId: string; day: number | null; label: string | null; orderCode?: string | null; collectionTime?: string | null } & VisitRequest & VisitComment
@@ -36,6 +42,12 @@ export type VisitReport = {
   atlasSkipped?: AtlasSkip[];
   // The automatic path could not run (its call was refused or failed): the samples are saved and linked anyway.
   atlasFailed?: boolean;
+  // 0066: pending tubes dated by the link (the draw's own tube, not a second visit), and the samples whose link the
+  // database refused (left where they were; the others were linked), with why.
+  visitsDated?: number; refused?: { sampleCode: string; reason: string }[];
+  // 0066 (ASTR1): samples whose patient has a pending tube received on another day than their shipment: that tube was
+  // left pending (the sample got its own visit), with why.
+  pendingKept?: { sampleCode: string; reason: string }[];
 };
 // The demo's records. orderStudy: order code → study id; sampleVisit: sample code → visit id; atlas: the sample codes
 // marked as going to the Behaviour Atlas (0044; absent in a state saved before it); sources: each client's clinical
@@ -56,7 +68,9 @@ export type DemoStudyDataset = {
 };
 // checkedAt null: the demo says the last sync was at the top of the current hour while the source is on.
 export type DemoClinicalSource = { site: string; fileId: string; enabled: boolean; setAt: string | null; setBy?: string | null; checkedAt: string | null; syncAppliedAt: string | null };
-export type StudySample = { code: string; sampleNumber: number; patient_term: string | null; time_point_term: string | null };
+// receptionDays (ASTR15): the proof of the sample's draw for a pending tube, as admin.pending_draw reads it: the lab day of
+// its own shipment, else those of the order's shipments. orderCode: its order (a pending tube of another order stays).
+export type StudySample = { code: string; sampleNumber: number; patient_term: string | null; time_point_term: string | null; receptionDays?: readonly string[]; orderCode?: string };
 
 export const emptyStudyState = (): DemoStudyState => ({ studies: [], patients: [], visits: [], orderStudy: {}, sampleVisit: {} });
 export const studyCode = (n: number) => `STD${n < 1000 ? String(n).padStart(3, "0") : String(n)}`;
@@ -85,30 +99,88 @@ export function visitLabel(term: string | null | undefined): string | null {
 
 // admin.assign_order_visits over the demo's records: the missing patients of the client (pending_clinical) and visits
 // are created and each sample whose term gives a day points at its visit; the others are left as they are and reported.
-export function assignVisits(state: DemoStudyState, clientId: string, samples: StudySample[], nextId: () => string): { state: DemoStudyState; report: VisitReport } {
+export function assignVisits(state: DemoStudyState, clientId: string, samples: StudySample[], nextId: () => string,
+  receptionDays: readonly string[] = []): { state: DemoStudyState; report: VisitReport } {
   const patients = [...state.patients];
   const visits = [...state.visits];
   const sampleVisit = { ...state.sampleVisit };
   let patientsCreated = 0;
   let visitsCreated = 0;
+  let visitsDated = 0;
   const ordered = [...samples].sort((a, b) => a.sampleNumber - b.sampleNumber);
+  const items: { code: string; term: string | null; patient: Patient; day: number; proof: readonly string[]; orderCode?: string }[] = [];
+  // As admin.resolve_person for the link (0061, ASTR15): the client's exact code ignoring case first, else the one person
+  // with the same key (P-31, p31, P-031), else a new one with the standard spelling; two people with the key: unlinked.
+  const resolve = (text: string): Patient | null => {
+    const own = patients.filter(p => p.clientId === clientId);
+    const exact = own.find(p => p.code.toLowerCase() === text.toLowerCase());
+    if (exact) return exact;
+    const keyed = own.filter(p => personKey(p.code) === personKey(text));
+    if (keyed.length) return keyed.length === 1 ? keyed[0] : null;
+    const patient: Patient = { id: nextId(), clientId, code: standardName(text)?.code ?? text, status: "pending_clinical", diseaseCategory: null };
+    patients.push(patient);
+    patientsCreated += 1;
+    return patient;
+  };
   for (const item of ordered) {
     const code = (item.patient_term ?? "").trim();
     const day = visitDay(item.time_point_term);
-    if (!code || day === null) continue;
-    let patient = patients.find(p => p.clientId === clientId && p.code.toLowerCase() === code.toLowerCase());
-    if (!patient) {
-      patient = { id: nextId(), clientId, code, status: "pending_clinical", diseaseCategory: null };
-      patients.push(patient);
-      patientsCreated += 1;
-    }
+    // A term the database refuses as a patient code (0061) links nobody.
+    if (!code || day === null || refusesPatientCode(code)) continue;
+    const patient = resolve(code);
+    if (!patient) continue;
+    items.push({ code: item.code, term: item.time_point_term, patient, day, proof: item.receptionDays ?? receptionDays, orderCode: item.orderCode });
+  }
+  // As admin.assign_order_visits (0066): the days each patient does not have yet, before anything is created.
+  const newDays = new Map<string, Set<number>>();
+  for (const { patient, day } of items) {
+    if (visits.some(v => v.patientId === patient.id && v.day === day)) continue;
+    newDays.set(patient.id, (newDays.get(patient.id) ?? new Set()).add(day));
+  }
+  // The patient's pending tube that is this draw, as admin.pending_draw (0067, ASTR1/ASTR15): a tube is ruled out when a
+  // sample's proof names other days, when it came with another order, or when it holds a token and the day is outside
+  // 0-999 (day null: a donor's draw). The draw is the one tube received on a proven day, else the only pending tube when
+  // nothing rules it out.
+  const pendingDraw = (patientId: string, draw: typeof items, day: number | null) => {
+    const judged = visits.filter(v => v.patientId === patientId && v.day === null).map(v => {
+      const on = v.receivedOn;
+      const contradicted = !!on && draw.some(item => item.proof.length > 0 && !item.proof.includes(on));
+      const otherOrder = !!v.orderCode && draw.some(item => item.orderCode !== undefined && item.orderCode !== v.orderCode);
+      const badToken = !!v.tubeToken && day !== null && (day < 0 || day > 999);
+      return { v, fit: !contradicted && !otherOrder && !badToken, shown: !!on && draw.some(item => item.proof.includes(on)) };
+    });
+    const shown = judged.filter(item => item.fit && item.shown);
+    if (shown.length === 1) return shown[0].v;
+    return judged.length === 1 && judged[0].fit ? judged[0].v : undefined;
+  };
+  for (const { code, term, patient, day } of items) {
     let visit = visits.find(v => v.patientId === patient.id && v.day === day);
+    const donor = personParts(patient.code)?.kind === "donor";
+    // The draw's samples: the patient's samples of that day (a donor's: all of them), as the database groups them.
+    const draw = items.filter(item => item.patient.id === patient.id && (donor || item.day === day));
+    if (!visit && donor) {
+      // A donor's tube has no day (A3-18): its pending tube, or a new one without a day.
+      visit = pendingDraw(patient.id, draw, null);
+      if (!visit) {
+        visit = { id: nextId(), patientId: patient.id, day: null, label: null, receivedOn: receptionDays.length === 1 ? receptionDays[0] : null };
+        visits.push(visit);
+        visitsCreated += 1;
+      }
+    } else if (!visit && newDays.get(patient.id)?.size === 1) {
+      // The patient's one new day dates its compatible pending tube instead of a second visit (ASTR15).
+      const pending = pendingDraw(patient.id, draw, day);
+      if (pending) {
+        visit = { ...pending, day, label: pending.label ?? visitLabel(term) };
+        visits[visits.findIndex(v => v.id === pending.id)] = visit;
+        visitsDated += 1;
+      }
+    }
     if (!visit) {
-      visit = { id: nextId(), patientId: patient.id, day, label: visitLabel(item.time_point_term) };
+      visit = { id: nextId(), patientId: patient.id, day, label: visitLabel(term) };
       visits.push(visit);
       visitsCreated += 1;
     }
-    sampleVisit[item.code] = visit.id;
+    sampleVisit[code] = visit.id;
   }
   const linked = ordered.filter(item => sampleVisit[item.code]);
   const unlinked = ordered.filter(item => !sampleVisit[item.code]);
@@ -118,6 +190,7 @@ export function assignVisits(state: DemoStudyState, clientId: string, samples: S
       linked: linked.length, visits: new Set(linked.map(item => sampleVisit[item.code])).size, patientsCreated, visitsCreated,
       withoutDay: unlinked.filter(item => visitDay(item.time_point_term) === null).map(item => ({ sampleCode: item.code, timePointTerm: item.time_point_term })),
       withoutPatient: unlinked.filter(item => visitDay(item.time_point_term) !== null).map(item => item.code),
+      ...(visitsDated ? { visitsDated } : {}),
     },
   };
 }
@@ -132,6 +205,16 @@ export const visitCounts = (report: VisitReport): VisitCounts =>
 export function visitLinkMessage(counts: VisitCounts): string {
   const parts = [`${plural(counts.linked, "sample")} linked to ${plural(counts.visits, "visit")}`, `${counts.withoutDay} without a day`];
   if (counts.withoutPatient) parts.push(`${counts.withoutPatient} without a patient`);
+  return parts.join(" · ");
+}
+
+// What "Link again" on the order page says (0066): the counts, the pending tubes it dated, and each refused sample with
+// why ("ORD003-S002: The Atlas visit day must be between 0 and 999").
+export function relinkMessage(report: VisitReport): string {
+  const parts = [visitLinkMessage(visitCounts(report))];
+  if (report.visitsDated) parts.push(`${plural(report.visitsDated, "pending tube")} dated`);
+  if (report.refused?.length) parts.push(`not linked: ${report.refused.map(item => `${item.sampleCode} (${item.reason})`).join("; ")}`);
+  if (report.pendingKept?.length) parts.push(`pending tube left pending: ${report.pendingKept.map(item => `${item.sampleCode} (${item.reason})`).join("; ")}`);
   return parts.join(" · ");
 }
 

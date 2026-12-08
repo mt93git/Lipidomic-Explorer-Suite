@@ -100,9 +100,15 @@ describe("sample registry page", () => {
     expect(screen.getByRole("status")).toHaveTextContent("3 samples linked to 2 visits");
     expect(screen.getByRole("status")).toHaveTextContent("Behaviour Atlas: the automatic path could not run for these samples; they are saved. Mark the live neutrophil samples by hand on their patient's page.");
     view.unmount();
-    render(await page({ order: "ORD042", saved: "4", linkfail: "1" }));
+    const view2 = render(await page({ order: "ORD042", saved: "4", linkfail: "1" }));
     expect(screen.getByRole("status")).toHaveTextContent("4 samples registered.");
-    expect(screen.getByRole("status")).toHaveTextContent("Follow-up study: the samples are saved, but they could not be linked to their visits. The link runs again the next time samples of this order are saved; ask the lab admin if it keeps failing.");
+    // 0066 (risk 13): the failed link is retried from the order page's "Link again", not by saving more samples.
+    expect(screen.getByRole("status")).toHaveTextContent("Follow-up study: the samples are saved, but they could not be linked to their visits. Use Link again on the order page; ask the lab admin if it keeps failing.");
+    expect(within(screen.getByRole("status")).getByRole("link", { name: "Link again" })).toHaveAttribute("href", "/orders/ORD042");
+    view2.unmount();
+    // 0066 (risk 26): samples the link refused are counted, the others were linked; the order page says why.
+    render(await page({ order: "ORD042", saved: "4", linked: "3", visits: "2", refused: "1" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Follow-up study: 1 sample could not be linked. See why on the order page.");
   });
 
   it("keeps the plain heading and no paste box when the order's registry is closed", async () => {

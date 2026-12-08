@@ -3,7 +3,7 @@
 // each with its derived samples grouped by study and order. Pure functions over a StudyOverview or a PatientOverview;
 // the data layer (data/studies.ts) reads them from the database or the demo store. The Atlas mark is
 // admin.sample_destination (0044).
-import { atlasLabel, looksLikeRecordNumber } from "./atlas-file-name";
+import { atlasLabel, looksLikeRecordNumber, shownPatientTerm, shownTerm } from "./atlas-file-name";
 import { otherPatientCodes, requestDemoAtlas, takenTokens } from "./atlas-request";
 import { DataError } from "./samples";
 import { pseudonymOf } from "./pseudonym";
@@ -11,6 +11,7 @@ import { dayPending, donorWithoutDay } from "./study-intake";
 import { demoStudyDrawsWithoutDay, demoStudySamples, visitDay, type DemoStudyState, type Patient, type Study, type Visit } from "./study";
 
 // One derived sample (plasma, neutrophils...) of an order, the visit (tube) it came from, and its order's study.
+// patientTerm, timePointTerm: as shown (ASTR7): a protected term is already replaced by RECORD_NUMBER_HIDDEN.
 export type DerivedSample = {
   code: string; orderCode: string; matrix: string | null; visitId: string | null;
   patientTerm: string | null; timePointTerm: string | null; atlas: boolean; studyId?: string | null;
@@ -175,9 +176,10 @@ export type PoolSample = { code: string; orderCode: string; matrix: string | nul
 export const demoStudyPool = (): PoolSample[] => [...Object.values(demoStudySamples).flat(), ...demoStudyDrawsWithoutDay]
   .map(item => ({ code: item.code, orderCode: item.code.replace(/-S\d+$/, ""), matrix: item.matrix, patient_term: item.patient_term, time_point_term: item.time_point_term }));
 
+// ASTR7: the terms as a page may show them (shownPatientTerm, shownTerm), as the live read does.
 const derived = (state: DemoStudyState, item: PoolSample): DerivedSample => ({
   code: item.code, orderCode: item.orderCode, matrix: item.matrix, visitId: state.sampleVisit[item.code] ?? null,
-  patientTerm: item.patient_term, timePointTerm: item.time_point_term, atlas: (state.atlas ?? []).includes(item.code), studyId: state.orderStudy[item.orderCode] ?? null,
+  patientTerm: shownPatientTerm(item.patient_term), timePointTerm: shownTerm(item.time_point_term), atlas: (state.atlas ?? []).includes(item.code), studyId: state.orderStudy[item.orderCode] ?? null,
 });
 
 // The overview of one study over the demo's records (its orders' samples → their visits → their patients); null when

@@ -80,7 +80,8 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
     }
     const requestKey = isUuid(input.requestKey) ? input.requestKey : null;
     const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}), ...(conditions ? { conditions } : {}) });
-    return { ok: true, message: tubeMessage(tube), tube };
+    // ASTR2: a reception whose tube was merged or archived since is said in words only: no token, label or tube to use.
+    return { ok: true, message: tubeMessage(tube), ...(tube.archived ? {} : { tube }) };
   } catch (error) {
     if (error instanceof CodeTakenError) return { ok: false, error: error.message, ...(error.next ? { suggested: error.next } : {}) };
     if (error instanceof NewPersonConfirmError) return { ok: false, error: error.message, confirmNew: true };
