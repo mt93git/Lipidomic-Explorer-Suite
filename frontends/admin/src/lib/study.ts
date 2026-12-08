@@ -49,6 +49,13 @@ export type DemoStudyState = {
   // 0058: each client's pseudonym numbers (client id → person → n, shown as PX-01 ...; a person is "patient:<id>" or
   // "term:<key>", lib/pseudonym.ts), given by its order and study builds.
   pseudonyms?: Record<string, Record<string, number>>;
+  // Behaviour datasets (phase P3) this browser built or signed (absent: the synthetic STD001 v1 signed and v2 not signed).
+  behaviourDatasets?: DemoBehaviourDataset[];
+};
+export type DemoBehaviourDataset = {
+  id: string; studyCode: string; version: number; status: "built" | "released" | "withdrawn"; builtAt: string; builtBy: string | null;
+  releasedAt: string | null; releasedBy: string | null; draws: number; samples: number; sha256: string; changes: string[];
+  atlasGroupChanged?: number | null;
 };
 export type DemoStudyDataset = {
   id: string; studyCode: string; version: number; status: "released" | "withdrawn"; releasedAt: string; releasedBy: string;
