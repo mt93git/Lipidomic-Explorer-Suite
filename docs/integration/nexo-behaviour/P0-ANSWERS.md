@@ -58,3 +58,82 @@ background**: the cell map draws the patient's cells over the atlas in grey, as 
 sheet. Corrections accepted: `app/migrations/0002_atlas.sql`; `evenSubsample` at `patientData.ts:114-118`; the full
 credit rule is `creditOf` (`app/lib/core/registry.ts:186-203`); the writer must allow a second file in the folder
 (`registry.ts:576-577`).
+
+# P0 round 2: coordinator decisions after the round 1 reviews (2026-12-08)
+
+Round 1 reviews: `reviews/round1/` beside this file (INDEX.md numbers every finding: NEON-n, ASTRA-n, SOL-n).
+These decisions bind round 2. Every finding must get a disposition (accepted and how, changed, or rejected with
+evidence) in a table at the end of each revised document.
+
+## Storage, versions, signature and client access (Admin side)
+1. **Own table.** Behaviour datasets get their own table (for example `admin.behaviour_dataset`), not rows of
+   `admin.study_dataset`: lipid study versions, sources, history and lookups stay untouched (ASTRA-4). This replaces the
+   earlier "reuse `study_dataset` with `kind`" call. Versions count per study within behaviour only.
+2. **Signature.** A behaviour version is visible to client members only after one signature by a lab release signer
+   (Gerardo's decision), recorded against that exact version and sha256, applied atomically with client visibility;
+   the lipid order-signature rules and minimum are not touched (ASTRA-2, ASTRA-3). Staff can open unsigned versions.
+3. **Eligibility at signing.** Signing re-checks what the build checked (visits still eligible, registry not newer than
+   the build's, same sha256); if anything changed, the version cannot be signed and must be rebuilt (ASTRA-7).
+4. **Client entry point.** Signed behaviour versions appear in the client's Nexo list and carry the client's effective
+   `members_prepare` flag the way order datasets do (ASTRA-24). Specify the listing function change.
+5. **Study inclusion.** A visit belongs to the dataset of study S only through the Admin's own study relations (the ones
+   `frontends/admin/src/lib/data/studies.ts:286-315` and `study-view.ts:130-140` use); one row per distinct eligible visit
+   and bridge condition; patient from `visit.patient_id` and the client's pseudonym, day from `visit.day` (ASTRA-1).
+6. **Registry freshness.** The build uses bridge files only if their registry revision is not older than the Admin's
+   revision for the visits it includes (ASTRA-6); define the exact comparison.
+7. **What changed between versions.** Each version lists, by opaque draw id, the draws added, removed or whose group
+   changed since the previous behaviour version (ASTRA-8), without dates or codes.
+
+## Bridge content (Atlas side)
+8. **Pair key.** Both Atlas files carry a unique `publication_id` per write attempt; `written_at` stays for freshness
+   only (SOL-2, ASTRA-5). One canonical time format on both sides: ISO 8601 UTC with milliseconds (NEON-13).
+9. **Writer safety.** Specify rollout and rollback of both writer entry points with the second file (SOL-4), distinct
+   targets, which failures stop publication and which fall back to status-only (SOL-3, SOL-5, ASTRA-9), and the
+   publication lock for every caller (SOL-18).
+10. **Eligible runs.** Behaviour assay only, never Phago; one Atlas sample and one subject per token, otherwise that token's
+    behaviour rows are withheld with a counted, per-token reason, while the 1.5 credit rule is unchanged (SOL-6, ASTRA-11).
+11. **Conditions.** Closed vocabulary: the Admin's visit-condition alphabet `^[A-Za-z0-9+]{1,30}$`
+    (`db/admin/migrations/0065_visit_conditions.sql:20-22`). Controls first: `Vehicle`, `PBS`, `Control`, the atlas
+    reference and the watcher control labels all cross as `Control` (lab convention: Control and PBS are written Vehicle,
+    ATLAS `app/lib/core/labNaming.ts:5`). Any other label that does not fit the alphabet, looks like a record number,
+    date, file name, token or subject or sample code is withheld with a counted per-token reason and never crosses
+    (SOL-1, SOL-20, NEON-3, NEON-9, ASTRA-12, ASTRA-22).
+12. **Groups.** Exactly the seven labels on both sides (six `DISEASES` plus "Diagnosis pending"); a new label is a
+    contract change (SOL-9, NEON-11).
+13. **Positions, not wells.** The bridge counts recording positions; the workbook column is `positions` (ASTRA-13).
+14. **Expected versus exported conditions.** Per token, the bridge says which conditions were filmed and which were
+    exported, so a withheld condition is distinguishable from a single-condition draw (ASTRA-10).
+15. **Transitions.** If a sample's transitions cannot be computed, the workbook says so per sample
+    (`transitions_status = missing`) and carries no rows for it; never zeros (NEON-2, SOL-8). Nexo shows row shares only
+    where the row sum is above 0, otherwise "no windows" (NEON-15).
+16. **Transition settings.** The bridge carries window size and smoothing on/off (NEON-1, ASTRA-14).
+17. **Zero cells.** A condition with 0 cells is not exported (NEON-8).
+18. **Minutes.** Per clock group (subject and lab day); if a row spans clock groups, minutes are empty (SOL-7, ASTRA-19).
+19. **Atlas version.** The integer id on both sides (NEON-12).
+20. **Per-token losses.** Omitted rows, withheld conditions, missing transitions and mixed groups are reported per token,
+    not only as global counters, and reach the workbook's Provenance or Samples (NEON-14).
+
+## Workbook and readers
+21. **Draw order.** The Admin build gives each patient's draws an opaque ordinal `draw_order` (by day, then reception
+    date, then token), exported without any date; Nexo uses it for "first day with the condition" ties and undated
+    draws (SOL-10, NEON-17, ASTRA-15).
+22. **Undated draws.** Healthy donors and pending-day patients can have undated draws. Groups: each subject's first
+    draw with the condition by `draw_order` (so a donor with no day still counts once). Over visits: only numbered days
+    (D0, D2, D5); undated draws are listed apart, never placed on the day axis (NEON-5, ASTRA-17).
+23. **Pairs.** "Response to the condition": per patient, the first draw by `draw_order` that has both conditions.
+24. **Uniqueness.** One draw per patient and numbered day (NEON-4).
+25. **Cell order.** One rule on both sides: tracks ordered by track id, `evenSubsample` to 400, `seq` 1-based (NEON-18,
+    ASTRA-16). Background: 2,000 atlas cells, same rule, non-finite coordinates dropped first.
+26. **Size.** The workbook must stay under 80 MiB; the build blocks above it (Nexo's API caps downloads at 90 MiB,
+    `frontends/nexo-api/datasets.R:259,333,512`) (NEON-10, ASTRA-21).
+27. **Reader errors never echo cell values**, only sheet, row, column and check code (NEON-6).
+28. **Privacy checks.** Admin's record-number and identifier checks on free-text cells (conditions, and xlsx document
+    metadata), not on fixed-vocabulary columns (B1..B5, groups, `PX-NN`), so that a client patient coded `B-1` cannot
+    collide with behaviour names (NEON-7, NEON-16, ASTRA-23).
+29. **Statistics in Nexo.** Medians and ranges are defined once (same percentile rule, same handling of low samples)
+    so P4 gives one answer per valid workbook (ASTRA-18).
+30. **Determinism of the build.** Fix zip entry dates explicitly; never freeze the process clock (ASTRA-26).
+31. **Naming in the Nexo API.** The session field `kind` already means legacy or collab: the dataset's kind travels as
+    `datasetKind` everywhere in the API and the app (ASTRA-25).
+
+Lipidomics must stay byte-for-byte unchanged by every item above.
