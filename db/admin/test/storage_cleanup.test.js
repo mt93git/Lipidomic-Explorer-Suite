@@ -56,6 +56,8 @@ describe('0012: the helper and the policies', () => {
     const rows = (await db.query("SELECT policyname, cmd, roles::text AS roles FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' ORDER BY policyname")).rows;
     expect(rows.map((r) => [r.policyname, r.cmd])).toEqual([
       // 0063: no client member reads admin-files directly any more (the download route serves their files).
+      ['admin_files_behaviour_insert', 'INSERT'], ['admin_files_behaviour_orphan_delete', 'DELETE'], // 0066: behaviour dataset workbooks
+      ['admin_files_nexo_behaviour_read', 'SELECT'], ['admin_files_nexo_behaviour_reopen_read', 'SELECT'], // 0066: Nexo reads them
       ['admin_files_nexo_read', 'SELECT'], ['admin_files_nexo_reopen_read', 'SELECT'], // 0060: retired workbook after an audited staff reopen
       ['admin_files_orphan_delete', 'DELETE'], ['admin_files_staff_insert', 'INSERT'], ['admin_files_staff_read', 'SELECT'],
       ['admin_files_study_insert', 'INSERT'], ['admin_files_study_orphan_delete', 'DELETE'], // 0048: study dataset workbooks
