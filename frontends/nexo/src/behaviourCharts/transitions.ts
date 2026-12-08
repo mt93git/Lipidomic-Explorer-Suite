@@ -6,6 +6,7 @@ import type { Figure } from '../editor/applyEditor';
 import { empty, subtitle } from '../followUpCharts/frame';
 import { HEAT_PRESETS } from '../ui/PlotEditor/heatPresets';
 import { GREY, INK, PENDING, byNote, notesUnder, pendingNote, plural, summaryNote, wrap } from './style';
+import { visitStatusText } from './drawReasons';
 import { dayAxis } from './visits';
 import { BEHAVIOURS, type BehaviourDay, type GroupTransitionsAnswer, type TransitionItem, type TransitionsAnswer,
   type WindowSettings } from './types';
@@ -36,7 +37,9 @@ export function rowShares(counts: number[][]) {
 }
 
 /** A drawn matrix: the cells in percent (null: no windows in that row), the hover's customdata and template. */
-export interface Matrix { z: (number | null)[][]; customdata: unknown[][]; hovertemplate: string }
+export interface Matrix { z: (number | null)[][]; customdata: unknown[][]; hovertemplate: string;
+  /** What an all-empty row says instead of "no windows" (a group row whose patients are too few for a median). */
+  rowMarks?: (string | null)[] }
 /** A panel: its title and its matrix, or why it has none (`mark` inside the panel, `why` as a note row when given). */
 export interface Panel { title: string; matrix: Matrix | null; why: string; mark?: string }
 const scale = HEAT_PRESETS.find(p => p.id === 'cividis')!.stops;
@@ -53,7 +56,10 @@ export function matrixPanels(panels: Panel[], settings: WindowSettings, extra: s
   const chars = Math.round(56 * width), titles = panels.map(p => wrap(p.title, Math.max(8, chars)));
   const titleLines = Math.max(1, ...titles.map(t => t.split('<br>').length));
   // Room above each row of matrices for its titles (about 14 px a line on a default card), and under it for the ticks.
-  const titleRoom = titlesBelow ? .02 : .02 + .09 * titleLines, vgap = rows > 1 ? titleRoom + .12 : 0;
+  let titleRoom = titlesBelow ? .02 : .02 + .09 * titleLines, vgap = rows > 1 ? titleRoom + .12 : 0;
+  // A long follow-up (many rows of panels) shares out at most 60 % of the height as gaps, so a domain never reverses.
+  const gaps = titleRoom + vgap * (rows - 1);
+  if (gaps > .6) { titleRoom *= .6 / gaps; vgap *= .6 / gaps; }
   const height = (1 - titleRoom - vgap * (rows - 1)) / rows, narrow = chars < 10;
   const data: Figure['data'] = [], annotations: Figure['data'] = [subtitle(WINDOW_SUBTITLE)], untold: [string, string][] = [];
   const layout: Figure['layout'] = {margin:{l:52,r:18,t:46,b:52}, coloraxis:{cmin:0, cmax:100,
@@ -82,10 +88,10 @@ export function matrixPanels(panels: Panel[], settings: WindowSettings, extra: s
       if (panel.why) untold.push([panel.title.replaceAll('<br>',' '), (panel.mark ?? 'missing') + ' · ' + panel.why]);
       return;
     }
-    const {z, customdata, hovertemplate} = panel.matrix;
+    const {z, customdata, hovertemplate, rowMarks} = panel.matrix;
     data.push({type:'heatmap', xaxis:'x' + s, yaxis:'y' + s, x:[...BEHAVIOURS], y:[...BEHAVIOURS], z, coloraxis:'coloraxis',
       xgap:1, ygap:1, hoverongaps:false, customdata, hovertemplate:hovertemplate + '<extra>' + panel.title.replaceAll('<br>',' ') + '</extra>'});
-    z.forEach((cells,r) => { if (cells.every(v => v === null)) annotations.push({text:narrow ? '∅' : 'no windows', showarrow:false,
+    z.forEach((cells,r) => { if (cells.every(v => v === null)) annotations.push({text:rowMarks?.[r] ?? (narrow ? '∅' : 'no windows'), showarrow:false,
       xref:'x' + s, yref:'y' + s, x:'B3', y:BEHAVIOURS[r], font:{size:9,color:GREY}}); });
   });
   const notes = [windowSettings(settings), ...byNote(untold),
@@ -102,14 +108,25 @@ export function drawPanel(title: string, item: TransitionItem | null): Panel {
     hovertemplate:'%{y} → %{x}<br>%{z:.1f} % of the row · %{customdata} window transitions'}};
 }
 
+/** A numbered day of the patient as the summary's draw list has it: its draw's status and loss codes (`code` or
+ *  `code:n`), so a day whose draw was withheld or exported nothing says "no behaviour" with its reason. */
+export interface VisitDraw { day: number; status: string; reasons?: string[] }
 /** Level 3: one matrix per numbered day of one patient, in day order; a day without a draw and a `missing` item are
- *  shown as missing; undated draws are never on the day axis and are counted apart. */
-export function switchesByVisit(answer: TransitionsAnswer, days: BehaviourDay[], settings: WindowSettings): Figure {
+ *  shown as missing, a day whose draw has no behaviour (withheld, nothing) as "no behaviour" with its reason; undated
+ *  draws are never on the day axis and are counted apart. */
+export function switchesByVisit(answer: TransitionsAnswer, days: BehaviourDay[], settings: WindowSettings, draws: VisitDraw[] = []): Figure {
   const dated = answer.items.filter(i => i.day !== null), undated = answer.items.length - dated.length;
   const visits = dayAxis(days, dated.map(i => i.day!));
+  const withoutItem = (label: string, day: number): Panel => {
+    const draw = draws.find(d => d.day === day);
+    if (!draw) return drawPanel(label, null);
+    if (draw.status === 'exported') return {title:label, matrix:null, why:'no sample in this condition'};
+    const text = visitStatusText({status:draw.status as 'withheld' | 'nothing', reasons:draw.reasons});
+    return {title:label, matrix:null, mark:text.mark, why:text.why ?? 'no behaviour'};
+  };
   const panels: Panel[] = visits.flatMap((v): Panel[] => {
     const items = dated.filter(i => i.day === v.day);
-    return items.length ? items.map((item,j) => drawPanel(v.label + (items.length > 1 ? ' (' + (j + 1) + ')' : ''), item)) : [drawPanel(v.label, null)];
+    return items.length ? items.map((item,j) => drawPanel(v.label + (items.length > 1 ? ' (' + (j + 1) + ')' : ''), item)) : [withoutItem(v.label, v.day)];
   });
   return matrixPanels(panels, settings, undated ? [plural(undated, 'undated draw') + (undated > 1 ? ' are' : ' is') + ' not on the day axis'] : []);
 }
@@ -119,24 +136,37 @@ export function switchesInVideo(item: TransitionItem | undefined, settings: Wind
   return matrixPanels(item ? [drawPanel(title, item)] : [], settings, [], 'No transitions for this draw');
 }
 
+/** What a group matrix shows where the API has no median: fewer than 2 patients (section 11), never 0 %. */
+export const NOT_ENOUGH = 'not enough data';
 /** Level 2: one matrix per group, each cell the API's median of the patients' row shares (one draw per patient, the
- *  first with the condition), its range on hover; samples without transitions are counted apart, never as zeros; the
- *  API's note per group, else the Atlas sentence below 3 patients; Diagnosis pending is never a panel. */
-export function switchesByGroup(answer: GroupTransitionsAnswer, groups: string[], settings: WindowSettings, condition: string): Figure {
+ *  first with the condition), its range on hover; a cell whose median is null (one patient) stays empty and a group
+ *  with no median at all says "not enough data", never 0 %; samples without transitions are counted apart, never as
+ *  zeros; the API's note per group, else the Atlas sentence below 3 patients; Diagnosis pending is never a panel and
+ *  its patients are counted apart (`pending`: their number, from the group mix, since this route leaves them out). */
+export function switchesByGroup(answer: GroupTransitionsAnswer, groups: string[], settings: WindowSettings, condition: string,
+  pending?: number | null): Figure {
   const byKey = new Map(answer.groups.map(g => [g.key, g]));
   const order = [...new Set([...groups, ...answer.groups.map(g => g.key)])].filter(g => g !== PENDING);
+  const pc = (v: number | null | undefined) => v === null || v === undefined || !Number.isFinite(v) ? null : v * 100;
+  let thin = false;
   const panels = order.map((group): Panel => {
     const g = byKey.get(group), title = group + '<br>n = ' + (g?.n ?? 0);
     if (!g || !g.n || g.cells.every(row => row.every(c => c === null))) return {title, matrix:null, why:'', mark:'no patient'};
-    const pc = (v: number | undefined) => v === undefined ? null : v * 100;
-    return {title, why:'', matrix:{z:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => pc(g.cells[r]?.[c]?.median))),
-      customdata:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => { const cell = g.cells[r]?.[c]; return cell ? [cell.min * 100, cell.max * 100] : null; })),
+    const median = (r: number, c: number) => pc(g.cells[r]?.[c]?.median);
+    if (BEHAVIOURS.every((_,r) => BEHAVIOURS.every((__,c) => median(r, c) === null)))
+      return {title, matrix:null, mark:NOT_ENOUGH, why:g.n === 1 ? 'one patient, no median or range' : 'no median or range'};
+    thin ||= g.cells.some(row => row?.some(c => c !== null && pc(c.median) === null));
+    return {title, why:'', matrix:{z:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => median(r, c))),
+      customdata:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => { const cell = g.cells[r]?.[c], lo = pc(cell?.min), hi = pc(cell?.max);
+        return cell && cell.median !== null && lo !== null && hi !== null ? [lo, hi] : null; })),
+      rowMarks:BEHAVIOURS.map((_,r) => g.cells[r]?.some(c => c !== null) ? NOT_ENOUGH : null),
       hovertemplate:'%{y} → %{x}<br>median %{z:.1f} % of the row · range (min to max) %{customdata[0]:.1f} to %{customdata[1]:.1f} %'}};
   });
   const missing = order.flatMap(group => { const g = byKey.get(group); return g?.missing ? [group + ' ' + g.missing] : []; });
   const lines = byNote(order.map(group => { const g = byKey.get(group); return [group, g ? summaryNote(g) : null]; }));
-  const pending = byKey.get(PENDING);
+  const pendingN = pending ?? byKey.get(PENDING)?.n ?? 0;
   return matrixPanels(panels, settings, ['Rows from, columns to · median of row shares (first draw with ' + condition + ')',
+    ...(thin ? ['Empty cell: fewer than 2 patients have that row, no median'] : []),
     ...(missing.length ? ['Samples without transitions, counted apart: ' + missing.join(', ')] : []), ...lines,
-    ...(pending ? [pendingNote(pending.n)] : [])], 'No group has transitions in ' + condition, true);
+    ...(pendingN ? [pendingNote(pendingN)] : [])], 'No group has transitions in ' + condition, true);
 }

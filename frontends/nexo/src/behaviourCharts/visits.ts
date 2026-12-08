@@ -6,8 +6,8 @@ import type { TrajectoryPoint, Visit } from '../api/followUp';
 import { trajectories } from '../followUpCharts/trajectories';
 import { pairedFigure } from '../followUpCharts/pairedChange';
 import { empty } from '../followUpCharts/frame';
-import { BEHAVIOUR_COLOURS, CHANGE_AXIS, GREY, INK, LOW_LINE, SHARE_AXIS, TRACK_LEGEND, byNote, decimal, frame, hoverOn, lowKey,
-  markWith, medianLine, notesUnder, percent, plural, summaryNote, wrap } from './style';
+import { BEHAVIOUR_COLOURS, CHANGE_AXIS, GREY, INK, LOW_LINE, PENDING, SHARE_AXIS, TRACK_LEGEND, byNote, decimal, frame, hoverOn, lowKey,
+  markWith, medianLine, notesUnder, pendingNote, percent, plural, summaryNote, wrap } from './style';
 import { visitStatusText } from './drawReasons';
 import { BEHAVIOURS, type Behaviour, type BehaviourDay, type BehaviourPair, type MixRow, type PairsAnswer, type PointsAnswer } from './types';
 
@@ -30,11 +30,12 @@ export const LOW_VISIT_KEY = (minCells: number) => 'Dotted line, "low" under the
 /** The mix of one patient across visits: B1..B5 stacked to 100 % by numbered day. A row is matched to a day by its key
  *  or label; days with exported behaviour next to each other are joined, any other day breaks the area: "missing" for a
  *  visit the patient does not have, "no behaviour" with the reason for a draw withheld or with nothing exported (never
- *  drawn as 0). A low draw is marked under its day and by a dotted line; rows without a numbered day are counted apart. */
-export function mixAcrossVisits(rows: MixRow[], days: BehaviourDay[], minCells: number): Figure {
+ *  drawn as 0). A low draw is marked under its day and by a dotted line; rows without a numbered day are counted apart,
+ *  and so are the patient's undated draws the route leaves out (`undatedDraws`, from the summary's draw list). */
+export function mixAcrossVisits(rows: MixRow[], days: BehaviourDay[], minCells: number, undatedDraws = 0): Figure {
   const visits = dayAxis(days, rows.map(dayOfRow).filter((d): d is number => d !== null));
   const rowOf = (d: BehaviourDay) => rows.find(r => r.key === d.label || r.label === d.label);
-  const undated = rows.filter(r => !visits.some(d => d.label === r.key || d.label === r.label)).length;
+  const undated = Math.max(undatedDraws, rows.filter(r => !visits.some(d => d.label === r.key || d.label === r.label)).length);
   // Runs of neighbouring visits that have exported behaviour.
   const runs: BehaviourDay[][] = [];
   visits.forEach((d,i) => {
@@ -158,10 +159,14 @@ export function pairsFigure(pairs: BehaviourPair[], name: (p: BehaviourPair) => 
   return figure;
 }
 /** Change from D0 to a later numbered day: the subtitle gives the API's median change and range, never a test. A
- *  patient without a D0 value has no pair (never imputed; section 11). Low samples are crossed on both ends. */
+ *  patient without a D0 value has no pair (never imputed; section 11). Low samples are crossed on both ends. Diagnosis
+ *  pending pairs are left out of the drawing, as the API's summary leaves them out, and counted apart, so the n of the
+ *  subtitle is the number of pairs drawn (G7.4). */
 export function changeFromD0(answer: PairsAnswer, behaviour: Behaviour, day: string, minCells: number, reference = 'D0'): Figure {
-  const figure = pairsFigure(answer.pairs, p => p.patient, reference, day, behaviour + ' · ' + medianLine(answer.summary, 'change'),
+  const shown = answer.pairs.filter(p => p.group !== PENDING), pending = new Set(answer.pairs.filter(p => p.group === PENDING).map(p => p.patient)).size;
+  const figure = pairsFigure(shown, p => p.patient, reference, day, behaviour + ' · ' + medianLine(answer.summary, 'change'),
     'No patient has a value at both ' + reference + ' and ' + day);
   const note = summaryNote(answer.summary);
-  return notesUnder(figure, [...(answer.pairs.some(p => p.lowA || p.lowB) ? [lowKey(minCells)] : []), ...(note ? [note] : [])]);
+  return notesUnder(figure, [...(shown.some(p => p.lowA || p.lowB) ? [lowKey(minCells)] : []), ...(note ? [note] : []),
+    ...(pending ? [pendingNote(pending)] : [])]);
 }

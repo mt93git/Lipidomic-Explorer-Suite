@@ -69,10 +69,12 @@ export function conditionResponse(answer: PairsAnswer, groups: string[], behavio
 
 /** Group median minus the reference group's median (the summary's `referenceGroup`, "Healthy donor"), in percentage
  *  points, for each behaviour, through the follow-up heatmap drawing. A cell is blank when either median is missing
- *  (fewer than 2 patients); every cell writes the n of both sides; each side's note is shown. `summaries` are the API's
- *  group summaries for each behaviour (points, level group). */
+ *  (fewer than 2 patients); every cell writes the n of both sides; each side's note is shown, the compared groups' too
+ *  when the donors have no median. `summaries` are the API's group summaries for each behaviour (points, level group).
+ *  `extra.pending`: the Diagnosis pending patients of the points (the summaries leave them out), counted apart;
+ *  `extra.lowGroups`: the groups (donors included) whose median includes a low sample, named under the plot. */
 export function donorDifference(summaries: Partial<Record<Behaviour, SummaryRow[]>>, groups: string[], condition: string,
-  donor = 'Healthy donor'): Figure {
+  donor = 'Healthy donor', extra: {pending?: number; lowGroups?: string[]; minCells?: number} = {}): Figure {
   const find = (b: Behaviour, key: string) => summaries[b]?.find(s => s.key === key);
   const order = orderOf(groups, Object.values(summaries).flatMap(rows => rows?.map(s => s.key) ?? [])).filter(g => g !== donor);
   const usable = (s?: SummaryRow) => s && s.n >= 2 && s.median !== null ? s : undefined;
@@ -97,8 +99,10 @@ export function donorDifference(summaries: Partial<Record<Behaviour, SummaryRow[
     const distinct = [...new Set(notes.filter((n): n is string => !!n))];
     return distinct.map(note => [key + (notes.every(n => n === note) ? '' : ' (' + BEHAVIOURS.filter((_,i) => notes[i] === note).join(', ') + ')'), note]);
   };
-  const pending = Math.max(0, ...BEHAVIOURS.map(b => find(b, PENDING)?.n ?? 0));
+  const pending = extra.pending ?? Math.max(0, ...BEHAVIOURS.map(b => find(b, PENDING)?.n ?? 0));
+  const lows = [...new Set(extra.lowGroups ?? [])].filter(g => g !== PENDING);
   return notesUnder(figure, ['In ' + condition + ', in percentage points',
     ...(z.some(row => row.some(v => v === null)) ? ['Blank: fewer than 2 patients on a side'] : []),
-    ...byNote([...(donors.some(Boolean) ? sideNotes(donor) : []), ...rows.flatMap(sideNotes)]), ...(pending ? [pendingNote(pending)] : [])], NARROW_NOTES);
+    ...(lows.length ? ['With a low sample (< ' + (extra.minCells ?? 30) + ' cells), kept in the median: ' + lows.join(', ')] : []),
+    ...byNote([...(donors.some(Boolean) ? sideNotes(donor) : []), ...order.flatMap(sideNotes)]), ...(pending ? [pendingNote(pending)] : [])], NARROW_NOTES);
 }

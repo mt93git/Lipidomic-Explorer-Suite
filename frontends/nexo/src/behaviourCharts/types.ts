@@ -15,7 +15,9 @@ export interface BehaviourDay { label: string; day: number }
 
 /** GET /sessions/{id}/behaviour/summary */
 /** One draw of the summary's `drawList` (an addition of the API beyond the interface, reported in P4). */
-export interface DrawInfo { drawId: string; patient: string; group: string; day: number | null; drawOrder: number; status: string }
+export interface DrawInfo { drawId: string; patient: string; group: string; day: number | null; drawOrder: number; status: string;
+  /** Conditions filmed and exported, and the draw's loss codes with their counts (behaviour-dataset.md section 3.2). */
+  conditionsFilmed?: number; conditionsExported?: number; losses?: { code: string; n: number }[] }
 /** One sample of the summary's `sampleList`. */
 export interface SampleInfo { sampleId: string; drawId: string; patient: string; condition: string }
 export interface BehaviourSummary {
@@ -69,8 +71,9 @@ export interface TransitionItem { drawId: string; day: number | null; status: 'o
 export interface TransitionsAnswer { items: TransitionItem[] }
 /** POST /sessions/{id}/behaviour/transitions with `level: "group"`: per group, per matrix cell, the median and range
  *  (shares 0..1) of the patients' row shares; null where no patient has that `from` row. `missing` counts the samples
- *  without transitions (never zeros). */
-export interface CellSummary { median: number; min: number; max: number }
+ *  without transitions (never zeros). A cell from one patient has `n: 1` and null median, min and max (section 11):
+ *  "not enough data", never 0 %. */
+export interface CellSummary { n?: number; median: number | null; min: number | null; max: number | null }
 export interface GroupTransitions { key: string; n: number; missing: number; note: string | null; cells: (CellSummary | null)[][] }
 export interface GroupTransitionsAnswer { groups: GroupTransitions[] }
 
