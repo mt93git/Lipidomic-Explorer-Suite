@@ -270,3 +270,22 @@ guard that plain psql skips, a database-first rollback that breaks lipid lists).
 - P3: in `GET /datasets`, a failing behaviour list must not hide the lipid list: skip the failing non-lipid list, keep
   the lipid rows, and report the gap; a failing lipid list fails the route as today. The API's internal 422 message
   ("not a lipidomics dataset") is never shown to people (Nexo shows its own plain sentence); leave it or neutralise it in P4.
+
+# G2: the minimum-cells bound follows the Atlas setting (coordinator, 2026-12-08, after the P2 review)
+
+Lowering the Atlas setting `followup.min_cells` to a maximum of 1,000 would invalidate stored and frozen settings that
+are valid today (up to 10,000; Astra P2ASTRA-11). So: the Atlas setting schema stays as it is (revert that change in
+P2), and `min_cells` is 1 to 10,000 on both sides: the Atlas contract's DDL and section 2.0, and the workbook contract
+and its checker. This replaces the "1 to 1,000" of F6 and the P2 instruction to lower the setting. Contract number: the
+behaviour amendment becomes **1.8** if the other campaign's bridge change (W3, `admin_exclusion`) lands first as 1.7.
+- G2 consequence for LES: the workbook contract (`behaviour-dataset.md`), its checker (`check.mjs`), the P3 build and
+  the P4 reader accept `min_cells` 1 to 10,000. To be applied in the next LES fix round of each phase.
+
+# G3: the Nexo API must read the largest allowed workbook within its memory budget (coordinator, 2026-12-08)
+
+A valid 160-sample workbook took 3.5 GiB in the P4 reader (P4ASTRA-7); the contract allows 1,000 samples. The reader
+must stream the sheets into typed column vectors (never dense character matrices), check row and size limits before
+allocating, and load the Cells and Background sheets lazily, only when a cell route is first called. Target: the
+largest workbook the contract allows stays under 1.5 GiB resident in the API process. If that cannot be met at 1,000
+samples, the P4 fix reports the largest sample count that meets it; the coordinator then lowers the workbook limit in
+`behaviour-dataset.md` (and the Admin build refuses above it).
