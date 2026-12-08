@@ -1,7 +1,7 @@
 import type { CanvasState, DocumentItem, Node } from '../state/document';
 import type { Nexo } from '../state/nexo';
 import { validateState } from '../state/validate';
-import { chartKind } from './model';
+import { isLocalChart } from '../localCharts';
 
 interface Placed<T> { at: number; value: T }
 export interface SavedChart {
@@ -9,12 +9,12 @@ export interface SavedChart {
 }
 /** The ledger's placement convention. Keep the node and its figure references in Nexo's member. */
 export function packCharts(canvas: CanvasState, member?: Nexo) {
-  if (!canvas.nodes.some(n => chartKind(n.instance?.source))) return {state:canvas,nexo:member};
+  if (!canvas.nodes.some(n => isLocalChart(n.instance?.source))) return {state:canvas,nexo:member};
   const state = structuredClone(canvas);
   const nexo: Nexo = {...member,version:1,nodes:{...member?.nodes}};
   const owned = new Set<string>();
   state.nodes.forEach((node,at) => {
-    if (!node.instance || !chartKind(node.instance.source)) return;
+    if (!node.instance || !isLocalChart(node.instance.source)) return;
     const instance = node.instance as typeof node.instance & {instanceId?:string};
     node.instance = {id:instance.id ?? instance.instanceId!,source:instance.source,inputs:instance.inputs};
     const id = node.id, tab = state.tabs?.tabs.find(t => t.nodes.includes(id)), figure = state.tabs?.figure;
@@ -38,7 +38,7 @@ export function unpackCharts(state: CanvasState, nexo?: Nexo | null): CanvasStat
   try {
     const cards = Object.entries(nexo?.nodes ?? {}).flatMap(([id,entry]) => {
       const card = entry.followUpCard;
-      return card?.node.id === id && chartKind(card.node.instance?.source) ? [card] : [];
+      return card?.node.id === id && isLocalChart(card.node.instance?.source) ? [card] : [];
     });
     if (!cards.length) return state;
     const canvas = structuredClone(state);

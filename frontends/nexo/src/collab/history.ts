@@ -1,4 +1,4 @@
-import { chartKind } from '../followUpCharts/model';
+import { isLocalChart } from '../localCharts';
 import { liveMember, packCharts, unpackCharts } from '../followUpCharts/checkpoint';
 import type { CanvasState as SavedCanvas } from '../state/document';
 import * as Y from 'yjs';
@@ -152,7 +152,7 @@ export function createDocumentHistory<S extends CanvasState>(store: Store<S>, do
       // A chart owns only presentation fields. Keep its slot when creation is undone so a client
       // never has to remove a Nexo member containing server-owned fields.
       const members = chartMembers();
-      const addedCharts = next.nodes.filter(n => !had.has(n.id) && chartKind((n as Node).instance?.source) && !members.has(n.id));
+      const addedCharts = next.nodes.filter(n => !had.has(n.id) && isLocalChart((n as Node).instance?.source) && !members.has(n.id));
       if (addedCharts.length) doc.transact(() => {
         for (const n of addedCharts) members.set(n.id,{followUpCard:null});
       },reserveChart);

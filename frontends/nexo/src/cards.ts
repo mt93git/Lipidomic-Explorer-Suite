@@ -3,6 +3,9 @@ import { chartKind, dayNote, lensNotes, showsOneVisit, summarisesPatients } from
 import { withLensNotes } from './followUpCharts/frame';
 import { trajectoryLens } from './followUpCharts/trajectories';
 import { pairedLens } from './followUpCharts/pairedChange';
+import { behaviourKind, marksPatient } from './behaviour/catalog';
+import { behaviourCard } from './behaviour/cards';
+import { isLocalChart } from './localCharts';
 import { viewFigure, withFollowUpCaption, type FollowUpIndex, type FollowUpSelection, type FollowUpPlot, type LensStyle } from './followUpView/model';
 import { FOCUS_BELOW } from './canvas/focus';
 import { isReadOnly } from './state/readonly';
@@ -345,7 +348,17 @@ export class Card {
     this.followUpSelection = selection;
     this.lensStyle = style;
     const raw = this.figure as import('./editor/applyEditor').Figure | undefined;
-    const kind = chartKind(this.node.instance?.source);
+    const kind = chartKind(this.node.instance?.source), behaviour = behaviourKind(this.node.instance?.source);
+    // A behaviour card (phase P5b) asks its routes again for a new Day or Patient (the answers are shared, so this is
+    // cheap); the two that mark the lens patient among all patients only redraw for a new Patient.
+    if (behaviour) {
+      if (this.node.finished || previous.day === selection.day && previous.patient === selection.patient) return;
+      if (!(marksPatient(behaviour) && previous.day === selection.day)) { this.reload(); return; }
+      this.png = undefined; this.pngFor = undefined;
+      const tier = this.current;
+      if (tier === 'live' || tier === 'frozen') { this.current = undefined; this.setTier(tier, true); }
+      return;
+    }
     // Patient trajectories and paired changes take the canvas Patient lens like a Team plot; the cards that show one
     // visit redraw for a new Day unless they pin one; the volcano and the heatmap redraw when their lens notes change.
     if (kind && kind !== 'trajectories') {
@@ -368,7 +381,7 @@ export class Card {
 
   private showFollowUpNote(show: boolean) {
     // A follow-up card says what the lens leaves out in its own figure, under its subtitle (frame.ts withLensNotes).
-    if (!show || chartKind(this.node.instance?.source)) { this.followUpNote.remove(); return; }
+    if (!show || isLocalChart(this.node.instance?.source)) { this.followUpNote.remove(); return; }
     this.followUpNote.className = 'card-follow-up-note';
     this.followUpNote.textContent = dayNote;
     this.followUpNote.title = this.followUpNote.textContent;
@@ -376,6 +389,13 @@ export class Card {
   }
 
   private view(selection = this.followUpSelection, figure = this.edited()) {
+    const behaviour = behaviourKind(this.node.instance?.source);
+    if (behaviour) {
+      const figure_ = figure as import('./editor/applyEditor').Figure;
+      if (behaviour === 'trajectories') return trajectoryLens(figure_, {patient:selection.patient}, this.lensStyle?.mutedOpacity ?? 1, this.lensStyle?.outline ?? '');
+      if (behaviour === 'change') return pairedLens(figure_, selection, this.lensStyle?.mutedOpacity ?? 1);
+      return {figure:figure_, showsAllDays:false, caption:''};
+    }
     const kind = chartKind(this.node.instance?.source);
     if (kind === 'trajectories') return trajectoryLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1, this.lensStyle?.outline ?? '');
     if (kind === 'paired') return pairedLens(figure as import('./editor/applyEditor').Figure, selection, this.lensStyle?.mutedOpacity ?? 1);
@@ -390,12 +410,12 @@ export class Card {
   }
 
   presentedPlot(raw: unknown = this.figure): (FollowUpPlot & { original: import('./editor/applyEditor').Figure }) | undefined {
-    const chart = chartKind(this.node.instance?.source);
+    const chart = chartKind(this.node.instance?.source) ?? behaviourKind(this.node.instance?.source);
     if (!raw || this.renderKind !== 'plotly' || !(chart || this.followUpSelection.day || this.followUpSelection.patient)) return;
     const original = this.edited(raw) as import('./editor/applyEditor').Figure;
     if (chart) {
       // The figure's title and note rows say what it draws; only a lens adds a caption.
-      const lens = chart === 'trajectories' || chart === 'paired' ? this.view(this.followUpSelection, original) : undefined;
+      const lens = chart === 'trajectories' || chart === 'paired' || chart === 'change' ? this.view(this.followUpSelection, original) : undefined;
       return {figure:lens?.figure ?? original,original,caption:lens?.caption ?? ''};
     }
     const { figure, caption } = this.view(this.followUpSelection, original);
@@ -697,6 +717,23 @@ export class Card {
   private fetchMessage(options?: RequestOptions): Promise<PlotResult> {
     const plot = this.node.id.match(/results_dashboard-plot_(pca|violin|dist|comp|heat)/)?.[1] as PlotId | undefined;
     const instance = this.instanceId();
+    const behaviour = behaviourKind(this.node.instance?.source);
+    if (behaviour) {
+      // A behaviour card draws in the browser from its routes (behaviour/cards.ts); it asks the canvas for the least
+      // height that leaves its plot room under the note rows (minCardHeight), never less.
+      const key = this.key() + '|' + JSON.stringify([this.followUpSelection.day ?? null, this.followUpSelection.patient ?? null]);
+      let pending = this.cache.get(key);
+      if (!pending) {
+        pending = behaviourCard(this.session, behaviour, {...this.inputs}, this.followUpSelection).then(card => {
+          if (!this.disposed && this.node.height - CARD_CHROME < card.minHeight)
+            this.el.dispatchEvent(new CustomEvent('nexo-card-min-height', {bubbles:true, detail:{id:this.node.id, height:Math.ceil(card.minHeight) + CARD_CHROME}}));
+          return {figure:card.figure as unknown as Figure, provenance:{source:'nexo-api behaviour'}};
+        });
+        this.cache.set(key,pending);
+        pending.catch(() => { if (this.cache.get(key) === pending) this.cache.delete(key); });
+      }
+      return pending;
+    }
     if (chartKind(this.node.instance?.source)) {
       const key = this.key();
       let pending = this.cache.get(key);

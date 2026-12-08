@@ -1,5 +1,5 @@
 import { packCharts } from '../followUpCharts/checkpoint';
-import { chartKind } from '../followUpCharts/model';
+import { isLocalChart } from '../localCharts';
 import { collab } from '../collab/mode';
 import { currentRole, subscribeRole } from '../collab/roles';
 import { AnalysisSettings } from './AnalysisSettings';
@@ -377,7 +377,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     const copies = [];
     for (const node of originals) {
       const duplicate = duplicateNode(node);
-      if (node.kind === 'plot' && !chartKind(node.instance?.source)) {
+      if (node.kind === 'plot' && !isLocalChart(node.instance?.source)) {
         const entry = catalog.find(e => e.id === node.instance?.source || e.output === node.id.replace(/^.*-plot_/, 'plot_'));
         if (!entry) throw new Error(s.unknownSource);
         const result = await createCard(session.sessionId, entry.id, node.instance?.inputs ?? handle.nexoInputs(node.id) ?? session.inputs, duplicate.instance!.instanceId);

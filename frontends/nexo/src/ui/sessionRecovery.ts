@@ -1,4 +1,4 @@
-import { chartKind } from '../followUpCharts/model';
+import { isLocalChart } from '../localCharts';
 import { openSession, openDatasetSession, confirmDesign, createCard, updateCard, replayActions, replayHeldEdits, isSessionLost, SessionLostError, type Design, type Session, type Inputs, type Node, type DatasetSettings } from '../api';
 import { cardInstanceId } from '../api/instance';
 import { replayRecorded } from '../state/actions';
@@ -54,7 +54,7 @@ export async function restoreSessionCards(opened: Session, ctx: Pick<RecoveryCon
   const known = new Map((opened.canvas?.nodes ?? []).filter(n => n.instance).map(n => [cardInstanceId(n), n.instance!.inputs ?? {}]));
   const guard = (error: unknown) => { if (strict || error instanceof SessionLostError || isSessionLost(error)) throw error; };
   for (const node of ctx.nodes) {
-    if (node.kind !== 'plot' || chartKind(node.instance?.source)) continue;
+    if (node.kind !== 'plot' || isLocalChart(node.instance?.source)) continue;
     const instance = cardInstanceId(node), member = ctx.nexoInputs(node.id);
     try {
       if (node.instance) {

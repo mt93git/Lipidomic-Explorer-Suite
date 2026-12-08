@@ -1,8 +1,11 @@
 import type { Catalog, CatalogEntry, Design, Node, RenderKind } from './api/types';
 import { hiddenFromNexo, nexoSource } from './pcaDesign';
+import { behaviourGroups, isBehaviourCatalog } from './behaviour/catalog';
 export const groupOrder = ['Dashboard', 'Quality check', 'Composition', 'Differential', 'Heatmaps', 'Structure', 'Group comparison', 'Distributions & ratios', 'Longitudinal', 'Pathways', 'Cellular organization', 'Cell comparisons', 'Export studio'];
 // The Library never offers the QC PCA cards: Nexo shows the dashboard scores and loadings cards (pcaDesign.ts).
 export function groupCatalog(outputs: CatalogEntry[]) {
+  // A behaviour session's catalogue (phase P5b): its six groups, never a lipid group.
+  if (isBehaviourCatalog(outputs)) return behaviourGroups.map(label => { const entries = outputs.filter(e => e.group === label); return {label, entries, count:entries.length}; });
   const groups = outputs.some(e => e.group === 'Follow-up') ? [...groupOrder, 'Follow-up'] : groupOrder;
   return groups.map(label => { const entries = outputs.filter(e => !hiddenFromNexo(e.id)).filter(e => e.group === label || label === 'Differential' && e.group === 'Differential analysis'); return {label, entries, count:entries.length}; });
 }
