@@ -8,7 +8,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Waiting } from "@/components/waiting";
 
-const read = (file: string) => readFileSync(resolve(process.cwd(), file), "utf8");
+const read = (file: string) => readFileSync(resolve(process.cwd(), file), "utf8").replace(/\r\n/g, "\n");
 
 describe("P3: a wheel with seconds for slow uploads", () => {
   beforeEach(() => { vi.useFakeTimers(); });

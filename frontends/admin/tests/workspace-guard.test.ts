@@ -1,7 +1,7 @@
 // Client users never reach a lab screen: the rule (workspaceRedirect, used by requireWorkspace) and a check that
 // every workspace page other than the client portal's own asks for the staff audience on the server.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { workspaceRedirect } from "@/lib/session-model";
 import { demoClients } from "@/lib/demo";
@@ -49,7 +49,7 @@ describe("every lab page is guarded on the server", () => {
     // F4: a deliverable's download serves lab staff and its client; deliverableDownload applies downloadDecision.
     "deliverables/[id]/route.ts": /await deliverableDownload\(id\)/,
   };
-  const pages = files(root).map(path => [relative(root, path), readFileSync(path, "utf8")] as const);
+  const pages = files(root).map(path => [relative(root, path).split(sep).join("/"), readFileSync(path, "utf8")] as const);
 
   it("finds the workspace pages", () => expect(pages.length).toBeGreaterThan(20));
   for (const [path, source] of pages) {
