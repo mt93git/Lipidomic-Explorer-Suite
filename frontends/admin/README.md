@@ -75,8 +75,9 @@ The "No results TXT N days after acquisition" email runs from `POST /api/cron/re
 `ADMIN_CRON_SECRET` in the environment the route answers 404, with a wrong secret 401. An hourly systemd user timer
 that calls it is in `frontends/deploy/results-check` (example, not installed). Opening the Pipeline still runs the
 same check at most every 10 minutes. An order is marked sent only after at least one of its emails went out; a failed
-send, or emails skipped because sending is off or the address is not allowed, leave it due, and a later run tries again
-once its 15-minute claim has run out (0040).
+send, or emails skipped because the address is not allowed, leave it due, and a later run tries again once its
+15-minute claim has run out (0040). While sending is off on the server (`ADMIN_NOTIFY_ENABLED` is not `true`) a run
+claims nothing and logs nothing; the orders stay due until sending is on.
 
 ## Screens and routes
 
