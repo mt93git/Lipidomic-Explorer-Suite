@@ -6,6 +6,9 @@ Type=oneshot
 WorkingDirectory=%h/lipidomic-admin-prod
 # ADMIN_BACKUP_TARGETS, ADMIN_BACKUP_MASTER_PUBLIC_KEY, ADMIN_BACKUP_DUMP_DIRS, rotation: backup.env.example.
 EnvironmentFile=%h/.config/admin-backup/backup.env
+# Network shares in ADMIN_BACKUP_MOUNTS (mount points with a noauto fstab entry) are mounted first. A share that does
+# not mount leaves its target's parent folder missing: that target fails in the copy step, and so does the run.
+ExecStartPre=-/bin/sh -c 'for m in $$ADMIN_BACKUP_MOUNTS; do mountpoint -q "$$m" || sudo -n mount "$$m"; done'
 ExecStart=/usr/bin/python3 %h/lipidomic-admin-prod/backup.py --offsite
 UMask=0077
 Nice=10

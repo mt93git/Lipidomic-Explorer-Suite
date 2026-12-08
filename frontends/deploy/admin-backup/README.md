@@ -41,6 +41,15 @@ systemctl --user enable --now admin-backup-offsite.timer admin-backup-restore-te
 systemctl --user start admin-backup-offsite.service && journalctl --user -u admin-backup-offsite -n 20
 ```
 
+A network share as a target: a `noauto` line in `/etc/fstab` (on the lab's server, a Windows share mounted with
+`drvfs` and the Windows session's saved credential), its mount point in `ADMIN_BACKUP_MOUNTS`, and a target one folder
+inside the share (`<mount point>/<folder>/lipidomic-admin`), so that an unmounted share fails the copy instead of
+filling the empty mount point:
+
+```
+\\<nas>\<share> /mnt/<name> drvfs rw,noauto,uid=<uid>,gid=<gid> 0 0
+```
+
 The master key pair is made once, on the computer of the person who keeps the private half, never on the server:
 
 ```bash
