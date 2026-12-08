@@ -1,0 +1,10 @@
+[Unit]
+Description=Lab server health mail, every morning
+
+[Timer]
+OnCalendar=*-*-* 08:05:00 America/New_York
+Persistent=true
+Unit=lab-health-mail.service
+
+[Install]
+WantedBy=timers.target

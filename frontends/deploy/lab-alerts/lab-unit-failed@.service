@@ -1,0 +1,9 @@
+[Unit]
+Description=Email that %i failed
+
+[Service]
+Type=oneshot
+# RESEND_API_KEY, ALERT_FROM, ALERT_TO: env.example.
+EnvironmentFile=%h/.config/lab-alerts/alerts.env
+ExecStart=/bin/bash %h/lab-deploy/bin/unit-failed.sh %i
+TimeoutStartSec=2min

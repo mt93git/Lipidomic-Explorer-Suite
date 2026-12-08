@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily health mail of the lab server (Admin, Nexo and Behaviour Atlas)
+
+[Service]
+Type=oneshot
+# RESEND_API_KEY, ALERT_FROM, ALERT_TO: ../lab-alerts/env.example.
+EnvironmentFile=%h/.config/lab-alerts/alerts.env
+# Through sg docker: the user manager keeps the groups it started with (see ../lab-autodeploy/README.md).
+ExecStart=/usr/bin/sg docker -c "/usr/bin/python3 %h/lab-deploy/bin/health-mail.py"
+UMask=0077
+TimeoutStartSec=10min
