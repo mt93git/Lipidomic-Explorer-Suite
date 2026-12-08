@@ -224,8 +224,9 @@ describe("the scheduled results check (0036)", () => {
     expect(checkResultsMissing(1_000_000)).toBe(true);
     expect(calls).not.toHaveBeenCalled();
     await runScheduled();
-    expect(calls.mock.calls.map(([fn]) => fn)).toEqual(["claim_results_missing", "notification_audience", "mark_results_missing_sent"]);
-    expect(logged[0].map(row => [row.kind, row.user_id, row.subject, row.reference])).toEqual([["results_missing", "u-operator", "No results TXT for ORD059 after 3 days", "ORD059"]]);
+    // Sending is off here: the email is logged as skipped and the order stays due, not marked (risk 35).
+    expect(calls.mock.calls.map(([fn]) => fn)).toEqual(["claim_results_missing", "notification_audience"]);
+    expect(logged[0].map(row => [row.kind, row.user_id, row.subject, row.reference, row.status])).toEqual([["results_missing", "u-operator", "No results TXT for ORD059 after 3 days", "ORD059", "skipped"]]);
     expect(checkResultsMissing(1_000_000 + 9 * 60_000)).toBe(false);
     expect(checkResultsMissing(1_000_000 + 10 * 60_000)).toBe(true);
     expect(fetchSpy).not.toHaveBeenCalled();

@@ -253,8 +253,9 @@ export async function notifyBatch(kind: "batch_acquired" | "gate_failed", batch:
 // Runs from the hourly timer (POST /api/cron/results-missing with ADMIN_CRON_SECRET, frontends/deploy/results-check) and
 // when lab staff open the Pipeline (checkResultsMissing, at most once every 10 minutes per server process, after the
 // response). admin.claim_results_missing (service role) hands out each due order to one caller at a time; the order is
-// marked sent (mark_results_missing_sent) only once its email is done with, so a failed send or a stopped server is
-// retried by a later run once the 15-minute claim runs out (0040). Live only: the example workspace has no acquisition
+// marked sent (mark_results_missing_sent) only once at least one of its emails actually went out, so a failed send,
+// skipped-only emails (sending off) or a stopped server are retried by a later run once the 15-minute claim runs out
+// (0040; risk 35, 2026-12-08). Live only: the example workspace has no acquisition
 // dates, so it never runs there.
 export const RESULTS_CHECK_EVERY_MS = 10 * 60 * 1000;
 let lastResultsCheck = 0;

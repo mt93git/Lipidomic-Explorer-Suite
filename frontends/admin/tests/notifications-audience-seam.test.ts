@@ -154,6 +154,8 @@ describe("item 4: the results check", () => {
 
   it("the route with the secret runs the check now and marks the order sent", async () => {
     vi.stubEnv("ADMIN_CRON_SECRET", "synthetic-cron-secret-0001");
+    for (const [name, value] of [["ADMIN_NOTIFY_ENABLED", "true"], ["RESEND_API_KEY", "re_test"], ["ADMIN_MAIL_FROM", "lab@example.test"]]) vi.stubEnv(name, value);
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
     rpc = claimRpc();
     const response = await call("synthetic-cron-secret-0001");
     expect(response.status).toBe(200);
@@ -177,6 +179,20 @@ describe("item 4: the results check", () => {
     fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
     expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 1, sent: 1, retry: 0 });
     expect(rpc).toHaveBeenCalledWith("mark_results_missing_sent", { p_order_id: "o-59" });
+  });
+
+  it("sending off (risk 35): every email skipped, the order is not marked; once sending is on, the next run sends and marks it", async () => {
+    vi.stubEnv("ADMIN_CRON_SECRET", "synthetic-cron-secret-0001");
+    rpc = claimRpc();
+    expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 1, sent: 0, retry: 1 });
+    expect(rpc.mock.calls.map(([fn]) => fn)).not.toContain("mark_results_missing_sent");
+    expect(logged[0].map(row => row.status)).toEqual(["skipped", "skipped"]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    for (const [name, value] of [["ADMIN_NOTIFY_ENABLED", "true"], ["RESEND_API_KEY", "re_test"], ["ADMIN_MAIL_FROM", "lab@example.test"]]) vi.stubEnv(name, value);
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
+    expect(await (await call("synthetic-cron-secret-0001")).json()).toEqual({ claimed: 1, sent: 1, retry: 0 });
+    expect(rpc).toHaveBeenCalledWith("mark_results_missing_sent", { p_order_id: "o-59" });
+    expect(logged[1].map(row => row.status)).toEqual(["sent", "sent"]);
   });
 
   it("the audience could not be read: nothing sent, not marked", async () => {
