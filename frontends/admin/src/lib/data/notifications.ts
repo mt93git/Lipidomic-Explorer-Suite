@@ -255,19 +255,23 @@ export async function notifyBatch(kind: "batch_acquired" | "gate_failed", batch:
 // response). admin.claim_results_missing (service role) hands out each due order to one caller at a time; the order is
 // marked sent (mark_results_missing_sent) only once at least one of its emails actually went out, so a failed send,
 // skipped-only emails (sending off) or a stopped server are retried by a later run once the 15-minute claim runs out
-// (0040; risk 35, 2026-12-08). Live only: the example workspace has no acquisition
-// dates, so it never runs there.
+// (0040; risk 35, 2026-12-08). While sending is off on this server (ADMIN_NOTIFY_ENABLED is not true) a run claims
+// nothing and logs nothing: the reminders stay due and go out on the first run after sending is turned on (ASTR3,
+// 2026-12-08; otherwise each reclaim would add one skipped row per order and person to the append-only log).
+// Live only: the example workspace has no acquisition dates, so it never runs there.
 export const RESULTS_CHECK_EVERY_MS = 10 * 60 * 1000;
 let lastResultsCheck = 0;
 type ClaimRow = { order_id: string; code: string; title: string | null; client_id: string; client_name: string | null; requested_by: string | null; acquired_at: string; days: number };
-export type ResultsCheck = { claimed: number; sent: number; retry: number };
+// sendingOff: the run did not claim anything because sending is off on this server.
+export type ResultsCheck = { claimed: number; sent: number; retry: number; sendingOff?: true };
 
 // One run, awaited: claims, emails, marks. Throws when the claim itself fails.
 export async function runResultsMissingCheck(): Promise<ResultsCheck> {
   if (!live()) return { claimed: 0, sent: 0, retry: 0 };
+  const deps = liveDeps();
+  if (!deps.config.send) return { claimed: 0, sent: 0, retry: 0, sendingOff: true };
   const service = createServiceClient();
   if (!service) throw new Error("this server has no service key");
-  const deps = liveDeps();
   const { data, error } = await service.rpc("claim_results_missing");
   if (error) throw new Error(`claim_results_missing failed (${error.code ?? "no code"})`);
   const rows = (data ?? []) as ClaimRow[];

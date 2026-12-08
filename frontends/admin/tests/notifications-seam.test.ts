@@ -224,16 +224,21 @@ describe("the scheduled results check (0036)", () => {
     expect(checkResultsMissing(1_000_000)).toBe(true);
     expect(calls).not.toHaveBeenCalled();
     await runScheduled();
-    // Sending is off here: the email is logged as skipped and the order stays due, not marked (risk 35).
-    expect(calls.mock.calls.map(([fn]) => fn)).toEqual(["claim_results_missing", "notification_audience"]);
-    expect(logged[0].map(row => [row.kind, row.user_id, row.subject, row.reference, row.status])).toEqual([["results_missing", "u-operator", "No results TXT for ORD059 after 3 days", "ORD059", "skipped"]]);
+    // Sending is off here: nothing is claimed and nothing is logged, so the order stays due (ASTR3).
+    expect(calls).not.toHaveBeenCalled();
+    expect(logged).toEqual([]);
     expect(checkResultsMissing(1_000_000 + 9 * 60_000)).toBe(false);
+    for (const [name, value] of [["ADMIN_NOTIFY_ENABLED", "true"], ["RESEND_API_KEY", "re_test"], ["ADMIN_MAIL_FROM", "lab@example.test"]]) vi.stubEnv(name, value);
+    fetchSpy.mockResolvedValue(new Response("{}", { status: 200 }));
     expect(checkResultsMissing(1_000_000 + 10 * 60_000)).toBe(true);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await runScheduled();
+    expect(calls.mock.calls.map(([fn]) => fn)).toEqual(["claim_results_missing", "notification_audience", "mark_results_missing_sent"]);
+    expect(logged[0].map(row => [row.kind, row.user_id, row.subject, row.reference, row.status])).toEqual([["results_missing", "u-operator", "No results TXT for ORD059 after 3 days", "ORD059", "sent"]]);
   });
 
   it("a failed claim is reported without throwing; the example workspace never runs it", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubEnv("ADMIN_NOTIFY_ENABLED", "true");
     vi.mocked(createServiceClient).mockReturnValue({ ...service, rpc: vi.fn(async () => ({ data: null, error: { code: "42501" } })) } as never);
     checkResultsMissing(5_000_000);
     await expect(runScheduled()).resolves.toBeUndefined();
