@@ -17,6 +17,8 @@
 .pickGroup legend { padding: 0 6px; font-weight: 700; }
 .pickList { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 6px 14px; }
 .pickList label { display: flex; gap: 8px; align-items: baseline; font-size: var(--text-sm); }
+/* Risk 30: a sample also marked for the Behaviour Atlas (a warning only; it can still be picked). */
+.atlasNote { display: block; color: var(--warning); font-weight: 700; font-size: var(--text-xs); }
 .checks { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 18px; }
 .checks label { display: flex; gap: 8px; align-items: center; font-size: var(--text-sm); }
 .steps { display: grid; gap: 14px; margin: 14px 0 0; padding: 0; list-style: none; }

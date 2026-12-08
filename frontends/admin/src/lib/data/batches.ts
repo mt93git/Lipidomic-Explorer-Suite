@@ -8,10 +8,12 @@ import { demoClients, demoOrders, demoSession } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
+import { seedDemoStudies } from "../study";
 import { createAdminClient } from "../supabase/server";
-import { readDemoState, writeDemoState } from "./demo-store";
+import { readDemoState, readDemoStudies, writeDemoState } from "./demo-store";
 import { notifyBatch } from "./notifications";
 import { listClients, listPanels } from "./orders";
+import { readPaged } from "./study-intake";
 
 export { DataError };
 
@@ -53,17 +55,22 @@ type PlannedRow = { aliquot_id: string; batch_version: One<{ archived_at: string
 // Registered samples that can go into a batch: not archived, order batchable, and not already in a live batch of any
 // status (planned, sequence exported, acquired, ...). A batch is cancelled by archiving it or its version (there is no
 // cancelled status), so only an injection of a live version of a live batch holds its sample.
+// atlas: the sample is marked for the Behaviour Atlas (admin.sample_destination with unmarked_at NULL, 0044). Destinations
+// are not exclusive, so the builder only warns next to it (risk 30, 2026-12-08); it never hides or refuses the sample.
 export async function listBuilderSamples(): Promise<BuilderSample[]> {
   if (!live()) {
     const state = await readDemoState();
-    return demoBuilderSamples(state, applyDemoState(demoOrders, state), demoClients);
+    const marked = new Set(((await readDemoStudies()) ?? seedDemoStudies()).atlas ?? []);
+    return demoBuilderSamples(state, applyDemoState(demoOrders, state), demoClients).map(item => marked.has(item.code) ? { ...item, atlas: true } : item);
   }
   const db = await admin();
-  const [samples, planned, clients] = await Promise.all([
+  const [samples, planned, clients, marks] = await Promise.all([
     db.from("sample").select("id, sample_code, full_name, client_id, ord:order(code, stage, archived_at), aliquot(id, archived_at)").is("archived_at", null).order("sample_code"),
     db.from("injection").select("aliquot_id, batch_version(archived_at, batch(status, archived_at))").is("archived_at", null).not("aliquot_id", "is", null),
     listClients(),
+    readPaged<{ sample_id: string }>(() => db.from("sample_destination").select("sample_id").eq("destination", "behaviour_atlas").is("unmarked_at", null).order("sample_id")),
   ]);
+  const atlas = new Set(marks.map(row => row.sample_id));
   if (samples.error) throw readFailure("Samples", samples.error);
   if (planned.error) throw readFailure("Planned batches", planned.error);
   const busy = new Set(((planned.data ?? []) as unknown as PlannedRow[]).filter(row => {
@@ -76,7 +83,8 @@ export async function listBuilderSamples(): Promise<BuilderSample[]> {
     const order = one(row.ord);
     if (!order || order.archived_at || !BATCHABLE.includes(order.stage)) return [];
     if ((row.aliquot ?? []).some(aliquot => !aliquot.archived_at && busy.has(aliquot.id))) return [];
-    return [{ id: row.id, code: row.sample_code, fullName: row.full_name, orderCode: order.code, clientId: row.client_id, clientName: names.get(row.client_id) ?? "Client" }];
+    const item: BuilderSample = { id: row.id, code: row.sample_code, fullName: row.full_name, orderCode: order.code, clientId: row.client_id, clientName: names.get(row.client_id) ?? "Client" };
+    return [atlas.has(row.id) ? { ...item, atlas: true } : item];
   });
 }
 

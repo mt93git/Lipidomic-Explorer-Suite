@@ -45,15 +45,23 @@ const injections = [
   injection("a704-1", { status: "sequence_exported", archived_at: null }, ARCHIVED),
 ];
 
+let marks: { sample_id: string; destination: string; unmarked_at: string | null }[] = [];
+
 beforeEach(() => {
+  marks = [];
   vi.clearAllMocks();
   vi.mocked(listClients).mockResolvedValue([{ id: "c1", name: "Synthetic Client" }] as never);
   vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "example" });
-  const result = (table: string) => table === "sample" ? { data: samples, error: null } : { data: injections, error: null };
+  // admin.sample_destination (0044), read page by page: the live marks for the Behaviour Atlas (risk 30).
+  const result = (table: string, from: number) => table === "sample" ? { data: samples, error: null }
+    : table === "sample_destination" ? { data: from === 0 ? marks.filter(row => row.destination === "behaviour_atlas" && row.unmarked_at === null).map(row => ({ sample_id: row.sample_id })) : [], error: null }
+    : { data: injections, error: null };
   const from = vi.fn((table: string) => {
     const chain: Record<string, unknown> = {};
+    let start = 0;
     for (const step of ["select", "is", "not", "order", "eq"]) chain[step] = () => chain;
-    chain.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result(table)).then(resolve);
+    chain.range = (begin: number) => { start = begin; return chain; };
+    chain.then = (resolve: (value: unknown) => unknown) => Promise.resolve(result(table, start)).then(resolve);
     return chain;
   });
   vi.mocked(createAdminClient).mockResolvedValue({ schema: vi.fn(() => ({ from })) } as never);
@@ -61,4 +69,14 @@ beforeEach(() => {
 
 test("live: samples in a planned, exported or acquired batch are not offered; the rest of their orders are", async () => {
   expect((await listBuilderSamples()).map(item => item.code)).toEqual(["ORD694-S001", "ORD696-S002", "ORD698-S001", "ORD701-S002", "ORD703-S001", "ORD704-S001"]);
+});
+
+test("live: a sample marked for the Behaviour Atlas is still offered, flagged; an unmarked one is not flagged (risk 30)", async () => {
+  marks = [
+    { sample_id: "s-ORD694-S001", destination: "behaviour_atlas", unmarked_at: null },
+    { sample_id: "s-ORD698-S001", destination: "behaviour_atlas", unmarked_at: ARCHIVED },
+  ];
+  const list = await listBuilderSamples();
+  expect(list.map(item => item.code)).toEqual(["ORD694-S001", "ORD696-S002", "ORD698-S001", "ORD701-S002", "ORD703-S001", "ORD704-S001"]);
+  expect(list.filter(item => item.atlas).map(item => item.code)).toEqual(["ORD694-S001"]);
 });
