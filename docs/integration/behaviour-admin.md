@@ -47,11 +47,19 @@ column, row or trigger:
 `admin.is_behaviour_files_path`, `admin.is_referenced_behaviour_file`; storage policies for the behaviour folder; the
 behaviour Nexo lookups of section 6 (`admin.nexo_behaviour_dataset`, `admin.nexo_behaviour_dataset_for_caller`,
 `admin.nexo_behaviour_datasets_for_caller`, `admin.nexo_behaviour_dataset_reopen`, `admin.is_nexo_behaviour_object`,
-`admin.is_nexo_behaviour_reopen_object`), each created with CREATE only (G1).
+`admin.is_nexo_behaviour_reopen_object`). Replay-safe (G5.7): CREATE OR REPLACE and DROP POLICY IF EXISTS name only the
+objects the behaviour migration itself creates (and the two bridge functions below); no lipid object is ever named by a
+CREATE OR REPLACE, a DROP or an ALTER (G1). The migration runs in one transaction (lab/main's deploy applies a deploy's
+migrations in one; by hand, `psql -1 -v ON_ERROR_STOP=1`); run outside one, its first statements turn the session
+read-only and nothing is installed, so no privileged function is ever visible half-installed.
+P3 fix (G5): `admin.checked_behaviour_bytes` and `admin.record_checked_behaviour_bytes` (the server's read-back of the
+stored bytes before a signature), `admin.behaviour_unit_keys` (the full identifier scan in SQL), the lock helpers, and a
+restrictive Storage policy on the behaviour folder (section 2).
 
 **Changed**: no lipid function. The bridge's Admin-to-Atlas side gains the `conditions` key of `admin.atlas_expectations()`
-and a registry-revision bump when a visit's conditions are written (`admin-atlas-bridge.md`, "Admin to Atlas", F2), in
-the release that its gate allows.
+(on lab/main 0066's definition, every key and rule of it kept: an archived visit stays withdrawn, G5.1) and a
+registry-revision bump when a visit's conditions are written (`admin-atlas-bridge.md`, "Admin to Atlas", F2), in the
+release that its gate allows; installing the projection advances the revision once (G5.7).
 
 ## 2. Storage: an own table, versions counted within behaviour (decision 1)
 
@@ -103,7 +111,11 @@ insert-only like `admin.checked_workbook` (`0058:237-245`).
 Storage policies for `admin-files` mirror `0048:241-245` for the behaviour folder: lab writers upload
 `<client>/<STDnnn>/behaviour-datasets/<sha256>/behaviour-dataset-v<N>.xlsx` of a live study of that client
 (`admin.is_behaviour_files_path`) and remove such an object while no behaviour version records it
-(`admin.is_referenced_behaviour_file`).
+(`admin.is_referenced_behaviour_file`). No link (G5.6): a restrictive policy on `storage.objects` for signed-in users,
+beside 0006's staff read (unchanged), takes away every signed URL (`storage.object.sign`, `storage.object.sign_many`)
+and listing of a behaviour object, and every read of an object whose versions are all withdrawn or of an archived
+study; the server's authenticated read-back of a fresh upload or of a built or released version stays. Clients and staff
+open versions through Nexo (`nexo_reader`; a withdrawn one only by an audited staff reopen).
 
 ## 3. The build, the attestation and publishing (P3, server side, in the Admin)
 
@@ -158,7 +170,8 @@ is the only statement of which visit each opaque draw id stands for.
 **Attestation (F9).** After it uploads the workbook and reads it back with the same sha256 (as the lipid build does,
 `0058:34-36`), the server records `admin.record_checked_behaviour_workbook(p_user, p_study_id, p_version, p_sha256,
 p_size_bytes, p_manifest jsonb, p_bridge jsonb)` (service role only, as `admin.record_checked_workbook`, `0059:411-412`)
-in **its own table** `admin.checked_behaviour_workbook`. The row binds, for that study, version and caller, the workbook's
+in **its own table** `admin.checked_behaviour_workbook`, with the `storage.objects` id of the object at the version's path
+(it refuses when there is none; publishing and signing accept only that same object, locked, G5.4). The row binds, for that study, version and caller, the workbook's
 sha256 **and** the frozen manifest (stored whole, with its recomputed `manifest_sha256`), the draw and sample counts, and
 the bridge facts (`publication_id`, `written_at`, `atlas_version`, both registry revisions). Before it inserts, it runs
 `admin.behaviour_recheck` (below) over that manifest. A behaviour attestation is never a row of `admin.checked_workbook`,
@@ -180,9 +193,10 @@ p_study_id uuid)` returns the list of problems (codes and draw ids, never a text
 5. **Conditions against the client's codes and terms:** no unit of a manifest condition (the condition, the condition
    without `+`, each part; workbook contract section 6) has the `admin.person_key` (`0061_patient_rule_in_database.sql:74`)
    of one of the client's patient codes or sample patient terms, or equals one of them lower-cased with every character
-   outside `[a-z0-9]` removed. The server's full `carriesCode` scan (`frontends/admin/src/lib/identifier-check.ts:56-61`)
-   runs again before the attestation and before the server calls the signature; this SQL part is what the transaction
-   itself can prove.
+   outside `[a-z0-9]` removed, or is the person of a tube label read in the unit (`P31D7` is patient 31:
+   `admin.behaviour_unit_keys`), which makes it the server's full `carriesCode` scan for a condition unit (G5.5; the
+   parity cases are pinned in both test suites). The server runs `carriesCode` again on codes and terms read fresh right
+   before the attestation and before it calls the signature.
 Nothing in it reads or compares `admin.atlas_registry_revision`: these checks hold whether or not the revision advanced,
 because exclusions, sample and order archiving and pseudonym changes do not advance it (`0055:130-131` locks the visit
 and never updates it). The registry revision is a **build-time freshness gate only** (section 5). A visit that became
@@ -201,13 +215,17 @@ change list (section 7). Any problem: "the study changed since this version was 
 
 `admin.sign_behaviour_dataset(p_behaviour_dataset_id uuid, p_sha256 text, p_note text)`, `SECURITY DEFINER`,
 EXECUTE to `authenticated`:
+0. First it locks what the checks read (G5.4): `admin.patient` and `admin.sample` in SHARE mode (no client code or term
+   appears or changes until it commits), the live release policy and the signer's staff row, then the version, the
+   study (FOR SHARE) and the manifest's rows; publishing takes the same table locks before its study lock.
 1. The caller is an eligible release signer under the current policy, `admin.is_release_signer(auth.uid())`
-   (`0005_wave2.sql:60-65`): the same people who sign lipid datasets. The lipid minimum (`required_signatures`, `>= 2`,
+   (`0005_wave2.sql:60-65`): the same people who sign lipid datasets, Operators the policy lists included; the Admin's
+   Sign action uses the same rule (`frontends/admin/src/lib/release.ts` `isEligibleSigner`). The lipid minimum (`required_signatures`, `>= 2`,
    `0005:38`, `:55-57`) is not read and not changed: a behaviour version needs exactly one signature.
 2. It locks the version (`FOR UPDATE`); the version is `built` and its study is live.
-3. `p_sha256` equals the row's `sha256`: the signer signs the bytes the server re-read from Storage and showed (the
-   server compares the stored object's digest before it calls, as `frontends/admin/src/lib/data/study-datasets.ts:305-306`
-   does for lipid downloads).
+3. `p_sha256` equals the row's `sha256`, and the server's read-back is recorded: within the last ten minutes, for this
+   signer, `admin.record_checked_behaviour_bytes` (service role) found the version's sha256 in the stored object, and that
+   object is still the attested one (G5.4). A direct call without the Admin's read-back is refused.
 4. **Re-check over the frozen manifest (decision 3 as F9 refines it).** It runs `admin.behaviour_recheck` over the
    version's `behaviour_draw` rows, which are the attested manifest (their digest equals `manifest_sha256`): visit
    eligibility, the same facts, the pseudonyms, the client-wide collision check of 0059 and the conditions against the
@@ -372,7 +390,7 @@ reached only through an archived order are left out (answer 5, section 3); the g
 | NEON-16 | Accepted: identifier checks run on condition texts only (section 3; workbook 6). |
 | NEON-17 | Accepted: `draw_order` with a total tie-break (workbook 8). |
 | NEON-18 | Accepted in the workbook (3.6, 3.7); the Admin copies the Atlas's selection by `seq`. |
-| NEON-19 | Accepted: cap 400 and `min_cells` 1 to 1,000 checked before the build (bridge v1.7 A3; F6). |
+| NEON-19 | Accepted: cap 400 and `min_cells` 1 to 10,000 checked before the build (bridge v1.7 A3; G2 replaces F6's 1 to 1,000). |
 | ASTRA-1 | Accepted: the inclusion rule of section 3, cited from `studies.ts:286-315` and `study-view.ts:130-140`, live orders only, one Draws row per distinct eligible visit. |
 | ASTRA-2 | Accepted: `admin.sign_behaviour_dataset` with its own signature table, bound to version, sha256 and manifest, atomic with visibility; `sign_dataset` and the lipid minimum untouched (section 4). |
 | ASTRA-3 | Accepted: `admin.checked_behaviour_workbook`, its own table and recorder; the lipid publisher cannot consume it; privacy re-checked at attestation, publishing and signing (sections 3, 4). |
