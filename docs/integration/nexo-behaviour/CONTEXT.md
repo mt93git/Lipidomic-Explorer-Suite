@@ -104,15 +104,16 @@ ATLAS:
 - Day 0 = first blood sample; the day is the number in the sample code (`app/lib/core/samples.ts:117-123`).
 - No p-values in the Atlas (`compare.ts:7`).
 
-## Dataset kind (phase 1, revised after round 2 decision 1)
+## Dataset kind (phase 1, revised again: decision G1 in P0-ANSWERS.md)
 
-- No column on lipid tables. `nexo_dataset`, `nexo_dataset_for_caller`, `nexo_datasets_for_caller` and
-  `nexo_dataset_reopen` return `dataset_kind` as their last column: the constant `lipidomics` for the order and study
-  branches; phase P3 adds the behaviour branch from the behaviour table. Every existing check, filter and grant is kept.
-- Nexo API: reads `dataset_kind`; missing or `lipidomics` = today's path, untouched; anything else = HTTP 422
-  `{"reason":"kind_not_supported"}` after the client-workspace check, until phase 4. In API and app JSON the field is
-  `datasetKind`; the API session field `kind` (legacy or collab) is never used for it.
-- Nexo app: `datasetKind` on the session and list types; a 422 `kind_not_supported` shows a plain message and opens nothing.
+- No migration in phase 1. The four lipid lookups and their ACLs stay exactly as after 0065.
+- Behaviour datasets get their own lookups in phase P3 (CREATE only, never a DROP of a lipid function).
+- Nexo API: `datasetKind` comes from which lookup answered (lipid lookup = `lipidomics`, behaviour lookup =
+  `behaviour`); a behaviour dataset answers HTTP 422 `{"reason":"kind_not_supported"}` after the client-workspace check
+  until phase 4. `GET /datasets` merges both lists, each under its own cap; the lipid request and response are unchanged.
+  The API session field `kind` (legacy or collab) is never used for this.
+- Nexo app: `datasetKind` on the session and list types (unknown wire values read as `other`); a 422
+  `kind_not_supported` shows a plain message that names no kind and opens nothing.
 
 ## Phases (plan approved for preparation on 2026-12-08)
 
