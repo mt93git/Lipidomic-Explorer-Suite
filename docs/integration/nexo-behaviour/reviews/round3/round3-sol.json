@@ -1,0 +1,133 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 111,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "SOL-1: The specified condition guard still exports subject codes and tokens",
+   "evidence": "The whole-label token match and patientMatchKey equality at lines 111–112 let synthetic Zz901+LTB4 and T7K3QF+PBS pass, even with Zz-901 and T-7K3QF in the source data. The probe also passed a stored subject code DonorStudy because patientMatchKey returns null for letter-only codes. Details accepts these labels and stores their trimmed text (app/lib/addData.ts:975–988,1018–1037; app/lib/core/labNaming.ts:89–93). The same rules pass Behaviour and Phago as condition values despite the explicit ban on assay words at line 584. Lines 102–117 require passing labels to cross verbatim, including into the detail file at lines 735–737."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 233,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "SOL-22: A filmed condition disappears before the filmed-condition count",
+   "evidence": "A credited draw with one ready Control position and one pending LTB4 position reports filmed=1, exported=1, with no loss for the pending condition. Replacing pending LTB4 with a second Control position gives the same bridge rows. Line 65 filters pending runs before line 233 counts conditions, and lines 149–157 provide no reason for that omission. The legacy writer counts both runs by status without their conditions (app/lib/server/registry.ts:353–378), so Admin cannot recover the distinction promised at lines 234–235."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 221,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The fallback requires a setting that may have caused the failure",
+   "evidence": "Lines 167 and 219–225 require the configured integer min_cells even in the mandatory behaviour_failed metadata row. The patient page reads that setting through projectSettings (app/app/patient/[code]/page.tsx:32), whose loader throws on an unreadable, malformed or invalid project file (app/lib/settings/server.ts:28–60). In that case there is no configured value to write. The legacy publisher does not depend on project settings (app/lib/server/registry.ts:623–637), so the fallback at lines 435–444 needs a representable value for this case to keep legacy status publishing."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 208,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The closed loss schema cannot encode one required transition outcome",
+   "evidence": "After expanding the reason list from section 1.6, in-memory SQLite refused window_settings_differ. Lines 156 and 342–349 enumerate the missing-transition reasons without it, and lines 762–765 leave the case open. The required loss cannot be represented by the closed list (followup/nexo-behaviour/P0-ANSWERS.md:157–158)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 439,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "SOL-3 and SOL-5: Export cleanup can escape the status-only fallback",
+   "evidence": "Step 4 also removes the export temporary and journal after catching a write or rename error. It gives no outcome if that cleanup throws. The cited legacy pattern uses throwing rmSync calls and lets their errors reach the outer write_failed handler (app/lib/server/registry.ts:630–652). Applying that pattern skips step 5 and leaves the Admin on the old status despite the promise at lines 465 and 471–475. The fallback needs to survive an error while cleaning up after the original error."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 512,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "SOL-4: Rollback can leave or recreate files the older writer refuses",
+   "evidence": "Step 4 restarts only the app and guards rollback only when the final export exists. An already-running oneshot can retain the switch and publish after cleanup or the guard. The movie watcher alone can run for 40 minutes and publishes during its pass (ops/systemd/behaviour-atlas-movie-watcher.service:12–19; app/scripts/movie-watcher.ts:103–105,125–129). An export temporary or journal alone also trips the older directory guard (app/lib/server/registry.ts:520–528,575–577). The rollback procedure needs to account for in-flight writers and every export filename that prevents legacy publication."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 394,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "SOL-18: The deploy trial can publish to the same destination under a different database lock",
+   "evidence": "start_trial inherits the deployment environment and changes ATLAS_DB to the trial copy. It leaves ATLAS_DATA_DIR, ATLAS_STATUS_PATH and the bridge switches inherited (ops/deploy.sh:81–96). A publishing action in that process can therefore target the live directory through app/lib/server/registryApp.ts:35–37, app/lib/server/tubeCheck.ts:228–240 and app/lib/server/registry.ts:515–518. BEGIN IMMEDIATE locks the trial database, so it cannot serialize that writer with the live database. A pair written entirely by the trial can have matching IDs, and today's Admin reads its legacy counts from the same path (LES frontends/admin/src/lib/data/atlas-status.ts:32–51)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 503,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "The rollout section omits the registry-response compatibility gate",
+   "evidence": "Section 5 gives the file-tolerance sequence but never states the prerequisite for adding a key to atlas_expectations recorded at followup/nexo-behaviour/P0-ANSWERS.md:141–146. On this branch, an extra key makes exactKeys reject the entire answer (app/lib/core/registry.ts:61–66,77–86). The sync can still publish with a fresh written_at while registry_read_at ages, so today's Admin can show fresh-looking counts alongside a stale-registry notice (app/lib/server/registry.ts:1077–1088; LES frontends/admin/src/lib/atlas-status.ts:43–51,70–77)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 480,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "SOL-18: The power-loss guarantee exceeds the directory sync guarantee",
+   "evidence": "The draft promises that each filename will resolve to a complete old or new file after a power cut. The cited syncDir ignores every directory sync error (app/lib/server/registry.ts:663–675). Atomic rename protects readers during replacement. It does not guarantee persistence of the directory entry after power loss when directory fsync fails. The first export has no prior file to recover, and publication_id only checks files the reader can open."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 67,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The assay instructions can strip the tube suffix twice",
+   "evidence": "The draft says to remove the token before calling parseLabFileName. That function already strips the token from its input (app/lib/core/labNaming.ts:62–65). stripTubeToken explicitly documents that two token suffixes make it non-idempotent (app/lib/core/tubeToken.ts:35–44). With two suffixes, applying both strips can classify an upload whose name the normal single-pass parser would refuse."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 251,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "SOL-7: The named clock helpers do not return clock-group identity",
+   "evidence": "recordingClock is private and returns acquisition time and optional sinceFirst (app/lib/exploreData.ts:93–119). minutesSinceFirst constructs the subject/lab-day key internally, then returns only minutes and video count by run (app/lib/core/acquisitionTime.ts:15–20,28–39). Given two offsets, the caller cannot tell whether they came from one group or two. The writer needs the shared group-key calculation as well as the offsets to implement lines 255–257."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 729,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "SOL-23: The cross-check can reject correct counts and intentionally missing matrices",
+   "evidence": "Check B requires exact recovery of integer counts by multiplying patientSeries shares by n. The actual division in app/lib/core/followup.ts:50–55 gives 7/25 × 25 = 7.000000000000001 in Node. sampleTransitions also always returns a matrix for its input (app/lib/core/followup.ts:254–255; app/lib/core/transitions.ts:23–38,53–56), including 25 zeros for no windows, while lines 337–348 require no rows for that missing case. Lines 730–732 provide no expected-difference class for it."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 637,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "SOL-13: The normalization fixture cannot detect token-local normalization",
+   "evidence": "Case 4 says the reference occurs only in other subjects and also occurs in the token's run. If the token's run has the declared reference condition, that condition is present even when baselineOf receives only the token's conditions, so both implementations pass (app/lib/core/compare.ts:534–537). The case does not verify the full-atlas normalization claimed at line 817."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 137,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "SOL-11 and SOL-27: The citation inventory retains stale references",
+   "evidence": "Lines 137–138 and 786–787 omit the actual manual link/unlink calculation at app/lib/addData.ts:1108–1128,1141–1142. app/lib/server/samples.ts:320 is patient-category relabelling. At lines 774–775 the draft says CONTEXT.md:83 still ends the LES reader citation at line 63, but it already ends at line 58. Lines 794–795 likewise call out 1.6 and wells in the phase list, which already says 1.7 and positions (followup/nexo-behaviour/CONTEXT.md:119,124–126)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 208,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The in-memory status DDL accepts rows outside the stated status schema",
+   "evidence": "SQLite 3.54.1 refused the literal SQL at the reason placeholder. With the 21 listed reasons substituted and foreign keys enabled, it accepted two behaviour_meta rows, text in atlas_version and min_cells, fractional cell counts and minutes, and a token declaring one exported condition with two child rows. Those differ from lines 166–174,219–221,228–235 and 249–253. It did refuse the mismatched status child issue and zero-cell row, as lines 194–215 require."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md",
+   "line": 280,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "The in-memory export DDL accepts arbitrary text in provenance and numeric fields",
+   "evidence": "SQLite 3.54.1 accepted duplicate export metadata rows, arbitrary publication_id and missing_measures text, an impossible calendar timestamp, window_frames=5.5, a transition with an illegal condition and count=0.5, cell seq=401 with text in numeric fields, and background seq=2001 with infinite and text coordinates. It refused background state B6. These accepted rows violate the invariants at lines 280–325,368–380 and 449–457. R5 checks used-row cardinality and cell sequence but does not specify numeric or metadata validation. The privacy sweep at lines 678–681 also omits the legitimate missing_measures JSON text, including []."
+  }
+ ]
+}

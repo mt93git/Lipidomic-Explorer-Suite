@@ -253,3 +253,20 @@ guard that plain psql skips, a database-first rollback that breaks lipid lists).
   list's request and response are byte-identical to today.
 - This replaces "the six Nexo lookups gain a behaviour branch plus a constant `dataset_kind` column" in
   `docs/integration/behaviour-admin.md`, and the P1 design in CONTEXT.md.
+
+# Notes for the phase briefs (from the P1 rework, 2026-12-08)
+
+- P3: `api_admin_dataset_allowed` (checkpoint scope, `frontends/nexo-api/datasets.R` and `storage.R:39`) must also ask
+  the behaviour lookups. Optional: the Admin's "Open in Nexo" link may carry a kind hint to avoid the extra lookup on
+  behaviour opens; the lookup that answers still decides.
+- P4: the collaboration sidecar treats any error from `/datasets/sessions`, the 422 included, as a generic failure
+  (`frontends/nexo-collab/src/engine.mjs:102`); handle `kind_not_supported` and, from P4 on, behaviour sessions.
+- P3: behaviour files need their own Storage predicates and policies (`admin.is_nexo_behaviour_object`,
+  `admin.is_nexo_behaviour_reopen_object`), because the lipid predicates stay unchanged. Accepted as named in
+  `behaviour-admin.md` section 6.
+- P4: the collaboration sidecar authorises only through `nexo_dataset_for_caller` (`frontends/nexo-collab/src/auth.mjs:130`);
+  it must also ask the behaviour lookup for behaviour projects.
+- Round 2 answer 1 ("the four functions return `dataset_kind`") is superseded by G1.
+- P3: in `GET /datasets`, a failing behaviour list must not hide the lipid list: skip the failing non-lipid list, keep
+  the lipid rows, and report the gap; a failing lipid list fails the route as today. The API's internal 422 message
+  ("not a lipidomics dataset") is never shown to people (Nexo shows its own plain sentence); leave it or neutralise it in P4.

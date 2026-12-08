@@ -1,0 +1,157 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 173,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Bridge does not export transition window size or smoothing flag required by P0-ANSWERS.md for workbook Provenance",
+   "evidence": "docs/integration/nexo-behaviour/P0-ANSWERS.md:30 binds Provenance to carry the transition window size and whether smoothing was on (windows.*, transitions.ts:18-19). Neither behaviour_meta (docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:143-149) nor behaviour_export.sqlite meta (:173-180) has columns for them, and R1 (:292-294) forbids Admin from opening the Atlas database, so Admin cannot populate those Provenance keys or the mandatory window-vs-track note on Level 1 and Level 3 switches plots."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 219,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Bridge F3 omits 25 transition rows while keeping the sample, contradicting workbook's strict 25-row Transitions invariant",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:219-221, :381 (F3), and :417 (test 10) omit only the 25 transition rows of a (token, condition) when a window state is outside B1..B5 while keeping its tube_behaviour and cells rows, expecting Admin to show 'transitions unavailable'. In contrast, docs/integration/behaviour-dataset.md:96-97, :142, :172 and tests/fixtures/behaviour-dataset-v1/check.mjs:165 require exactly 25 non-negative integer Transitions rows per Samples row (transitions_rows) with no way to represent unavailable transitions; padding with 25 zeros would fabricate zero switches instead of missing/corrupt data."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 77,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "condition character set and max length directly contradict between Bridge and Workbook",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:63 keeps non-control conditions as stored in the Atlas and :349 allows ^[A-Za-z0-9+ _.-]{1,40}$ (spaces, underscores, dots, hyphens, up to 40 chars; :418 tests 41). docs/integration/behaviour-dataset.md:77, :168, :203 and tests/fixtures/behaviour-dataset-v1/check.mjs:40, :128 allow only ^[A-Za-z0-9+]{1,30}$ (copied from db/admin/migrations/0065_visit_conditions.sql:21-22 for tube labels). Any Atlas condition such as IL-8, fMLP 100nM, or LPS_10 crosses the bridge legally and then blocks P3 publication and fails P4 validation."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 144,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Workbook contract and check.mjs do not enforce UNIQUE (patient, day) for non-empty days",
+   "evidence": "docs/integration/behaviour-dataset.md:144, :164 and tests/fixtures/behaviour-dataset-v1/check.mjs:132-138 enforce uniqueness of (draw_id, condition) and consistency within draw_id, but never forbid two distinct draw_ids of the same patient carrying the same non-empty day (unlike db/admin/migrations/0043_followup_study.sql:75 UNIQUE (patient_id, day) and docs/integration/admin-atlas-bridge.md:12). Duplicate (patient, day) draws pass all section 5 checks yet break Level 2 ('each patient counts once' at the first day) and make Level 3 trajectories and change-from-D0 ambiguous."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 146,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Statistical selection rules are undefined for empty-day draws and multi-visit paired condition responses",
+   "evidence": "Empty day is permitted (docs/integration/behaviour-dataset.md:76, :200; docs/integration/admin-atlas-bridge.md:14-17, :53-54 allows Atlas requests with no day, including healthy donors, and multiple pending-day visits per patient). Neither draft states whether empty-day draws enter or stay out of Level 2 ('first day that has the condition', :146-147, :265; atlas-CONTRACT-1.6-behaviour.md:330-332) or Level 3 trajectories/day medians/change from D0: using section 8's 'day empty last' sort (:232) guesses day order, while silently dropping undated draws can drop undated Healthy donors from 'difference from healthy donors'. Additionally, for Level 2 'response to the condition within a draw', :146-147 does not specify how one draw per patient is chosen across multiple visits (e.g. PX-12 in tests/fixtures/behaviour-dataset-v1/generate.mjs:84 has D0 single-condition and D2/D5 paired) — it must specify one draw per patient (first known day with both conditions in the same draw_id), never multiple visits per patient."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 125,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Validation errors echo raw offending cell values before the privacy scan, risking PII/token leakage in 422 responses",
+   "evidence": "docs/integration/behaviour-dataset.md:152 designates check.mjs as implementing all section 5 reader checks, and :215 returns the first failure as HTTP 422 dataset_invalid with a message naming sheet and row without forbidding cell values. tests/fixtures/behaviour-dataset-v1/check.mjs:103-109, :121-136, :155, :169-170, :183, :187 echo raw values (s.patient, s.condition, s.group, s.sample_id, s.draw_id, Provenance values) before the redacted leak_* scan runs at :204-207. If a patient code, MRN, tube token, date, or file name lands in patient/condition/draw_id, a P4 reader stopping on the first failure will echo that sensitive text back to a client."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 46,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Privacy scan LEAKS misses MRNs, underscore-delimited dates, slash/dot dates, and lowercase/4-digit sample codes; bridge guard misses tokens, filenames, and subject/sample codes",
+   "evidence": "docs/integration/behaviour-dataset.md:201-203 adopts check.mjs LEAKS (tests/fixtures/behaviour-dataset-v1/check.mjs:46-53) as P3's privacy blocker, but: (1) LEAKS has no MRN check (looksLikeRecordNumber / admin.looks_like_mrn, frontends/admin/src/lib/atlas-file-name.ts:20-22), so '12345678' in condition passes both CONDITION (:40) and LEAKS; (2) date (:48) uses \\b...\\b, which fails adjacent to '_' (a word char in JS) so '20990301_P91' (the Atlas movie filename prefix at docs/integration/admin-atlas-bridge.md:86) is missed, and slash/dot dates (compare db/admin/migrations/0043_followup_study.sql:47) are missed; (3) sample_code (:50) uses \\b[A-Z]{2,5}[0-9]{2,4}-S[0-9]{3}\\b, missing '_' boundaries, lowercase, and 4+-digit sample numbers (compare frontends/admin/src/lib/identifier-check.ts:63). On the bridge side, atlas-CONTRACT-1.6-behaviour.md:344-346 promises subject codes, sample codes, and file names never cross, yet the writer guard on condition (:349-351) checks only ^[A-Za-z0-9+ _.-]{1,40}$ and looksLikeMrn, letting tube tokens, '.nd2' filenames, sample codes, and the run's own subject_code cross."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 117,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Bridge contract still exports and tests cells = 0 rows, contradicting P0-ANSWERS.md",
+   "evidence": "docs/integration/nexo-behaviour/P0-ANSWERS.md:25-26 states 'A condition with 0 cells is not exported (the Atlas gives no point for n = 0, followup.ts:68-70)'. However, docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:117-118 ('A row with cells = 0 is kept'), :327 (R11), and :419 (test 12: 'cells = 0: row kept with zeros, 25 zero transitions') still mandate exporting cells = 0 rows. Both sides must align on where cells = 0 is excluded (P2 export vs P3 workbook filter) and enforce cells >= 1 in the workbook so count / cells (behaviour-dataset.md:89) never yields 0/0."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 61,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Mapping of Admin's 'Vehicle' condition to 'Control' is unspecified and ambiguous in Bridge contract",
+   "evidence": "docs/integration/nexo-behaviour/P0-ANSWERS.md:44-46 establishes Control (via withFollowupControls) as the workbook's reference condition instead of Vehicle. Yet docs/integration/admin-atlas-bridge.md:87 and db/admin/migrations/0065_visit_conditions.sql:2 prescribe 'Vehicle' in Admin movie filenames and tube labels (e.g. 20990301_P91_Behaviour_Vehicle_TL0259_T-7K3QF.nd2), while atlas-CONTRACT-1.6-behaviour.md:61-62 lists isFollowupControl as matching 'the atlas reference condition, PBS, Control or a watcher control label' without naming Vehicle, and :402 (test 1) tests 'Vehicle' and 'LTB4' without stating whether Vehicle maps to Control. If Vehicle is not mapped to Control, Admin-named movies split the control arm into Vehicle vs Control and break Level 2 within-draw paired response plots."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 241,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Workbook 200 MB size limit exceeds Nexo API's hard 90 MiB download limit",
+   "evidence": "docs/integration/behaviour-dataset.md:241-242 and tests/fixtures/behaviour-dataset-v1/check.mjs:44 set the workbook file size bound at 200 MB. However, frontends/nexo-api/datasets.R:259, :333, and :512 hard-cap workbook downloads from Admin Storage and multipart uploads at 90 * 1024^2 bytes (90 MiB, ~94.37 MB). A published behaviour workbook between 90 MiB and 200 MB would pass Admin's build check and then fail in Nexo API with HTTP 503 admin_datasets_unavailable (datasets.R:274, :323-325)."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 108,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Group label extensibility contradicts between Bridge R10 (open letters+spaces) and Workbook/P0-ANSWERS (closed 7-label list)",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:108-110 claims a group added to Atlas DISEASES 'needs no contract change' and :323-326 (R10) tells Admin to accept any label <= 40 chars of letters and spaces (and silently refuse+count others; its admin.looks_like_mrn check is vacuous on letters+spaces, and a future label with digits/hyphens like COVID-19 would fail R10 anyway). Conversely, docs/integration/behaviour-dataset.md:166, :202-203, :254-255 and P0-ANSWERS.md:13-15 enforce a fixed closed list of seven labels where any other value blocks the build, fails Nexo validation, and requires dataset_format = 2."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 57,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "atlas_version type and meaning mismatch between Bridge (integer id, labels forbidden) and Workbook (text string)",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:100, :144, :176, :341 export atlas_version as an INTEGER (atlas_versions.id) and :347 explicitly forbids version labels ('Never crosses: ... version labels'). docs/integration/behaviour-dataset.md:57 defines Provenance.atlas_version as text (1-64 chars), :40-41 says integers are numeric cells rather than text strings, tests/fixtures/behaviour-dataset-v1/check.mjs:105 rejects numeric cells (typeof P.atlas_version !== 'string'), and generate.mjs:181 writes a label 'synthetic-atlas-1'."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 61,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "built_at forbids fractional seconds whereas Bridge meta.written_at uses general ISO 8601 UTC",
+   "evidence": "docs/integration/behaviour-dataset.md:61 and tests/fixtures/behaviour-dataset-v1/check.mjs:109 require Provenance.built_at to match ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ (no fractional seconds). docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:175 and docs/integration/admin-atlas-bridge.md:76 specify only 'ISO 8601 UTC', and frontends/admin/src/lib/atlas-status.ts:20 explicitly allows fractional seconds (as Node's Date.prototype.toISOString() emits '.SSSZ'). Copying meta.written_at directly into built_at will fail provenance_value unless both contracts agree on whole-second formatting or fractional seconds."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 179,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Workbook silently drops bridge fields missing_measures, movies, rows_omitted, and groups_mixed; unkeyed global counters hide per-study data loss",
+   "evidence": "Four bridge fields are silently dropped by docs/integration/behaviour-dataset.md:51-62, :70-81: (1) behaviour_export.meta.missing_measures (atlas-CONTRACT-1.6-behaviour.md:179, :231-232), so Nexo cannot distinguish a measure undeclared by the active atlas version from an all-empty measure in Level 1 plots; (2) tube_behaviour.movies (:96), dropped from Samples without documenting whether only wells crosses; (3) behaviour_meta.rows_omitted and groups_mixed (:147-148), neither gated by R5 (:302-306) nor carried in Provenance, and because they are global unkeyed counts across the whole Atlas rather than per-token flags, Admin cannot tell if a visit of the study being published silently lost a condition (F2/F4), lost transitions (F3), or had mixed diagnoses downgraded to Diagnosis pending (F5)."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 217,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Mapping row_sum = 0 transition rows to probability 0 biases Level 2 medians and produces non-unit rows",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:217 states 'the Admin derives row probabilities as transitionMatrix does (row sum > 0, else 0)' (also misattributing plot derivation to Admin instead of Nexo, since behaviour-dataset.md:104 stores raw counts). When a sample has zero windows starting in a state (row_sum = 0), conditional transition probabilities are undefined (0/0), not 0; substituting 0 produces a row summing to 0 and, if fed into Level 2 'Per-patient matrices -> median and range per cell of the matrix' (behaviour-dataset.md:267, which also omits whether counts or row probabilities are summarized), pulls group medians artificially toward 0."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 195,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Running identifierHits unmodified on behaviour sheets false-positive blocks clients with valid bridge codes S-001, B-1..B-5, or DR-001",
+   "evidence": "docs/integration/behaviour-dataset.md:195-198 specifies running identifierHits (frontends/admin/src/lib/identifier-check.ts:88, :145-152) on every text cell of behaviour sheets with no exceptions. In frontends/admin/src/lib/sample-label.ts:58-61, :68-83, :93-100 and identifier-check.ts:38-42, :56-61, personKey('S-001') === personKey('S001') === 's-001', personKey('B-1') === personKey('B1') === 'b-1', and personKey('DR-001') === personKey('DR001') === 'dr-001', and all three are legal Atlas bridge codes under db/admin/migrations/0051_atlas_bridge.sql:54. Any client with a patient coded S-001, B-1..B-5, or DR-001 would be permanently blocked from publishing behaviour datasets; P3 must also pass orderCodes: [] so sampleCodePattern (identifier-check.ts:62-63) does not strip forbidden <order>-S<nnn> codes."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 232,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Deterministic Samples ordering is circular for multiple empty-day draws per patient, and generate.mjs uses localeCompare",
+   "evidence": "docs/integration/behaviour-dataset.md:232-233 orders Samples by 'patient number, then day (empty last), then draw_id, then condition' while stating 'draw_id numbers the draws in the same order'. When one patient has two or more pending-day draws (permitted by db/admin/migrations/0051_atlas_bridge.sql:75 and docs/integration/admin-atlas-bridge.md:16-17), sorting by draw_id to assign draw_id is circular and needs a deterministic tie-breaker (e.g. received_on or tube_token). In addition, tests/fixtures/behaviour-dataset-v1/generate.mjs:116 uses a.patient.localeCompare(b.patient, 'en') (lexicographic: puts PX-100 before PX-20, violating numeric patient order) and localeCompare on condition/draw_id instead of code-point order."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 196,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Cell subsample ordering, 0-based vs 1-based seq, and atlas_background edge cases are misaligned or unspecified",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:196, :223-226 orders tracks by tracks.id and writes 0-based cells.seq (seq >= 0), whereas docs/integration/behaviour-dataset.md:117, :135-136 and tests/fixtures/behaviour-dataset-v1/check.mjs:186 specify ordering by '(run, cell id)' and 1-based cell_seq (1..k). Similarly, for atlas_background(seq, behaviour, umap_x, umap_y) added by P0-ANSWERS.md:55-58, neither draft yet specifies filtering out NULL/non-finite umap_x/umap_y (allowed on tracks at atlas-CONTRACT-1.6-behaviour.md:228) or excluded/non-B1..B5 tracks before evenSubsample, whether atlas_background coordinates are rounded to 3 decimals like cells (P0-ANSWERS.md:23), 0-based vs 1-based seq, or the 6th sheet's exact name/order."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 145,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Bridge DDL lacks CHECK (>= 1) on min_cells and cells_cap required by the Workbook",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md:145 (behaviour_meta.min_cells) and :177 (behaviour_export.sqlite meta.cells_cap) declare INTEGER NOT NULL without CHECK (... >= 1), whereas docs/integration/behaviour-dataset.md:59-60 and tests/fixtures/behaviour-dataset-v1/check.mjs:107-108 reject cells_per_sample_cap < 1 or min_cells_default < 1."
+  }
+ ]
+}

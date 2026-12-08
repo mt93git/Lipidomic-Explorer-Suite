@@ -1,0 +1,125 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 74,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "bridge_publication_id format and Admin SQL uuid type contradict Atlas 1.7's 32-hex publication_id and break the fixture",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:165,432 and binding docs/integration/nexo-behaviour/P0-ANSWERS.md:169-170 define publication_id as 32 lowercase hex characters without dashes (CHECK (length(publication_id) = 32 AND publication_id NOT GLOB '*[^0-9a-f]*')). In contrast, docs/integration/behaviour-dataset.md:74 (and :246, :404) requires a 36-character lowercase UUID (8-4-4-4-12), tests/fixtures/behaviour-dataset-v1/generate.mjs:203 writes a dashed UUID into bridge-input.json and behaviour-dataset-v1.xlsx, and tests/fixtures/behaviour-dataset-v1/check.mjs:53,168 rejects dashless 32-hex ids (provenance_value). Additionally, docs/integration/behaviour-admin.md:61 declares admin.behaviour_dataset.bridge_publication_id as PostgreSQL uuid, which always outputs 36-character dashed text on read-back instead of 32-hex (must be text with ^[0-9a-f]{32}$), and docs/integration/admin-atlas-bridge.md:147-148,155 omits the format."
+  },
+  {
+   "file": "docs/integration/admin-atlas-bridge.md",
+   "line": 143,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Status-file schema and per-token loss model (NEON-14) contradict between Atlas 1.7 and Admin/Workbook/Fixture",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:164-212,264 adds four tables to registry_status.sqlite: behaviour_meta, behaviour_token(token, issue, status, group_label, conditions_filmed, conditions_exported) with no group_status or withheld column and CHECK ((status = 'exported') = (group_label IS NOT NULL)) (:181), tube_behaviour with no atlas_version column (:264: 'it is not repeated per row'), and a fourth table behaviour_loss(token, issue, reason, n) holding all per-token reason codes (:147-157). In contrast, docs/integration/admin-atlas-bridge.md:143-147,158 lists only three tables (omitting behaviour_loss and behaviour_token.status), invents group_status and withheld columns on the per-token table, and requires checking atlas_version 'in every row used' (:158). Likewise, tests/fixtures/behaviour-dataset-v1/generate.mjs:129,172, bridge-input.json, and README.md:62 (which behaviour-dataset.md:320 and behaviour-admin.md:258 bind P3's build test to) omit status, conditions_exported, and behaviour_loss, set a non-null group on a withheld token (violating atlas-CONTRACT-1.7-behaviour.md:181), and use the nonexistent code 'spans_samples' instead of samples_differ/sample_partial (:149). NEON-14 (behaviour-dataset.md:430, behaviour-admin.md:293) is also undelivered across the boundary: (1) Samples.group_status ('single'/'mixed', behaviour-dataset.md:99) has no derivation rule from behaviour_loss and no mapping for group_not_rule_derived or group_not_in_contract (which also set Diagnosis pending at atlas-CONTRACT-1.7-behaviour.md:130-139,152); (2) a token whose filmed conditions were all withheld or had 0 cells gets status = 'nothing' with 0 tube_behaviour rows (atlas-CONTRACT-1.7-behaviour.md:232), so behaviour-dataset.md:83, behaviour-admin.md:123-125, and generate.mjs:233-234 treat it as 'no behaviour yet', emitting neither a Samples row nor incrementing Provenance.draws_withheld."
+  },
+  {
+   "file": "docs/integration/admin-atlas-bridge.md",
+   "line": 149,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "behaviour_export.sqlite meta contradicts on smoothing type, column names, and missing_measures ordering (NEON-1)",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:280-293,331-332 defines behaviour_export.sqlite meta with window_frames (INTEGER >= 3 odd), smoothing (INTEGER IN (0, 1)), registry_revision, background_status, and missing_measures as a JSON array string ('[]') with no ordering requirement (:292,368). In contrast, docs/integration/admin-atlas-bridge.md:148-149 states behaviour_export.sqlite meta carries smoothing as text 'on' or 'off', omits the SQLite column names window_frames and smoothing and omits registry_revision, and neither admin-atlas-bridge.md nor behaviour-admin.md specifies mapping 0/1 to off/on or parsing and sorting the missing_measures JSON array. tests/fixtures/behaviour-dataset-v1/generate.mjs:213-214, bridge-input.json, and check.mjs:331 also use workbook names/types (transition_window_frames, transition_smoothing: 'on') in bridge.export_meta instead of Atlas 1.7's window_frames and smoothing: 1, and behaviour-dataset.md:82 / check.mjs:177-178 fail (provenance_value) if missing_measures is not in Atlas MEASURES order. NEON-1 (behaviour-dataset.md:417, behaviour-admin.md:280) therefore fails at the SQLite-to-Admin boundary."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 288,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "background_status = 'withheld' is ignored by R5, Admin, and Workbook, turning non-B1..B5 background corruption into a silent drop (NEON-18)",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:288,378-380 adds meta.background_status IN ('ok', 'none', 'withheld') and writes 0 rows to atlas_background with background_status = 'withheld' when any atlas-origin background track has a state outside B1..B5 ('never a silent drop'). However, R5 (atlas-CONTRACT-1.7-behaviour.md:539-545), docs/integration/admin-atlas-bridge.md:148-152,172-181, docs/integration/behaviour-admin.md, docs/integration/behaviour-dataset.md:165-177,229, and tests/fixtures/behaviour-dataset-v1/check.mjs:290-297 never read or validate background_status, and check.mjs:291 accepts 0 Background rows (0 <= bg.length <= 2000). A withheld corrupt background therefore silently publishes a valid workbook with an empty Background sheet, indistinguishable from 'none'."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 108,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Atlas 1.7 omits the 'at least one letter' condition rule required by Workbook and Admin, breaking NEON-3",
+   "evidence": "docs/integration/behaviour-dataset.md:101,222,252, docs/integration/admin-atlas-bridge.md:177, and tests/fixtures/behaviour-dataset-v1/check.mjs:70 require every condition to contain at least one ASCII letter (/[A-Za-z]/) so bare numbers cannot match legacy numeric patient codes ignored by frontends/admin/src/lib/identifier-check.ts:37-42. docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:108-114,188 enforces ^[A-Za-z0-9+]{1,30}$, 6+ digits (condition_digits), condition_date, condition_token, condition_code (only catching numbers matching an Atlas subject), and condition_group_word, without requiring a letter — yet :116-117 asserts 'a bridge condition is always valid in the workbook's condition column' and :836 marks NEON-3 fixed. Any digit/'+'-only condition (e.g. '100' or '10+50') not equal to an Atlas subject crosses the bridge legally, then blocks P3 publication and fails P4 condition_text."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 111,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Bridge condition privacy guards check whole-string equality only, allowing '+'-combined subject codes, subject+day codes, and tokens to cross (NEON-7)",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:108,657 permits '+' inside conditions (e.g. LPS+Vehicle). However, :111 (condition_token) tests only whether the entire upper-cased label equals T plus five token characters, :112 (condition_code) tests only whether the entire label's patientMatchKey equals a runs.subject_code or samples.subject_code, and :113 (condition_group_word) also tests whole-string equality only. Consequently, '+'-combined strings such as LTB4+T7K3QF, LTB4+Zz901, or SevereSepsis+LTB4 bypass those checks, and hyphenless subject+day codes such as Zz901D5 or P91D2 match ^[A-Za-z0-9+]{1,30}$ (unlike hyphenated Zz-901-D5 in test 11 at :654) while having a different patientMatchKey from Zz-901/P-91 (bypassing condition_code whenever not present in samples.sample_code). Such labels cross into both SQLite bridge files, and if the subject belongs to another client or an unlinked Atlas run not in this client's admin.patient, Admin's carriesCode will not catch them either, exposing codes or hyphenless tokens in published workbooks (NEON-7 at :840 not delivered)."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 363,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Atlas cells allows a single NULL/non-finite UMAP coordinate while Workbook strictly requires both or neither (NEON-18)",
+   "evidence": "docs/integration/behaviour-dataset.md:148,228 and tests/fixtures/behaviour-dataset-v1/check.mjs:269 enforce that Cells.umap_x and Cells.umap_y are both finite or both empty (umap check), and P3 copies cell values as received (behaviour-dataset.md:162,316). However, docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:311-312,363-365 defines umap_x REAL, umap_y REAL with no CHECK ((umap_x IS NULL) = (umap_y IS NULL)) and sets each coordinate independently to NULL when stored NULL or non-finite without clearing its paired coordinate. Any track with one finite and one NULL/non-finite coordinate passes Atlas 1.7 DDL and then fails P3 build and P4 validation."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 144,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "publish_behaviour_dataset gates eligibility-digest verification on atlas_registry_revision advancing, letting excluded or study-removed visits publish",
+   "evidence": "docs/integration/behaviour-admin.md:144-146 specifies that admin.publish_behaviour_dataset refuses 'a p_admin_registry_revision older than the current revision when the visits' eligibility digest no longer matches'. In db/admin/migrations/0051_atlas_bridge.sql:537-545, admin.atlas_registry_revision is bumped only by admin.visit writes and specific admin.patient/admin.client updates. Recording an Atlas exclusion in admin.visit_atlas_exclusion (db/admin/migrations/0055_tube_exclusion_lipidomics.sql:130-148 explicitly locks but never updates admin.visit), archiving or unlinking an admin.sample, archiving or moving an admin.\"order\", or changing admin.client_pseudonym does not bump atlas_registry_revision. If any of these happens between behaviour_build_snapshot and publish_behaviour_dataset, p_admin_registry_revision still equals the current revision, bypassing the digest refusal and publishing a built version containing an excluded or out-of-study visit. publish_behaviour_dataset must refuse unconditionally whenever the recomputed eligibility digest differs from p_eligibility_digest."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 159,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Deferred sign_behaviour_dataset omits the client-wide pseudonym collision re-check before releasing to clients",
+   "evidence": "docs/integration/behaviour-admin.md:133-138 runs the SQL client-wide pseudonym collision check (db/admin/migrations/0059_client_publication_checks.sql:378-404, checking all admin.patient.code and admin.sample.patient_term of the client) only at build/attestation (record_checked_behaviour_workbook), which creates a staff-only built version. When admin.sign_behaviour_dataset (behaviour-admin.md:150-171) later grants client visibility (status = 'released'), step 4 (:159-166) recomputes behaviour_eligibility_digest over only the version's own behaviour_draw visits and never re-checks client-wide pseudonym collisions. Because intake never refuses a patient code or sample term spelling PX-NN (frontends/admin/src/lib/pseudonym.ts:73-75), any colliding patient or sample registered for the client between build and deferred signing escapes both checks and is released to the client."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 68,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Workbook section 5/6 and check.mjs omit raw-control refusal (NEON-9), hyphenless tokens, 6-digit dates, and group words, and narrow MONTH_DATE (NEON-7)",
+   "evidence": "docs/integration/admin-atlas-bridge.md:178-179 and docs/integration/behaviour-admin.md:288 (NEON-9 disposition) state the build refuses raw control labels (Vehicle, PBS) citing workbook 3.2, yet docs/integration/behaviour-dataset.md:101,222,251-258 and tests/fixtures/behaviour-dataset-v1/check.mjs:70 accept Vehicle, PBS, and lowercase control (and admin-atlas-bridge.md:178 omits case-insensitive refusal of control/vehicle/pbs, which would split the control arm and break within-draw pairing against Control). In addition, behaviour-dataset.md:222 and check.mjs:68-70 omit hyphenless tube tokens (T7K3QF, listed only for P3 build at :254 while check.mjs:398 checks only hyphenated T-[...]{5}), omit condition_group_word (SevereSepsis, atlas-CONTRACT-1.7-behaviour.md:113 and P0-ANSWERS.md:160), check 7+ digits instead of Atlas's 6+ digits (atlas-CONTRACT-1.7-behaviour.md:109, missing e.g. D990301), and check.mjs:69 MONTH_DATE misses letter-prefixed dates (A01Mar2099) and month+4-digit-year dates (Mar2099) blocked by atlas-CONTRACT-1.7-behaviour.md:110."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 120,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Reference validator echoes untrusted core.xml tag names (NEON-6) and leaves XML metadata leak paths unchecked",
+   "evidence": "docs/integration/behaviour-dataset.md:292-294 (decision 27, NEON-6 at :422) forbids repeating anything read from the workbook in error messages, yet tests/fixtures/behaviour-dataset-v1/check.mjs:122 interpolates tag directly from docProps/core.xml ('docProps/core.xml ${tag}'). Furthermore, the regex at check.mjs:120 matches only <[a-zA-Z]+:[a-zA-Z]+> elements in core.xml (ignoring non-namespaced elements, digits/hyphens in tag names, XML attributes, and comments), and :125-127 inspects only Company, Manager, HyperlinkBase, and <vt:lpstr> in docProps/app.xml (ignoring <Application>, <Template>, etc. where codes, dates, or file names could be placed)."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 354,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Level 3 day-median grouping/Diagnosis-pending exclusion and Level 1 single-cell measure summaries are undefined, and section 11 still states the reversed n = 2 rule",
+   "evidence": "docs/integration/behaviour-dataset.md:362 defines Level 3 'day medians over the patients with that day' without stating whether day medians are stratified by group and exclude Diagnosis pending draws (such as fixture PX-19 D2, which is Diagnosis pending while PX-19 D0 is Septic shock, README.md:48-49) or pooled across groups (which would clinically mix diagnosis groups and leak Diagnosis pending into summaries), nor whether day medians apply to shares, change-from-D0, or both. Similarly, :364 ('median and range of the selected cells') does not specify the output when a behaviour has 1 cell (e.g. fixture PX-07 D5 TL0259, README.md:54) or 0 non-empty values for a measure. Additionally, :354-356 still states 'no median or range' for fewer than 3 patients, contradicting binding docs/integration/nexo-behaviour/P0-ANSWERS.md:172-174 ('a median and range are shown from 2 subjects; below 3 subjects the plot carries the Atlas's \"too small\" note; one subject shows the point only')."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 531,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Atlas R2/R10 ('refuse the token') contradicts Admin bridge v1.7 ('build is blocked, nothing is published') on invalid group or issue mismatch",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:531 (R2) says a behaviour row whose issue differs from behaviour_token or tube_status 'makes the build refuse the token', and :554-555 (R10) says a group label outside the seven 'refuses the token'. In contrast, docs/integration/admin-atlas-bridge.md:172-176 states that the entire build is blocked and nothing is published. Silently omitting an affected draw versus blocking the study build are conflicting clinical behaviours; both documents should agree on blocking the build."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 78,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "min_cells_default (<= 400) and conditions_filmed (<= 99) upper bounds contradict Atlas 1.7 DDL (NEON-19)",
+   "evidence": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:167 enforces CHECK (min_cells >= 1) with no upper bound, whereas docs/integration/behaviour-dataset.md:78 and tests/fixtures/behaviour-dataset-v1/check.mjs:172 reject min_cells_default > 400 (conflating the pre-cap low-sample threshold with cells_per_sample_cap = 400), and docs/integration/admin-atlas-bridge.md:174 omits any upper-bound check on min_cells. Likewise, atlas-CONTRACT-1.7-behaviour.md:178 enforces conditions_filmed >= 0 with no upper bound, while behaviour-dataset.md:102 and check.mjs:201 reject conditions_filmed > 99."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 214,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "admin.nexo_dataset, admin.nexo_datasets_for_caller, and admin.is_nexo_object omit the live-study check enforced by nexo_dataset_for_caller",
+   "evidence": "docs/integration/behaviour-admin.md:215 requires 'Study live' (s.archived_at IS NULL, matching db/admin/migrations/0058_client_pseudonym.sql:505) for admin.nexo_dataset_for_caller, whereas :214 (admin.nexo_dataset), :216 (admin.nexo_datasets_for_caller; contrast o.archived_at IS NULL at 0058:521), and :218 (admin.is_nexo_object) omit s.archived_at IS NULL. Archiving a study therefore leaves its behaviour versions listed in Nexo and downloadable by nexo_reader even though nexo_dataset_for_caller refuses them."
+  }
+ ]
+}
