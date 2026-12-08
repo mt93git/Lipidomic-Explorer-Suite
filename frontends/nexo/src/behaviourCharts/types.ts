@@ -14,25 +14,31 @@ export type BackgroundStatus = 'ok' | 'none' | 'withheld' | (string & {});
 export interface BehaviourDay { label: string; day: number }
 
 /** GET /sessions/{id}/behaviour/summary */
+/** One draw of the summary's `drawList` (an addition of the API beyond the interface, reported in P4). */
+export interface DrawInfo { drawId: string; patient: string; group: string; day: number | null; drawOrder: number; status: string }
+/** One sample of the summary's `sampleList`. */
+export interface SampleInfo { sampleId: string; drawId: string; patient: string; condition: string }
 export interface BehaviourSummary {
   datasetKind: 'behaviour'; draws: number; samples: number; subjects: number; cells: number;
   conditions: string[]; groups: string[]; days: BehaviourDay[]; minCells: number; backgroundStatus: BackgroundStatus;
   windowFrames: number | null; smoothing: 'on' | 'off'; measureUnits: string | null; missingMeasures: string[];
   /** The group the difference-from-donors plot subtracts (amendment after P5a: "Healthy donor"). */
   referenceGroup: string;
+  drawList?: DrawInfo[]; sampleList?: SampleInfo[];
 }
 
 /** What became of a patient's numbered day (level visit, amendment after the P5a review): `exported` has counts;
  *  `withheld` and `nothing` are "no behaviour" with their reasons; `absent` is a missing visit. */
 export type VisitStatus = 'exported' | 'withheld' | 'nothing' | 'absent';
-/** POST /sessions/{id}/behaviour/mix: one row per condition (level sample), per group (level group, `n` = subjects,
- *  `counts` summed over the subjects' first draws so `counts / cells` is the pooled share; the Diagnosis pending row
- *  keeps its `n`) or per numbered day of one patient (level visit, key = day label, with `status` and `reasons`, the
- *  closed-list codes of the Draws sheet). `counts` are cells in B1..B5; `counts` and `cells` are null unless the visit
- *  row is `exported`. */
+/** POST /sessions/{id}/behaviour/mix: one row per condition (level sample), per group (level group) or per numbered day
+ *  of one patient (level visit, key = day label, with `status` and `reasons`, the closed-list codes of the Draws sheet).
+ *  Sample and visit rows carry `counts` (cells in B1..B5; `counts` and `cells` null unless the visit row is `exported`).
+ *  Group rows (interface correction after P4) carry `shares`, the mean over the group's subjects of each subject's
+ *  pooled share in the first draw with the condition, `n` (subjects), `cells` (total, for information) and
+ *  `counts: null`: each patient counts once, never pooled counts. The Diagnosis pending row keeps its `n`. */
 export interface MixRow {
-  key: string; label: string; counts: number[] | null; cells: number | null; low: boolean; n?: number;
-  status?: VisitStatus; reasons?: string[];
+  key: string; label: string; counts: number[] | null; cells: number | null; low: boolean | null; n?: number;
+  shares?: number[] | null; status?: VisitStatus; reasons?: string[]; drawId?: string; day?: number | null;
 }
 export interface MixAnswer { rows: MixRow[] }
 
@@ -52,6 +58,11 @@ export interface BehaviourPair {
 export interface PairSummary { n: number; median: number | null; min: number | null; max: number | null; note: string | null }
 /** `summary` covers every pair; `summaries` one per group (key = group). */
 export interface PairsAnswer { pairs: BehaviourPair[]; summary: PairSummary; summaries: SummaryRow[] }
+/** GET /sessions/{id}/behaviour/quality (positionsAgree is empty in workbook v1, with its note: correction after P4). */
+export interface QualityAnswer {
+  cellsPerSample: {sampleId: string; cells: number; low: boolean}[]; positionsAgree: {sampleId: string; maxGapPoints: number}[];
+  positionsAgreeNote?: string | null; minutes: {sampleId: string; condition: string; minutes: number | null}[];
+}
 
 /** POST /sessions/{id}/behaviour/transitions: `counts[from][to]`, B1..B5 row-major; null when `missing`. */
 export interface TransitionItem { drawId: string; day: number | null; status: 'ok' | 'missing'; reason: string | null; counts: number[][] | null }

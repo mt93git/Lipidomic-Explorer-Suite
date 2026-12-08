@@ -73,18 +73,26 @@ export function wrap(text: string, width = 36): string {
   return lines.join('<br>');
 }
 
-/** Stacked 100 % bars of B1..B5, one bar per row in the given order. A share is `count / cells` (section 11); a row
- *  without cells has no bar and says so. A low row is hatched, never dropped. */
-export function mixBars(rows: (Pick<MixRow,'counts'|'cells'|'low'> & {label: string})[], none: string): Figure {
+/** Stacked 100 % bars of B1..B5, one bar per row in the given order. A sample's share is `count / cells` (section 11);
+ *  a group row's share is the API's `shares` (the mean of its subjects' shares, interface correction after P4), never
+ *  recomputed. A row without cells (or without shares) has no bar and says so. A low row is hatched, never dropped. */
+export function mixBars(rows: (Pick<MixRow,'counts'|'cells'|'low'|'shares'> & {label: string})[], none: string): Figure {
   const x = rows.map(r => r.label), cellsOf = (r: Pick<MixRow,'cells'>) => r.cells ?? 0;
+  const drawn = (r: Pick<MixRow,'cells'|'shares'>) => Array.isArray(r.shares) ? r.shares.length === 5 : cellsOf(r) >= 1;
+  const shareOf = (r: Pick<MixRow,'counts'|'cells'|'shares'>, i: number) => Array.isArray(r.shares)
+    ? (Number.isFinite(r.shares[i]) ? percent(r.shares[i]) : null)
+    : cellsOf(r) >= 1 && Number.isFinite(r.counts?.[i]) ? percent(r.counts![i] / cellsOf(r)) : null;
   const data: Figure['data'] = BEHAVIOURS.map((b,i) => ({type:'bar', name:b, x,
-    y:rows.map(r => cellsOf(r) >= 1 && Number.isFinite(r.counts?.[i]) ? percent(r.counts![i] / cellsOf(r)) : null),
+    y:rows.map(r => shareOf(r, i)),
     customdata:rows.map(r => r.counts?.[i] ?? null),
     marker:{color:BEHAVIOUR_COLOURS[b], line:{color:INK,width:.5}, pattern:{shape:rows.map(r => r.low ? '/' : ''), fillmode:'overlay', fgcolor:INK, size:6, solidity:.25}},
     hoverlabel:hoverOn(BEHAVIOUR_COLOURS[b]),
-    hovertemplate:'%{x}<br>' + b + ' %{y:.1f} % · %{customdata} cells<extra></extra>'}));
+    hovertemplate:rows.some(r => Array.isArray(r.shares))
+      ? rows.map(r => Array.isArray(r.shares) ? '%{x}<br>' + b + ' %{y:.1f} % · mean of the patients\' shares<extra></extra>'
+        : '%{x}<br>' + b + ' %{y:.1f} % · %{customdata} cells<extra></extra>')
+      : '%{x}<br>' + b + ' %{y:.1f} % · %{customdata} cells<extra></extra>'}));
   const annotations = [
-    ...rows.filter(r => cellsOf(r) < 1).map(r => ({text:'no cells', showarrow:false, xref:'x', yref:'paper', x:r.label, y:.5, font:{size:10,color:GREY}})),
+    ...rows.filter(r => !drawn(r)).map(r => ({text:'no cells', showarrow:false, xref:'x', yref:'paper', x:r.label, y:.5, font:{size:10,color:GREY}})),
     ...(!rows.length ? [empty(wrap(none))] : []),
   ];
   return {data, layout:{barmode:'stack', margin:{l:56,r:18,t:46,b:64}, annotations,

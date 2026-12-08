@@ -275,8 +275,13 @@ describe('level 2: groups of patients', () => {
     expect(figure.data[0].marker.pattern.shape).toEqual(['','','','/']);
     expectSaid(figure, ['Hatched: the group includes a low sample (< 30 cells)',
       'Hospitalized control: ' + TOO_SMALL, 'Diagnosis pending: 3 patients counted apart (not a group)']);
-    expect(texts(figure)[0]).toContain('Pooled share');
+    expect(texts(figure)[0]).toContain('Mean of the patients\' shares');
+    expect(texts(figure)[0]).not.toContain('Pooled');
     for (let i = 0; i < 4; i++) expect(figure.data.reduce((s, t) => s + t.y[i], 0)).toBeCloseTo(100, 9);
+    // The bar is the API's mean of shares (counts are null on group rows), never recomputed from cells.
+    expect(figure.data[1].y[0]).toBeCloseTo(36, 9);
+    expect(figure.data[0].hovertemplate[0]).toContain('mean of the patients');
+    expect(figure.layout.annotations.some((a: {text?: string}) => a.text === 'no cells')).toBe(false);
   });
   it('draws one dot per patient, then the API median bar and range line over the dots where n >= 2', () => {
     const figure = figures['one dot per patient'];

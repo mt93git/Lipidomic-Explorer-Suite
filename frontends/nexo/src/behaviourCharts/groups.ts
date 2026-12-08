@@ -14,14 +14,15 @@ const orderOf = (groups: string[], seen: string[]) => [...new Set([...groups, ..
 /** Patients with diagnosis pending: the API's count when it gives one, else the distinct patients seen. */
 const pendingCount = (summary: {n: number} | undefined, patients: string[]) => summary ? summary.n : new Set(patients).size;
 
-/** The mix of each group: B1..B5 stacked to 100 %, one bar per group with its number of subjects. A bar is the pooled
- *  share: the group's cells summed over each patient's first draw with the condition (CONTEXT.md amendment after P5a). */
+/** The mix of each group: B1..B5 stacked to 100 %, one bar per group with its number of subjects. A bar is the API's
+ *  `shares`: the mean over the group's patients of each patient's share in the first draw with the condition, so each
+ *  patient counts once (CONTEXT.md, interface correction after P4; never pooled counts). */
 export function mixByGroup(rows: MixRow[], minCells: number, condition: string): Figure {
   const shown = rows.filter(r => !isPending(r.key) && !isPending(r.label)), pending = rows.filter(r => isPending(r.key) || isPending(r.label));
   const figure = mixBars(shown.map(r => ({...r, label:groupTick(r.label, r.n ?? '—')})), 'No group has ' + condition);
   const small = byNote(shown.map(r => [r.label, r.n !== undefined && r.n > 0 && r.n < 3 ? TOO_SMALL : null]));
   const pendingN = pending.some(r => r.n === undefined) ? null : pending.reduce((sum, r) => sum + r.n!, 0);
-  return frame(figure, 'Pooled share of cells by group: each patient\'s first draw with ' + condition,
+  return frame(figure, 'Mean of the patients\' shares by group: each patient counts once (first draw with ' + condition + ')',
     [...(shown.some(r => r.low && (r.cells ?? 0) >= 1) ? ['Hatched: the group includes a low sample (< ' + minCells + ' cells)'] : []),
       ...small, ...(pending.length ? [pendingNote(pendingN)] : [])]);
 }

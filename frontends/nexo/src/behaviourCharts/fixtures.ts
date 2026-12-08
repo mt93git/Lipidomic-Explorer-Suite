@@ -81,12 +81,13 @@ export const manyTransitions: TransitionsAnswer = {items:manyDays.map((d,i) => i
   : {drawId:'PX-18-' + i, day:d.day, status:'ok' as const, reason:null, counts:visitTransitions.items[0].counts})};
 
 // Level 2.
+// Group rows carry the mean of the subjects' shares and no counts (interface correction after P4).
 export const groupMix: MixRow[] = [
-  {key:'Healthy donor', label:'Healthy donor', counts:[300,500,200,250,150], cells:1400, low:false, n:5},
-  {key:'Hospitalized control', label:'Hospitalized control', counts:[120,170,100,90,80], cells:560, low:false, n:2},
-  {key:'Severe sepsis', label:'Severe sepsis', counts:[350,300,250,300,200], cells:1400, low:false, n:5},
-  {key:'Septic shock', label:'Septic shock', counts:[300,200,250,350,180], cells:1280, low:true, n:4},
-  {key:'Diagnosis pending', label:'Diagnosis pending', counts:[1,0,0,0,0], cells:1, low:true, n:3},
+  {key:'Healthy donor', label:'Healthy donor', counts:null, shares:[.22,.36,.14,.17,.11], cells:1400, low:false, n:5},
+  {key:'Hospitalized control', label:'Hospitalized control', counts:null, shares:[.21,.3,.18,.16,.15], cells:560, low:false, n:2},
+  {key:'Severe sepsis', label:'Severe sepsis', counts:null, shares:[.25,.21,.18,.22,.14], cells:1400, low:false, n:5},
+  {key:'Septic shock', label:'Septic shock', counts:null, shares:[.24,.16,.19,.27,.14], cells:1280, low:true, n:4},
+  {key:'Diagnosis pending', label:'Diagnosis pending', counts:null, shares:[1,0,0,0,0], cells:1, low:true, n:3},
 ];
 export const groupPoints: PointsAnswer = {
   points:[
