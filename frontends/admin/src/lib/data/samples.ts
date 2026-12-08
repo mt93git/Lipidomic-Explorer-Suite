@@ -13,7 +13,8 @@ import { demoEvents, liveContext } from "./audit";
 import { readDemoState, writeDemoState } from "./demo-store";
 import { notifyShipment } from "./notifications";
 import { demoPseudonyms, readLivePseudonyms, samplePseudonyms, visitPatients } from "./pseudonyms";
-import { demoStudyDrawsWithoutDay, demoStudySamples, type DemoStudyState } from "../study";
+import type { DemoStudyState } from "../study";
+import { exampleStudySample } from "../demo-sample-catalogue";
 import { demoStudyState } from "./study-intake";
 
 export { DataError };
@@ -271,15 +272,6 @@ function demoSampleVisit(studies: DemoStudyState, code: string): SampleVisit | n
   const visit = studies.visits.find(item => item.id === studies.sampleVisit[code]);
   const patient = visit && studies.patients.find(item => item.id === visit.patientId);
   return visit && patient ? { visitId: visit.id, clientId: patient.clientId, patient: patient.code, day: visit.day } : null;
-}
-function exampleStudySample(code: string): DemoSample | undefined {
-  const item = [...Object.values(demoStudySamples).flat(), ...demoStudyDrawsWithoutDay].find(sample => sample.code === code);
-  return item && {
-    id: item.code, code: item.code, orderCode: item.code.split("-")[0], shipmentId: null, sampleNumber: item.sampleNumber,
-    full_name: `Sample_${String(item.sampleNumber).padStart(3, "0")}`, client_sample_id: null, group1_term: null, group2_term: null, replicate_term: null,
-    patient_term: item.patient_term, time_point_term: item.time_point_term, matrix: item.matrix, volume_ul: null,
-    createdAt: "2099-03-01T15:00:00.000Z", registeredBy: demoActor,
-  };
 }
 
 // admin.receive_shipment(p_order_id, p_carrier, p_tracking_number, p_condition, p_box_count, p_notes) returns uuid
