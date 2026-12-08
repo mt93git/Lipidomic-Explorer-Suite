@@ -1,8 +1,9 @@
 # Restoring an Admin database from its pre-migration dump
 
 Before it applies new migrations, `autodeploy.sh` writes the whole database (`pg_dumpall | gzip`) to
-`~/lab-deploy/db-backups/<env>-<time>-before-<sha>.sql.gz`. Each migration runs in one transaction, so a migration that
-fails changes nothing and needs no restore. This page is for a migration that ran and did something wrong.
+`~/lab-deploy/db-backups/<env>-<time>-before-<sha>.sql.gz`, and next to it, as `<same name>.migrations-applied`, the
+list of migrations that database had at that moment. Each migration runs in one transaction, so a migration that fails
+changes nothing and needs no restore. This page is for a migration that ran and did something wrong.
 
 **A restore puts the whole database back to the moment of the dump.** Everything written after it is lost: Admin edits,
 new users and password changes, uploaded files' records. The person in charge of the lab decides it; write down what
@@ -17,33 +18,46 @@ The stack's folder is `~/lipidomic-admin-prod`; its compose command is
    ```bash
    bash ~/lab-deploy/restore-db-dump.sh ~/lab-deploy/db-backups/<dump>.sql.gz
    ```
-2. **Stop what writes.** `systemctl --user stop lab-autodeploy@production.timer`, then the Admin
-   (`systemctl --user stop <ADMIN_UNIT>`), then `dc stop rest storage auth`.
-3. **Keep the current state**, wrong as it is: `systemctl --user start lipidomic-admin-prod-backup.service` (or, on
-   staging, `docker exec <db container> pg_dumpall -U postgres | gzip > ~/lab-deploy/db-backups/staging-<time>-replaced.sql.gz`).
-4. **A new, empty data folder.** `dc stop db`, then `sudo mv data/db data/db.replaced-<time>` (never delete it), then
+2. **Keep the current state**, wrong as it is, while everything still runs (the backup stops the APIs for a moment and
+   starts them again): `systemctl --user start lipidomic-admin-prod-backup.service` (on staging:
+   `docker exec lipidomic-admin-staging-db-1 pg_dumpall -U postgres | gzip > ~/lab-deploy/db-backups/staging-<time>-replaced.sql.gz`).
+3. **Stop deploys and hold their lock.** `systemctl --user stop lab-autodeploy@production.timer lab-autodeploy@staging.timer`,
+   wait until `systemctl --user is-active lab-autodeploy@production.service lab-autodeploy@staging.service` says
+   `inactive` twice, then open a shell that holds the deploy lock for the rest of the steps (a deploy that starts
+   meanwhile waits, then gives up): `flock ~/lab-deploy/lock bash`.
+4. **Stop what writes.** In that shell: `systemctl --user stop <ADMIN_UNIT>` (the Admin), then
+   `dc stop rest storage auth gateway`. `dc ps` must show only `db` running.
+5. **A new, empty data folder.** `dc stop db`, `sudo mv data/db data/db.replaced-<time>` (never delete it), then
    `dc up -d --wait db`: the database starts from scratch with the stack's own settings.
-5. **Restore into it.** The script refuses any database that already has an admin schema:
+6. **Restore into it.** The script takes only an Admin database container whose database was just created (no admin
+   schema, no user, no stored file, no table of its own):
    ```bash
    bash ~/lab-deploy/restore-db-dump.sh ~/lab-deploy/db-backups/<dump>.sql.gz --into lipidomic-admin-prod-db-1
    ```
    It must end with `RESTORE OK`.
-6. **The migrations list.** `~/lab-deploy/production/migrations-applied` still lists the migrations of the deploy that
-   made the dump (its log, `~/lab-deploy/production/runs/<time>-<sha>/log.txt`, says `applying 00NN_…`). Leave them
-   listed: the auto-deploy applies every migration that is not, so removing one would run it again. The fix goes in a
-   new migration.
-7. **Start again.** `dc up -d --wait rest storage auth`, `docker exec lipidomic-admin-prod-gateway-1 nginx -s reload`,
-   `systemctl --user start <ADMIN_UNIT>`. Check `curl -s http://127.0.0.1:<ADMIN_PORT>/admin/api/health` says
-   `"status":"ok"`, and sign in.
-8. **Deploys again** once the fix is merged: `systemctl --user start lab-autodeploy@production.timer`.
+7. **The migrations list: decide, do not leave it implicit.** The auto-deploy applies every migration that is not in
+   `~/lab-deploy/production/migrations-applied`, and the restored database no longer has the migrations of the deploy
+   that made the dump. Two honest choices, decided with whoever writes the fix:
+   - **The list of the dump** (`cp <dump>.migrations-applied ~/lab-deploy/production/migrations-applied`): the list
+     matches the database again, and the next deploy applies those migrations again. Only if the commit it will deploy
+     makes them right (existing migrations are never edited, so that means a later migration that corrects them, or a
+     revert of the harmful one, merged before deploys start again).
+   - **Keep the current list**: those migrations will not run again, so the database stays without them, and the fix
+     migration must bring whatever of them is still wanted. Write down that the list now names migrations the
+     database does not have.
+8. **Start again.** `dc up -d --wait rest storage auth gateway`, `systemctl --user start <ADMIN_UNIT>`. Check
+   `curl -s http://127.0.0.1:<ADMIN_PORT>/admin/api/health` says `"status":"ok"`, and sign in. Leave the lock shell
+   (`exit`).
+9. **Deploys again** once the fix is merged: `systemctl --user start lab-autodeploy@production.timer lab-autodeploy@staging.timer`.
 
 ## What was tested
 
-08-12-2026, on the lab's server: steps 1 and 5's restore (the same script and commands, into throwaway databases of the
-same image) with a staging dump (54 tables; 197 clients, 484 users) and with production's dump from before the
-0065 deploy (54 tables; 49 patients, 63 visits, 6 users): `RESTORE OK`, every count equal to the dump. The guard
-refused the live staging database. Steps 2 to 4, 7 and 8 are the stack's usual commands; they were not run on a live
-stack. Two things the test found, and the steps above already follow:
+08-12-2026, on the lab's server, `restore-db-dump.sh` (steps 1 and 6's restore, into throwaway databases of the same
+image): a staging dump (54 tables; 197 clients, 484 users) and production's dump from before the 0065 deploy (54
+tables; 49 patients, 63 visits, 6 users) gave `RESTORE OK`, with 35 statements refused and none unexpected (all
+collisions with what a new database already has: roles, schemas, functions, event triggers, a publication). `--into`
+refused the live staging database and a container of another Supabase project on the same server. Steps 2 to 5, 7 to 9
+are the stack's usual commands; they were not run on a live stack. What the test found, and the steps follow:
 
 - A just-created database has older `auth` and `storage` tables than the live one had (GoTrue and Storage add columns
   as they upgrade); restored over them, the dump's users did not load (0 of 484). The script drops those two schemas

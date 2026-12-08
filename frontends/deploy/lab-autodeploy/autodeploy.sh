@@ -78,16 +78,6 @@ if [ "$ENV_NAME" = production ] && ! grep -qx "$SHA" $STAGING_STATE/deployed-lis
   exit 0
 fi
 
-# GitHub's checks of this commit (.github/workflows/lab-checks.yml, on every push to lab/main): wait while they run,
-# refuse the commit if one failed. GITHUB_CHECKS=off in the env file skips this, for example if GitHub Actions stop.
-if [ "${GITHUB_CHECKS:-on}" != off ]; then
-  CHECKS=$(python3 "$HERE/github_checks.py" "$REPO" "$SHA"); rc=$?
-  case $rc in
-    0) ;;
-    3) status waiting "${CHECKS#wait: } (commit ${SHA:0:8})"; exit 0 ;;
-    *) echo "$SHA" > $A/failed-sha; status failed "GitHub checks of ${SHA:0:8} failed: ${CHECKS#fail: }"; exit 1 ;;
-  esac
-fi
 
 fetch_code() {
   for d in $NEXO_DIR $ADMIN_DIR; do git -C $d fetch -q $REPO "+refs/heads/$BRANCH:refs/remotes/github/$BRANCH" || return 1; done
@@ -95,6 +85,22 @@ fetch_code() {
 }
 step "fetch $BRANCH" fetch_code
 SUBJECT=$(git -C $NEXO_DIR log -1 --format=%s $SHA)
+
+# GitHub's checks of this commit: every job of its own .github/workflows/lab-checks.yml (which runs on every push to
+# lab/main) must have passed. While they run: waiting. A failure, or a wait longer than 2 h, is reported once (exit 1,
+# the failure alert) and then waited on quietly; a re-run that passes lets the commit through. No failed-sha here, so a
+# re-run is picked up. GITHUB_CHECKS=off in the env file skips this, for example if GitHub Actions stop.
+if [ "${GITHUB_CHECKS:-on}" != off ]; then
+  git -C $NEXO_DIR show $SHA:.github/workflows/lab-checks.yml > $RUN/lab-checks.yml 2>/dev/null || rm -f $RUN/lab-checks.yml
+  CHECKS=$(python3 "$HERE/github_checks.py" "$REPO" "$SHA" --workflow $RUN/lab-checks.yml --state $A/github-checks.json); rc=$?
+  case $rc in
+    0) echo "GitHub checks: $CHECKS" >> $LOG ;;
+    3) status waiting "${CHECKS#wait: } (commit ${SHA:0:8})"; exit 0 ;;
+    4) status waiting "${CHECKS#wait: } (commit ${SHA:0:8})"; exit 1 ;;
+    5) status failed "GitHub checks of ${SHA:0:8} failed: ${CHECKS#fail: }"; exit 0 ;;
+    *) status failed "GitHub checks of ${SHA:0:8} failed: ${CHECKS#fail: }"; exit 1 ;;
+  esac
+fi
 echo "commit $SHA $SUBJECT (previous Nexo $PREV, Admin $PREV_ADMIN)" >> $LOG
 
 # Admin migrations in this commit that this env has not applied yet (production: only ones staging applied). Without the
@@ -138,7 +144,9 @@ fi
 
 migrate() {  # each new migration in one transaction, after a full database backup
   [ -n "$NEW_MIGRATIONS" ] || return 0
-  docker exec $ADMIN_DB pg_dumpall -U postgres | gzip > $ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz || return 1
+  local dump=$ROOT/db-backups/$ENV_NAME-$(date +%Y%m%d-%H%M%S)-before-${SHA:0:8}.sql.gz
+  docker exec $ADMIN_DB pg_dumpall -U postgres | gzip > $dump || return 1
+  cp $A/migrations-applied ${dump%.sql.gz}.migrations-applied || return 1   # the list that matches the dump (RESTORE-DB.md)
   for m in $NEW_MIGRATIONS; do
     echo "applying $m"
     git -C $NEXO_DIR show $SHA:db/admin/migrations/$m | docker exec -i $ADMIN_DB psql -U postgres -v ON_ERROR_STOP=1 -1 -q || return 1
@@ -176,9 +184,10 @@ admin_up() {  # [commit]: Admin's health route reads the database (api/health) a
   for i in $(seq 1 40); do
     out=$(curl -s -m 10 -w '\n%{http_code}' http://127.0.0.1:$ADMIN_PORT$ADMIN_BASE/api/health 2>/dev/null)
     code=${out##*$'\n'}; body=${out%$'\n'*}
-    if [ "$code" = 404 ]; then
-      # A build from before the health route (a rollback to one): its sign-in page, as the probe was before.
-      [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$ADMIN_PORT$ADMIN_BASE/sign-in)" = 200 ] && { echo "Admin up (no health route: sign-in page)"; return 0; }
+    if [ "$code" = 404 ] && [ -z "${1:-}" ]; then
+      # A rollback to a build from before the health route: its sign-in page, as the probe was before. A forward deploy
+      # always has the route, so there a 404 is a failure.
+      [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:$ADMIN_PORT$ADMIN_BASE/sign-in)" = 200 ] && { echo "Admin up (no health route: sign-in page)"; return 0; }
     elif [ "$code" = 200 ] && printf '%s' "$body" | grep -q '"status":"ok"'; then
       if [ -z "${1:-}" ] || printf '%s' "$body" | grep -q "\"commit\":\"$1\""; then return 0; fi
     fi

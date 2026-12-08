@@ -6,17 +6,24 @@
 #   restore-db-dump.sh <dump.sql.gz>                     test: into a throwaway container of the same Postgres image as
 #                                                        that environment's database (no network, no port), deleted at
 #                                                        the end, whatever happens. Never touches a live database.
-#   restore-db-dump.sh <dump.sql.gz> --into <container>  the real restore's step (RESTORE-DB.md): into a database that
-#                                                        was just created (a new, empty data folder). It refuses a
-#                                                        database that has an admin schema, so it cannot be run on the
-#                                                        live one.
+#   restore-db-dump.sh <dump.sql.gz> --into <container>  the real restore's step (RESTORE-DB.md): into an Admin database
+#                                                        container (lipidomic-admin-<env>-db-1) whose database was just
+#                                                        created (a new, empty data folder). It refuses any other
+#                                                        container, and a database with an admin schema, any user, any
+#                                                        stored file or any table of its own, so it cannot touch a live
+#                                                        database (this server also runs other Supabase projects).
 # The image (test) is the one of lipidomic-admin-<prod|staging>-db-1, from the dump's name, or ADMIN_RESTORE_IMAGE.
-# The docker group is needed. Exit: 0 every count matches; 1 anything else.
+# Pass ("RESTORE OK", exit 0): the dump's statements all ran, except the known collisions with what a new Supabase
+# database already has (its own roles, schemas, functions, event triggers, publication), and the restored database has
+# exactly the dump's admin tables and auth.users, each with the dump's row count. Anything else exits 1.
 set -euo pipefail
 umask 077
 DUMP="${1:?usage: restore-db-dump.sh <dump.sql.gz> [--into <container>]}"
 INTO=""
-if [ "${2:-}" = --into ]; then INTO="${3:?--into needs a container}"; fi
+if [ "${2:-}" = --into ]; then
+  INTO="${3:?--into needs a container}"
+  [[ "$INTO" =~ ^lipidomic-admin-[a-z]+-db-1$ ]] || { echo "ERROR --into takes only an Admin database container (lipidomic-admin-<env>-db-1)"; exit 1; }
+fi
 [ -s "$DUMP" ] && gzip -t "$DUMP" || { echo "ERROR $DUMP is missing, empty or not a whole gzip file"; exit 1; }
 WORK="$(mktemp -d)"
 CTR="${INTO:-admin-dump-restore-test-$$}"
@@ -28,19 +35,24 @@ psql_in() { docker exec -i "$CTR" psql -U supabase_admin -d postgres -X "$@"; }
 # The rows the dump holds, per table, from its COPY blocks (database postgres only).
 gunzip -c "$DUMP" | python3 -c '
 import re, sys
+IDENT = r"(\"(?:[^\"]|\"\")+\"|[a-z_][a-z0-9_$]*)"
+COPY = re.compile(r"^COPY " + IDENT + r"\." + IDENT + r" \((?:[^()]|\([^()]*\))*\) FROM stdin;$")
+name = lambda s: s[1:-1].replace("\"\"", "\"") if s.startswith("\"") else s
 db, table, rows = None, None, {}
 for line in sys.stdin:
-    if line.startswith("\\connect "):
-        db = line.split()[1].strip("\"")
+    if table is not None:
+        if line.rstrip("\n") == "\\.": table = None
+        elif table: rows[table] += 1
         continue
-    if table is None:
-        m = re.match(r"^COPY ([a-z_]+)\.(\"?[A-Za-z0-9_]+\"?) .* FROM stdin;$", line)
-        if m and db == "postgres" and (m.group(1) == "admin" or (m.group(1), m.group(2)) == ("auth", "users")):
-            table = m.group(1) + "." + m.group(2).strip("\""); rows[table] = 0
-    elif line.rstrip("\n") == "\\.":
-        table = None
-    else:
-        rows[table] += 1
+    if line.startswith("\\connect "):
+        db = line.split()[-1].strip("\"").replace("dbname=", "").strip("\x27")
+    elif line.startswith("COPY "):
+        m = COPY.match(line.rstrip("\n"))
+        if not m: sys.exit("ERROR a COPY line this script does not understand: " + line[:80])
+        schema, rel = name(m.group(1)), name(m.group(2))
+        keep = db == "postgres" and (schema == "admin" or (schema, rel) == ("auth", "users"))
+        table = schema + "." + rel if keep else ""
+        if keep: rows[table] = 0
 for k in sorted(rows): print(k, rows[k])
 ' > "$WORK/expected.txt"
 say "dump $(basename "$DUMP") ($(wc -c < "$DUMP" | tr -d ' ') bytes): $(wc -l < "$WORK/expected.txt" | tr -d ' ') tables"
@@ -64,8 +76,18 @@ if [ -z "$INTO" ]; then
   done
 fi
 psql_in -Atqc 'select 1' >/dev/null || { say "ERROR the database in $CTR does not answer"; exit 1; }
-[ "$(psql_in -Atqc "select count(*) from pg_namespace where nspname = 'admin'")" = 0 ] \
-  || { say "ERROR $CTR already has an admin schema: this restores only into a database that was just created"; exit 1; }
+# Only a database that was just created: no admin schema, no user, no stored file, no table in public. (Counted
+# through query_to_xml: a new database may not have storage.objects yet, and a plain reference would not parse.)
+USED="$(psql_in -Atq -v ON_ERROR_STOP=1 <<'SQL'
+SELECT (SELECT count(*) FROM pg_namespace WHERE nspname = 'admin')
+     + (SELECT count(*) FROM pg_tables WHERE schemaname = 'public')
+     + CASE WHEN to_regclass('auth.users') IS NULL THEN 0
+            ELSE (xpath('/row/c/text()', query_to_xml('SELECT count(*) AS c FROM auth.users', false, true, '')))[1]::text::int END
+     + CASE WHEN to_regclass('storage.objects') IS NULL THEN 0
+            ELSE (xpath('/row/c/text()', query_to_xml('SELECT count(*) AS c FROM storage.objects', false, true, '')))[1]::text::int END;
+SQL
+)"
+[ "$USED" = 0 ] || { say "ERROR $CTR is not a database that was just created (admin schema, users, files or tables found): refused"; exit 1; }
 
 # A just-created database has older auth and storage tables than the live one had (GoTrue and Storage add columns as
 # they upgrade): drop them so the dump creates them as they were. Supabase's other roles, schemas and functions are the
@@ -74,8 +96,13 @@ psql_in -q -v ON_ERROR_STOP=1 -c 'DROP SCHEMA IF EXISTS auth CASCADE; DROP SCHEM
 set +e
 gunzip -c "$DUMP" | psql_in -q -v ON_ERROR_STOP=0 > "$WORK/restore.log" 2>&1
 set -e
-say "dump applied: $(grep -c 'ERROR:' "$WORK/restore.log" || true) statements refused; the most frequent:"
-grep -o 'ERROR: .*' "$WORK/restore.log" | sed -E 's/"[^"]*"/"…"/g' | cut -c1-110 | sort | uniq -c | sort -rn | head -6 || true
+# The collisions a new Supabase database is expected to have with the dump; any other error fails the restore.
+EXPECTED='^ERROR:  (role|schema|event trigger|publication|extension) "[^"]+" already exists$|^ERROR:  function "[^"]+" already exists with same argument types$'
+grep -o 'ERROR: .*' "$WORK/restore.log" > "$WORK/errors.txt" || true
+grep -v -E "$EXPECTED" "$WORK/errors.txt" > "$WORK/unexpected.txt" || true
+say "dump applied: $(wc -l < "$WORK/errors.txt" | tr -d ' ') statements refused, $(wc -l < "$WORK/unexpected.txt" | tr -d ' ') of them unexpected"
+sed -E 's/"[^"]*"/"…"/g' "$WORK/errors.txt" | cut -c1-110 | sort | uniq -c | sort -rn | head -6 || true
+if [ -s "$WORK/unexpected.txt" ]; then cut -c1-200 "$WORK/unexpected.txt" | head -10; say "RESTORE FAILED: unexpected errors"; exit 1; fi
 
 psql_in -Atq -v ON_ERROR_STOP=1 > "$WORK/restored.txt" <<'SQL'
 SELECT format('SELECT %L || '' '' || count(*) FROM %I.%I;', n.nspname || '.' || c.relname, n.nspname, c.relname)
@@ -90,9 +117,10 @@ want, got = read(sys.argv[1]), read(sys.argv[2])
 for key in ('admin.client', 'admin.patient', 'admin.visit', 'auth.users'):
     print(f'  {key}: dump {want.get(key, "missing")}, restored {got.get(key, "missing")}')
 bad = sorted(k for k in want if got.get(k) != want[k])
-extra = sorted(k for k in got if k.startswith('admin.') and k not in want and got[k] != 0)
+extra = sorted(k for k in got if k not in want)   # every table of the dump has a COPY block, empty or not
 for k in bad: print(f'MISMATCH {k}: dump {want[k]}, restored {got.get(k)}')
 for k in extra: print(f'NOT IN THE DUMP {k}: restored {got[k]}')
-if bad or extra or not want: print('RESTORE FAILED'); sys.exit(1)
+if 'auth.users' not in want or not any(k.startswith('admin.') for k in want): print('the dump has no admin tables or no auth.users')
+if bad or extra or 'auth.users' not in want or not any(k.startswith('admin.') for k in want): print('RESTORE FAILED'); sys.exit(1)
 print(f'RESTORE OK: {len(want)} tables, every count matches the dump')
 PY

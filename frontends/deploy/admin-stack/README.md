@@ -2,8 +2,9 @@
 
 One stack per environment on the lab's server: `~/lipidomic-admin-prod` (compose project `lipidomic-admin-prod`, gateway
 on `127.0.0.1:55544`) and `~/lipidomic-admin-staging` (`lipidomic-admin-staging`, gateway on `127.0.0.1:55444`). These
-are production's files as they are on the server on 08-12-2026; staging's differ only in the gateway port in
-`compose.admin.yml`.
+are production's files as they are on the server on 08-12-2026. Staging's differ in three places: the gateway port in
+`compose.admin.yml` (55444), its own values in `compose.mail.yml`, and the link in `auth-email/recovery.html`, which goes
+to `/admin-staging/reset-password` (production's goes to `/admin/reset-password`).
 
 | File | What |
 | --- | --- |
@@ -20,8 +21,9 @@ The compose command (as in `../admin-backup/backup.py`):
 
 ## `.env` (mode 600, never in git)
 
-`DB_PASSWORD`, `JWT_SECRET`, `ANON_KEY`, `SERVICE_KEY`, `REST_PORT`, `STORAGE_PORT`, `AUTH_PORT`, `GATEWAY_PORT`,
-`RESEND_API_KEY` and, on staging, `ADMIN_MAIL_FROM`. Admin's own env file carries the same `ANON_KEY` and
+`DB_PASSWORD`, `JWT_SECRET`, `ANON_KEY`, `SERVICE_KEY`, `REST_PORT`, `STORAGE_PORT`, `AUTH_PORT`, `RESEND_API_KEY`
+and, on staging, `ADMIN_MAIL_FROM`. Both servers' `.env` also have a `GATEWAY_PORT` that no compose file reads: the
+gateway's port is the one written in `compose.admin.yml`. Admin's own env file carries the same `ANON_KEY` and
 `SERVICE_KEY` (as `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`).
 
 **`setup_env.py` makes `ANON_KEY` and `SERVICE_KEY` valid for 365 days.** Production's expire on 11-11-2027 and
@@ -30,8 +32,9 @@ staging's on 08-11-2027 (read from their `exp` on 08-12-2026). Before then they 
 
 ## A new stack
 
-1. In an empty folder with these files: `python3 setup_env.py --rest <port> --storage <port>`, then add `AUTH_PORT`,
-   `GATEWAY_PORT` and `RESEND_API_KEY` to `.env`, and fill in the `<…>` values of `compose.mail.yml`.
+1. In an empty folder with these files: `python3 setup_env.py --rest <port> --storage <port>`, then add `AUTH_PORT` and
+   `RESEND_API_KEY` to `.env`, write a free gateway port in `compose.admin.yml`, fill in the `<…>` values of
+   `compose.mail.yml`, and put the stack's Admin base path in the link of `auth-email/recovery.html`.
 2. `docker compose -p <project> -f compose.yml -f compose.admin.yml -f compose.mail.yml up -d --wait`.
 3. Then either the database from a backup (`../admin-backup/README.md`, `../lab-autodeploy/RESTORE-DB.md`), or the
    migrations `db/admin/migrations/` in order, each in one transaction, as `../lab-autodeploy/autodeploy.sh` applies them.

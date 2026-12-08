@@ -11,9 +11,11 @@ Every 5 minutes, for each environment, `autodeploy.sh <env>`:
 
 1. **Looks for a new commit** on its branch (public GitHub, no key).
 2. **Production only:** waits unless staging has already deployed that commit.
-3. **Waits for GitHub's checks of that commit** (`github_checks.py`; the lab checks run on every push to `lab/main`):
-   while they run it says *waiting*; if one failed the commit is refused (*failed*, and the failure alert). With
-   `GITHUB_CHECKS=off` in the env file it skips this (for example if GitHub Actions stop).
+3. **Waits for GitHub's checks of that commit** (`github_checks.py`): every job of the commit's own
+   `.github/workflows/lab-checks.yml` (which runs on every push to `lab/main`), latest run of each. While they run it
+   says *waiting*. A failed check, or a wait longer than 2 hours, is reported once (the run exits 1 and the failure
+   alert emails it), then waited on quietly; a re-run that passes lets the commit through. If GitHub cannot be read it
+   waits. With `GITHUB_CHECKS=off` in the env file it skips this (for example if GitHub Actions stop).
 4. **Checks it:**
    - Nexo: `tsc`, vitest, build, R syntax and the collaboration-service tests;
    - Admin: `tsc` and vitest.
@@ -26,12 +28,13 @@ Every 5 minutes, for each environment, `autodeploy.sh <env>`:
    If a backup of the live code fails, nothing is deployed.
 6. **Applies new Admin migrations** (`db/admin/migrations`), each in one transaction. Production applies only migrations that staging applied.
    It needs `~/lab-deploy/<env>/migrations-applied` (the migrations that database already has): without it the run stops.
+   Each pre-migration dump gets a copy of that list next to it (`<dump>.migrations-applied`).
 7. **Deploys:**
    - Nexo: API, collaboration service and client;
    - Admin: rebuilt with the environment's settings.
 8. **Checks that it came up:** Nexo API health on that commit, the collaboration service, nginx, and Admin's health route
    (`<base>/api/health`: 200 only when that build reads the database; not in the demo, not with a wrong key or the
-   database down). A build from before the health route (a rollback to one) is checked on its sign-in page.
+   database down). Only a rollback to a build from before the health route is checked on its sign-in page.
 9. **If not, puts the previous code back.** Migrations are not undone; the database backup stays in `~/lab-deploy/db-backups`
    (restoring it: `RESTORE-DB.md`).
 
@@ -57,6 +60,8 @@ The service runs the script through `sg docker`: the systemd user manager keeps 
 user added to `docker` later has no docker access from the timer (migrations fail with "permission denied … docker.sock"
 and the environment shows *broken*). A manual run from a fresh login shell needs no `sg`. After a broken run, fix the
 cause and retry with `--force`.
+
+Tests: `bash test_admin_up.sh` and `python3 -m unittest discover -s tests` (no server, no network).
 
 ## Commands
 
