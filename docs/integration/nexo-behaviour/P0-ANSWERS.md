@@ -222,3 +222,11 @@ F10. **The fixture is derivable from its input.** `bridge-input.json` carries ev
     measures included; the generator never invents a value after reading it, and `check.mjs` re-derives every cell value
     (ASTRA3-6).
 F11. **Builder and signer.** Still a default (the builder may sign), pending Gerardo.
+
+# P0 final fix: answers to the Atlas agent (2026-12-08)
+
+1. **`min_cells` above 1,000.** The contract keeps 1 to 1,000; phase P2 lowers the Atlas setting's maximum
+   (`app/lib/settings/schema.json:14`, today 10,000) to 1,000, so a publication can never fail on it.
+2. **Spelling.** Accepted: a matching condition crosses with the spelling the Admin registered.
+3. **Rollback marker.** Phase P2.
+4. **LES side.** The LES documents now cite the Atlas contract's section 2.0 for every bridge value and never restate the schema.

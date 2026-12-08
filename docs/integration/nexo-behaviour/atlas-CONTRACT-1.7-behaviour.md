@@ -1,16 +1,23 @@
 # Sample registry bridge: contract v1.7, behaviour (amendment to v1.5)
 
-Status: DRAFT v1.7, round 2 (fix round), campaign "Nexo for behaviour datasets", phase P0 (documents only; no product
-code). Amends `CONTRACT.md` v1.5 (same folder); the Admin side of the bridge is already v1.6 (LES
+Status: DRAFT v1.7, **final fix after the round 3 reviews** (decisions F1 to F11 of `followup/nexo-behaviour/P0-ANSWERS.md`,
+"P0 final fix"), campaign "Nexo for behaviour datasets", phase P0 (documents only; no product code). Amends
+`CONTRACT.md` v1.5 (same folder); the Admin side of the bridge is already v1.6 (LES
 `docs/integration/admin-atlas-bridge.md:1`), so this amendment is **1.7 on both sides**.
 **The number 1.7 is provisional: if another bridge change lands first on either side, this amendment becomes 1.8.**
 
 **Every rule of v1.5 stays in force**; this file only adds, and section 0 names each v1.5 line it extends. It implements
-the round 2 decisions 8 to 20 of `followup/nexo-behaviour/P0-ANSWERS.md` and the Atlas inputs of decisions 21 and 25;
-those decisions are not reopened here. Shared context: `followup/nexo-behaviour/CONTEXT.md`.
+the round 2 decisions 8 to 20 and the final-fix decisions F1, F2, F3, F5, F6, F7 and F8 of
+`followup/nexo-behaviour/P0-ANSWERS.md`, and the Atlas inputs of decisions 21 and 25; those decisions are not reopened
+here. Shared context: `followup/nexo-behaviour/CONTEXT.md`.
+
+**Single source of truth (F1).** This file alone defines both bridge files and the one key it adds to the Admin's
+answer: every table, column, type, check constraint, reason code, failure code and value format (section 2.0). LES
+documents, readers and fixtures cite its sections and never restate a schema.
 
 Citations are `path:line`. Paths without a prefix are under `projects/behaviour-atlas/` and were re-read in this
-checkout (base `9348ea1a`). Paths marked LES were read, without changing anything, from Lipidomic Explorer Suite commit
+checkout (`0390314`; the product code is identical to the round 2 base `9348ea1a`: `git diff --stat 9348ea1a 0390314 --
+app worker ops` is empty). Paths marked LES were read, without changing anything, from Lipidomic Explorer Suite commit
 `e6c14c7f` (the campaign's LES base, `CONTEXT.md:6`) with `git show` in a local read-only mirror. `~` is the home
 directory of the Atlas host. Every example code, token and time below is synthetic.
 
@@ -22,7 +29,9 @@ directory of the Atlas host. Every example code, token and time below is synthet
 `behaviour_loss` (per-token reason codes for everything left out). It adds a second file beside it,
 `behaviour_export.sqlite`, with the transition counts, a cell sheet of at most 400 cells per token and condition, and
 2,000 grey atlas cells for the cell map. Both files are written by the one v1.5 writer under its publication lock and
-are paired by a random `publication_id`. The Admin uses them to build behaviour datasets (decision 1,
+are paired by a random `publication_id`. In the other direction it adds one key, `conditions`, to each row of the
+Admin's `atlas_expectations()` answer: the conditions registered for that visit, the allow-list a non-control condition
+must match to cross (F2; section 1.3). The Admin uses the files to build behaviour datasets (decision 1,
 `CONTEXT.md:24-25`). Nothing here changes how a movie is credited, labelled, linked to a sample or analysed.
 
 Terms: DDL = data definition language (the `CREATE TABLE` text); UMAP = the 2-D map of the atlas (`tracks.umap_x`,
@@ -39,9 +48,11 @@ Terms: DDL = data definition language (the `CREATE TABLE` text); UMAP = the 2-D 
 | `CONTRACT.md:190-191` | `status_seq` is information only | Kept. The pair key is a new random `publication_id`, never `status_seq` and never a time (section 4.5). |
 | `CONTRACT.md:191-195` | called by the sync unit after every run and by the app after each action | Unchanged callers; every caller takes the same publication lock (section 4.1). |
 | `CONTRACT.md:195-198` | tables `tube_status` and `meta` | Both unchanged, column for column, including `meta.registry_read_at`. With the switch off the file is exactly v1.5; with it on, the four tables of section 2 are added. |
-| `CONTRACT.md:198` | "No codes, labels, file names or notes." | Kept. One clinical item is added on purpose, the group label from a closed list of seven (decision 6; section 7). Condition labels cross only through the closed alphabet and checks of section 1.3. |
+| `CONTRACT.md:198` | "No codes, labels, file names or notes." | Kept. One clinical item is added on purpose, the group label from a closed list of seven (decision 6; section 7). Condition labels cross only through the allow-list, the closed alphabet and the checks of section 1.3. |
 | `CONTRACT.md:199-206` | the Admin reads only this file, read-only per request, uses a row only when token AND issue match | Kept. The same rule governs every new table; the Admin may also open `behaviour_export.sqlite` read-only while it builds a dataset (section 6). |
 | `CONTRACT.md:202-203` | "Atlas status unavailable" when `written_at` is older than 2 hours | Same rule and the Admin's own timestamp validation for behaviour and for the build (section 6, R3). |
+| `CONTRACT.md:97`, `:104-108` | each answer row has exactly `token, issue, label, received_on, state, reason` | A seventh key, `conditions` (section 1.3.1). It is sent only after the Atlas ignores unknown keys (gbarcia/behaviour-atlas#6; section 5, step 0). |
+| `CONTRACT.md:112-123` | what the Atlas stores and when an answer is applied | One additive column `registry_expectations.conditions`; an invalid `conditions` value registers nothing for that token and never rejects the answer (section 1.3.1). |
 | `CONTRACT.md:156-157` | credit does not depend on `state` | Kept: behaviour of a withdrawn visit still crosses; what the Admin does with it is LES side (R7). |
 | `CONTRACT.md:237-238` | same Unix user: the status file is a boundary of configuration | Applies to the export too. |
 | `CONTRACT.md:239` | status reaches the Admin up to 10 minutes late | Same for behaviour. |
@@ -64,8 +75,9 @@ A run is **eligible** for token `t` when ALL of these hold:
    (`app/lib/server/registry.ts:375-379`);
 3. `runs.status = 'ready'` and the run is visible in the active atlas: `atlas_version_id` is the active version or
    NULL (`RUNS_OF`, `app/lib/exploreData.ts:58-61`; active version `:47-56`);
-4. **its assay is Behaviour.** The upload's file name, with the token removed first as for every name reader
-   (`app/lib/core/tubeToken.ts:6-8`), parses with `parseLabFileName` (`app/lib/core/labNaming.ts:62-79`) and
+4. **its assay is Behaviour.** The upload's ORIGINAL file name parses with `parseLabFileName`
+   (`app/lib/core/labNaming.ts:62-80`), which removes the token itself, once (`:64`); the writer never strips it before
+   (`stripTubeToken` is not idempotent with two token parts, `app/lib/core/tubeToken.ts:36-37`; SOL3-10), and
    `isBehaviourAssay` holds (`:31-34`). Phago (`:28-29`; the Admin offers `Behaviour` or `Phago`, LES
    `docs/integration/admin-atlas-bridge.md:85-93`) is never eligible and is counted (`phago_runs`). If a run that
    passes 1 to 3 has a name whose assay cannot be read, the whole token is withheld (`assay_unknown`): the writer cannot
@@ -85,7 +97,7 @@ from the vetoes (`app/lib/core/registry.ts:198-199`) and name credit ignores cas
 the patient page never pools (`app/lib/core/followup.ts:27-48`, `:59-60`). The credit rule and `tube_status` are not
 changed by this: the same uploads stay credited and counted there.
 
-### 1.3 Bridge condition (decision 11)
+### 1.3 Bridge condition (decision 11; F2)
 Normalisation runs **before** any filtering to eligible runs (SOL-13), over the whole visible atlas:
 1. The atlas reference is `baselineOf` (`app/lib/core/compare.ts:529-538`) over the conditions and declared baseline
    that `loadCompareData` gives on the same snapshot (all visible runs, `app/lib/compareData.ts:42-57`; condition list
@@ -99,22 +111,60 @@ Normalisation runs **before** any filtering to eligible runs (SOL-13), over the 
    the patient page: when the atlas declares another reference, the patient page keeps `Vehicle` apart
    (`withFollowupControls`, `followup.ts:151-159`); the bridge does not. The raw control label never crosses: the
    watcher writes a patient's control as `Severe_Sepsis`, `Septic_Shock` or `Healthy Ctrl PBS` (`labels.ts:22-26`).
-3. Every other condition is kept exactly as stored (case kept) and crosses only if it passes these checks, in this
-   order; the first one that fails is the reason, and that condition of that token is withheld (its row, transitions
-   and cells), never renamed or truncated:
+3. Every other condition is checked on its stored label, in the order of the table below; the first check that fails
+   is the reason, and that condition of that token is withheld (its row, transitions and cells), never renamed or
+   truncated. Write `L` for the stored label, `P1..Pk` for its **parts** (the pieces between `+` signs) and `J` for `L`
+   with every `+` removed. A check "on every unit" runs on `L`, on `J` and on each part, and fails when any of them fails
+   (so a code hidden in a composite such as `LTB4+Zz901` is caught; NEON3-6, SOL3-1).
+4. A condition that passes every check crosses with the spelling of the condition registered for the visit that it
+   matched (the first match in the registered order). The checks ignore case, so both spellings give the same result;
+   runs of one token whose labels differ only in case pool into one row (section 1.4), and every crossing condition is
+   one the Admin registered for that visit.
 
 | Code | The condition is withheld when |
 |---|---|
-| `condition_alphabet` | it does not match `^[A-Za-z0-9+]{1,30}$`, the Admin's visit-condition alphabet (LES `db/admin/migrations/0065_visit_conditions.sql:20-22`). This alone refuses spaces, `_`, `.`, `-`, so file names (`Zz901.nd2`), hyphenated codes (`Zz-901`, `Zz-901-D5`), ISO dates and the token form `T-7K3QF`. Details accepts up to 60 characters (`app/lib/addData.ts:986`). |
-| `condition_digits` | after removing every `+`, it holds a run of 6 or more digits. This covers record numbers (`looksLikeMrn`, seven or more digits, `app/lib/core/addMovies.ts:205-207`) and dates written as 6 or 8 digits, which `looksLikeMrn` deliberately masks (`maskStandaloneDates`, `:209-221`). |
-| `condition_date` | lower-cased, it matches `[0-9]{1,2}(jan\|feb\|mar\|apr\|may\|jun\|jul\|aug\|sep\|oct\|nov\|dec)[a-z]*[0-9]{2,4}` or `(jan\|…\|dec)[a-z]*[0-9]{3,6}` (for example `01Jan2099`, `Mar12099`). |
-| `condition_token` | upper-cased, it is `T` followed by five characters of the token alphabet (`app/lib/core/tubeToken.ts:10-13` without the hyphen, for example `T7K3QF`). |
-| `condition_code` | its `patientMatchKey` (`app/lib/core/labNaming.ts:89-93`) equals the `patientMatchKey` of any `runs.subject_code` or `samples.subject_code`, or its lower-cased form contains the lower-cased form, separators removed, of any `samples.sample_code`. `patientMatchKey` turns a bare number into `p<n>`, so a short numeric condition equal to a numeric patient is caught too. |
-| `condition_group_word` | lower-cased with spaces and `_` removed, it equals one of the seven group labels (section 1.5) treated the same way (for example `SevereSepsis`). |
+| `condition_alphabet` | `L` does not match `^[A-Za-z0-9+]{1,30}$`, the Admin's visit-condition alphabet (LES `db/admin/migrations/0065_visit_conditions.sql:22`), or a part is empty (`L` starts or ends with `+` or holds `++`). This alone refuses spaces, `_`, `.`, `-`, so file names (`Zz901.nd2`), hyphenated codes (`Zz-901`, `Zz-901-D5`), ISO dates and the token form `T-7K3QF`. Details accepts up to 60 characters (`app/lib/addData.ts:986`). |
+| `condition_no_letter` | a part holds no ASCII letter (`100`, `10+50`, `IL8+10`). A bare number can be a client's numeric patient code, and the Admin's identifier check deliberately skips numeric-only keys (LES `frontends/admin/src/lib/identifier-check.ts:37-42`; NEON3-5, ASTRA3-10). |
+| `condition_digits` | a unit holds a run of 6 or more digits (`J` catches `12+34567`). This covers record numbers (`looksLikeMrn`, seven or more digits, `app/lib/core/addMovies.ts:205-207`) and dates written as 6 or 8 digits, which `looksLikeMrn` deliberately masks (`maskStandaloneDates`, `:209-221`). |
+| `condition_date` | a unit, lower-cased, CONTAINS a match of `[0-9]{1,2}(jan\|feb\|mar\|apr\|may\|jun\|jul\|aug\|sep\|oct\|nov\|dec)[a-z]*[0-9]{2,4}` or of `(jan\|…\|dec)[a-z]*[0-9]{3,6}` (for example `01Jan2099`, `A01Mar2099`, `Mar2099`, `Mar12099`). |
+| `condition_token` | a PART, upper-cased, CONTAINS `T` followed by five characters of the token alphabet (`app/lib/core/tubeToken.ts:11`; for example `T7K3QF`, `LTB4+T7K3QF`, `LTB4T7K3QF`). Only parts are searched: `J` would manufacture a token from two harmless parts (`LTB4+fMLP` gives `LTB4FMLP`, which contains `TB4FML`), and a real token cannot span a `+`. `TL0259` and `LTB4` do not match (`0` and `1` are outside the alphabet; `LTB4` has two characters after `T`). |
+| `condition_code` | for some unit `u`: `patientMatchKey(u)` (`app/lib/core/labNaming.ts:89-93`), or `patientMatchKey` of `u` without a trailing day `D<digits>` (the day part of a sample code, `app/lib/core/samples.ts:117`; catches `Zz901D5`), equals the `patientMatchKey` of any `runs.subject_code` or `samples.subject_code` of the Atlas database; or `u` lower-cased equals any of those codes lower-cased with every character outside `[a-z0-9]` removed (catches letter-only codes such as `DonorStudy`, for which `patientMatchKey` is null, SOL3-1); or `u` lower-cased contains a `samples.sample_code` lower-cased with its separators removed. |
+| `condition_group_word` | a unit, lower-cased with spaces and `_` removed, equals one of the seven group labels (section 1.5) treated the same way (`SevereSepsis`, `SevereSepsis+LTB4`, `Severe+Sepsis` through `J`). |
+| `condition_assay_word` | a unit, lower-cased, is an assay word of the lab convention: `behaviour`, `behavior`, `phago`, `phagocytosis` (`ASSAYS`, `app/lib/core/labNaming.ts:29`; SOL3-1). |
+| `condition_not_registered` | `L` does not equal, ignoring case, any condition registered for the token's visit (section 1.3.1; F2). A token whose visit registered nothing, or whose `conditions` value was invalid or never received, sends only `Control`. |
 
-The checks run on the stored label, inside the writer; the label of a withheld condition is never written anywhere
-(not in the files, logs, mails or the cross-check output). A condition that passes crosses unchanged, so a bridge
-condition is always valid in the workbook's `condition` column (decision 11, LES side).
+The privacy guards run before the allow-list on purpose: a registered condition that looks like a code is still
+withheld (defence in depth, F2). The checks run on the stored label, inside the writer; the label of a withheld
+condition is never written anywhere (not in the files, logs, mails or the cross-check output). Every crossing condition
+satisfies the condition grammar of section 2.0 (alphabet, no empty part, a letter in every part), so it is always valid
+in the workbook's `condition` column (NEON3-5). `Control` passes every check and needs no registration; a control word
+the Admin registered (`Vehicle`, `PBS`) is never looked up, because step 2 has already made the run's condition
+`Control`.
+
+#### 1.3.1 The `conditions` key of the Admin's answer (F2; Admin to Atlas)
+- **Content.** Each row of `admin.atlas_expectations()` (LES `db/admin/migrations/0051_atlas_bridge.sql:644`) gains a
+  seventh key, `conditions`: a JSON array of the visit's registered conditions exactly as stored in
+  `admin.visit_condition.conditions` (LES `0065_visit_conditions.sql:15-23`: one to six per visit, each
+  `^[A-Za-z0-9+]{1,30}$`, `:20-22`), in stored order; `[]` when the visit has none. Nothing else is added.
+- **Revision.** The Admin transaction that writes a visit's conditions also advances `admin.atlas_registry_revision`,
+  so v1.5's "equal revisions carry the same content" (`CONTRACT.md:98-103`) keeps holding (LES side, same release as
+  the key).
+- **Gate.** The key reaches production only after gbarcia/behaviour-atlas#6 (the Atlas reader ignores unknown keys) is
+  deployed in BOTH trees of the Atlas host; today's reader rejects a row with any extra key and the whole answer with it
+  (`exactKeys`, `app/lib/core/registry.ts:61-66`, used at `:86`). Rollout order in section 5, step 0 (SOL3-8).
+- **Atlas reading (P2).** A valid value is an array of 0 to 6 strings, each matching `^[A-Za-z0-9+]{1,30}$`. Anything
+  else (absent, `null`, not an array, more than six items, an item that is not such a string) registers nothing for
+  that token and is counted by the sync (`conditions_withheld`, a count like `labelsWithheld`,
+  `app/lib/core/registry.ts:84`, `:95`). The answer is still applied: this key never puts the v1.5 bridge in failure
+  and never changes `tube_status`.
+- **Storage.** One additive Atlas migration adds `registry_expectations.conditions TEXT` (the validated JSON array;
+  NULL = never received), replaced on every applied answer like the label, date and state (`CONTRACT.md:112-123`;
+  table at `app/migrations/0024_registry_bridge.sql:10-20`). Older trees ignore the column.
+- **Before the Admin sends the key** every token registers nothing and only `Control` crosses: the fail-closed default
+  of F2, not an error.
+- **Privacy.** Registered conditions are lab-typed text the Admin already refuses when it looks like a record number
+  (LES `0065_visit_conditions.sql:50`). They go Admin to Atlas only, to the Unix user that already receives the labels
+  (`CONTRACT.md:237-238`), and come back only as the spelling of a matched condition.
 
 ### 1.4 Pooling
 Within one token and one bridge condition, the cells of all eligible runs (positions) are added; two tokens are never
@@ -134,49 +184,112 @@ each give `Diagnosis pending` and a reason:
    for that run, computed read-only from the same inputs as `applyDiagnosisRule` (its linked sample's category, else its
    patient's category, kind from `kindForDiagnosis`; `app/lib/server/samples.ts:492-515`, `app/lib/core/samples.ts:79-87`):
    `group_not_rule_derived`. This is how the bridge guarantees decision 6 for labels that bypassed the rule, such as the
-   `renamed-import` branch of Details (`app/lib/addData.ts:1003-1013`). The rule is recomputed on link, unlink, workbook
-   sync and `apply-diagnosis-rule` (`app/lib/server/samples.ts:130`, `:320`, `:479-482`, `:492-515`);
+   `renamed-import` branch of Details (`app/lib/addData.ts:1003-1013`). The rule is recomputed on manual link and unlink
+   (`app/lib/addData.ts:1128`, `:1141-1142`), on workbook sync (`app/lib/server/samples.ts:130`), on patient-category
+   relabelling (`:320`), on automatic linking (`:479-482`) and by `apply-diagnosis-rule` (`:492-515`);
 3. the eligible runs do not all carry the same value: `groups_mixed`.
 
 `behaviour_token.group_label` is NULL when the token's behaviour does not cross.
 
-### 1.6 Losses (decision 20): the closed list of reason codes
-Every row, condition or field left out is reported **per token** in `behaviour_loss` with one of these codes; a new
-code is a contract change. `n` counts the unit in the third column.
+### 1.6 Losses (decision 20; F3, F5): the closed list of reason codes
+Every token, condition or field left out is reported **per token** in `behaviour_loss` with one of these 29 codes; the
+DDL of section 2.1 lists exactly the same codes, and a new code is a contract change. `n` counts the unit in the third
+column.
 
 | Code | Level and effect | `n` counts |
 |---|---|---|
-| `assay_unknown`, `subjects_differ`, `samples_differ`, `sample_partial` | token withheld (section 1.1, 1.2) | 1 |
+| `assay_unknown`, `subjects_differ`, `samples_differ`, `sample_partial` | token withheld (sections 1.1, 1.2) | 1 |
+| `conditions_over_limit` | token withheld: more than 99 filmed conditions (section 2.3); `conditions_filmed` and `conditions_exported` are written 0 | filmed conditions |
 | `phago_runs` | Phago runs not counted (information) | runs |
 | `runs_not_visible` | credited `ready` runs outside the active version, not counted (information) | runs |
 | `groups_mixed`, `group_not_rule_derived`, `group_not_in_contract` | group set to `Diagnosis pending` | 1 |
-| `condition_alphabet`, `condition_digits`, `condition_date`, `condition_token`, `condition_code`, `condition_group_word` | condition withheld (section 1.3) | conditions |
-| `track_state_invalid` | condition withheld: a track state outside B1..B5 (section 2.3) | conditions |
+| `condition_alphabet`, `condition_no_letter`, `condition_digits`, `condition_date`, `condition_token`, `condition_code`, `condition_group_word`, `condition_assay_word`, `condition_not_registered` | condition withheld (section 1.3) | conditions |
+| `condition_pending` | filmed condition not exported: no eligible run, at least one run `pending` (section 2.3; F3) | conditions |
+| `condition_not_eligible` | filmed condition not exported: no eligible run and none pending (every run excluded, sent back, of a retired version or Phago; section 2.3; F3) | conditions |
+| `track_state_invalid` | condition withheld: a track state outside B1..B5 (section 2.4) | conditions |
 | `zero_cells` | condition not exported: 0 cells (decision 17) | conditions |
+| `window_settings_unknown`, `window_settings_differ` | condition exported with `transitions_status = 'missing'`: the token's runs have unknown, mixed or non-active window settings (section 3.3; F5) | conditions |
 | `transitions_bad_state`, `transitions_no_windows` | condition exported with `transitions_status = 'missing'` (section 3.3) | conditions |
-| `minutes_unknown`, `minutes_span_clock_groups` | condition exported with `minutes_since_first` NULL (section 2.3) | conditions |
+| `minutes_unknown`, `minutes_span_clock_groups` | condition exported with `minutes_since_first` NULL (section 2.4) | conditions |
+
+**One reason per lost condition (F3).** For a token whose status is `exported` or `nothing`, every filmed condition
+without a `tube_behaviour` row has exactly one reason, the first that applies in this order: a check of section 1.3;
+`condition_pending`; `condition_not_eligible`; `track_state_invalid`; `zero_cells`. Hence, per token,
+`conditions_filmed - conditions_exported` equals the sum of `n` over the codes from `condition_alphabet` to
+`zero_cells` in the table above (the "lost-condition codes"); P2 asserts it and the Admin checks it (R13). A `withheld`
+token writes its token-level reason only: no condition-level codes, no rows. Each exported row with
+`transitions_status = 'missing'` has exactly one transitions code, the first that applies in the order
+`window_settings_unknown`, `window_settings_differ`, `transitions_bad_state`, `transitions_no_windows`; each exported
+row with NULL minutes has exactly one minutes code.
 
 ---
 
-## 2. New tables in `registry_status.sqlite` (switch on only)
+## 2. The schema of both files (F1) and the new tables of `registry_status.sqlite` (switch on only)
+
+### 2.0 Value formats, in one place
+Every value that crosses has exactly one format, stated here and enforced by the DDL of sections 2.1 and 3.2 wherever a
+check constraint can express it; the rest is asserted by P2 tests and checked again by the Admin (R5). LES documents,
+readers and the fixture's `bridge-input.json` follow this list and cite it; they define no column of their own.
+
+| Item | Where | Format |
+|---|---|---|
+| `publication_id` | `behaviour_meta`, export `meta` | 32 lower-case hexadecimal characters (16 random bytes), no dashes; not a UUID (section 4.5). |
+| `written_at` | export `meta` (and v1.5 `meta`) | ISO 8601 UTC with milliseconds, `YYYY-MM-DDTHH:MM:SS.sssZ`, a real calendar instant. |
+| `token` | every table | `T-` and five characters of `BCDFGHJKLMNPQRSTVWXZ23456789` (`app/lib/core/tubeToken.ts:11-13`; `app/migrations/0024_registry_bridge.sql:11`). |
+| `issue` | every table | as stored in `registry_expectations.issue`: 36 characters (`0024_registry_bridge.sql:12`; a lower-case UUID, `app/lib/core/registry.ts:27`, `:93`); compared ignoring case (R2). |
+| `condition` | `tube_behaviour`, `transitions`, `cells` | `Control`, or a registered spelling that passed section 1.3: `^[A-Za-z0-9+]{1,30}$`, no empty `+`-part, an ASCII letter in every part. |
+| `group_label` | `behaviour_token` | one of the seven of section 1.5, literally; NULL unless `status = 'exported'`. |
+| `behaviour`, `from_behaviour`, `to_behaviour` | export | `B1` to `B5`. |
+| `atlas_version` | `behaviour_meta`, export `meta` | the integer `atlas_versions.id` (>= 1), stored once per file, never per row; NULL in `behaviour_meta` only with a `failure`. |
+| `min_cells` | `behaviour_meta` | integer 1 to 1,000 (F6); NULL only when `failure = 'behaviour_failed'` (F8). |
+| `conditions_filmed`, `conditions_exported` | `behaviour_token` | integers, 0 <= exported <= filmed <= 99 (F6). |
+| counts (`b1`..`b5`, `cells`, `movies`, `positions`, `count`, `n`) | status and export | integers >= 0 (`cells`, `movies`, `positions`, `n` >= 1). |
+| `minutes_since_first` | `tube_behaviour` | integer >= 0, or NULL with exactly one minutes code (section 1.6). |
+| `transitions_status` | `tube_behaviour` | `ok` or `missing`. |
+| `window_frames` | export `meta` | odd integer 3 to 15 (`app/lib/settings/schema.json:27`; odd rule `window_odd`, `:50`). |
+| `smoothing` | export `meta` | integer `0` (off) or `1` (on); any on/off text is a workbook encoding, LES side. |
+| `measure_units` | export `meta` | `voxel_frame` or `um_min` (`app/lib/settings/schema.json:40`). |
+| `missing_measures` | export `meta` | text holding a JSON array of measure names from the 27 keys of `MEASURE_INFO`, in `MEASURE_INFO` order (`app/lib/core/measureInfo.ts:9-38`), no duplicates; `[]` when none. |
+| `background_status` | export `meta` | `ok`, `none` or `withheld` (section 3.5). |
+| `umap_x`, `umap_y` | `cells` | finite numbers rounded to 3 decimals, BOTH present or BOTH NULL (F6); `atlas_background`: both always present. |
+| 27 measures | `cells` | finite numbers rounded to 4 significant digits, or NULL. |
+| `failure` | `behaviour_meta` | NULL or one of the six codes of the DDL below. |
+| `reason` | `behaviour_loss` | one of the 29 codes of section 1.6. |
+| `registry_revision` | export `meta` | integer >= 0, or NULL when the Atlas never applied an answer. |
+| caps | export `meta` | `cells_cap = 400`, `background_cap = 2000`. |
+
+**What does not exist on the bridge** (NEON3-2, NEON3-3, ASTRA3-14, ASTRA3-15). No `group_status` column: a token's
+group is mixed exactly when `behaviour_loss` has `groups_mixed` for it (`Diagnosis pending` can also come from
+`group_not_rule_derived`, `group_not_in_contract` or from the diagnosis rule itself). No `withheld` column: a whole draw
+is refused only by `behaviour_token.status = 'withheld'`, never by the mere presence of a loss row; an `exported` token
+with a lost condition keeps its other rows. No `atlas_version` per row. No reason `spans_samples` (the codes are
+`samples_differ` and `sample_partial`). No `transition_window_frames` and no text smoothing in the files. No time other
+than the three of R15.
+
+### 2.1 DDL of the new tables
 
 ```sql
-CREATE TABLE behaviour_meta (                      -- exactly one row
+CREATE TABLE behaviour_meta (                      -- exactly one row, id = 1 (as registry_meta, 0024_registry_bridge.sql:28)
+  id             INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
   publication_id TEXT    NOT NULL CHECK (length(publication_id) = 32 AND publication_id NOT GLOB '*[^0-9a-f]*'),
-  atlas_version  INTEGER,                          -- atlas_versions.id of the active version; NULL with no active version
-  min_cells      INTEGER NOT NULL CHECK (min_cells >= 1),   -- setting followup.min_cells
-  failure        TEXT CHECK (failure IS NULL OR failure IN ('behaviour_failed', 'no_active_version',
-                   'export_target_conflict', 'export_target_refused', 'export_cleanup_failed', 'export_write_failed'))
+  atlas_version  INTEGER CHECK (atlas_version IS NULL OR (typeof(atlas_version) = 'integer' AND atlas_version >= 1)),
+  min_cells      INTEGER CHECK (min_cells IS NULL OR (typeof(min_cells) = 'integer' AND min_cells BETWEEN 1 AND 1000)),
+  failure        TEXT    CHECK (failure IS NULL OR failure IN ('behaviour_failed', 'no_active_version',
+                   'export_target_conflict', 'export_target_refused', 'export_cleanup_failed', 'export_write_failed')),
+  CHECK (min_cells IS NOT NULL OR failure IS 'behaviour_failed'),          -- F8 (IS: NULL-safe)
+  CHECK (atlas_version IS NOT NULL OR failure IS NOT NULL),
+  CHECK (failure IS NOT 'no_active_version' OR atlas_version IS NULL)
 );
 
 CREATE TABLE behaviour_token (                     -- one row per token of tube_status
-  token               TEXT    NOT NULL PRIMARY KEY,
-  issue               TEXT    NOT NULL,            -- equals tube_status.issue of the same token
+  token               TEXT    NOT NULL PRIMARY KEY CHECK (token GLOB 'T-[BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789]'),
+  issue               TEXT    NOT NULL CHECK (length(issue) = 36),   -- equals tube_status.issue of the same token
   status              TEXT    NOT NULL CHECK (status IN ('exported', 'withheld', 'nothing')),
-  group_label         TEXT CHECK (group_label IN ('Healthy donor', 'Hospitalized control', 'Infection without sepsis',
+  group_label         TEXT    CHECK (group_label IN ('Healthy donor', 'Hospitalized control', 'Infection without sepsis',
                         'Severe sepsis', 'Septic shock', 'Flu A', 'Diagnosis pending')),
-  conditions_filmed   INTEGER NOT NULL CHECK (conditions_filmed >= 0),
-  conditions_exported INTEGER NOT NULL CHECK (conditions_exported >= 0 AND conditions_exported <= conditions_filmed),
+  conditions_filmed   INTEGER NOT NULL CHECK (typeof(conditions_filmed) = 'integer' AND conditions_filmed BETWEEN 0 AND 99),
+  conditions_exported INTEGER NOT NULL CHECK (typeof(conditions_exported) = 'integer'
+                        AND conditions_exported BETWEEN 0 AND conditions_filmed),
   UNIQUE (token, issue),
   CHECK ((status = 'exported') = (group_label IS NOT NULL)),
   CHECK ((status = 'exported') = (conditions_exported >= 1))
@@ -185,16 +298,18 @@ CREATE TABLE behaviour_token (                     -- one row per token of tube_
 CREATE TABLE tube_behaviour (                      -- one row per exported (token, bridge condition)
   token               TEXT    NOT NULL,
   issue               TEXT    NOT NULL,
-  condition           TEXT    NOT NULL CHECK (length(condition) BETWEEN 1 AND 30 AND condition NOT GLOB '*[^A-Za-z0-9+]*'),
-  b1                  INTEGER NOT NULL CHECK (b1 >= 0),
-  b2                  INTEGER NOT NULL CHECK (b2 >= 0),
-  b3                  INTEGER NOT NULL CHECK (b3 >= 0),
-  b4                  INTEGER NOT NULL CHECK (b4 >= 0),
-  b5                  INTEGER NOT NULL CHECK (b5 >= 0),
-  cells               INTEGER NOT NULL CHECK (cells >= 1),
-  movies              INTEGER NOT NULL CHECK (movies >= 1),
-  positions           INTEGER NOT NULL,
-  minutes_since_first INTEGER CHECK (minutes_since_first IS NULL OR minutes_since_first >= 0),
+  condition           TEXT    NOT NULL CHECK (length(condition) BETWEEN 1 AND 30 AND condition NOT GLOB '*[^A-Za-z0-9+]*'
+                        AND instr('+' || replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(condition, '0', ''), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), '6', ''), '7', ''), '8', ''), '9', '') || '+', '++') = 0),
+  b1                  INTEGER NOT NULL CHECK (typeof(b1) = 'integer' AND b1 >= 0),
+  b2                  INTEGER NOT NULL CHECK (typeof(b2) = 'integer' AND b2 >= 0),
+  b3                  INTEGER NOT NULL CHECK (typeof(b3) = 'integer' AND b3 >= 0),
+  b4                  INTEGER NOT NULL CHECK (typeof(b4) = 'integer' AND b4 >= 0),
+  b5                  INTEGER NOT NULL CHECK (typeof(b5) = 'integer' AND b5 >= 0),
+  cells               INTEGER NOT NULL CHECK (typeof(cells) = 'integer' AND cells >= 1),
+  movies              INTEGER NOT NULL CHECK (typeof(movies) = 'integer' AND movies >= 1),
+  positions           INTEGER NOT NULL CHECK (typeof(positions) = 'integer'),
+  minutes_since_first INTEGER CHECK (minutes_since_first IS NULL
+                        OR (typeof(minutes_since_first) = 'integer' AND minutes_since_first >= 0)),
   transitions_status  TEXT    NOT NULL CHECK (transitions_status IN ('ok', 'missing')),
   PRIMARY KEY (token, condition),
   FOREIGN KEY (token, issue) REFERENCES behaviour_token (token, issue),
@@ -205,36 +320,61 @@ CREATE TABLE tube_behaviour (                      -- one row per exported (toke
 CREATE TABLE behaviour_loss (
   token  TEXT    NOT NULL,
   issue  TEXT    NOT NULL,
-  reason TEXT    NOT NULL CHECK (reason IN (<the codes of section 1.6>)),
-  n      INTEGER NOT NULL CHECK (n >= 1),
+  reason TEXT    NOT NULL CHECK (reason IN (
+    'assay_unknown', 'subjects_differ', 'samples_differ', 'sample_partial', 'conditions_over_limit', 'phago_runs',
+    'runs_not_visible', 'groups_mixed', 'group_not_rule_derived', 'group_not_in_contract', 'condition_alphabet',
+    'condition_no_letter', 'condition_digits', 'condition_date', 'condition_token', 'condition_code',
+    'condition_group_word', 'condition_assay_word', 'condition_not_registered', 'condition_pending',
+    'condition_not_eligible', 'track_state_invalid', 'zero_cells', 'window_settings_unknown',
+    'window_settings_differ', 'transitions_bad_state', 'transitions_no_windows', 'minutes_unknown',
+    'minutes_span_clock_groups')),
+  n      INTEGER NOT NULL CHECK (typeof(n) = 'integer' AND n >= 1),
   PRIMARY KEY (token, reason),
   FOREIGN KEY (token, issue) REFERENCES behaviour_token (token, issue)
 );
 ```
 
+The condition check removes the digits and then looks for `++` in `'+' || rest || '+'`: an empty part or a part made of
+digits only leaves one, so the check is exactly "alphabet, no empty part, a letter in every part" (section 2.0).
 The writer builds the file with `PRAGMA foreign_keys = ON`, so a child row with another issue than its token's cannot
 be written (SOL-19); the Admin checks it again (R2). `behaviour_token.issue` comes from the same
 `registry_expectations` row as `tube_status.issue` (`app/lib/server/registry.ts:377`), and P2 asserts they are equal.
+What a check constraint cannot express (one `behaviour_token` row per `tube_status` token, `conditions_exported` equal
+to the token's `tube_behaviour` rows, the loss sums of section 1.6) is asserted by P2 on every built file and checked
+by the Admin (R5, R13).
 
-### 2.1 `behaviour_meta`
+### 2.2 `behaviour_meta`
 Always exactly one row when the switch is on. `publication_id` pairs the two files (section 4.5). `atlas_version` is
 the integer id, the same in the export (decision 19; never a version label). `min_cells` is the setting
-`followup.min_cells` (`app/lib/settings/schema.json:14`, minimum 1; default `MIN_CELLS = 30`,
-`app/lib/core/followup.ts:15`), so the Admin marks "low" with the Atlas's threshold: low samples are marked, never
-dropped (`CONTEXT.md:50-51`; day medians keep them, `app/lib/core/followup.ts:228-243`). When `failure` is not NULL,
-`behaviour_token`, `tube_behaviour` and `behaviour_loss` are empty and the export was not replaced in this publication
-(section 4.6). One rule, no exception (ASTRA-9).
+`followup.min_cells` read as the patient page reads it (`projectSettings`, `app/app/patient/[code]/page.tsx:32`;
+setting at `app/lib/settings/schema.json:14`, default `MIN_CELLS = 30`, `app/lib/core/followup.ts:15`), so the Admin
+marks "low" with the Atlas's threshold: low samples are marked, never dropped (`CONTEXT.md:50-51`; day medians keep
+them, `app/lib/core/followup.ts:228-243`). The bridge carries 1 to 1,000 (F6); the Atlas setting allows up to 10,000
+(`schema.json:14`). The writer reads it FIRST in step 3 of section 4.4; when the project file cannot be read or is
+invalid (`projectSettings` throws, `app/lib/settings/server.ts:28-60`) or the value is outside 1 to 1,000, the row is
+`failure = 'behaviour_failed'` with `min_cells` NULL (F8; SOL3-3), and v1.5 publication goes on, as it never reads
+project settings (`app/lib/server/registry.ts:608-654`). When `failure` is not NULL, `behaviour_token`,
+`tube_behaviour` and `behaviour_loss` are empty and the export was not replaced in this publication (section 4.6). One
+rule, no exception (ASTRA-9).
 
-### 2.2 `behaviour_token`
+### 2.3 `behaviour_token`
 One row for every token of `tube_status`, so a missing behaviour row is always explained (SOL-22):
 - `exported`: at least one `tube_behaviour` row; `group_label` set.
 - `withheld`: a token-level reason in `behaviour_loss` (section 1.6); no rows, no group.
-- `nothing`: no eligible run, or every filmed condition was withheld or had 0 cells; `behaviour_loss` says which.
-`conditions_filmed` = distinct bridge conditions (after section 1.3, step 2) among the eligible runs;
-`conditions_exported` = rows in `tube_behaviour`. So a draw with a withheld condition (filmed 2, exported 1) is told
-apart from a single-condition draw (filmed 1, exported 1) without naming the withheld label (decision 14).
+- `nothing`: no row; either no credited run at all (`conditions_filmed = 0`), or every filmed condition is lost, each
+  with its reason (section 1.6).
 
-### 2.3 `tube_behaviour`
+**Filmed conditions (F3; SOL3-2).** `conditions_filmed` = the distinct bridge conditions, after the control
+normalisation of section 1.3 step 2 and BEFORE any other filter, over ALL runs of the token's credited uploads, whatever
+their status (`ready`, `pending`, `excluded`, `sent_back`), atlas version or assay: the very runs `tube_status.positions`
+counts (`countsOf`, `app/lib/server/registry.ts:353-368`). Labels are compared ignoring case, as the pooling of section
+1.3 step 4 does. `conditions_exported` = rows in `tube_behaviour`. A draw with a ready `Control` position and a pending
+`LTB4` position is therefore filmed 2, exported 1, with `condition_pending` 1; a draw with two ready `Control` positions
+is filmed 1, exported 1. A draw with a withheld condition (filmed 2, exported 1) is told apart from a single-condition
+draw (filmed 1, exported 1) without naming the withheld label (decision 14). A token with more than 99 filmed
+conditions is `withheld` with `conditions_over_limit` (its true count in `n`), filmed and exported written 0.
+
+### 2.4 `tube_behaviour`
 - `b1`..`b5`: `count(*)` of `tracks` of the eligible runs of that condition, grouped by `tracks.state`
   (`app/migrations/0002_atlas.sql:32-43`). Counts, not shares; the Admin divides by `cells` as `pooled` does
   (`app/lib/core/followup.ts:50-56`).
@@ -275,58 +415,92 @@ keeps the per-request open small and the status file "counts plus one label".
 ### 3.2 DDL
 
 ```sql
-PRAGMA application_id = 0x42414558;   -- "BAEX"; the status file keeps 0x42415253 "BARS" (app/lib/server/registry.ts:529-530)
+PRAGMA application_id = 1111573848;   -- 0x42414558 "BAEX"; the status file keeps 0x42415253 "BARS" (app/lib/server/registry.ts:529-530)
 
-CREATE TABLE meta (                   -- exactly one row
-  publication_id    TEXT    NOT NULL,  -- equals behaviour_meta.publication_id of the same publication
+CREATE TABLE meta (                   -- exactly one row, id = 1
+  id                INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+  publication_id    TEXT    NOT NULL CHECK (length(publication_id) = 32 AND publication_id NOT GLOB '*[^0-9a-f]*'),
+                                        -- equals behaviour_meta.publication_id of the same publication
   written_at        TEXT    NOT NULL CHECK (written_at GLOB
-                      '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
-  atlas_version     INTEGER NOT NULL,  -- equals behaviour_meta.atlas_version
-  registry_revision INTEGER,           -- registry_meta.revision read in the same transaction (NULL: never read)
+                      '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
+                      AND strftime('%Y-%m-%dT%H:%M:%fZ', written_at) IS written_at),   -- a real calendar instant
+  atlas_version     INTEGER NOT NULL CHECK (typeof(atlas_version) = 'integer' AND atlas_version >= 1),
+  registry_revision INTEGER CHECK (registry_revision IS NULL
+                      OR (typeof(registry_revision) = 'integer' AND registry_revision >= 0)),   -- NULL: never read
   cells_cap         INTEGER NOT NULL CHECK (cells_cap = 400),
   background_cap    INTEGER NOT NULL CHECK (background_cap = 2000),
   background_status TEXT    NOT NULL CHECK (background_status IN ('ok', 'none', 'withheld')),
-  window_frames     INTEGER NOT NULL CHECK (window_frames >= 3 AND window_frames % 2 = 1),
-  smoothing         INTEGER NOT NULL CHECK (smoothing IN (0, 1)),
+  window_frames     INTEGER NOT NULL CHECK (typeof(window_frames) = 'integer' AND window_frames BETWEEN 3 AND 15
+                      AND window_frames % 2 = 1),
+  smoothing         INTEGER NOT NULL CHECK (typeof(smoothing) = 'integer' AND smoothing IN (0, 1)),
   measure_units     TEXT    NOT NULL CHECK (measure_units IN ('voxel_frame', 'um_min')),
-  missing_measures  TEXT    NOT NULL   -- JSON array of the 27 names the active version does not declare; normally '[]'
+  missing_measures  TEXT    NOT NULL CHECK (json_valid(missing_measures) AND json_type(missing_measures) = 'array')
 );
 
 CREATE TABLE transitions (
-  token          TEXT    NOT NULL,
-  issue          TEXT    NOT NULL,
-  condition      TEXT    NOT NULL,
+  token          TEXT    NOT NULL CHECK (token GLOB 'T-[BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789]'),
+  issue          TEXT    NOT NULL CHECK (length(issue) = 36),
+  condition      TEXT    NOT NULL CHECK (length(condition) BETWEEN 1 AND 30 AND condition NOT GLOB '*[^A-Za-z0-9+]*'
+              AND instr('+' || replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(condition, '0', ''), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), '6', ''), '7', ''), '8', ''), '9', '') || '+', '++') = 0),
   from_behaviour TEXT    NOT NULL CHECK (from_behaviour IN ('B1','B2','B3','B4','B5')),
   to_behaviour   TEXT    NOT NULL CHECK (to_behaviour   IN ('B1','B2','B3','B4','B5')),
-  count          INTEGER NOT NULL CHECK (count >= 0),
+  count          INTEGER NOT NULL CHECK (typeof(count) = 'integer' AND count >= 0),
   PRIMARY KEY (token, condition, from_behaviour, to_behaviour)
 );
 
 CREATE TABLE cells (
-  token     TEXT    NOT NULL,
-  issue     TEXT    NOT NULL,
-  condition TEXT    NOT NULL,
-  seq       INTEGER NOT NULL CHECK (seq >= 1),
+  token     TEXT    NOT NULL CHECK (token GLOB 'T-[BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789][BCDFGHJKLMNPQRSTVWXZ23456789]'),
+  issue     TEXT    NOT NULL CHECK (length(issue) = 36),
+  condition TEXT    NOT NULL CHECK (length(condition) BETWEEN 1 AND 30 AND condition NOT GLOB '*[^A-Za-z0-9+]*'
+              AND instr('+' || replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(condition, '0', ''), '1', ''), '2', ''), '3', ''), '4', ''), '5', ''), '6', ''), '7', ''), '8', ''), '9', '') || '+', '++') = 0),
+  seq       INTEGER NOT NULL CHECK (typeof(seq) = 'integer' AND seq BETWEEN 1 AND 400),
   behaviour TEXT    NOT NULL CHECK (behaviour IN ('B1','B2','B3','B4','B5')),
-  umap_x    REAL,
-  umap_y    REAL,
-  TraveledDistance REAL, MeanVelocity REAL, StdVelocity REAL, MaxVelocity REAL, MinVelocity REAL, CVvelocity REAL,
-  LinearDistance REAL, Tortuosity REAL, MeanVolume REAL, MeanSurfaceArea REAL, MeanSphericity REAL,
-  MeanProlateEllipt REAL, MeanOblateEllipt REAL, MeanMajorAxis REAL, MeanMidAxis REAL, MeanMinAxis REAL,
-  MeanAR1 REAL, MeanAR2 REAL, MeanAR3 REAL, AngleOfDirection_Sum REAL, StdVolume REAL, StdSurfaceArea REAL,
-  StdSphericity REAL, StdMajorAxis REAL, StdMidAxis REAL, StdMinAxis REAL, AngleOfDirection_Std REAL,
-  PRIMARY KEY (token, condition, seq)
+  umap_x    REAL    CHECK (umap_x IS NULL OR (typeof(umap_x) = 'real' AND abs(umap_x) <= 1.7976931348623157e308)),
+  umap_y    REAL    CHECK (umap_y IS NULL OR (typeof(umap_y) = 'real' AND abs(umap_y) <= 1.7976931348623157e308)),
+  TraveledDistance     REAL CHECK (TraveledDistance IS NULL OR (typeof(TraveledDistance) = 'real' AND abs(TraveledDistance) <= 1.7976931348623157e308)),
+  MeanVelocity         REAL CHECK (MeanVelocity IS NULL OR (typeof(MeanVelocity) = 'real' AND abs(MeanVelocity) <= 1.7976931348623157e308)),
+  StdVelocity          REAL CHECK (StdVelocity IS NULL OR (typeof(StdVelocity) = 'real' AND abs(StdVelocity) <= 1.7976931348623157e308)),
+  MaxVelocity          REAL CHECK (MaxVelocity IS NULL OR (typeof(MaxVelocity) = 'real' AND abs(MaxVelocity) <= 1.7976931348623157e308)),
+  MinVelocity          REAL CHECK (MinVelocity IS NULL OR (typeof(MinVelocity) = 'real' AND abs(MinVelocity) <= 1.7976931348623157e308)),
+  CVvelocity           REAL CHECK (CVvelocity IS NULL OR (typeof(CVvelocity) = 'real' AND abs(CVvelocity) <= 1.7976931348623157e308)),
+  LinearDistance       REAL CHECK (LinearDistance IS NULL OR (typeof(LinearDistance) = 'real' AND abs(LinearDistance) <= 1.7976931348623157e308)),
+  Tortuosity           REAL CHECK (Tortuosity IS NULL OR (typeof(Tortuosity) = 'real' AND abs(Tortuosity) <= 1.7976931348623157e308)),
+  MeanVolume           REAL CHECK (MeanVolume IS NULL OR (typeof(MeanVolume) = 'real' AND abs(MeanVolume) <= 1.7976931348623157e308)),
+  MeanSurfaceArea      REAL CHECK (MeanSurfaceArea IS NULL OR (typeof(MeanSurfaceArea) = 'real' AND abs(MeanSurfaceArea) <= 1.7976931348623157e308)),
+  MeanSphericity       REAL CHECK (MeanSphericity IS NULL OR (typeof(MeanSphericity) = 'real' AND abs(MeanSphericity) <= 1.7976931348623157e308)),
+  MeanProlateEllipt    REAL CHECK (MeanProlateEllipt IS NULL OR (typeof(MeanProlateEllipt) = 'real' AND abs(MeanProlateEllipt) <= 1.7976931348623157e308)),
+  MeanOblateEllipt     REAL CHECK (MeanOblateEllipt IS NULL OR (typeof(MeanOblateEllipt) = 'real' AND abs(MeanOblateEllipt) <= 1.7976931348623157e308)),
+  MeanMajorAxis        REAL CHECK (MeanMajorAxis IS NULL OR (typeof(MeanMajorAxis) = 'real' AND abs(MeanMajorAxis) <= 1.7976931348623157e308)),
+  MeanMidAxis          REAL CHECK (MeanMidAxis IS NULL OR (typeof(MeanMidAxis) = 'real' AND abs(MeanMidAxis) <= 1.7976931348623157e308)),
+  MeanMinAxis          REAL CHECK (MeanMinAxis IS NULL OR (typeof(MeanMinAxis) = 'real' AND abs(MeanMinAxis) <= 1.7976931348623157e308)),
+  MeanAR1              REAL CHECK (MeanAR1 IS NULL OR (typeof(MeanAR1) = 'real' AND abs(MeanAR1) <= 1.7976931348623157e308)),
+  MeanAR2              REAL CHECK (MeanAR2 IS NULL OR (typeof(MeanAR2) = 'real' AND abs(MeanAR2) <= 1.7976931348623157e308)),
+  MeanAR3              REAL CHECK (MeanAR3 IS NULL OR (typeof(MeanAR3) = 'real' AND abs(MeanAR3) <= 1.7976931348623157e308)),
+  AngleOfDirection_Sum REAL CHECK (AngleOfDirection_Sum IS NULL OR (typeof(AngleOfDirection_Sum) = 'real' AND abs(AngleOfDirection_Sum) <= 1.7976931348623157e308)),
+  StdVolume            REAL CHECK (StdVolume IS NULL OR (typeof(StdVolume) = 'real' AND abs(StdVolume) <= 1.7976931348623157e308)),
+  StdSurfaceArea       REAL CHECK (StdSurfaceArea IS NULL OR (typeof(StdSurfaceArea) = 'real' AND abs(StdSurfaceArea) <= 1.7976931348623157e308)),
+  StdSphericity        REAL CHECK (StdSphericity IS NULL OR (typeof(StdSphericity) = 'real' AND abs(StdSphericity) <= 1.7976931348623157e308)),
+  StdMajorAxis         REAL CHECK (StdMajorAxis IS NULL OR (typeof(StdMajorAxis) = 'real' AND abs(StdMajorAxis) <= 1.7976931348623157e308)),
+  StdMidAxis           REAL CHECK (StdMidAxis IS NULL OR (typeof(StdMidAxis) = 'real' AND abs(StdMidAxis) <= 1.7976931348623157e308)),
+  StdMinAxis           REAL CHECK (StdMinAxis IS NULL OR (typeof(StdMinAxis) = 'real' AND abs(StdMinAxis) <= 1.7976931348623157e308)),
+  AngleOfDirection_Std REAL CHECK (AngleOfDirection_Std IS NULL OR (typeof(AngleOfDirection_Std) = 'real' AND abs(AngleOfDirection_Std) <= 1.7976931348623157e308)),
+  PRIMARY KEY (token, condition, seq),
+  CHECK ((umap_x IS NULL) = (umap_y IS NULL))                     -- F6: both coordinates or neither
 );
 
 CREATE TABLE atlas_background (
-  seq       INTEGER NOT NULL PRIMARY KEY CHECK (seq >= 1),
+  seq       INTEGER NOT NULL PRIMARY KEY CHECK (typeof(seq) = 'integer' AND seq BETWEEN 1 AND 2000),
   behaviour TEXT    NOT NULL CHECK (behaviour IN ('B1','B2','B3','B4','B5')),
-  umap_x    REAL    NOT NULL,
-  umap_y    REAL    NOT NULL
+  umap_x    REAL    NOT NULL CHECK (typeof(umap_x) = 'real' AND abs(umap_x) <= 1.7976931348623157e308),
+  umap_y    REAL    NOT NULL CHECK (typeof(umap_y) = 'real' AND abs(umap_y) <= 1.7976931348623157e308)
 );
 ```
 
-`cells` has 34 columns: seven key, order and map columns plus the 27 measures (SOL-29). `from_behaviour` and
+`meta` has one key column, `id`, as `behaviour_meta`. `cells` has 34 columns: seven key, order and map columns plus
+the 27 measures in `MEASURE_INFO` order (`app/lib/core/measureInfo.ts:9-38`; SOL-29). A REAL column stores an integer
+value as a real, so `typeof` is `'real'` for every number the writer binds; `abs(x) <= 1.7976931348623157e308` refuses
+the infinities (the writer writes NULL for a measure that is not finite, section 3.4). JSON functions in a check
+constraint run only when a row is written; a reader that opens the file read-only never evaluates them. `from_behaviour` and
 `to_behaviour` avoid the reserved words `FROM` and `TO`. The settings columns come from the active version's frozen
 settings (`activeAtlasSettings`, `app/lib/settings/server.ts:63-67`): `window_frames` = `windows.size_frames`
 (`app/lib/settings/schema.json:27`, odd by the rule at `:50`), `smoothing` = `windows.smoothing` (`:28`) as 0 or 1,
@@ -339,7 +513,19 @@ consecutive pairs of window states over the tracks of that row's eligible runs, 
 (`app/lib/core/followup.ts:250-256`) over `aggregateWindows` (`app/lib/core/transitions.ts:53-56`: windows ordered by
 `track_id`, `window_index`, pairs only inside one track, `:41-51`). Windows are read as `loadWindows` reads them
 (`app/lib/movieData.ts:406-414`, with its ready and version predicate at `:412`), restricted to the row's runs. For a
-row with `transitions_status = 'missing'`, zero rows. The status is `missing` when:
+row with `transitions_status = 'missing'`, zero rows. The status is `missing` when (first match gives the code):
+- **window settings (F5; ASTRA3-5, SOL3-4).** The writer records the effective window settings (`windows.size_frames`,
+  `windows.smoothing`) of every eligible run of the TOKEN: the frozen settings of the version in
+  `runs.atlas_version_id`, which is the version whose meta the worker analysed the run with (the worker reads its
+  settings from that meta, `worker/atlas_worker/pipeline/__init__.py:72-74`, and `persist` stores that version's id,
+  `worker/atlas_worker/pipeline/persist.py:40-48`, `:122`). A run with `atlas_version_id` NULL has unknown settings.
+  If any eligible run of the token has unknown settings, every exported row of the token is `missing` with
+  `window_settings_unknown`; otherwise, if the runs' settings differ from each other or from the active version's
+  (`activeAtlasSettings`, `app/lib/settings/server.ts:63-67`), every exported row is `missing` with
+  `window_settings_differ`. Counts and cells still cross. Since eligible runs carry the active version or NULL
+  (section 1.1, item 3), `window_settings_differ` cannot arise from today's data; it stays in the closed list so that a
+  later change of eligibility can never mislabel a matrix. The export's `window_frames` and `smoothing` are the active
+  version's settings, so they describe every matrix with `transitions_status = 'ok'`;
 - any loaded window state of the row's runs is not exactly one of B1..B5, **including NULL** (`track_windows.state`
   is nullable, `app/migrations/0002_atlas.sql:60`) **and the state of a track's only window**: `transitionMatrix` looks
   at states only while visiting pairs from index 1 (`app/lib/core/transitions.ts:27-31`), so a singleton `B7` would
@@ -352,8 +538,8 @@ Only counts cross. The bridge prescribes no probabilities: how Nexo turns counts
 sum is above 0, otherwise "no windows") is decision 15, LES side. A window state is not a track state
 (`windowNote`, `app/lib/core/transitions.ts:11-17`); the worker stores unsmoothed states when smoothing is off
 (`worker/atlas_worker/pipeline/transitions.py:205-213`; smoothing filter `:189-202`), which is why `window_frames` and
-`smoothing` travel. The worker reads both settings when it analyses a run
-(`worker/atlas_worker/pipeline/__init__.py:148-150`); see section 11 for runs analysed under another version.
+`smoothing` travel. The worker passes both settings to the window step when it analyses a run
+(`worker/atlas_worker/pipeline/__init__.py:148-150`).
 
 ### 3.4 Cells (decision 25)
 For every `tube_behaviour` row: the tracks of its eligible runs **ordered by `tracks.id`** (Explore's order,
@@ -361,8 +547,9 @@ For every `tube_behaviour` row: the tracks of its eligible runs **ordered by `tr
 (`app/lib/server/patientData.ts:114-118`: index `floor(i * n / max)` for `i = 0 .. max - 1`, the first always in, no
 randomness). `seq` is the 1-based position in that subsample (`seq = i + 1`), never a track id; the workbook's
 `cell_seq` equals `seq`. `behaviour` = `tracks.state`. `umap_x`, `umap_y` = `tracks.umap_x`, `tracks.umap_y` as stored
-(atlas coordinates, not the page's box), NULL when stored NULL (new movies, `app/migrations/0002_atlas.sql:30-31`) or
-not finite. The 27 measure columns are the keys of `MEASURE_INFO` in its order (`app/lib/core/measureInfo.ts:9-38`);
+(atlas coordinates, not the page's box). A map position is both coordinates or neither (F6; NEON3-7, ASTRA3-7): when
+either stored coordinate is NULL (new movies, `app/migrations/0002_atlas.sql:30-31`) or not finite, the writer writes
+BOTH as NULL, and the DDL refuses a lone coordinate. The 27 measure columns are the keys of `MEASURE_INFO` in its order (`app/lib/core/measureInfo.ts:9-38`);
 each value is taken from `features_json` BY NAME at the index the active version declares (`realFeatureIndex`,
 `app/lib/core/explore.ts:86-93`, used at `app/lib/exploreData.ts:142-146`); filler features never cross. A measure the
 version does not declare is NULL in every row and listed in `meta.missing_measures`; a value that is not a finite
@@ -432,16 +619,21 @@ Before the transaction, as today: the status target check (`:621-622`). Then, in
    fresh `publication_id` (16 random bytes from `crypto.randomBytes`, lower-case hex) and take one `now`;
 2. remove dead status temporaries and check the status target again (as today, `:630-634`); a refusal here aborts the
    whole publication, as today;
-3. with the switch on, compute every behaviour row from the same snapshot (sections 1 to 3). An exception is caught:
-   behaviour failure `behaviour_failed` (no active version: `no_active_version`), and step 4 is skipped;
+3. with the switch on, read `min_cells` first (section 2.2), then compute every behaviour row from the same snapshot
+   (sections 1 to 3). An exception, or `min_cells` unreadable or outside 1 to 1,000, is caught: behaviour failure
+   `behaviour_failed` (no active version: `no_active_version`), and step 4 is skipped;
 4. with the switch on and no failure so far: check the export target (section 4.3), remove dead export temporaries,
    build the export under a unique temporary name (`journal_mode = DELETE`, closed, `fsync`ed, as `buildStatusFile`,
    `:581-606`), rename it over the old export, sync the directory. Any failure here is caught, the export temporary and
    its journal are removed, and the behaviour failure is `export_target_conflict`, `export_target_refused`,
-   `export_cleanup_failed` or `export_write_failed`;
+   `export_cleanup_failed` or `export_write_failed`. Each removal in that catch is itself caught: a removal that fails
+   only makes the code `export_cleanup_failed` and never escapes to the v1.5 `write_failed` handler (SOL3-5);
 5. build the status temporary: `tube_status` and `meta` exactly as today (`:587-589`, `:595`), plus, with the switch
    on, the behaviour tables: full when steps 3 and 4 succeeded; only the `behaviour_meta` row with its `failure` code
-   otherwise. Rename it over the status file, sync the directory (`:636-644`), commit.
+   otherwise. The behaviour rows go in under their own savepoint: if one is refused (a writer defect, since every value
+   was validated against section 2.0), the savepoint is rolled back and only `behaviour_meta` with
+   `failure = 'behaviour_failed'` and `min_cells` NULL is written, so a behaviour table can never stop the v1.5 status
+   file (ASTRA3-17). Rename it over the status file, sync the directory (`:636-644`), commit.
 
 Because the export is published (step 4) **before** the status temporary is built (step 5), the status file always
 states the true outcome of its own export: no fallback needs to rewrite an already built temporary (SOL-3, ASTRA-9).
@@ -463,6 +655,7 @@ matching mixed pair. `written_at` keeps its v1.5 role, **freshness only**, in on
 | a foreign file in the directory | **yes** (`directory_not_alone`) | old | untouched | same |
 | behaviour computation throws, or no active version | no | new; `failure` = `behaviour_failed` / `no_active_version` | old (old `publication_id`) | status as today; "Behaviour data unavailable"; build blocked |
 | export target conflict or refused, export temporary not removable, export build or rename fails | no | new; `failure` = the code | old | same |
+| a behaviour row refused while the status temporary is built (step 5) | no | new; `failure` = `behaviour_failed`, `min_cells` NULL | new | ids match but `failure` is set: build blocked (R5) |
 | status build or rename fails (`write_failed`) | **yes**, as v1.5 | old | **new** if step 4 succeeded, else old | new export, old status: ids differ, build blocked; status as of the old file |
 | crash between the export rename and the status rename | yes (process gone) | old | new | ids differ, build blocked until the next publication |
 | crash after the status rename, before the commit | — | new | new, same id | a correct pair; `status_seq` is reused next time, the id is not |
@@ -477,8 +670,10 @@ registry revision.
 ### 4.7 Durability (SOL-18)
 Each temporary is `fsync`ed before its rename (`app/lib/server/registry.ts:600-605`; the same for the export). The
 directory `fsync` after each rename is best effort: `syncDir` ignores the error where the system does not allow it
-(`:663-675`). So after a power cut each file is, independently, either its previous or its new complete version (rename
-is atomic on one file system), never a torn file; a mixed pair is possible and is always caught by `publication_id`.
+(`:663-675`). Rename is atomic for readers on one file system, so a reader never sees a torn file. After a power cut,
+a rename whose directory sync failed may be lost: each file is then, independently, its previous complete version or,
+for a first export, absent (SOL3-9). A mixed pair is possible and is caught by `publication_id`; a missing export is
+caught by R5.
 Recovery is the next successful publication. The timer retries every 10 minutes (`ops/systemd/atlas-registry-sync.timer:6`),
 but nothing guarantees that the retry succeeds: a writer that keeps failing is covered by R3's two-hour rule and the
 failed-unit mail (`ops/systemd/atlas-registry-sync.service:12`).
@@ -500,6 +695,15 @@ tree with `mv` and restarts the app (`ops/deploy.sh:24`, `:414-430`); a rollback
 P2 refuses the export as a foreign file (`directory_not_alone`, `app/lib/server/registry.ts:576-577`), stops publishing,
 and the Admin shows "Atlas status unavailable" after 2 hours. Hence:
 
+0. **Gate on the Admin's new key (SOL3-8; the gate recorded at `followup/nexo-behaviour/P0-ANSWERS.md:141-146`).** The
+   Atlas reader today rejects an answer row with any key beyond the six (`exactKeys`, `app/lib/core/registry.ts:61-66`,
+   `:86`), so the whole answer fails, the sync stays in failure and `registry_read_at` ages while `written_at` stays
+   fresh. Order: (a) gbarcia/behaviour-atlas#6 (unknown keys ignored, the six still required, all-or-nothing unchanged)
+   is deployed and present in BOTH `app/` and `app-prev/` (`ops/rollback.sh:2-9` can swap them); (b) only then may the
+   Admin release that adds `conditions` (section 1.3.1) reach production; (c) the P2 release that reads and stores the
+   key follows the tolerant-release steps below. While the Admin sends the key, the Atlas is never rolled back to a tree
+   without #6; if that is unavoidable, the Admin's key is withdrawn first. Before (b), every non-control condition is
+   `condition_not_registered`: turning the switch on early exports `Control` only, which is safe.
 1. **Tolerant release.** P2 is deployed with the switch off. It already tolerates the export and its temporaries in the
    directory (section 4.3) and writes nothing new: the status file stays exactly v1.5.
 2. **Turn on only when both trees tolerate the file.** The owner sets `ATLAS_BEHAVIOUR_EXPORT=1` only when `app/` AND
@@ -528,7 +732,8 @@ the Atlas promises them.
 - **R2. Token and issue.** A row of `behaviour_token`, `tube_behaviour`, `behaviour_loss`, `transitions` or `cells` is
   used only when its `token` is the visit's `tube_token` and its `issue` matches the visit's `tube_issue` with the same
   comparison the v1.6 reader uses (case ignored, LES `data/atlas-status.ts:35`, `:49`). A behaviour row whose issue
-  differs from its `behaviour_token` or from `tube_status` of the same token makes the build refuse the token.
+  differs from its `behaviour_token` or from `tube_status` of the same token means the pair is corrupt: the whole build
+  is blocked and nothing is published (the same outcome as the Admin's reader; NEON3-13).
 - **R3. Freshness and timestamp validation (SOL-21).** Behaviour is shown and built only from a status file whose
   `meta.written_at` passes the Admin's existing predicate: present, ISO 8601 with a zone, a real calendar instant, not
   in the future, at most 2 hours old (LES `frontends/admin/src/lib/atlas-status.ts:17-51`; pattern `:20`, `stale`
@@ -540,9 +745,14 @@ the Atlas promises them.
   NULL; the export exists with `application_id = 0x42414558`; its `meta.publication_id` equals
   `behaviour_meta.publication_id`; `atlas_version` is equal in both; and, for **every** `(token, condition)` the build
   uses: its token is `exported` in `behaviour_token`, there are exactly 25 transition rows when `transitions_status` is
-  `ok` and none when `missing`, and exactly `min(cells, cells_cap)` cell rows with `seq` 1 to that number (SOL-8).
+  `ok` and none when `missing`, and exactly `min(cells, cells_cap)` cell rows with `seq` 1 to that number (SOL-8);
+  every value has the format of section 2.0 (the Admin re-checks it, as a file can be written by another program);
+  `meta.background_status` is one of the three values and agrees with the background rows: `ok` with 1 to 2,000 rows
+  whose `seq` runs 1 to their count, `none` and `withheld` with no row (F7; NEON3-4).
   Otherwise "Behaviour export not ready; try again in a few minutes", nothing built. Everything frozen into a version
-  comes from that one pair.
+  comes from that one pair. `background_status` is frozen with it and travels to the workbook's Provenance (LES side):
+  when it is not `ok`, Nexo draws the cell map without the grey atlas and says why; `withheld` is never shown as
+  `none`.
 - **R6. Unknown token.** A row whose token is no visit's `tube_token` is ignored and counted (never listed in a mail).
 - **R7. Withdrawn visit.** Its rows still arrive (credit does not depend on state, `CONTRACT.md:156-157`). Accepted
   default: new versions leave it out with the reason; released versions are never edited. When eligibility is checked
@@ -552,7 +762,7 @@ the Atlas promises them.
 - **R9. Pending group.** `Diagnosis pending` rows enter the dataset for the one-patient and over-visits levels and stay
   out of group plots (decision 6, `CONTEXT.md:30-31`; accepted default for the first half).
 - **R10. Group values.** Exact membership in the seven labels of section 1.5, on read as on write; any other value
-  refuses the token (SOL-9). Never mapped to the Admin's clinical workbook (decision 6).
+  means a corrupt file: the whole build is blocked (SOL-9; NEON3-13). Never mapped to the Admin's clinical workbook (decision 6).
 - **R11. Counts and low.** Shares are `bN / cells`, `cells >= 1`. `cells < min_cells` is marked low, never dropped.
   Counts come only from `tube_behaviour`.
 - **R12. Order and day between groups.** The bridge sends no date and no Atlas order. The Admin orders a patient's
@@ -561,7 +771,11 @@ the Atlas promises them.
   disagree) before choosing the draw (`app/lib/core/compare.ts:402-414`, `:426-438`); the behaviour dataset uses the
   label of the draw it picks (decision 5). The cross-check does not compare with that view (SOL-12).
 - **R13. Losses.** `behaviour_loss` and `conditions_filmed` / `conditions_exported` reach the workbook per draw
-  (decision 20; representation LES side). Missing transitions and empty minutes are never filled.
+  (decision 20; representation LES side, the Draws sheet of F4). The Admin checks, per token, the identities of section
+  1.6: for `exported` and `nothing`, `conditions_filmed - conditions_exported` equals the sum of `n` of the lost-condition
+  codes; every `missing` row and every NULL minutes value has its code; a failed identity blocks the build. A draw that
+  lost every filmed condition is `nothing` with `conditions_filmed >= 1` and its reasons: it is not "no behaviour yet"
+  (`conditions_filmed = 0`; ASTRA3-4). Missing transitions and empty minutes are never filled.
 - **R14. Registry freshness.** The export's `registry_revision` is the Admin registry revision the Atlas had applied
   when it wrote the pair (the status file carries the same value in `meta`, `app/lib/server/registry.ts:589`, `:595`).
   The comparison with the Admin's revision for the visits of a build is LES side (decision 6).
@@ -573,7 +787,7 @@ the Atlas promises them.
 ## 7. Privacy
 
 **Crosses Atlas to Admin (v1.7 adds):** token and issue (already crossing, `CONTRACT.md:195-196`); bridge condition
-labels that passed section 1.3; integer counts (cells, movies, positions, transitions, conditions filmed and exported,
+labels that passed section 1.3 (always a spelling the Admin registered for that visit, or `Control`); integer counts (cells, movies, positions, transitions, conditions filmed and exported,
 loss counts); reason codes from a closed list; `minutes_since_first` (a duration, not a time of day or a date);
 behaviour states; UMAP coordinates and the 27 measures of at most 400 cells per token and condition; 2,000 atlas cells
 with state and coordinates only; `atlas_version` (an integer id); `registry_revision`; `min_cells`, the caps, the
@@ -592,11 +806,14 @@ returns codes, never file-system messages (`app/lib/server/registry.ts:649-653`)
 (`CONTEXT.md:30-31`). It identifies no one the Admin does not already hold: the Admin is the registry of record for
 patients and visits (`CONTRACT.md:11`) and the label is keyed only by the opaque token of a visit the Admin issued. It
 is one of seven fixed values, checked on both sides. Published datasets keep `PX-NN` pseudonyms and day numbers only
-(`CONTEXT.md:52-54`). Admin to Atlas is unchanged: only the reception day (`CONTRACT.md:15-17`).
+(`CONTEXT.md:52-54`). Admin to Atlas adds one item: the visit's registered conditions (section 1.3.1), lab-typed text
+already checked by the Admin for record numbers; the reception day stays the only date (`CONTRACT.md:15-17`).
 
-**Accepted limit.** A condition that passes section 1.3 crosses as typed. The checks catch the shapes of record
-numbers, dates, file names, tokens, stored subject and sample codes and group words; they do not read meaning (a
-serum named after a person would cross). Same exposure as the Atlas's own Compare screen.
+**Accepted limit.** A condition crosses only when the Admin registered it for that visit (F2), so a label typed in the
+Atlas alone never crosses. The guards of section 1.3 catch the shapes of record numbers, dates, file names, tokens,
+stored subject and sample codes, group and assay words, in every part of a composite; they do not read meaning (a
+serum named after a person, registered as such in the Admin, would cross). Same exposure as the Admin's own tube label
+(LES `0065_visit_conditions.sql:1-3`).
 
 ---
 
@@ -606,8 +823,8 @@ serum named after a person would cross). Same exposure as the Atlas's own Compar
 |---|---|---|---|---|
 | F1 | Behaviour computation throws | caught in step 3 | `failure = 'behaviour_failed'`; behaviour tables empty; export old | next publication; Atlas admins see the code |
 | F2 | Track state outside B1..B5 | per condition | condition withheld, `track_state_invalid` | fix the data; next publication |
-| F3 | Window state outside B1..B5, NULL, or a run without windows | per condition | `transitions_status = 'missing'`, no transition rows, reason | as F2 |
-| F4 | Condition fails section 1.3 | per condition | condition withheld, its code | correct the condition in Details |
+| F3 | Window settings unknown or not the active ones, window state outside B1..B5 or NULL, or a run without windows | per token (settings) or per condition | `transitions_status = 'missing'`, no transition rows, reason | as F2 |
+| F4 | Condition fails section 1.3 (including `condition_not_registered`) | per condition | condition withheld, its code | correct the condition in Details, or register it for the visit in the Admin |
 | F5 | Group guard (mixed, not rule-derived, not in contract) | per token | `Diagnosis pending`, reason | fix links or categories; `apply-diagnosis-rule`; contract change for a new label |
 | F6 | Token spans samples or subjects, or assay unreadable | per token | token withheld, reason | fix the links or the assignment |
 | F7 | Export target conflict, refused, cleanup or write fails | step 4 | status published; `failure` code; export old | fix the target or the directory; next publication |
@@ -620,6 +837,10 @@ serum named after a person would cross). Same exposure as the Atlas's own Compar
 | F14 | Rollback to a writer that predates P2 with the export present | `directory_not_alone` | status stops after the rollback | section 5, step 4 |
 | F15 | Lock held too long | P2 timing | worker and app writes wait | section 4.8 |
 | F16 | Files older than 2 hours or with an invalid or future time | R3 | status unavailable; build blocked | v1.5 alarms |
+| F17 | The Admin sends `conditions` to an Atlas tree without gbarcia/behaviour-atlas#6 | v1.5 `bad_field` failure and mail | no answer applied; `registry_read_at` ages | section 5, step 0: deploy #6 in both trees, or withdraw the key |
+| F18 | `min_cells` unreadable or outside 1 to 1,000 | step 3 | `failure = 'behaviour_failed'`, `min_cells` NULL; v1.5 status published | fix the project file or the setting |
+| F19 | A behaviour row refused while the status temporary is built | step 5 savepoint | `failure = 'behaviour_failed'`; v1.5 status published | P2 defect: fix the writer |
+| F20 | Filmed conditions not all explained (identity of section 1.6 fails) | P2 test; R13 | build blocked | P2 defect: fix the writer |
 
 ---
 
@@ -654,7 +875,14 @@ times in the year 2099. Each case asserts exact rows of both files:
 11. Conditions: each of `Zz-901`, `Zz-901-D5`, `2099-03-01`, `20990301`, `990301`, `Zz901.nd2`, `Severe Sepsis`,
     `SevereSepsis`, `01Jan2099`, `T7K3QF`, `T-7K3QF`, `Zz901`, `1234567`, `12+34567`, `Drug-A`, `IL-8`, a 31-character
     label, and a bare number equal to a synthetic numeric patient: withheld with the expected code; the label appears
-    in no output. `LTB4`, `fMLP`, `TL0259`, `LPS+Vehicle` cross unchanged.
+    in no output. Round 3 cases, each registered for the visit so that only the guard can refuse it: `LTB4+T7K3QF`,
+    `LTB4T7K3QF` (`condition_token`); `LTB4+Zz901`, `Zz901D5`, `DonorStudy` stored as a subject code (`condition_code`);
+    `SevereSepsis+LTB4`, `Severe+Sepsis` (`condition_group_word`); `Behaviour`, `Phago`, `LTB4+phago`
+    (`condition_assay_word`); `100`, `10+50`, `IL8+10` (`condition_no_letter`); `+LTB4`, `LTB4++fMLP`
+    (`condition_alphabet`); `A01Mar2099`, `Mar2099` (`condition_date`). With `LTB4`, `fMLP`, `TL0259`, `LPS+Vehicle`
+    registered, they and `LTB4+fMLP` cross with the registered spelling; a run labelled `ltb4` with `LTB4` registered crosses as `LTB4`
+    and pools with `LTB4` runs; `IL8` filmed but not registered is `condition_not_registered`; with no `conditions`
+    received (or an invalid value) only `Control` crosses.
 12. `cells = 0` (runs without tracks): not exported, `zero_cells`; a token with only that condition is `nothing`.
 13. Track state `B6`: condition withheld. Window state `B7` in a track with several windows, a track whose ONLY window
     is `B7`, a NULL window state, an eligible run with tracks and no windows: row exported, `transitions_status =
@@ -678,7 +906,8 @@ times in the year 2099. Each case asserts exact rows of both files:
 20. Privacy sweep: every text cell of both files is either a fixed vocabulary value, a code of the closed lists, a
     token or issue, a bridge condition, `publication_id`, or one of the three times of R15 in exactly its column; no
     cell matches a fixture subject code, sample code, visit label, file name, assay word, date or `looksLikeMrn`. The
-    two legacy times are allowed only in `meta.written_at` and `meta.registry_read_at` (SOL-17, ASTRA-27).
+    two legacy times are allowed only in `meta.written_at` and `meta.registry_read_at` (SOL-17, ASTRA-27);
+    `missing_measures` is allowed as a JSON array of measure names, `[]` included (SOL3-16).
 21. v1.5 guard (SOL-24): with the switch off, the status file's schema is byte-identical to v1.5 and its query results
     equal v1.5's for fixed inputs (fixed `now`, fixed `status_seq`), with no extra table. With the switch on and no
     stored token: the same `tube_status` and `meta`, `behaviour_meta` with one row (asserted explicitly), the other new
@@ -687,6 +916,23 @@ times in the year 2099. Each case asserts exact rows of both files:
 23. Possible v1.5 double count (P0-ANSWERS round 1, bridge point 7): a retrained version that copies an Add-movies run
     with the same `experiment_id` and batch (allowed by `app/migrations/0010_runs_unique_per_version.sql:5-9`): the
     test records what `tube_status.positions` gives; 1.5 is not changed now.
+24. Filmed conditions (F3; SOL3-2): one ready `Control` position and one pending `LTB4` position: filmed 2, exported 1,
+    `condition_pending` 1; two ready `Control` positions: filmed 1, exported 1, no loss; an `LTB4` run that is only
+    excluded or sent back: `condition_not_eligible`; a token whose two filmed conditions are both lost: `nothing`,
+    filmed 2, exported 0, two reasons; 100 filmed conditions: `withheld`, `conditions_over_limit` with `n = 100`. For
+    every fixture token the identity of section 1.6 holds.
+25. Window settings (F5): a token with one eligible run whose `atlas_version_id` is NULL and one of the active version:
+    every row `missing`, `window_settings_unknown`, counts and cells present; all runs of the active version: `ok`.
+26. Bounds (F6, F8): `min_cells` 0, 1,000, 1,001 and an unreadable project file: 1,000 is written; the others give
+    `behaviour_failed` with `min_cells` NULL and an intact `tube_status`. A track with `umap_x` finite and `umap_y` NULL
+    or infinite: both written NULL.
+27. Background status (F7): `ok`, `none` and `withheld` files each pass R5 only with the matching background rows.
+28. The `conditions` key (section 1.3.1): an answer whose rows carry `conditions` is applied by a reader with #6 and
+    refused whole by today's reader (`exactKeys`); an invalid value (a number, seven items, an item with `_`) registers
+    nothing and increments `conditions_withheld`, and the answer is still applied.
+29. Schema: the DDL of sections 2.1 and 3.2 refuses a second meta row, a lone coordinate, out-of-range bounds,
+    non-integer counts, an impossible `written_at` and a reason outside section 1.6; its reason list equals the table of
+    section 1.6 (the P0 run of this check is in section 14).
 
 ### 9.2 Read-only cross-check on a copy of production
 Purpose: show on real data that every exported field is right. P2 writes the script
@@ -744,8 +990,9 @@ connection.
 ## 10. What does not change
 v1.5 points 1 to 12 and every limit and fix list; `tube_status` and `meta` (with the switch off, the whole file); the
 credit rule; sample linking; the worker and the analysis; Nexo and the lipidomics path, byte for byte (`CONTEXT.md:20`,
-`:58`). No Atlas migration: both files are rebuilt from existing tables (`runs`, `tracks`, `track_windows`, `uploads`,
-`batches`, `samples`, `registry_expectations`, `registry_meta`, `tube_assignments`, `atlas_versions`).
+`:58`). One additive Atlas migration only: `registry_expectations.conditions` (section 1.3.1). Both files are rebuilt
+from existing tables (`runs`, `tracks`, `track_windows`, `uploads`, `batches`, `samples`, `registry_expectations`,
+`registry_meta`, `tube_assignments`, `atlas_versions`).
 
 ## 11. Settled defaults and what remains open
 Accepted in P0-ANSWERS round 1 and kept: 400 cells per token and condition; withdrawn visits leave new versions (R7);
@@ -753,28 +1000,25 @@ pending patients in the dataset, out of group plots (R9); mixed groups give `Dia
 publication; units "not confirmed" (`app/lib/core/measureInfo.ts:7`, `CONTEXT.md:40`); the atlas background (section
 3.5). Kept from the draft with no objection: `application_id = 0x42414558`.
 
+Settled since round 2 (`P0-ANSWERS.md`, answers to the Atlas agent and "P0 final fix"): an unreadable assay withholds
+the token (`assay_unknown`); tokens with no Atlas sample and exactly one subject are exported; window settings of runs
+analysed under another version are F5 (section 3.3); conditions cross only from the Admin's per-visit allow-list (F2).
+
 Open (also listed in the report):
-1. **Unreadable assay withholds the token** (section 1.1). The alternative, counting such runs, cannot promise "never
-   Phago". Confirm.
-2. **Tokens whose runs have no Atlas sample** are exported (section 1.2 allows "all without a sample"); the patient page
-   has no point for them (`app/lib/core/followup.ts:5-6`). If the owner wants "exactly one Atlas sample", such tokens
-   become `withheld` with a new code. Whether healthy-donor runs normally carry a sample was not checked on real data.
-3. **Window settings of runs analysed under another version.** The export states the active version's settings; a run
-   with `atlas_version_id` NULL analysed while an earlier version was active could have used other window settings
-   (`worker/atlas_worker/pipeline/__init__.py:148-150`). P2 checks whether such runs exist and, if so, proposes a rule
-   (for example `transitions_status = 'missing'` for them).
-4. **The rollback marker** of section 5, step 4, is defined in P2.
+1. **The rollback marker** of section 5, step 4, is defined in P2.
+2. **`min_cells` above 1,000.** The Atlas setting allows up to 10,000 (`app/lib/settings/schema.json:14`); the bridge
+   carries 1 to 1,000 (F6), so a larger setting stops behaviour publication (`behaviour_failed`). Whether P2 also lowers
+   the setting's maximum to 1,000 is the owner's call.
+3. **Crossing spelling.** A matched condition crosses with the Admin's registered spelling, not the Atlas's (section
+   1.3, step 4), so case variants pool. Confirm.
 
 ## 12. Citations re-checked in this checkout
-Every ATLAS `path:line` above was re-read in this checkout; every LES one at `e6c14c7f`. Corrections against the round
-1 draft and the shared documents:
+Every ATLAS `path:line` above was re-read in this checkout (`0390314`); every LES one at `e6c14c7f`. Corrections
+against earlier drafts and the shared documents that still apply:
 - `looksLikeMrn` is `app/lib/core/addMovies.ts:205-207` (its doc comment `:201-204`), and the date exception is
   `maskStandaloneDates`, `:209-221`; `CONTRACT.md:45` cites `:202` and does not mention the exception (SOL-26).
-- `CONTEXT.md` lines: units of the measures `:40` (not `:39`); low samples marked and kept `:50-51` (not `:49-50`);
-  lipidomics guard `:58` (not `:57`); Admin reader `:83` and LES bridge document `:84`. The LES reader is
-  `frontends/admin/src/lib/data/atlas-status.ts:32-58`: `CONTEXT.md:83` cites `:32-63`, past the end of the file (SOL-27).
-- The lab convention "Control and PBS are written Vehicle" is `app/lib/core/labNaming.ts:7`; P0-ANSWERS decision 11
-  cites `:5`, which is the microscope-counter rule.
+- The lab convention "Control and PBS are written Vehicle" is `app/lib/core/labNaming.ts:7` (`P0-ANSWERS.md:162-163`
+  records it).
 - `syncLockPath` builds the name at `app/lib/server/registry.ts:894` (`:892-893` is its comment and signature);
   `measures.units` is defined at `app/lib/settings/schema.json:40` and the active-version settings come from
   `app/lib/settings/server.ts:63-67`; `app/lib/queries.ts:100` only consumes it (SOL-29).
@@ -783,16 +1027,16 @@ Every ATLAS `path:line` above was re-read in this checkout; every LES one at `e6
   `app/lib/core/samples.ts:117-123` reads the day number from a sample code; the day-zero convention is
   `app/lib/core/followup.ts:1-4`. `app/lib/core/transitions.ts:23-39` counts whatever states it is given; they are
   smoothed only when `windows.smoothing` is on (SOL-28).
-- The diagnosis is recomputed at `app/lib/server/samples.ts:130`, `:320`, `:479-482`, `:492-515`;
+- The diagnosis is recomputed at the places listed in section 1.5; `app/lib/server/samples.ts:320` is the
+  patient-category relabelling, and the manual link and unlink are `app/lib/addData.ts:1128`, `:1141-1142` (SOL3-14);
   `app/lib/core/samples.ts:79-87` only gives the kind (SOL-11).
 - The patient page's grey atlas selection is `app/lib/server/patientData.ts:319-325` and returns transformed x and y
   only (SOL-15).
 - The round 1 draft's "one reader of the hospital workbook" (`CONTRACT.md:15`) was a design default; the workbook is
-  still read twice (`CONTRACT.md:239`). The privacy argument now rests on `CONTRACT.md:11` only (SOL-25).
-- The round 1 draft's section 13 corrections to `CONTEXT.md` (`0002_atlas.sql` path, `evenSubsample` lines, `creditOf`)
-  are already fixed in the current `CONTEXT.md:95`, `:100-101` and were dropped (SOL-28).
-- Superseded in the shared context: `CONTEXT.md:41` (reuse `admin.study_dataset`) is replaced by round 2 decision 1;
-  `CONTEXT.md` "Phases" still names "bridge contract 1.6" and "wells"; this contract is 1.7 and counts positions.
+  still read twice (`CONTRACT.md:239`). The privacy argument rests on `CONTRACT.md:11` only (SOL-25).
+- `CONTEXT.md` is current on every point earlier drafts corrected: the LES reader `:83` (`atlas-status.ts:32-58`), the
+  phases `:119`, `:124-126` (contract 1.7, positions) and storage `:41` (own table; the reuse call is withdrawn). The
+  round 2 remarks on those lines are dropped (SOL3-14).
 
 ---
 
@@ -808,7 +1052,7 @@ the others are marked "LES side" (the Admin documents are revised in parallel in
 | SOL-4 | accepted: tolerant release first, switch on only when `app/` and `app-prev/` tolerate the file, rollback procedure and `rollback.sh` guard (5). |
 | SOL-5 | accepted: shared failures stop publication as v1.5; export failures take the status-only path; distinct-target check (4.3, 4.6). |
 | SOL-6 | accepted: one sample and one subject per token, else withheld with a reason; credit rule unchanged (1.2). |
-| SOL-7 | accepted: minutes per clock group, NULL when a row spans groups (2.3); test 9. |
+| SOL-7 | accepted: minutes per clock group, NULL when a row spans groups (2.4); test 9. |
 | SOL-8 | accepted: `transitions_status`, completeness check per used key in R5 (3.3, R5). |
 | SOL-9 | accepted: exactly seven literals in the DDL and in R10; a new label is a contract change; test 10. |
 | SOL-10 | changed: no Atlas order or date crosses by design; the Admin's opaque `draw_order` (decision 21) breaks ties (R12). |
@@ -823,7 +1067,7 @@ the others are marked "LES side" (the Admin documents are revised in parallel in
 | SOL-19 | accepted: parent `behaviour_token (token PK, issue)` with foreign keys; reader keeps case-insensitive issue matching (2, R2). |
 | SOL-20 | accepted: one shared vocabulary, the Admin's alphabet (1.3). |
 | SOL-21 | accepted: R3 references the Admin's predicate (LES `atlas-status.ts:17-51`). |
-| SOL-22 | accepted: `behaviour_token` row for every `tube_status` token plus `runs_not_visible` (2.2, 1.6). |
+| SOL-22 | accepted: `behaviour_token` row for every `tube_status` token plus `runs_not_visible` (2.3, 1.6). |
 | SOL-23 | accepted: check A recomputes every exported field independently; grain differences are check B (9.2). |
 | SOL-24 | accepted: golden test compares schema and query results with fixed inputs; `behaviour_meta` asserted (test 21). |
 | SOL-25 | accepted: single-reader claim removed (7; 12). |
@@ -838,13 +1082,13 @@ the others are marked "LES side" (the Admin documents are revised in parallel in
 | NEON-5 | LES side (decisions 22, 23); the bridge sends no order (R12). |
 | NEON-6 | LES side (decision 27); the Atlas cross-check follows the same rule (9.2 step 2). |
 | NEON-7 | accepted (bridge part): tokens, file names, subject and sample codes are refused by 1.3; workbook scan LES side (decision 28). |
-| NEON-8 | accepted: zero-cell conditions not exported, `cells >= 1` (2.3). |
+| NEON-8 | accepted: zero-cell conditions not exported, `cells >= 1` (2.4). |
 | NEON-9 | accepted: `Vehicle` crosses as `Control` always (1.3). |
 | NEON-10 | LES side (decision 26). |
 | NEON-11 | accepted: closed seven on both sides (1.5, R10). |
 | NEON-12 | accepted (bridge part): integer id; workbook encoding LES side (decision 19). |
 | NEON-13 | accepted (bridge part): ISO 8601 UTC with milliseconds (4.5); workbook side LES. |
-| NEON-14 | accepted: per-token losses and filmed/exported counts; `movies` and `missing_measures` still exported (1.6, 2.2); carrying them in the workbook is LES side. |
+| NEON-14 | accepted: per-token losses and filmed/exported counts; `movies` and `missing_measures` still exported (1.6, 2.3); carrying them in the workbook is LES side. |
 | NEON-15 | accepted (bridge part): the bridge no longer prescribes probabilities (3.3); Nexo's rule is decision 15, LES side. |
 | NEON-16 | LES side (decision 28). |
 | NEON-17 | LES side (decision 21). |
@@ -858,17 +1102,17 @@ the others are marked "LES side" (the Admin documents are revised in parallel in
 | ASTRA-6 | accepted (Atlas input): `registry_revision` in the export, `registry_read_at` kept (R14, R15); the comparison is LES side (decision 6). |
 | ASTRA-7 | LES side (decision 3). |
 | ASTRA-8 | LES side (decision 7). |
-| ASTRA-9 | changed: one failure rule (behaviour tables empty whenever `failure` is set) and a table of observable results, including the intact older pair (2.1, 4.6). |
+| ASTRA-9 | changed: one failure rule (behaviour tables empty whenever `failure` is set) and a table of observable results, including the intact older pair (2.2, 4.6). |
 | ASTRA-10 | accepted: one issue per token enforced; `conditions_filmed` / `conditions_exported`; per-token reasons; missing transitions distinct from zeros (2, 3.3). |
 | ASTRA-11 | accepted: Behaviour assay only; one sample and subject per token (1.1, 1.2). |
 | ASTRA-12 | accepted: one observed-condition grammar shared with the Admin; incompatible labels withheld with a code, never renamed (1.3). |
-| ASTRA-13 | accepted: the column is `positions` (2.3). |
+| ASTRA-13 | accepted: the column is `positions` (2.4). |
 | ASTRA-14 | accepted: settings exported; their workbook encoding is LES side (3.2). |
 | ASTRA-15 | LES side (decision 21). |
 | ASTRA-16 | accepted: one pre-sampling order, `cell_seq = seq`, background order, rounding tie rule (3.4 to 3.6). |
 | ASTRA-17 | LES side (decision 22). |
 | ASTRA-18 | LES side (decision 29); the bridge sends counts only (3.3). |
-| ASTRA-19 | accepted: per clock group (2.3). |
+| ASTRA-19 | accepted: per clock group (2.4). |
 | ASTRA-20 | accepted (bridge part): integer id, canonical time, caps checked by the DDL; workbook encodings LES side. |
 | ASTRA-21 | LES side (decision 26). |
 | ASTRA-22 | accepted (bridge part): writer refuses file names, tokens, codes, dates and short numeric codes (1.3); workbook checks LES side. |
@@ -879,3 +1123,48 @@ the others are marked "LES side" (the Admin documents are revised in parallel in
 | ASTRA-27 | accepted: legacy timestamps allowed in their exact fields (test 20). |
 | ASTRA-28 | LES side. |
 | ASTRA-29 | LES side (P3 build test from a synthetic bridge pair; the Atlas side can supply the pair from 9.1 fixtures). |
+
+---
+
+## 14. Round 3 BLOCKING findings
+Every BLOCKING finding of `followup/nexo-behaviour/reviews/round3/INDEX.md` and the section that now settles it. The
+DDL of sections 2.1 and 3.2 was run in an in-memory SQLite 3.54.0 with synthetic rows (87 cases, all as intended,
+every refusal raised by the intended check), and a prototype of the section 1.3 guards gave the stated code for all 45
+example labels of test 11 (P0 report of this fix).
+
+| Finding | Settled in |
+|---|---|
+| SOL3-1 | 1.3: guards on every part, on `J` and on the whole label; letter-only subject codes; assay words; per-visit allow-list (`condition_not_registered`), 1.3.1. Test 11. |
+| SOL3-2 | 2.3 "Filmed conditions" (all credited runs, before the ready or pending filter); 1.6 (`condition_pending`, `condition_not_eligible`, one reason per lost condition, the identity). Test 24. |
+| SOL3-3 | 2.2 (setting read first; unreadable or out of range gives `behaviour_failed`); 2.1 DDL (`min_cells` NULL only then); 4.4 step 3. Test 26. |
+| SOL3-4 | 1.6 and the 2.1 DDL list `window_settings_differ` and `window_settings_unknown`; 3.3. Tests 25, 29. |
+| NEON3-1 | 2.0: `publication_id` is 32 lower-case hex, not a UUID; checked in 2.1 and 3.2. The LES documents and fixture follow 2.0 (F1). |
+| NEON3-2 | 2.0 (every column and code in one place; "what does not exist": no `group_status`, no `withheld` column, no per-row `atlas_version`, no `spans_samples`); 2.1; 2.3; R13. |
+| NEON3-3 | 2.0 and 3.2: `window_frames` integer, `smoothing` integer 0 or 1, `registry_revision`, `missing_measures` a JSON array in `MEASURE_INFO` order. |
+| NEON3-4 | 3.5 and R5: `background_status` checked against the background rows, frozen with the version, carried to Provenance, never shown as `none` when `withheld`. Test 27. |
+| NEON3-5 | 1.3 (`condition_no_letter`); 2.0 and the 2.1/3.2 DDL (a letter in every part). |
+| NEON3-6 | 1.3 (every unit; `Zz901D5` through the day suffix; tokens inside a part); 1.3.1 (allow-list). |
+| NEON3-7 | 3.4 (writer clears both) and the 3.2 DDL (`(umap_x IS NULL) = (umap_y IS NULL)`). Test 26. |
+| NEON3-8, NEON3-9 | LES side (F9: publishing and signing recompute eligibility and the client-wide collision check over the frozen manifest). Not a bridge change. |
+| ASTRA3-1, ASTRA3-2, ASTRA3-3 | LES side (F9). Not a bridge change. |
+| ASTRA3-4 | Bridge part: 2.3 and R13 (a draw that lost every filmed condition is `nothing` with `conditions_filmed >= 1` and its reasons, never "no behaviour yet"). The Draws sheet is LES side (F4). |
+| ASTRA3-5 | 3.3 (effective settings per token from `runs.atlas_version_id`; `window_settings_unknown` or `window_settings_differ`; export settings then describe every `ok` matrix). |
+| ASTRA3-6 | LES side (F10); `bridge-input.json` follows 2.0. |
+| ASTRA3-7 | 2.0 and the 2.1 DDL (`min_cells` 1 to 1,000, `conditions_filmed` 0 to 99); 3.4 and the 3.2 DDL (both coordinates or neither). |
+
+## 15. Round 3 IMPLEMENTATION findings
+Settled in this fix as well: SOL3-5 (4.4 step 4), SOL3-8 (5, step 0), SOL3-9 (4.7), SOL3-10 (1.1), SOL3-14 (1.5, 12),
+SOL3-15 and SOL3-16 (2.1 and 3.2 DDL: one meta row, integer and real types, bounds, JSON array, calendar time; the
+cross-table rules are P2 assertions and R5, R13), NEON3-13 (R2, R10: a corrupt pair blocks the build), NEON3-14 and
+ASTRA3-15 (bridge side, 2.0), ASTRA3-10 (1.3), ASTRA3-14 (2.0, "what does not exist"), ASTRA3-17 (4.4 step 5).
+
+Left for phase P2:
+- SOL3-6: the rollback stops in-flight oneshot writers and removes every export name (file, temporaries, journals) before the older tree runs; the `rollback.sh` guard checks all of them.
+- SOL3-7: the deploy trial (`start_trial`, `ops/deploy.sh:84-96`) keeps the live status path; P2 points it elsewhere or runs the trial with publishing off.
+- SOL3-11: P2 extracts a helper that returns the clock-group key with the minutes, so the writer can test "one clock group".
+- SOL3-12, ASTRA3-26: cross-check B compares integer tallies (or `Math.round(share * n)`) and adds an expected class for rows missing by rule.
+- SOL3-13: test 4 uses a reference condition absent from the token's own runs.
+- ASTRA3-16: the clock groups by subject code across clients; P2 decides whether the reference recording must be of the same client's subject.
+
+The LES-side IMPLEMENTATION findings (NEON3-10, -11, -12, -15; ASTRA3-8, -9, -11, -12, -13, -18 to -25, -27) go to the LES
+phase briefs.
