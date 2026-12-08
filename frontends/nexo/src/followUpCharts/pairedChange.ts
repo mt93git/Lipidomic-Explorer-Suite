@@ -19,6 +19,15 @@ export function pairedChange(pairs: ReturnType<typeof pairsFor>, row: ChangeRow|
   const name = testName(test);
   const note = !inference ? 'Statistics are off for this design' : !row ? 'No paired results' :
     name + ' p = ' + probability(row.p) + ' · q = ' + probability(row.q) + ' · ' + row.nPairs + ' pairs';
+  return pairedFigure(pairs, note, reference, timepoint, neutral);
+}
+/** One patient's two values and their change, in the caller's order. */
+export interface Pair { patient: string; reference: number; value: number; change: number }
+/** The paired drawing alone: a line per patient from the reference value to the later one, coloured by the sign of the
+ *  change, with the caller's note under the title. The lipid card passes its test line; the behaviour cards pass their
+ *  median and range (behaviourCharts), never a test. Presentation only. */
+export function pairedFigure(pairs: Pair[], note: string, reference: string, timepoint: string, neutral: string,
+  axis = 'Value (log2)', none = 'No complete pairs at this visit'): Figure {
   const patients = pairs.map(p => p.patient);
   const colours = pairs.map(p => p.change > 0 ? DIRECTION_COLORS.Up : p.change < 0 ? DIRECTION_COLORS.Down : neutral);
   const data: Figure['data'] = pairs.map((p,i) => ({type:'scatter',mode:'lines',x:[p.reference,p.value],y:[p.patient,p.patient],
@@ -26,8 +35,8 @@ export function pairedChange(pairs: ReturnType<typeof pairsFor>, row: ChangeRow|
   for (const [i, key] of (['reference','value'] as const).entries()) data.push({type:'scatter',mode:'markers',
     name:i ? timepoint : reference, x:pairs.map(p => p[key]), y:patients, marker:{color:colours,size:10,symbol:i ? 'circle' : 'circle-open'},
     hovertemplate:'%{y}<br>%{x:.3g}<extra>%{fullData.name}</extra>'});
-  return {data, layout:{margin:{l:52,r:20,t:46,b:68}, annotations:[subtitle(note),...(!pairs.length ? [empty('No complete pairs at this visit')] : [])],
-    legend:{orientation:'h',y:-.22},xaxis:{title:'Value (log2)'},yaxis:{type:'category',categoryorder:'array',categoryarray:patients}}};
+  return {data, layout:{margin:{l:52,r:20,t:46,b:68}, annotations:[subtitle(note),...(!pairs.length ? [empty(none)] : [])],
+    legend:{orientation:'h',y:-.22},xaxis:{title:axis},yaxis:{type:'category',categoryorder:'array',categoryarray:patients}}};
 }
 
 /** The canvas Patient lens on the paired card: the chosen patient's pair stays, the others take the lens's muted opacity.
