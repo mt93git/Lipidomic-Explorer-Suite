@@ -7,12 +7,16 @@ import { empty, key } from './frame';
  *  their own unit (behaviourCharts). Presentation only: the values drawn are the caller's, unchanged. */
 export interface TrajectoryAxis { value: string; change: string }
 export const LOG2_AXIS: TrajectoryAxis = {value:'Value (log2)', change:'Change from baseline (log2)'};
-/** Optional drawing settings: the axis titles, and a marker symbol per patient visit (behaviour: hollow low samples). */
-export interface TrajectoryOptions { axis?: TrajectoryAxis; symbol?: (patient: string, timepoint: string) => string }
+/** Optional drawing settings: the axis titles; the marker of a patient's line given its visits (behaviour: the low-sample
+ *  mark); `gaps`: a dated visit without a value breaks the patient's line there instead of being skipped (behaviour: a
+ *  missing visit is shown as missing). Without options the lipid drawing is unchanged. */
+export interface TrajectoryOptions {
+  axis?: TrajectoryAxis; marker?: (patient: string, timepoints: string[]) => Record<string, unknown>; gaps?: boolean;
+}
 
 export function trajectories(info: Pick<FollowUpInfo,'timepoints'>, points: TrajectoryPoint[], rows: ChangeRow[], mode: 'value'|'change',
   colours: Record<string,string>, neutral: string, options: TrajectoryOptions = {}): Figure {
-  const axis = options.axis ?? LOG2_AXIS, symbol = options.symbol;
+  const axis = options.axis ?? LOG2_AXIS, marker = options.marker;
   const visits = [...info.timepoints].sort((a,b) => (a.day ?? Infinity) - (b.day ?? Infinity));
   const firstUndated = visits.findIndex(v => v.day === null);
   const dated = visits.filter(v => v.day !== null);
@@ -43,7 +47,7 @@ export function trajectories(info: Pick<FollowUpInfo,'timepoints'>, points: Traj
   }
   for (const [patient, byVisit] of patients) {
     const available = visits.map((v,i) => ({x:xs[i], visit:v, y:byVisit.get(v.label)?.[mode] ?? null}));
-    const timed = available.filter(p => p.visit.day !== null && byVisit.has(p.visit.label));
+    const timed = available.filter(p => p.visit.day !== null && (options.gaps || byVisit.has(p.visit.label)));
     const untimed = available.filter(p => p.visit.day === null && byVisit.has(p.visit.label));
     const end = timed.filter(p => p.y !== null).at(-1);
     for (const [segment, items] of [timed, [...(end ? [end] : []), ...untimed]].entries()) {
@@ -51,7 +55,7 @@ export function trajectories(info: Pick<FollowUpInfo,'timepoints'>, points: Traj
       data.push({type:'scatter', name:patient, meta:{patient}, legendgroup:patient, showlegend:!segment || !timed.length,
         mode:'lines+markers', x:items.map(p => p.x), y:items.map(p => p.y), text:items.map(p => p.visit.label),
         line:{color:colours[patient] ?? neutral,width:1.6,dash:segment ? 'dash' : 'solid'},
-        marker:symbol ? {size:6,symbol:items.map(p => symbol(patient,p.visit.label))} : {size:6},
+        marker:marker ? {size:6,...marker(patient,items.map(p => p.visit.label))} : {size:6},
         hovertemplate:'%{meta.patient} · %{text}<br>%{y:.3g}<extra></extra>'});
     }
   }
