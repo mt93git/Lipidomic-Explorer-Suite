@@ -26,6 +26,10 @@ class RequiredJobs(unittest.TestCase):
         text = 'name: x\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n  test:\n    name: Unit tests\n    steps: []\nother: 1\n'
         self.assertEqual(gc.required_jobs(text), ['build', 'Unit tests'])
 
+    def test_comments_do_not_hide_jobs(self):
+        text = 'jobs: # CI jobs\n  first:\n    name: First # shown name\n  second: # required test\n    runs-on: x\n# a comment\nother: 1\n'
+        self.assertEqual(gc.required_jobs(text), ['First', 'second'])
+
 class Verdict(unittest.TestCase):
     def test_all_lab_checks_passed(self):
         runs = [run(n, id=i) for i, n in enumerate(LAB)] + [run('Other app', conclusion='failure', id=99)]
@@ -86,6 +90,16 @@ class Main(unittest.TestCase):
             json.dump({'check_runs': [run(n, id=i) for i, n in enumerate(LAB)]}, f)
         self.assertEqual(self.call([REPO, SHA, '--workflow', str(WORKFLOW), '--json', f.name]), (0, 'ok: 4 checks passed'))
         Path(f.name).unlink()
+
+    def test_a_requested_workflow_that_is_missing_or_names_no_job_waits(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+            json.dump({'check_runs': [run('Other app')]}, f)
+        with tempfile.NamedTemporaryFile('w', suffix='.yml', delete=False) as w:
+            w.write('name: x\non: push\n')
+        self.assertEqual(self.call([REPO, SHA, '--workflow', '/nonexistent/lab-checks.yml', '--json', f.name])[0], 3)
+        code, line = self.call([REPO, SHA, '--workflow', w.name, '--json', f.name])
+        self.assertEqual(code, 3); self.assertIn('names no job', line)
+        Path(f.name).unlink(); Path(w.name).unlink()
 
     def test_github_not_readable_waits_with_the_http_status(self):
         error = gc.urllib.error.HTTPError('u', 403, 'rate limited', {}, None)

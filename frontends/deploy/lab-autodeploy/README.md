@@ -28,7 +28,7 @@ Every 5 minutes, for each environment, `autodeploy.sh <env>`:
    If a backup of the live code fails, nothing is deployed.
 6. **Applies new Admin migrations** (`db/admin/migrations`), each in one transaction. Production applies only migrations that staging applied.
    It needs `~/lab-deploy/<env>/migrations-applied` (the migrations that database already has): without it the run stops.
-   Each pre-migration dump gets a copy of that list next to it (`<dump>.migrations-applied`).
+   Each pre-migration dump gets a copy of that list next to it (`<env>-<time>-before-<sha>.migrations-applied`).
 7. **Deploys:**
    - Nexo: API, collaboration service and client;
    - Admin: rebuilt with the environment's settings.

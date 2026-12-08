@@ -3,8 +3,9 @@
 
 Usage: github_checks.py <repository URL> <sha> [--workflow FILE] [--state FILE] [--json FILE]
   --workflow  the commit's .github/workflows/lab-checks.yml: its jobs must all have a check run (a check from another
-              app that finishes first does not count as the lab's checks). Without it, every check run of the commit,
-              and at least one.
+              app that finishes first does not count as the lab's checks). If the file is missing or names no job, it
+              waits (and, past CHECKS_WAIT_ALERT_S, alerts) rather than deploy. Without --workflow: every check run of
+              the commit, and at least one.
   --state     a small JSON file in the environment's state folder, so that a failure or a long wait is reported once
               (the run exits 1 and the failure alert emails it) and then waited on quietly; a later success clears it.
   --json      read the API answer from a file (tests).
@@ -25,15 +26,15 @@ def required_jobs(workflow_text):
     """Check names of a workflow's jobs: each job's `name:`, or its id when it has none (no matrix in lab-checks)."""
     names, in_jobs, job, job_name = [], False, None, None
     for line in workflow_text.splitlines():
-        if re.match(r'^jobs:\s*$', line): in_jobs = True; continue
-        if in_jobs and re.match(r'^\S', line): break
+        if re.match(r'^jobs:\s*(#.*)?$', line): in_jobs = True; continue
+        if in_jobs and re.match(r'^[^\s#]', line): break
         if not in_jobs: continue
-        m = re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+        m = re.match(r'^  ([A-Za-z0-9_-]+):\s*(#.*)?$', line)
         if m:
             if job: names.append(job_name or job)
             job, job_name = m.group(1), None
             continue
-        m = re.match(r'^    name:\s*(.+?)\s*$', line)
+        m = re.match(r'^    name:\s*(.+?)\s*(#.*)?$', line)
         if m and job and job_name is None: job_name = m.group(1).strip('"\'')
     if job: names.append(job_name or job)
     return names
@@ -102,7 +103,12 @@ def with_state(code, line, sha, path, now=None, alert_after=None):
 def main(argv):
     if len(argv) < 2: print('usage: github_checks.py <repository URL> <sha> [--workflow FILE] [--state FILE] [--json FILE]'); return 2
     repo, sha, opts = argv[0], argv[1], dict(zip(argv[2::2], argv[3::2]))
-    required = required_jobs(open(opts['--workflow']).read()) if opts.get('--workflow') and os.path.isfile(opts['--workflow']) else []
+    required = []
+    if opts.get('--workflow'):   # asked for: it must be there and name its jobs, or nothing is deployed
+        required = required_jobs(open(opts['--workflow']).read()) if os.path.isfile(opts['--workflow']) else []
+        if not required:
+            code, line = with_state(3, "wait: the commit's lab workflow is missing or names no job", sha, opts.get('--state'))
+            print(line); return code
     try:
         runs = (json.load(open(opts['--json'])).get('check_runs') or []) if opts.get('--json') else fetch(repo, sha)
         code, line = verdict(runs, required)

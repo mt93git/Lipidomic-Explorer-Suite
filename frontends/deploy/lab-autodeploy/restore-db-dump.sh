@@ -95,7 +95,13 @@ SQL
 psql_in -q -v ON_ERROR_STOP=1 -c 'DROP SCHEMA IF EXISTS auth CASCADE; DROP SCHEMA IF EXISTS storage CASCADE;' >/dev/null 2>&1
 set +e
 gunzip -c "$DUMP" | psql_in -q -v ON_ERROR_STOP=0 > "$WORK/restore.log" 2>&1
+STATUS=("${PIPESTATUS[@]}")
 set -e
+# psql exits 0 when every statement ran (refused ones included: ON_ERROR_STOP=0), 2 when the connection was lost.
+if [ "${STATUS[0]}" != 0 ] || [ "${STATUS[1]}" != 0 ] || grep -q -E '^(FATAL|PANIC):|server closed the connection|connection to server .* failed' "$WORK/restore.log"; then
+  grep -E '^(FATAL|PANIC):|server closed|connection to server' "$WORK/restore.log" | head -3 || true
+  say "RESTORE FAILED: the restore did not run to the end (gunzip ${STATUS[0]}, psql ${STATUS[1]})"; exit 1
+fi
 # The collisions a new Supabase database is expected to have with the dump; any other error fails the restore.
 EXPECTED='^ERROR:  (role|schema|event trigger|publication|extension) "[^"]+" already exists$|^ERROR:  function "[^"]+" already exists with same argument types$'
 grep -o 'ERROR: .*' "$WORK/restore.log" > "$WORK/errors.txt" || true
