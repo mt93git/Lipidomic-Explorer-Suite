@@ -28,8 +28,8 @@ Citations: LES paths re-read on this branch (`nexo-behaviour/p0-final`). ATLAS p
   `admin-files`, named by its row's `storage_path`, its sha256 recorded on the row (`docs/integration/admin-nexo-open.md:3-10`).
   The workbook is never edited after it is stored; a change is a new version.
 - The row is a version of `admin.behaviour_dataset`, the behaviour datasets' own table (decision 1;
-  `docs/integration/behaviour-admin.md` section 2), never a row of `admin.study_dataset`. Nexo learns the kind from the
-  Admin's answer (`dataset_kind = 'behaviour'`, section 12); `Provenance.dataset_kind` must equal it.
+  `docs/integration/behaviour-admin.md` section 2), never a row of `admin.study_dataset`. Nexo learns the kind from which
+  Admin lookup answered (a behaviour lookup: `behaviour`, section 12); `Provenance.dataset_kind` must equal it.
 - The reader downloads the file, recomputes the sha256 of the downloaded bytes and refuses it when it differs from the
   row's, exactly as for lipids (`frontends/nexo-api/datasets.R:385-388`: HTTP 502 `dataset_integrity_failed`).
 - The file is under 80 MiB (83,886,080 bytes), so the Nexo API's 90 MiB download cap
@@ -101,7 +101,7 @@ always `dataset_kind` and `dataset_format`, so any future format can be recognis
 
 | Key | Type | Allowed values | Source and meaning |
 |---|---|---|---|
-| `dataset_kind` | text | `behaviour` | Equals the Admin's `dataset_kind` for the row (section 12). |
+| `dataset_kind` | text | `behaviour` | Equals the row's kind, given by the Admin lookup that answered (section 12). |
 | `dataset_format` | integer | `1` | This contract (section 10). |
 | `study_code` | text | `STD` + 3 or more digits | The study's code (`admin.study.code`, `db/admin/migrations/0043_followup_study.sql:32`). |
 | `study_version` | integer | >= 1 | The behaviour version of this study (1, 2, ...), counted within behaviour only (decision 1). |
@@ -278,14 +278,14 @@ atlas cell had a behaviour outside B1..B5)". `withheld` is never shown as `none`
 
 A reader (P4) checks every line below on every file before it serves anything, in the precedence of section 7; each
 failure has the code given. `tests/fixtures/behaviour-dataset-v1/check.mjs` implements all of them (except equality with
-the row's `dataset_kind`, which it cannot see), and `check-mutations.mjs` shows 31 broken copies refused.
+the row's kind, which it cannot see), and `check-mutations.mjs` shows 31 broken copies refused.
 
 | Code | Check |
 |---|---|
 | `xlsx` | The bytes open as an xlsx package. |
 | `provenance_keys` | The first sheet is Provenance with `dataset_kind` and `dataset_format` in rows 2 and 3; then the fifteen keys, in order, once each. |
 | `dataset_format_unsupported` (its own reason) | `dataset_format` is not `1` (section 10). |
-| `dataset_kind` | `behaviour`, and equal to the Admin's `dataset_kind`. |
+| `dataset_kind` | `behaviour`, and equal to the row's kind (the Admin lookup that answered). |
 | `package_part`, `metadata` | Only the parts of section 2; no defined names, merged cells, validation, links, drawings or print headers and footers; the document metadata of section 2, every text element of both property parts included. |
 | `sheets`, `header`, `extra_column`, `blank_row` | The seven sheets in order, none hidden; each header exactly as section 3; nothing right of the last column; no blank row. |
 | `cell_type` | Only numbers, trimmed non-empty texts and empty cells; no formula, rich text, date, boolean or error. |
@@ -362,11 +362,11 @@ only, including the condition grammar and guards and the package and metadata ch
 
 ## 7. Reader: format dispatch, precedence and errors
 
-**Precedence.** P4 stops at the first failure, in this order: (1) the Admin row for the caller and its `dataset_kind`;
+**Precedence.** P4 stops at the first failure, in this order: (1) the Admin row for the caller and its kind (which lookup answered);
 (2) download and sha256; (3) the bytes open as xlsx (`xlsx`); (4) the format probe: the first sheet is Provenance and rows
 2 and 3 are `dataset_kind` and `dataset_format` (`provenance_keys`); a `dataset_format` other than 1 answers
 `dataset_format_unsupported` before any layout check, so a v2 file is never reported as a broken v1; (5) `dataset_kind`
-equals the row's; (6) package parts and metadata; (7) sheets, headers, cell types; (8) Provenance values; (9) Draws,
+equals the row's kind; (6) package parts and metadata; (7) sheets, headers, cell types; (8) Provenance values; (9) Draws,
 Samples, Behaviours, Transitions, Cells, Background, row by row, column by column; (10) the cross-sheet checks of
 sections 3.2 and 4.
 
@@ -379,7 +379,7 @@ sections 3.2 and 4.
 | 404 | `error: dataset_not_found` | No row for the caller (`datasets.R:356`, `:373`). |
 | 502 | `error: dataset_integrity_failed` | The download is refused or its sha256 differs from the row's (`datasets.R:385-388`). |
 | 503 | `error: admin_datasets_unavailable` | The Admin cannot be read, or the response exceeds the 90 MiB cap (`datasets.R:259`, `:311`, `:333-335`). |
-| 422 | `reason: kind_not_supported` | The row's `dataset_kind` is `behaviour` and the API has no behaviour reader yet (P1). |
+| 422 | `reason: kind_not_supported` | A behaviour lookup answered for the row and the API has no behaviour reader yet (P1). |
 | 422 | `reason: dataset_format_unsupported` | Step (4). |
 | 422 | `reason: dataset_invalid`, `check`, `sheet`, `row`, `column` | Any other failure of section 5. |
 
@@ -472,11 +472,13 @@ Median and range only; never a test or a p-value (CONTEXT.md decision 3). The sa
 The Nexo API session already has a field `kind` meaning `legacy` or `collab` (`frontends/nexo-api/session.R:594`,
 `:644`), and the reopen RPC's audit event uses `kind` for order or study (`db/admin/migrations/0060_nexo_staff_reopen.sql:32`,
 `:38`, `:47`). The dataset's kind is therefore **never** called `kind` outside SQL audit fields:
-- Admin (P1, round 2 LES answer 1): no column on any lipid table; the four row-returning Nexo functions return a last
-  column `dataset_kind`, the constant `lipidomics` for the order and study branches and, from P3, `behaviour` for the
-  behaviour branch (`docs/integration/behaviour-admin.md` section 6).
-- Nexo API (R): read into `datasetKind` on the dataset row and the session's dataset; `s$kind` stays legacy/collab,
-  untouched. A missing `datasetKind` means `lipidomics` and takes today's path.
+- Admin (P0-ANSWERS G1): no column on any lipid table and no kind column in any function; the four lipid lookups stay
+  byte-identical, and behaviour datasets have their own lookups from P3 (`admin.nexo_behaviour_dataset`,
+  `admin.nexo_behaviour_dataset_for_caller`, `admin.nexo_behaviour_datasets_for_caller`,
+  `admin.nexo_behaviour_dataset_reopen`; `docs/integration/behaviour-admin.md` section 6).
+- Nexo API (R): `datasetKind` on the dataset row and the session's dataset comes from which lookup answered (a lipid
+  lookup: `lipidomics`; a behaviour lookup: `behaviour`); `GET /datasets` merges the two lists, each under its own size
+  cap. `s$kind` stays legacy/collab, untouched. A missing `datasetKind` means `lipidomics` and takes today's path.
 - Nexo app (TypeScript): `datasetKind?: 'lipidomics' | 'behaviour'` on the session's dataset and on listing rows; the
   workbook's `Provenance.dataset_kind` must equal it. Checkpoints of behaviour sessions carry `datasetKind` in their own
   member (P4).
@@ -498,13 +500,13 @@ map position, empty and missing measures, the 2,000-cell background, and six vis
 
 ## 14. Corrections to the shared documents
 
-None outstanding. The round 2 corrections are in place: CONTEXT.md names `dataset_kind` and `datasetKind` (`:109-115`)
+None outstanding. The round 2 corrections are in place: CONTEXT.md's "Dataset kind" names `datasetKind`, taken from which lookup answered (`:107-116`, after G1)
 and the own table (`:41`); `P0-ANSWERS.md:162-163` records `labNaming.ts:7`.
 
 ## 15. Open questions
 
-None for this document: the four questions of round 2 were answered (`P0-ANSWERS.md:165-178`, answers 1 to 4: the SQL
-name `dataset_kind` and no lipid column; a 32-hex publication id; undated draws after every numbered day; the patient
+None for this document: the four questions of round 2 were answered (`P0-ANSWERS.md:165-178`, answers 1 to 4: no lipid
+column, the kind now given by which lookup answered (G1); a 32-hex publication id; undated draws after every numbered day; the patient
 counts of section 11).
 
 ## 16. Disposition of the round 1 findings
@@ -557,7 +559,7 @@ counts of section 11).
 | ASTRA-22 | Accepted: grammar, guards on every unit and the client's codes and terms on conditions (section 6). |
 | ASTRA-23 | Accepted: package parts and every metadata text element fixed and checked (section 2, 5). |
 | ASTRA-24 | Accepted in `behaviour-admin.md` section 6 (listing change with `members_prepare`). |
-| ASTRA-25 | Accepted: `datasetKind` in the API and app, `dataset_kind` in SQL, `kind` untouched (section 12). |
+| ASTRA-25 | Accepted: `datasetKind` in the API and app, from which lookup answered (no SQL kind column, G1), `kind` untouched (section 12). |
 | ASTRA-26 | Accepted: zip entry dates set explicitly per entry; the clock is never frozen (section 8). |
 | ASTRA-27 | Atlas contract (its privacy test); the workbook allows exactly one instant (section 2). |
 | ASTRA-28 | Accepted: format probe first, a fixed precedence, and the real response fields (section 7). |

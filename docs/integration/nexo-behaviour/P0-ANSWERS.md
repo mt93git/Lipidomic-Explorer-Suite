@@ -230,3 +230,26 @@ F11. **Builder and signer.** Still a default (the builder may sign), pending Ger
 2. **Spelling.** Accepted: a matching condition crosses with the spelling the Admin registered.
 3. **Rollback marker.** Phase P2.
 4. **LES side.** The LES documents now cite the Atlas contract's section 2.0 for every bridge value and never restate the schema.
+
+# Gate status (2026-12-08, about 12:30)
+
+gbarcia/behaviour-atlas#6 (and #5) are merged; Atlas `main` = `4418e4b`, where the reader requires the six row keys
+and ignores any other (`app/lib/core/registry.ts`, `ROW_KEYS`). Deployed and confirmed on the production machine: the app's `DEPLOYED.txt` reads `sha=4418e4b…`
+(build `nogit-mxeyocm0`, 2026-12-08 12:18); the worker is still at `31df68f`. Contract number 1.7 is still free.
+
+# G1: lipid lookups are never recreated (coordinator decision, 2026-12-08, after the P1 round 2 review)
+
+Recreating the four lipid lookups to add `dataset_kind` forced DROP + CREATE of SECURITY DEFINER functions and an ACL
+capture and restore that Astra broke four ways (a concurrent revocation undone, a delegated grant blocking autodeploy, a
+guard that plain psql skips, a database-first rollback that breaks lipid lists). So:
+
+- The four lipid lookups (`nexo_dataset`, `nexo_dataset_for_caller`, `nexo_datasets_for_caller`, `nexo_dataset_reopen`)
+  and their ACLs stay exactly as after 0065. **Phase 1 has no migration.**
+- Behaviour datasets get their OWN lookups in phase P3, created with CREATE only beside the behaviour table (for
+  example `nexo_behaviour_dataset_for_caller`, `nexo_behaviour_datasets_for_caller`, `nexo_behaviour_dataset_reopen`),
+  with the same access rules (staff, client switch, pseudonymised and signed versions only for clients).
+- The Nexo API derives `datasetKind` from which lookup answered: a row from a lipid lookup is `lipidomics`; a row from a
+  behaviour lookup is `behaviour`. `GET /datasets` merges the two lists, each read under its own size cap; the lipid
+  list's request and response are byte-identical to today.
+- This replaces "the six Nexo lookups gain a behaviour branch plus a constant `dataset_kind` column" in
+  `docs/integration/behaviour-admin.md`, and the P1 design in CONTEXT.md.

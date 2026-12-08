@@ -30,6 +30,11 @@ column, row or trigger:
   `admin.sign_dataset` (0059's form, `0059:64-93`), the release functions, `admin.is_release_signer` and
   `admin.required_signatures` (`0005:55-65`), `admin.assign_client_pseudonyms` (0058, 0059) and
   `admin.bump_atlas_registry_revision` (`0052_atlas_revision_where.sql:12-17`).
+- The Nexo lookups and their ACLs, exactly as after 0065 (P0-ANSWERS G1; section 6): `admin.nexo_dataset`
+  (`0057_nexo_dataset_client.sql:13-31`), `admin.nexo_dataset_for_caller` (`0058:471-508`),
+  `admin.nexo_datasets_for_caller` (`0058:511-525`), `admin.nexo_dataset_reopen` (`0060_nexo_staff_reopen.sql:22-51`)
+  and the two boolean predicates of the Storage policies, `admin.is_nexo_object` (`0048:182-187`) and
+  `admin.is_nexo_reopen_object` (`0060:54-64`).
 - App code: the lipid study build and lookups (`frontends/admin/src/lib/study-dataset-build.ts`,
   `frontends/admin/src/lib/data/study-datasets.ts`, including the lookup by study and version at `:301-306`), the study
   panel (`frontends/admin/src/components/study-dataset-panel.tsx`) and the status reader
@@ -39,13 +44,12 @@ column, row or trigger:
 `admin.behaviour_signature`, `admin.checked_behaviour_workbook`; functions `admin.behaviour_dataset_path`,
 `admin.behaviour_build_snapshot`, `admin.behaviour_recheck`, `admin.record_checked_behaviour_workbook`,
 `admin.publish_behaviour_dataset`, `admin.sign_behaviour_dataset`, `admin.withdraw_behaviour_dataset`,
-`admin.is_behaviour_files_path`, `admin.is_referenced_behaviour_file`; storage policies for the behaviour folder.
+`admin.is_behaviour_files_path`, `admin.is_referenced_behaviour_file`; storage policies for the behaviour folder; the
+behaviour Nexo lookups of section 6 (`admin.nexo_behaviour_dataset`, `admin.nexo_behaviour_dataset_for_caller`,
+`admin.nexo_behaviour_datasets_for_caller`, `admin.nexo_behaviour_dataset_reopen`, `admin.is_nexo_behaviour_object`,
+`admin.is_nexo_behaviour_reopen_object`), each created with CREATE only (G1).
 
-**Changed** (section 6): only the Nexo lookups, each gaining a behaviour branch while its lipid branches keep their
-text, rows and order: `admin.nexo_dataset` (`0057_nexo_dataset_client.sql:13-31`), `admin.nexo_dataset_for_caller`
-(`0058:471-508`), `admin.nexo_datasets_for_caller` (`0058:511-525`), `admin.nexo_dataset_reopen`
-(`0060_nexo_staff_reopen.sql:22-51`), `admin.is_nexo_object` (`0048:182-187`) and `admin.is_nexo_reopen_object`
-(`0060:54-64`). Separately, the bridge's Admin-to-Atlas side gains the `conditions` key of `admin.atlas_expectations()`
+**Changed**: no lipid function. The bridge's Admin-to-Atlas side gains the `conditions` key of `admin.atlas_expectations()`
 and a registry-revision bump when a visit's conditions are written (`admin-atlas-bridge.md`, "Admin to Atlas", F2), in
 the release that its gate allows.
 
@@ -251,31 +255,37 @@ revision does not cover (NEON3-8, ASTRA3-3). The reader of the pair is new serve
 
 ## 6. Nexo: lookups and the client listing (decision 4)
 
-P1 gives the four row-returning Nexo functions a last column **`dataset_kind`** (round 2 LES answer 1; the API and app
-call it `datasetKind`, decision 31; workbook contract section 12): the constant `'lipidomics'` for the order and study
-branches, with **no column on any lipid table**. P1 recreates those four functions (a new result type needs DROP +
-CREATE, as `0057:8-10` did) with the same grants; P3 then adds the behaviour branches with `CREATE OR REPLACE` (same
-signature). The two boolean predicates `admin.is_nexo_object` and `admin.is_nexo_reopen_object` return `boolean` and are
-used by Storage policies: they get no column; P3 only widens what they accept.
+The four lipid lookups (`admin.nexo_dataset`, `admin.nexo_dataset_for_caller`, `admin.nexo_datasets_for_caller`,
+`admin.nexo_dataset_reopen`), the two boolean predicates of the Storage policies (`admin.is_nexo_object`,
+`admin.is_nexo_reopen_object`) and all their ACLs stay byte-identical, exactly as after 0065: never recreated, never
+replaced, no column and no branch added (P0-ANSWERS G1; section 1). Phase P1 has no migration. Behaviour datasets get
+their own lookups in P3, created with CREATE only beside `admin.behaviour_dataset` in P3's migration, never a DROP or a
+`CREATE OR REPLACE` of a lipid function. Their access rules are those of the lipid lookups:
 
-| Function | Lipid branches | Behaviour branch (P3) |
+| New function (P3) | Lipid counterpart (unchanged) | Rows |
 |---|---|---|
-| `admin.nexo_dataset(uuid)` (`0057:13-31`; EXECUTE `nexo_reader`) | Unchanged rows; `'lipidomics'` last. | A version with `status IN ('built','released')`: id, study code as `order_code`, version, path, sha256, client, `'behaviour'`. Who may see it is decided by the caller functions. |
-| `admin.nexo_dataset_for_caller(uuid)` (`0058:471-508`; EXECUTE `authenticated`, `0024:80-81`) | Unchanged rows; `'lipidomics'` last. | Staff (`admin.is_lab_staff`): `built` or `released`. Client member: `released` only, with `c.nexo_access` and `admin.is_client_member` as the study branch (`0058:498-507`). Study live. `members_prepare` = `c.nexo_access AND c.members_prepare` (`0024:13-14`). |
-| `admin.nexo_datasets_for_caller()` (`0058:511-525`; EXECUTE `authenticated`) | Unchanged rows, still first and in today's order (`o.code, d.version`). | Appended after them, by study code and version: staff see `built` (marked "not signed") and `released` versions; a client member sees `released` versions of its clients with `nexo_access` on, each carrying the effective `members_prepare`. `released_at` is null for `built`. |
-| `admin.nexo_dataset_reopen(uuid, uuid)` (`0060:22-51`; EXECUTE `nexo_reader`) | Unchanged; the audit event keeps `kind` = `order` or `study`. | Any version ever built (`built`, `released`, `withdrawn`), staff actor only; audit `kind` = `behaviour`; `'behaviour'` last. |
-| `admin.is_nexo_object(text)` (`0048:182-187`; returns `boolean`) | Unchanged decisions. | `OR` a behaviour path with `status IN ('built','released')`. |
-| `admin.is_nexo_reopen_object(text)` (`0060:54-64`; returns `boolean`) | Unchanged decisions. | Behaviour paths join the union. |
+| `admin.nexo_behaviour_dataset(uuid)` (EXECUTE `nexo_reader` only, as `0057:30-31`) | `admin.nexo_dataset` (`0057:13-31`) | A version with `status IN ('built','released')`: id, study code as `order_code`, version, path, sha256, client, the same columns as the lipid one. Who may see it is decided by the caller functions. |
+| `admin.nexo_behaviour_dataset_for_caller(uuid)` (EXECUTE `authenticated`, as `0024:80-81`) | `admin.nexo_dataset_for_caller` (`0058:471-508`) | Staff (`admin.is_lab_staff`): `built` or `released`. Client member: `released` only (signed, section 4) and pseudonymised, with `c.nexo_access` and `admin.is_client_member` as the study branch (`0058:498-507`). Study live. `members_prepare` = `c.nexo_access AND c.members_prepare` (`0024:13-14`). |
+| `admin.nexo_behaviour_datasets_for_caller()` (EXECUTE `authenticated`) | `admin.nexo_datasets_for_caller` (`0058:511-525`) | By study code and version: staff see `built` (marked "not signed") and `released` versions; a client member sees `released` (signed, pseudonymised) versions of its clients with `nexo_access` on, each carrying the effective `members_prepare`. `released_at` is null for `built`. |
+| `admin.nexo_behaviour_dataset_reopen(uuid, uuid)` (EXECUTE `nexo_reader`) | `admin.nexo_dataset_reopen` (`0060:22-51`) | Any version ever built (`built`, `released`, `withdrawn`), staff actor only; audited like 0060: one `nexo_staff_reopen` audit event per reopen (`0060:45-47`) with `kind` = `behaviour`. |
+| `admin.is_nexo_behaviour_object(text)` (returns `boolean`) | `admin.is_nexo_object` (`0048:182-187`) | A behaviour path with `status IN ('built','released')`; used by the Storage policy of the behaviour folder. |
+| `admin.is_nexo_behaviour_reopen_object(text)` (returns `boolean`) | `admin.is_nexo_reopen_object` (`0060:54-64`) | A behaviour path with a staff reopen audited in the last five minutes, as `0060:54-64`. |
+
+**Nexo API.** `datasetKind` (decision 31; workbook contract section 12) comes from which lookup answered: a row from a
+lipid lookup is `lipidomics`, a row from a behaviour lookup is `behaviour`; no SQL function returns a kind column.
+`GET /datasets` calls both list functions and merges the two lists, lipid rows first in today's order, each read under
+its own size cap; the request to the lipid lookup and its response are byte-identical to today.
 
 Why the listing matters: today a client's list has order datasets only (`0058:515-525`), and Nexo derives a client's
 `membersPrepare` for an open dataset by finding its id in that list (`frontends/nexo/src/main.tsx:233-234`), so a study
-dataset reached by link would never let the client prepare (ASTRA-24). With the behaviour rows in the list, a signed
+dataset reached by link would never let the client prepare (ASTRA-24). With the behaviour rows in the merged list, a signed
 behaviour version appears in the client's Nexo list and carries the client's effective `members_prepare`, exactly as an
 order dataset does (decision 4). Lipid study datasets are not added to the list by this change.
 
-Callers today, which ignore an extra column: the Nexo API (`frontends/nexo-api/datasets.R:352`, `:436`, `:597`) and the
-collaboration sidecar (`frontends/nexo-collab/src/auth.mjs:130`). Until P4, the API answers 422 `kind_not_supported` for
-`dataset_kind = 'behaviour'` (CONTEXT.md "Dataset kind").
+Callers of the lipid lookups today, untouched because those lookups are: the Nexo API
+(`frontends/nexo-api/datasets.R:352`, `:436`, `:597`) and the collaboration sidecar
+(`frontends/nexo-collab/src/auth.mjs:130`). Until P4, the API answers 422 `kind_not_supported` for a dataset that a
+behaviour lookup answered (CONTEXT.md "Dataset kind").
 
 ## 7. What changed between versions (decision 7)
 
@@ -311,12 +321,14 @@ PGlite:
   eligible after the build does not refuse it; a revision that advanced and came back to the same facts (a reception
   date changed and restored) does not refuse it; signing sets `released` in the same transaction (a failure after the
   insert leaves neither); with the default of F11, the builder may sign.
-- Nexo lookups: a client member gets no row for a `built` version and gets the `released` one with the effective
-  `members_prepare`; lab staff get both. The four row-returning functions (`nexo_dataset`, `nexo_dataset_for_caller`,
-  `nexo_datasets_for_caller`, `nexo_dataset_reopen`) return byte-for-byte today's lipid rows plus a last column
-  `dataset_kind = 'lipidomics'` (golden results); the two boolean predicates (`is_nexo_object`,
-  `is_nexo_reopen_object`) keep their signature and return type and give today's decision for every lipid path (golden
-  decisions); no lipid table gains a column (ASTRA3-27).
+- Behaviour Nexo lookups: a client member gets no row for a `built` version and gets the `released` one with the
+  effective `members_prepare`; lab staff get both; a client without Nexo access, or a member of another client, gets
+  nothing; a reopen writes its audit event as 0060 does. The behaviour predicates accept behaviour paths only.
+- Lipid lookups untouched: after P3's migration, the definitions and ACLs of the four lipid lookups
+  (`nexo_dataset`, `nexo_dataset_for_caller`, `nexo_datasets_for_caller`, `nexo_dataset_reopen`) and of the two boolean
+  predicates (`is_nexo_object`, `is_nexo_reopen_object`) equal those after 0065 (same `pg_get_functiondef` and grants);
+  they return byte-for-byte today's rows (golden results) and today's decision for every lipid path (golden decisions);
+  no behaviour row or path reaches them; no lipid table gains a column (ASTRA3-27).
 - The change list for added, removed, group-changed and values-changed draws, and none for a renumbered draw.
 
 Vitest: the build from `tests/fixtures/behaviour-dataset-v1/bridge-input.json` gives the fixture's sha256 and its
@@ -330,7 +342,8 @@ text. The fixture has no clock: the test supplies its "now" for the freshness pr
 
 1. **Builder and signer** (F11): default, the builder may sign; pending Gerardo (section 4).
 
-Answered since round 2 (`P0-ANSWERS.md:165-178`): `dataset_kind` without a lipid column (answer 1, section 6); visits
+Answered since round 2 (`P0-ANSWERS.md:165-178`): the dataset kind without a lipid column (answer 1, now carried out by
+the own behaviour lookups of P0-ANSWERS G1, section 6); visits
 reached only through an archived order are left out (answer 5, section 3); the global registry revision is accepted
 (answer 7, section 5); staff see unsigned versions marked "not signed" (answer 8, section 6).
 
@@ -383,8 +396,8 @@ reached only through an archived order are left out (answer 5, section 3); the g
 | ASTRA-21 | Accepted: CHECK and blocker under 80 MiB (section 8). |
 | ASTRA-22 | Accepted: condition checks of the workbook (section 6) run at build, and their SQL part again at publish and sign; the lipid builder's `study_samples` is not reused. |
 | ASTRA-23 | Accepted: package parts and metadata fixed and checked before attestation (workbook 2, 6). |
-| ASTRA-24 | Accepted: behaviour rows in `admin.nexo_datasets_for_caller` with the effective `members_prepare`; `nexo_dataset_for_caller` answers clients for `released` only (section 6). |
-| ASTRA-25 | Accepted: `dataset_kind` in SQL, `datasetKind` in the API and app; the reopen audit `kind` keeps its meaning (section 6; workbook 12). |
+| ASTRA-24 | Accepted: behaviour rows in `admin.nexo_behaviour_datasets_for_caller`, merged by the Nexo API into the client's list, with the effective `members_prepare`; `nexo_behaviour_dataset_for_caller` answers clients for `released` only (section 6, G1). |
+| ASTRA-25 | Accepted: `datasetKind` in the API and app, derived from which lookup answered (no SQL kind column, G1); the reopen audit `kind` keeps its meaning (section 6; workbook 12). |
 | ASTRA-26 | Accepted in the workbook (section 8): entry dates set per entry. |
 | ASTRA-27 | Atlas contract; bridge v1.7 A3 keeps the Admin's existing reading of `registry_read_at`. |
 | ASTRA-28 | Accepted in the workbook (section 7). |
@@ -419,8 +432,9 @@ settles it (here, or in the document named).
 IMPLEMENTATION findings of this document, settled here: ASTRA3-18 (section 2: `values_sha256` ignores draw and sample
 ids), ASTRA3-27 (sections 6 and 9: the boolean predicates keep their type; the golden test compares decisions). Left for
 phase P3:
-- NEON3-15: `admin.nexo_dataset`, `admin.nexo_datasets_for_caller` and `admin.is_nexo_object` get the live-study check
-  that `admin.nexo_dataset_for_caller` applies, for behaviour rows at least.
+- NEON3-15: `admin.nexo_behaviour_dataset`, `admin.nexo_behaviour_datasets_for_caller` and
+  `admin.is_nexo_behaviour_object` get the live-study check that `admin.nexo_behaviour_dataset_for_caller` applies (the
+  lipid lookups stay as they are, G1).
 - ASTRA3-8: signing and publishing take the locks that serialise them with a concurrent exclusion, archive or pseudonym
   change of a manifest visit (for example the patient-then-visit locks every visit writer takes, `0055:130-131`), with a
   PGlite test of the race.
