@@ -1,0 +1,12 @@
+[Unit]
+Description=Encrypted backup of Lipidomic Admin production (database, auth, files)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/lipidomic-admin-prod
+ExecStart=/usr/bin/sg docker -c "/usr/bin/python3 %h/lipidomic-admin-prod/backup.py"
+ExecStopPost=/usr/bin/sg docker -c "cd %h/lipidomic-admin-prod && docker compose -p lipidomic-admin-prod -f compose.yml -f compose.admin.yml -f compose.mail.yml up -d --wait rest storage auth"
+UMask=0077
+Nice=10
+MemoryMax=256M
+TimeoutStartSec=15min
