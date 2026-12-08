@@ -12,6 +12,7 @@ import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { getAppSession, requireWorkspace } from "@/lib/session";
 import type { TubeResult } from "@/lib/study-intake";
+import { typeConditions } from "./helpers/conditions";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -58,6 +59,7 @@ describe("P5: Receive a tube's visual layer", () => {
     fireEvent.click(within(request()).getByRole("checkbox", { name: "Partner centre" }));
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
@@ -71,6 +73,7 @@ describe("P5: Receive a tube's visual layer", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[]} receive={receive} today="2099-03-22" />);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const heading = await screen.findByRole("heading", { name: "Tube saved" });

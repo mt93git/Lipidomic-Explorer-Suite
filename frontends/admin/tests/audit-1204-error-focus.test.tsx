@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyWizard, type WizardPanel } from "@/lib/order-wizard";
 import { demoSession } from "@/lib/demo";
 import { requireWorkspace } from "@/lib/session";
+import { typeConditions } from "./helpers/conditions";
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }), usePathname: () => "/", useSearchParams: () => new URLSearchParams() }));
@@ -101,6 +102,7 @@ describe("A1-04 · Receive a tube", () => {
   const readLabel = (text: string) => {
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
   };
   const confirmPending = (code: string) => {
     readLabel(code);

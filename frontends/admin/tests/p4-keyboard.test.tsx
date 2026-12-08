@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ReceiveTube } from "@/components/receive-tube";
+import { typeConditions } from "./helpers/conditions";
 
 const CEDAR = { id: "example-cedar", name: "Example Cedar" };
 // SYN-001: days 0 and 7, the client's usual gap 7, so D14 is suggested and the buttons are D0, D14, D21.
@@ -13,6 +14,7 @@ function scan(text: string) {
   fireEvent.change(field, { target: { value: text } });
   // A scanner types the code and presses Enter: the form submits.
   fireEvent.submit(field.closest("form")!);
+  typeConditions();
 }
 
 describe("P4: Receive a tube without the mouse", () => {

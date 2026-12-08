@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
 import { kindLabel, NO_DAY_DONOR, patientKind, type PatientKind } from "@/lib/study-intake";
+import { conditionsText, readConditions } from "@/lib/tube-conditions";
 import styles from "./study.module.css";
 
 // Reads a tube label by camera (the browser's BarcodeDetector, when it has one) or by typing/pasting, then always shows
@@ -31,7 +32,8 @@ import styles from "./study.module.css";
 // kind: Patient or Donor as chosen (the server reads a bare number with it again). chosen: the stored person picked in
 // "Which person is this tube?", set only by that step (second review: the server takes a stored spelling as a choice
 // only with it).
-export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null; suggested?: true; kind?: PatientKind; chosen?: string };
+// conditions: the tube's conditions as read by step 4 (only when the caller asks for them).
+export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null; suggested?: true; kind?: PatientKind; chosen?: string; conditions?: string[] };
 export type DaySuggestion = { day: number | null; note: string };
 type Props = {
   onConfirm: (label: ConfirmedLabel) => void;
@@ -72,6 +74,9 @@ type Props = {
   footer?: ReactNode;
   readySlot?: HTMLElement | null;
   ready?: { request: string; received: string; onChange: () => void };
+  // Step 4 (the project owner, 2026-12-07): "Conditions", after the day, required: Confirm waits for at least one valid
+  // condition (lib/tube-conditions.ts), and hands them over with the label. Each tube starts with the field empty.
+  conditions?: boolean;
 };
 const PATTERN: Record<PatientKind, string> = { patient: "e.g. Yale-012", donor: "e.g. Donor-1" };
 // The time a day key was typed (P4): two digits within 0.8 s are one day.
@@ -90,7 +95,9 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
 }
 
 export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null,
-  dayChoices, describe, initial, footer, readySlot = null, ready }: Props) {
+  dayChoices, describe, initial, footer, readySlot = null, ready, conditions: askConditions = false }: Props) {
+  const [conditionText, setConditionText] = useState("");
+  const conditionReading = askConditions ? readConditions(conditionText) : null;
   // What a text reads as for this client: a stored code that is the whole label first (P31D5 is not P-31 on day 5), else
   // the label reader with the kind chosen; and a label named by its stored spelling.
   const lookUp = (value: string, as: PatientKind | null) => {
@@ -260,8 +267,10 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
     if (saving || !person) return;
     const day = pending || patientKind(person) === "donor" ? null : dayText.trim();
     if (day !== null && !DAY_TEXT.test(day)) { setDayError("Enter the study day (a whole number) or choose Day pending."); return; }
+    if (conditionReading && !conditionReading.ok) return;
     const confirmedLabel: ConfirmedLabel = { ...label, patient: person, day: day === null ? null : Number(day), ...(kind ? { kind } : {}),
-      ...(among.length > 1 && picked ? { chosen: picked } : {}), ...(fromSuggestion ? { suggested: true as const } : {}) };
+      ...(among.length > 1 && picked ? { chosen: picked } : {}), ...(fromSuggestion ? { suggested: true as const } : {}),
+      ...(conditionReading?.ok ? { conditions: conditionReading.conditions } : {}) };
     onConfirm(confirmedLabel);
   }
 
@@ -313,7 +322,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       ...(review.day !== undefined ? [review.day] : [])])].sort((a, b) => a - b);
     const dayLabel = noDay ? NO_DAY_DONOR : pending ? "Day pending" : dayPicked !== undefined ? `D${dayPicked}` : "Choose a day";
     const confirmText = saving ? "Saving..." : `Confirm${person ? ` ${person}` : ""}${noDay ? " · no day" : pending ? " · day pending" : dayPicked !== undefined ? ` · D${dayPicked}` : ""}`;
-    const canConfirm = !saving && !!person && (noDay || pending || !!dayText.trim());
+    const canConfirm = !saving && !!person && (noDay || pending || !!dayText.trim()) && (!conditionReading || conditionReading.ok);
     const onDayKey = (event: KeyboardEvent<HTMLFieldSetElement>) => {
       if (!/^\d$/.test(event.key) || (event.target as HTMLElement).matches('input:not([type="radio"])') || pending || saving) return;
       event.preventDefault();
@@ -343,7 +352,8 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
       <ul className={styles.readyList}>
         <li><span>Tube</span><b className={`mono ${styles.wrap}`}>{person ?? "Choose the person"}</b></li>
         <li><span>Day</span><b>{dayLabel}</b></li>
-        {ready && <li><span>Request</span><b className={styles.wrap}>{ready.request}</b></li>}
+        {conditionReading && <li><span>Conditions</span><b className={styles.wrap}>{conditionReading.ok ? conditionsText(conditionReading.conditions) : "Type the conditions"}</b></li>}
+        {ready &&<li><span>Request</span><b className={styles.wrap}>{ready.request}</b></li>}
         {ready && <li><span>Received</span><b>{ready.received}</b></li>}
       </ul>
       {ready && <button type="button" className="link-button" onClick={ready.onChange}>Change the request</button>}
@@ -406,6 +416,13 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
         {dayError && <p className="field-error" role="alert">{dayError}</p>}
         {again && <p className="notice warning" role="status">{again}</p>}
       </Step>}
+      {conditionReading && <Step n={first + 2} done={conditionReading.ok} title={<label htmlFor="label-capture-conditions">Conditions</label>}
+        hint={<span id="label-capture-conditions-hint">The assay&apos;s conditions, printed on the label, e.g. Vehicle TL0259. Letters, digits and + only, separated by spaces.</span>}>
+        <input id="label-capture-conditions" className="mono" autoComplete="off" value={conditionText} disabled={saving} placeholder="e.g. Vehicle TL0259"
+          aria-describedby="label-capture-conditions-hint" aria-invalid={!conditionReading.ok && !!conditionText.trim()}
+          onChange={event => setConditionText(event.target.value)} />
+        {!conditionReading.ok && conditionText.trim() && <p className="field-error" role="alert">{conditionReading.error}</p>}
+      </Step>}
       {footer}
       {readySlot ? createPortal(readyCard, readySlot) : confirmRow}
     </div>;
@@ -441,6 +458,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
     </Step>
     {kind === "donor" ? <Step n={first + 1} done={false} title={NO_DAY_DONOR} quiet />
       : <Step n={first + 1} done={false} title="Day of the draw" hint="Chosen once the label is read." quiet />}
+    {askConditions && <Step n={first + 2} done={false} title="Conditions" hint="Typed once the label is read." quiet />}
     {footer}
   </form>;
 }

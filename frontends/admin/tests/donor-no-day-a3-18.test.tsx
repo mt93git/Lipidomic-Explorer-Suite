@@ -27,6 +27,9 @@ const kinds = (initial: "patient" | "donor" | null = "donor") => ({ initial, sug
 function readLabel(text: string) {
   fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+  // Step 4 (0065): Confirm waits for the tube's conditions; every tube read here has them.
+  const conditions = screen.queryByLabelText("Conditions");
+  if (conditions) fireEvent.change(conditions, { target: { value: "Vehicle" } });
 }
 
 describe("A3-18: Receive a tube, a donor's tube has no day", () => {

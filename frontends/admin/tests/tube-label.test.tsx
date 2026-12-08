@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { typeConditions } from "./helpers/conditions";
 
 const { jar, live } = vi.hoisted(() => ({ jar: new Map<string, string>(), live: { on: false } }));
 vi.mock("next/headers", () => ({
@@ -156,6 +157,8 @@ describe("/receive/label: the patient page's guard", () => {
           { id: id(5), client_id: B, patient_id: "p3", day: 0, received_on: "2099-01-01", archived_at: null },
         ],
         visit_comment: [{ visit_id: id(1), comment: SECRET.comment, comment_by: "u1", comment_at: "2099-01-15T12:00:00Z" }],
+        // Step 4 (0065): the tube's conditions.
+        visit_condition: [{ visit_id: id(1), conditions: ["Vehicle", "TL0259"], set_by: "u1", set_at: "2099-01-15T12:00:00Z" }],
       }, {}, { embeds: true });
       vi.mocked(createAdminClient).mockResolvedValue({ schema: () => db } as never);
     }
@@ -164,8 +167,8 @@ describe("/receive/label: the patient page's guard", () => {
     it("reads the tube's code, day, reception date and the client's short code, and nothing else", async () => {
       live.on = true;
       liveDb();
-      expect(await getTubeLabel(clients, id(1))).toEqual({ patient: "SYN-010", day: 14, receivedOn: "2099-01-15", clientCode: "CL-007" });
-      expect(await getTubeLabel(clients, id(2))).toEqual({ patient: "SYN-010", day: null, receivedOn: null, clientCode: "CL-007" });
+      expect(await getTubeLabel(clients, id(1))).toEqual({ patient: "SYN-010", day: 14, receivedOn: "2099-01-15", clientCode: "CL-007", conditions: ["Vehicle", "TL0259"] });
+      expect(await getTubeLabel(clients, id(2))).toEqual({ patient: "SYN-010", day: null, receivedOn: null, clientCode: "CL-007", conditions: [] });
     });
 
     it("an archived visit, an archived patient's visit, another client's visit or an unknown id is not found", async () => {
@@ -191,12 +194,13 @@ describe("/receive/label: the patient page's guard", () => {
       }, {}, { maxRows: 2, embeds: true });
       const from = vi.spyOn(db, "from");
       vi.mocked(createAdminClient).mockResolvedValue({ schema: () => db } as never);
-      expect(await getTubeLabel(clients, id(14))).toEqual({ patient: "SYN-304", day: 3, receivedOn: "2099-01-14", clientCode: "CL-007" });
-      expect(await getTubeLabel(clients, id(10))).toEqual({ patient: "SYN-300", day: -1, receivedOn: "2099-01-10", clientCode: "CL-007" });
+      expect(await getTubeLabel(clients, id(14))).toEqual({ patient: "SYN-304", day: 3, receivedOn: "2099-01-14", clientCode: "CL-007", conditions: [] });
+      expect(await getTubeLabel(clients, id(10))).toEqual({ patient: "SYN-300", day: -1, receivedOn: "2099-01-10", clientCode: "CL-007", conditions: [] });
       for (const visit of [id(14), id(20), id(21), id(22), id(99)]) {
         from.mockClear();
         await getTubeLabel(clients, visit);
-        expect(from.mock.calls.map(([table]) => table), visit).toEqual(["visit"]);
+        // Step 4 (0065): the tube's conditions are read by the same visit id beside it, found or not.
+        expect(from.mock.calls.map(([table]) => table), visit).toEqual(["visit", "visit_condition"]);
       }
     });
   });
@@ -341,6 +345,7 @@ describe("Print label buttons", () => {
     render(<ReceiveTube client={{ id: "example-cedar", name: "Example Cedar" }} orders={[]} patients={[{ code: "SYN-001", days: [0], pending: 0 }]} receive={receive} today="2099-03-22" />);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const done = (await screen.findByRole("heading", { name: "Tube saved" })).closest("section")!;
@@ -360,6 +365,7 @@ describe("Print label buttons", () => {
     render(<ReceiveTube client={{ id: "example-cedar", name: "Example Cedar" }} orders={[]} patients={[{ code: "SYN-001", days: [0], pending: 0 }]} receive={receive} today="2099-03-01" />);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.change(screen.getByLabelText("Day of the visit"), { target: { value: "21" } });
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const done = (await screen.findByRole("heading", { name: "Tube saved" })).closest("section")!;

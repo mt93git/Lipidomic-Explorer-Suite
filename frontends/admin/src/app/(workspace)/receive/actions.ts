@@ -9,6 +9,7 @@ import { DataError } from "@/lib/samples";
 import type { PatientKind } from "@/lib/sample-label";
 import { CodeTakenError, NewPersonConfirmError, NOT_A_PATIENT_ID, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
+import { readConditions } from "@/lib/tube-conditions";
 import { getAppSession } from "@/lib/session";
 
 // tube: what the page shows after saving (the token and its file name, or a second reception's notice). suggested: a
@@ -25,7 +26,7 @@ export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } 
 export type ReceiveTubeInput = {
   client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind | null; chosen?: string | null;
   requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null; createOnly?: boolean;
-  requestKey?: string | null; confirmNew?: boolean;
+  requestKey?: string | null; confirmNew?: boolean; conditions?: string[];
 };
 const ORDER = /^ORD\d{3,}$/;
 
@@ -64,13 +65,21 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
   const problem = receptionProblem(requests);
   if (problem) return { ok: false, error: problem };
   if (!requests.requestedFor.includes("partner_centre")) requests.partnerRecipient = null;
+  // Step 4 (0065): the conditions sent are read again with the page's rule, before anything is saved; the database
+  // checks the same in admin.set_visit_conditions.
+  let conditions: string[] | undefined;
+  if (input.conditions !== undefined) {
+    const read = readConditions(Array.isArray(input.conditions) ? input.conditions.map(String).join(" ") : "");
+    if (!read.ok) return { ok: false, error: read.error };
+    conditions = read.conditions;
+  }
   try {
     // Only someone of the list the page offers (lab staff and the live members of this client, review A8 and A12).
     if (requests.requestedBy !== null && !(await getRequesters(input.client)).some(person => person.userId === requests.requestedBy)) {
       return { ok: false, error: "Choose who asked for the tube from the list." };
     }
     const requestKey = isUuid(input.requestKey) ? input.requestKey : null;
-    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}) });
+    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}), ...(conditions ? { conditions } : {}) });
     return { ok: true, message: tubeMessage(tube), tube };
   } catch (error) {
     if (error instanceof CodeTakenError) return { ok: false, error: error.message, ...(error.next ? { suggested: error.next } : {}) };

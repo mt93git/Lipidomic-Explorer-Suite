@@ -22,6 +22,7 @@ import { getEnvironment } from "@/lib/environment";
 import { getAppSession, requireWorkspace } from "@/lib/session";
 import { createAdminClient } from "@/lib/supabase/server";
 import { fakePostgrest } from "./helpers/fake-postgrest";
+import { typeConditions } from "./helpers/conditions";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -468,6 +469,7 @@ describe("B. Request for Lipidomics", () => {
     fireEvent.click(within(group).getByLabelText("Lipidomics"));
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "P-95" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     const done = (await screen.findByRole("heading", { name: "Tube saved" })).closest("section")!;
@@ -491,6 +493,7 @@ describe("B. Request for Lipidomics", () => {
     expect(within(line).getByText("No order · For Lipidomics · Received today")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "P-96" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await waitFor(() => expect(receive).toHaveBeenCalledTimes(1));

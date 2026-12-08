@@ -14,6 +14,7 @@ import { Spot } from "@/components/spot";
 import { SPOTS } from "@/components/spot-art";
 import { seedDemoStudies } from "@/lib/study";
 import { demoPatientOverview, demoStudyPool } from "@/lib/study-view";
+import { typeConditions } from "./helpers/conditions";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }), usePathname: () => "/patients", useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/app/(workspace)/patients/[pseudonym]/actions", () => ({ setAtlasAction: vi.fn(), setVisitRequestAction: vi.fn(), setVisitReceivedOnAction: vi.fn(),
@@ -63,6 +64,7 @@ describe("the three illustrations", () => {
     expect(spots(container)).toEqual([]);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "SYN-001" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm / }));
     const heading = await screen.findByRole("heading", { name: "Tube saved" });

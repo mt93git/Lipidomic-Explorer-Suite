@@ -45,6 +45,9 @@ const tube = (extra: Partial<TubeResult> = {}): TubeResult => ({ patient: "SYN-0
 function readLabel(text: string) {
   fireEvent.change(screen.getByLabelText("Label text"), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+  // Step 4 (0065): Confirm waits for the tube's conditions; every tube read here has them.
+  const conditions = screen.queryByLabelText("Conditions");
+  if (conditions) fireEvent.change(conditions, { target: { value: "Vehicle" } });
 }
 const days = () => within(screen.getByRole("radiogroup", { name: "Day of the draw" })).getAllByRole("radio").map(radio => radio.closest("label")!.textContent);
 
@@ -55,12 +58,13 @@ describe("Receive a tube as in the mock-up", () => {
     expect(screen.getByText("A donor's movies also go to the Atlas, as a healthy donor.")).toBeVisible();
     expect(screen.queryByText(/never goes to the Atlas/)).toBeNull();
   });
-  it("asks three numbered questions: who the tube is from, the label, the day of the draw", () => {
+  // Step 4 (the project owner, 2026-12-07): the conditions, after the day.
+  it("asks four numbered questions: who the tube is from, the label, the day of the draw, the conditions", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={PATIENTS} receive={vi.fn()} today="2099-03-22" />);
-    expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent)).toEqual(["Who is the tube from?", "Label", "Day of the draw"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent)).toEqual(["Who is the tube from?", "Label", "Day of the draw", "Conditions"]);
     expect(screen.getByRole("radiogroup", { name: "Patient or donor" }).closest(`.${styles.step}`)).not.toBeNull();
     readLabel("SYN-001");
-    expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent)).toEqual(["Who is the tube from?", "Label", "Day of the draw"]);
+    expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent)).toEqual(["Who is the tube from?", "Label", "Day of the draw", "Conditions"]);
     // The label read is the card's large code, with Retake (only with a photo reader) and Type it.
     expect(screen.getByText("Patient SYN-001").closest(`.${styles.labelCard}`)).not.toBeNull();
     expect(screen.getByRole("button", { name: "Type it" })).toBeVisible();
@@ -102,7 +106,7 @@ describe("Receive a tube as in the mock-up", () => {
     fireEvent.click(screen.getByRole("radio", { name: "D14 suggested" }));
     const ready = screen.getByRole("region", { name: "Ready to save" });
     expect(ready.closest(`.${styles.receiveSide}`)).not.toBeNull();
-    expect(within(ready).getAllByRole("listitem").map(item => item.textContent)).toEqual(["TubeSYN-001", "DayD14", "RequestNothing yet", "ReceivedToday, 22 Mar 2099"]);
+    expect(within(ready).getAllByRole("listitem").map(item => item.textContent)).toEqual(["TubeSYN-001", "DayD14", "ConditionsVehicle", "RequestNothing yet", "ReceivedToday, 22 Mar 2099"]);
     expect(within(ready).getByRole("button", { name: "Confirm SYN-001 · D14" })).toBeVisible();
     const request = screen.getByText("Order and request").closest("details")!;
     expect(request).not.toHaveAttribute("open");

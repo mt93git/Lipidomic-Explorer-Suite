@@ -2,6 +2,7 @@
 // la etapa Extracted mostrada como Registered (A3-20). Modo demo con la sesión real (cookies). Solo datos sintéticos.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { typeConditions } from "./helpers/conditions";
 
 const { jar } = vi.hoisted(() => ({ jar: new Map<string, string>() }));
 vi.mock("server-only", () => ({}));
@@ -47,6 +48,7 @@ describe("A1-15: an uncertain save of Receive a tube links Find patient", () => 
     render(<ReceiveTube client={{ id: "example-cedar", name: "Example Cedar" }} orders={[]} patients={[]} receive={receive} today="2099-03-01" />);
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "P-91" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await act(async () => { fail(new TypeError("Failed to fetch")); });

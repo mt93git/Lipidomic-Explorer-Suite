@@ -9,6 +9,7 @@ import { demoClients, demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { sidebarNavigation } from "@/lib/navigation";
 import { getAppSession, requireWorkspace } from "@/lib/session";
+import { typeConditions } from "./helpers/conditions";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
@@ -46,6 +47,7 @@ describe("Receive a tube from the sidebar", () => {
     expect(screen.getByRole("link", { name: "See all patients" })).toHaveAttribute("href", "/patients?client=example-cedar");
     fireEvent.change(screen.getByLabelText("Label text"), { target: { value: "syn-003" } });
     fireEvent.click(screen.getByRole("button", { name: "Use this ID" }));
+    typeConditions();
     expect(screen.getByText("Patient SYN-003")).toBeVisible();
     fireEvent.click(screen.getByRole("radio", { name: "D21 suggested" }));
     expect(screen.getByRole("radio", { name: "D21 suggested" })).toBeChecked();
