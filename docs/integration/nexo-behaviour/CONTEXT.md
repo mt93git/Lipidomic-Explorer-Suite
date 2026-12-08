@@ -38,7 +38,7 @@ plots at three levels: one patient at one visit, groups of patients, and the sam
   no signed source, so the version itself gets one signature from a lab release signer before clients can open it).
 - Who prepares a client's behaviour dataset: **same rule as lipids** (`members_prepare`, LES `0024_nexo_members_prepare.sql:16`).
 - Units of the 27 measures: **left without units**; Nexo shows "units not confirmed" (ATLAS `app/lib/core/measureInfo.ts:7`).
-- Storage (coordinator's call, Gerardo may overrule): **reuse `admin.study_dataset` with a `kind` column**, not a new table.
+- Storage: **an own table for behaviour datasets** (round 2 decision 1 in `P0-ANSWERS.md`; the earlier "reuse `admin.study_dataset`" call is withdrawn).
 
 ## Rules that bind every phase
 
@@ -80,7 +80,7 @@ LES (Admin and Nexo):
   (`followUpCharts/checkpoint.ts:11-31`), added to the library by `sessionCatalog` (`api/followUp.ts:86-88`).
 - Study datasets: built by `frontends/admin/src/lib/study-dataset-build.ts` (pseudonyms `:220-221`, blockers
   `:123-167`), published by `publish_study_dataset` (`0048:89-139`), shown in `components/study-dataset-panel.tsx`.
-- Admin reads the Atlas only through the status file (`frontends/admin/src/lib/data/atlas-status.ts:32-63`);
+- Admin reads the Atlas only through the status file (`frontends/admin/src/lib/data/atlas-status.ts:32-58`);
   bridge contract on the Admin side: `docs/integration/admin-atlas-bridge.md` (what flows: `:60-84`).
 - Collaboration: Hocuspocus + Yjs sidecar; project origins are `checkpoint` or `dataset`
   (`frontends/nexo-collab/migrations/002_project_origins.sql:1`).
@@ -104,22 +104,24 @@ ATLAS:
 - Day 0 = first blood sample; the day is the number in the sample code (`app/lib/core/samples.ts:117-123`).
 - No p-values in the Atlas (`compare.ts:7`).
 
-## Dataset kind (definitive for phase 1)
+## Dataset kind (phase 1, revised after round 2 decision 1)
 
-- Column `kind text NOT NULL DEFAULT 'lipidomics' CHECK (kind IN ('lipidomics','behaviour'))` on `admin.dataset`
-  and `admin.study_dataset`. Every existing row becomes `lipidomics` by the default.
-- `nexo_dataset`, `nexo_dataset_for_caller`, `nexo_datasets_for_caller` and `nexo_dataset_reopen` return `kind` as
-  their last column, keeping every existing check, filter and grant (recreate with DROP + CREATE + the same GRANTs).
-- Nexo API: reads `kind` with the row; `lipidomics` (or missing) = today's path, untouched; `behaviour` = HTTP 422
-  `{"reason":"kind_not_supported"}` until phase 4.
-- Nexo app: `kind` on the session type; a 422 `kind_not_supported` shows a plain message and opens nothing.
+- No column on lipid tables. `nexo_dataset`, `nexo_dataset_for_caller`, `nexo_datasets_for_caller` and
+  `nexo_dataset_reopen` return `dataset_kind` as their last column: the constant `lipidomics` for the order and study
+  branches; phase P3 adds the behaviour branch from the behaviour table. Every existing check, filter and grant is kept.
+- Nexo API: reads `dataset_kind`; missing or `lipidomics` = today's path, untouched; anything else = HTTP 422
+  `{"reason":"kind_not_supported"}` after the client-workspace check, until phase 4. In API and app JSON the field is
+  `datasetKind`; the API session field `kind` (legacy or collab) is never used for it.
+- Nexo app: `datasetKind` on the session and list types; a 422 `kind_not_supported` shows a plain message and opens nothing.
 
 ## Phases (plan approved for preparation on 2026-12-08)
 
-- P0 contracts: bridge contract 1.6 (ATLAS), behaviour workbook v1 (LES `docs/integration/behaviour-dataset.md`
-  with a synthetic fixture), dataset kind (this file).
-- P1 kind field (LES): migration, four functions, Nexo API refusal, Nexo app type and message.
-- P2 Atlas export: `tube_behaviour` in the status file (per token, issue, condition: cells in B1..B5, wells,
+- P0 contracts: bridge contract 1.7 (ATLAS `CONTRACT-1.7-behaviour.md`; 1.8 if another bridge change lands first),
+  behaviour workbook v1 (LES `docs/integration/behaviour-dataset.md` with a synthetic fixture), the Admin side
+  (LES `docs/integration/behaviour-admin.md`), dataset kind (this file).
+- P1 kind field (LES): the four functions return `dataset_kind` (no column on lipid tables), Nexo API refusal,
+  Nexo app `datasetKind` and message.
+- P2 Atlas export: `tube_behaviour` in the status file (per token, issue, condition: cells in B1..B5, positions,
   minutes since first recording, group by the Atlas rule) and a second file `behaviour_export.sqlite`
   (transitions; capped cell sheet), both replaced whole under the same lock.
 - P3 Admin build and publish: behaviour study dataset build (`PX-NN`, `D<day>`, blockers), `publish_behaviour_dataset`, study panel.

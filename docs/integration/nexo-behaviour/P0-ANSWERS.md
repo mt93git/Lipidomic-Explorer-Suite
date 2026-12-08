@@ -137,3 +137,42 @@ evidence) in a table at the end of each revised document.
     `datasetKind` everywhere in the API and the app (ASTRA-25).
 
 Lipidomics must stay byte-for-byte unchanged by every item above.
+
+# Gate recorded on 2026-12-08 (for round 3 and the phases)
+
+The Atlas reader rejected an `atlas_expectations` row with an extra key (`exactKeys`), which would stop the whole bridge.
+gbarcia/behaviour-atlas#6 makes it ignore extra keys (the six keys stay required, all-or-nothing unchanged). No Admin
+change that adds a key to `atlas_expectations` (for example an assay key for decision 10) reaches production before that
+PR is deployed in the Atlas. The 1.7 contract states this rollout order.
+
+# P0 round 2: answers to the Atlas agent's open questions (2026-12-08)
+
+The bridge draft is now `projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md`
+(ATLAS); earlier mentions of `CONTRACT-1.6-behaviour.md` refer to its round 1 text.
+
+1. **Unreadable assay.** Accepted: a token with any run whose assay cannot be read is withheld whole (`assay_unknown`).
+   "Never Phago" wins over completeness.
+2. **Tokens with no Atlas sample.** Accepted as exported when they have exactly one subject (healthy-donor runs may have
+   no Atlas sample); one sample at most, one subject exactly. Two samples or two subjects: withheld.
+3. **Window settings of older runs.** P2 checks whether a token mixes runs analysed with different window settings; if so
+   that token's transitions are `missing` with reason `window_settings_differ`. Counts and cells still cross.
+4. **Rollback marker.** Left to P2, as proposed.
+5. **Additions.** Accepted: the `condition_group_word` check and the reason codes for empty minutes and `runs_not_visible`.
+
+Corrections accepted: "Control and PBS are written Vehicle" is at ATLAS `app/lib/core/labNaming.ts:7` (decision 11 cited
+`:5`); the LES reader `frontends/admin/src/lib/data/atlas-status.ts` ends at `:58`.
+
+# P0 round 2: answers to the LES agent's open questions (2026-12-08)
+
+1. **P1.** No column on lipid tables; the four functions return `dataset_kind`, constant `lipidomics` for orders and
+   studies. `dataset_kind` is the SQL name; `datasetKind` in JSON.
+2. **Publication id.** As the Atlas contract 1.7 fixes it: 32 lower-case hex characters (16 random bytes), no dashes
+   (ATLAS `CONTRACT-1.7-behaviour.md:165,432`). The workbook's `bridge_publication_id` uses the same format.
+3. **Undated draws in `draw_order`.** Accepted: after every numbered day, as the Atlas orders unknown days last.
+4. **Few subjects.** Match the Atlas: a median and range are shown from 2 subjects (the Atlas day-median rule,
+   `followup.ts:228-242`); below 3 subjects the plot carries the Atlas's "too small" note (`compare.ts:255-263`); one
+   subject shows the point only.
+5. **Archived orders.** Leave out visits reached only through an archived order.
+6. **Builder and signer.** Default: the builder may sign (one signature, Gerardo's decision); marked "pending Gerardo".
+7. **Registry check.** The global revision is accepted (a build may wait up to one bridge cycle); no per-visit revision now.
+8. **Staff list.** Lab staff see unsigned versions in Nexo, marked "not signed"; clients never do.
