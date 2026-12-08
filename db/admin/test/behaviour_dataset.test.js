@@ -1,4 +1,4 @@
-// 0066_behaviour_dataset.sql: behaviour datasets (docs/integration/behaviour-admin.md, section 9).
+// 0069_behaviour_dataset.sql: behaviour datasets (docs/integration/behaviour-admin.md, section 9).
 // - versions counted within behaviour; the lipid publisher and the behaviour publisher never accept each other's
 //   attestation; the version is frozen (built -> released by the one signature, -> withdrawn);
 // - F9: the attestation, publishing and signing re-check the frozen manifest from the current rows, whether or not the
@@ -6,7 +6,11 @@
 // - the one lab signature (release signers; the builder may sign, F11 default), atomic with client visibility;
 // - the behaviour Nexo lookups and Storage predicates (staff: built and released; client members: released only, with
 //   members_prepare; reopen audited) and the lipid lookups, functions, tables and policies left byte-identical;
-// - the change list between versions; the conditions key of admin.atlas_expectations() and its revision bump.
+// - the change list between versions; the conditions key of admin.atlas_expectations() (on lab/main 0066's definition)
+//   and its revision bumps;
+// - P3 fix (G5): the Storage object bound to the attestation and checked at publish and sign, the server's read-back
+//   before a signature, the table and row locks, the full identifier scan in SQL, signed-in users' reach into the
+//   behaviour folder, and the one-transaction guard.
 // Synthetic data only.
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { applyMigrations, as, C, freshDb, id, seedAll, setNexoAccess, recordChecked, U } from './helpers.js';
@@ -68,7 +72,18 @@ const manifestOf = (...draws) => draws.map((d, i) => entry({ ...d, draw_id: `DR$
 const MANIFEST = manifestOf(D0, D2, DONOR);
 
 const revision = async () => { await as(db, null); return (await db.query('SELECT revision::text AS r FROM admin.atlas_registry_revision')).rows[0].r; };
-async function attest(manifest = MANIFEST, { user = U.owner, version = 1, sha = SHA.v1, size = 1000, bridge = {} } = {}) {
+const pathOf = async (version, sha) => {
+  const code = (await db.query('SELECT code FROM admin.study WHERE id = $1', [STUDY])).rows[0].code;
+  return `${C.A}/${code}/behaviour-datasets/${sha}/behaviour-dataset-v${version}.xlsx`;
+};
+// The workbook's object in admin-files, as the server's upload leaves it (written as the migration owner).
+async function store(version = 1, sha = SHA.v1) {
+  await as(db, null);
+  const path = await pathOf(version, sha);
+  return (await db.query("INSERT INTO storage.objects(bucket_id, name, metadata) VALUES ('admin-files', $1, '{}') ON CONFLICT (bucket_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id", [path])).rows[0].id;
+}
+async function attest(manifest = MANIFEST, { user = U.owner, version = 1, sha = SHA.v1, size = 1000, bridge = {}, stored = true } = {}) {
+  if (stored) await store(version, sha);
   const rev = Number(await revision());
   await db.exec('RESET ROLE');
   await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");
@@ -83,7 +98,15 @@ async function publish(version = 1, sha = SHA.v1, user = U.owner) {
   await as(db, user);
   try { return (await db.query('SELECT admin.publish_behaviour_dataset($1, $2, $3) AS id', [STUDY, version, sha])).rows[0].id; } finally { await as(db, null); }
 }
-async function sign(bid, sha = SHA.v1, user = U.owner) {
+// The server's read-back of the stored bytes for this signer (service role), as the sign action records it first.
+async function readBack(bid, user = U.owner, sha = SHA.v1) {
+  await db.exec('RESET ROLE');
+  await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");
+  await db.exec('SET ROLE service_role');
+  try { return (await db.query('SELECT admin.record_checked_behaviour_bytes($1, $2, $3) AS id', [user, bid, sha])).rows[0].id; } finally { await as(db, null); }
+}
+async function sign(bid, sha = SHA.v1, user = U.owner, { checked = true } = {}) {
+  if (checked) await readBack(bid, user).catch(() => {});
   await as(db, user);
   try { return (await db.query("SELECT admin.sign_behaviour_dataset($1, $2, 'checked') AS id", [bid, sha])).rows[0].id; } finally { await as(db, null); }
 }
@@ -197,17 +220,27 @@ describe('attestation and publishing', () => {
     expect((await db.query('SELECT count(*)::int AS n FROM admin.behaviour_dataset WHERE study_id = $1', [STUDY])).rows[0].n).toBe(0);
   });
 
-  test('publishing and signing take the patient-then-visit locks of every visit writer before the re-check (ASTRA3-8)', async () => {
-    // PGlite has one connection, so the race itself is exercised by the lock order: the functions lock the client, the
-    // manifest's patients and then its visits (in id order), the study's orders and the visits' samples, and only then re-check.
-    const body = (await db.query("SELECT prosrc FROM pg_proc WHERE oid = 'admin.lock_behaviour_manifest(uuid,uuid,jsonb)'::regprocedure")).rows[0].prosrc;
-    const order = ['admin.client', 'admin.patient', 'admin.visit', 'admin."order"', 'admin.sample'].map((t) => body.indexOf(`FROM ${t} `));
-    expect(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]))).toBe(true);
-    for (const fn of ['publish_behaviour_dataset(uuid,int,text)', 'sign_behaviour_dataset(uuid,text,text)']) {
-      const src = (await db.query('SELECT prosrc FROM pg_proc WHERE oid = $1::regprocedure', [`admin.${fn}`])).rows[0].prosrc;
-      expect(src.indexOf('lock_behaviour_manifest'), fn).toBeGreaterThan(0);
-      expect(src.indexOf('lock_behaviour_manifest'), fn).toBeLessThan(src.indexOf('behaviour_recheck'));
-    }
+  // G5.4 (P3SOL-11, P3ASTRA-5, P3SOL-25): what the re-check reads is locked by the transaction itself, observed in
+  // pg_locks before it commits: the patient and sample tables in SHARE mode (no client-wide code or term can appear or
+  // change until it ends), and for a signature the release policy, the signer and the study row (RowShare: FOR SHARE).
+  // PGlite has one connection, so the race itself is the lock: a concurrent writer of those tables or rows waits.
+  const locksIn = async (run) => {
+    await db.exec('BEGIN');
+    try {
+      await run();
+      return (await db.query(`SELECT c.relname, l.mode FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+        WHERE c.relnamespace = 'admin'::regnamespace AND c.relname IN ('patient', 'sample', 'study', 'release_policy', 'lab_staff')
+        ORDER BY 1, 2`)).rows.map((r) => `${r.relname}:${r.mode}`);
+    } finally { await db.exec('ROLLBACK'); await as(db, null); }
+  };
+  test('publishing and signing lock the client-wide texts, the policy, the signer and the study before the re-check (G5.4)', async () => {
+    await attest();
+    const published = await locksIn(async () => { await as(db, U.owner); await db.query('SELECT admin.publish_behaviour_dataset($1, 1, $2)', [STUDY, SHA.v1]); });
+    expect(published).toEqual(expect.arrayContaining(['patient:ShareLock', 'sample:ShareLock', 'study:RowShareLock']));
+    const bid = await publish();
+    await readBack(bid);
+    const signed = await locksIn(async () => { await as(db, U.owner); await db.query("SELECT admin.sign_behaviour_dataset($1, $2, 'checked')", [bid, SHA.v1]); });
+    expect(signed).toEqual(expect.arrayContaining(['patient:ShareLock', 'sample:ShareLock', 'study:RowShareLock', 'release_policy:RowShareLock', 'lab_staff:RowShareLock']));
   });
 
   test('a version is frozen: only signed once or withdrawn', async () => {
@@ -298,7 +331,8 @@ describe('behaviour Nexo lookups', () => {
     await attest();
     bid = await publish();
     path = (await db.query('SELECT storage_path FROM admin.behaviour_dataset WHERE id = $1', [bid])).rows[0].storage_path;
-    await db.query("INSERT INTO storage.objects(bucket_id, name, metadata) VALUES ('admin-files', $1, '{}')", [path]);
+    // The object is the one the attestation recorded (attest stored it).
+    expect((await db.query("SELECT count(*)::int AS n FROM storage.objects WHERE bucket_id = 'admin-files' AND name = $1", [path])).rows[0].n).toBe(1);
   });
   const forCaller = async (user) => { await as(db, user); try { return (await db.query('SELECT dataset_id, order_code, version, caller_view, members_prepare FROM admin.nexo_behaviour_dataset_for_caller($1)', [bid])).rows; } finally { await as(db, null); } };
   const list = async (user) => { await as(db, user); try { return (await db.query('SELECT dataset_id, version, released_at IS NULL AS not_signed, members_prepare FROM admin.nexo_behaviour_datasets_for_caller() WHERE dataset_id = $1', [bid])).rows; } finally { await as(db, null); } };
@@ -474,13 +508,130 @@ describe('bridge, Admin to Atlas: the conditions key', () => {
   });
 });
 
+// The full identifier scan of a condition unit, pinned on both sides (G5.5; P3SOL-10, P3ASTRA-4): the same cases in
+// frontends/admin/tests/behaviour-dataset-build.test.ts against carriesCode. [unit, the client's code or term, carries]
+export const UNIT_SCAN_CASES = [
+  ['P31D7', 'P-31', true], ['P31D7', 'P-3', false], ['P031', 'Patient-31', true], ['P31T2', 'P-31', true], ['D31D2', 'Donor-31', true],
+  ['TL0259', 'TL-0259', true], ['SerumP01', 'P-1', false], ['P31X', 'P-31', false], ['fMLP', 'fmlp', true], ['LTB4', 'Patient-4', false],
+];
+
+describe('P3 fix (G5): Storage object, read-back, full scan, links', () => {
+  beforeEach(setup);
+  const objectOf = async (version = 1, sha = SHA.v1) => (await db.query("SELECT id FROM storage.objects WHERE bucket_id = 'admin-files' AND name = $1", [await pathOf(version, sha)])).rows[0]?.id ?? null;
+  const replaceObject = async (version = 1, sha = SHA.v1) => {
+    await as(db, null);
+    const path = await pathOf(version, sha);
+    await db.query("DELETE FROM storage.objects WHERE bucket_id = 'admin-files' AND name = $1", [path]);
+    await db.query("INSERT INTO storage.objects(bucket_id, name, metadata) VALUES ('admin-files', $1, '{}')", [path]);
+  };
+
+  test('the attestation binds the stored object; publishing refuses when it is gone or was replaced (P3SOL-12)', async () => {
+    await expect(attest(MANIFEST, { stored: false })).rejects.toThrow(/not stored at its path/);
+    const object = await store();
+    await attest(MANIFEST, { stored: false });
+    expect((await db.query('SELECT object_id FROM admin.checked_behaviour_workbook WHERE study_id = $1', [STUDY])).rows).toEqual([{ object_id: object }]);
+    await replaceObject();
+    await expect(publish()).rejects.toThrow(/gone or was replaced/);
+    await db.query("DELETE FROM storage.objects WHERE bucket_id = 'admin-files' AND name = $1", [await pathOf(1, SHA.v1)]);
+    await expect(publish()).rejects.toThrow(/gone or was replaced/);
+    expect((await db.query('SELECT count(*)::int AS n FROM admin.behaviour_dataset WHERE study_id = $1', [STUDY])).rows[0].n).toBe(0);
+  });
+
+  test('signing needs the server read-back of the same object for this signer within ten minutes (P3ASTRA-3)', async () => {
+    await attest();
+    const bid = await publish();
+    // An eligible signer calling the database directly, without the server's read-back, is refused.
+    await expect(sign(bid, SHA.v1, U.owner, { checked: false })).rejects.toThrow(/not read back by the Admin server/);
+    // Another signer's read-back does not count; the read-back itself is service-role only and for signers only.
+    await readBack(bid, U.admin);
+    await expect(sign(bid, SHA.v1, U.owner, { checked: false })).rejects.toThrow(/not read back/);
+    await expect(readBack(bid, U.operator)).rejects.toThrow(/eligible release signer only/);
+    await expect(readBack(bid, U.owner, SHA.v2)).rejects.toThrow(/does not match the digest/);
+    await as(db, U.owner);
+    await expect(db.query('SELECT admin.record_checked_behaviour_bytes($1, $2, $3)', [U.owner, bid, SHA.v1])).rejects.toThrow(/permission denied/);
+    await as(db, null);
+    // A read-back older than ten minutes does not count.
+    await db.query("INSERT INTO admin.checked_behaviour_bytes(client_id, behaviour_dataset_id, object_id, sha256, checked_for, created_at) VALUES ($1, $2, $3, $4, $5, now() - interval '11 minutes')",
+      [C.A, bid, await objectOf(), SHA.v1, U.owner]);
+    await expect(sign(bid, SHA.v1, U.owner, { checked: false })).rejects.toThrow(/not read back/);
+    // The object replaced after the read-back: refused, and the read-back itself refuses a replaced object.
+    await readBack(bid, U.owner);
+    await replaceObject();
+    await expect(sign(bid, SHA.v1, U.owner, { checked: false })).rejects.toThrow(/not read back|gone or was replaced/);
+    await expect(readBack(bid, U.owner)).rejects.toThrow(/gone or was replaced/);
+    expect(await version(bid)).toEqual({ status: 'built', released: false, signatures: 0 });
+  });
+
+  test('the full identifier scan runs in the transaction: a condition P31D7 carries a new code P-31 (P3SOL-10, P3ASTRA-4)', async () => {
+    await db.query("UPDATE admin.visit_condition SET conditions = '{P31D7}' WHERE visit_id = $1", [V.d0]).catch(async () => {
+      await db.exec('ALTER TABLE admin.visit_condition DISABLE TRIGGER USER');
+      await db.query("UPDATE admin.visit_condition SET conditions = '{P31D7}' WHERE visit_id = $1", [V.d0]);
+      await db.exec('ALTER TABLE admin.visit_condition ENABLE TRIGGER USER');
+    });
+    const manifest = manifestOf({ ...D0, conditions: ['Control', 'P31D7'] }, D2, DONOR);
+    await attest(manifest);
+    const bid = await publish();
+    // A patient code registered after the publish: the signature refuses it (the attestation would have, too).
+    await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'P-31')", [C.A]);
+    await expect(sign(bid)).rejects.toMatchObject({ code: 'BH409', detail: expect.stringContaining('DR001:condition_code') });
+    await expect(attest(manifest, { version: 2, sha: SHA.v2 })).rejects.toMatchObject({ code: 'BH409', detail: expect.stringContaining('DR001:condition_code') });
+  });
+
+  test.each(UNIT_SCAN_CASES)('the SQL scan reads %s against %s as the server does (%s)', async (unit, code, carries) => {
+    const row = (await db.query(`SELECT admin.person_key($2) = ANY (admin.behaviour_unit_keys($1)) AS hit`, [unit, code])).rows[0];
+    expect(row.hit).toBe(carries);
+  });
+
+  test('a manifest that lists one condition twice is malformed (P3SOL-1)', async () => {
+    await expect(attest(manifestOf({ ...D0, conditions: ['Control', 'Control'] }, D2, DONOR))).rejects.toThrow(/malformed/);
+  });
+
+  test('signed-in users get no link or listing of the behaviour folder and no read of a withdrawn version (P3ASTRA-2)', async () => {
+    await attest();
+    const bid = await publish();
+    const path = await pathOf(1, SHA.v1);
+    const lipidPath = (await db.query('SELECT storage_path FROM admin.study_dataset WHERE id = $1', [id(121)])).rows[0].storage_path;
+    await db.query("INSERT INTO storage.objects(bucket_id, name, metadata) VALUES ('admin-files', $1, '{}') ON CONFLICT DO NOTHING", [lipidPath]);
+    const fresh = await pathOf(2, SHA.v3);
+    await db.query("INSERT INTO storage.objects(bucket_id, name, metadata) VALUES ('admin-files', $1, '{}')", [fresh]);
+    const sees = async (user, operation, name) => {
+      await db.exec('RESET ROLE');
+      await db.exec('BEGIN');
+      try {
+        await db.query("SELECT set_config('request.jwt.claim.sub', $1, true), set_config('storage.operation', $2, true), set_config('role', 'authenticated', true)", [user, operation]);
+        return (await db.query("SELECT name FROM storage.objects WHERE bucket_id = 'admin-files' AND name = $1", [name])).rows.length === 1;
+      } finally { await db.exec('COMMIT'); await as(db, null); }
+    };
+    for (const op of ['storage.object.sign', 'storage.object.sign_many', 'storage.object.list']) {
+      expect(await sees(U.operator, op, path), op).toBe(false);
+      expect(await sees(U.operator, op, fresh), op).toBe(false);
+      expect(await sees(U.operator, op, lipidPath), `lipid ${op}`).toBe(true);
+    }
+    expect(await sees(U.operator, DOWNLOAD, path)).toBe(true);
+    expect(await sees(U.operator, DOWNLOAD, fresh)).toBe(true);
+    await as(db, U.admin);
+    await db.query("SELECT admin.withdraw_behaviour_dataset($1, 'synthetic reason')", [bid]);
+    await as(db, null);
+    expect(await sees(U.operator, DOWNLOAD, path)).toBe(false);
+    expect(await sees(U.owner, DOWNLOAD, path)).toBe(false);
+    expect(await sees(U.operator, DOWNLOAD, lipidPath)).toBe(true);
+  });
+
+  test('the snapshot gives each patient its own sample terms, for the allocator (P3SOL-8, P3ASTRA-7)', async () => {
+    await db.query("UPDATE admin.sample SET patient_term = 'Pt 41' WHERE id = $1", [SAMPLE]);
+    await as(db, U.operator);
+    const snap = (await db.query('SELECT admin.behaviour_build_snapshot($1) AS s', [STUDY])).rows[0].s;
+    expect(snap.patient_terms).toEqual([[P.one, 'Pt 41']]);
+  });
+});
+
 // Lipidomics does not change by a byte (behaviour-admin.md sections 1 and 9): every function, table, trigger, policy and
-// grant that existed after 0065 is the same after 0066 (except the two bridge functions 0066 replaces on purpose), and the
+// grant that existed after 0068 is the same after 0069 (except the two bridge functions 0069 replaces on purpose), and the
 // lipid lookups give the same rows and decisions on the same seed.
 describe('lipidomics untouched', () => {
   let before;
   beforeEach(async () => {
-    before = await freshDb({ seed: false, before: '0066' });
+    before = await freshDb({ seed: false, before: '0069' });
     await seedAll(before);
     db = await freshDb();
   });
@@ -523,6 +674,34 @@ describe('lipidomics untouched', () => {
     const tables = new Set(old.columns.map((r) => r.table_name));
     expect(now.columns.filter((r) => tables.has(r.table_name)).length).toBe(old.columns.length);
     expect(now.triggers.filter((r) => tables.has(r.relname)).length).toBe(old.triggers.length);
+  });
+
+  test('atlas_expectations keeps every key and rule of lab/main 0066 (an archived visit is withdrawn) and adds conditions (P3ASTRA-1)', async () => {
+    const rows = async (d) => { await as(d, null); return (await d.query("SELECT admin.atlas_expectations()->'rows' AS r")).rows[0].r; };
+    // Two tubes of one synthetic patient, the first visit archived, on both databases.
+    for (const d of [before, db]) {
+      await as(d, null);
+      await d.query('INSERT INTO admin.patient(id, client_id, code) VALUES ($1, $2, $3)', [P.one, C.A, 'P-41']);
+      await d.exec('ALTER TABLE admin.visit DISABLE TRIGGER guard_atlas_visit');
+      for (const [vid, day, token, issue] of [[V.d0, 0, 'T-BCDF2', ISSUE.d0], [V.d2, 2, 'T-BCDF3', ISSUE.d2]]) {
+        await d.query(`INSERT INTO admin.visit(id, client_id, patient_id, day, tube_token, tube_issue, received_on, requested_for)
+                       VALUES ($1, $2, $3, $4, $5, $6, '2099-02-01', '{behaviour_atlas}')`, [vid, C.A, P.one, day, token, issue]);
+      }
+      await d.exec('ALTER TABLE admin.visit ENABLE TRIGGER guard_atlas_visit');
+      await d.query("UPDATE admin.visit SET archived_at = now(), archived_reason = 'synthetic' WHERE id = $1", [V.d0]);
+    }
+    const [old, now] = [await rows(before), await rows(db)];
+    expect(old.some((r) => r.state === 'withdrawn' && r.reason === 'archived')).toBe(true);
+    expect(now.map(({ conditions, ...rest }) => rest)).toEqual(old);
+    expect(now.every((r) => Array.isArray(r.conditions))).toBe(true);
+  });
+
+  test('installing 0069 advances the registry revision in its own transaction (P3ASTRA-8)', async () => {
+    await as(before, null);
+    const rev = async () => BigInt((await before.query('SELECT revision::text AS r FROM admin.atlas_registry_revision')).rows[0].r);
+    const was = await rev();
+    await applyMigrations(before, '0069');
+    expect(await rev()).toBeGreaterThan(was);
   });
 
   test('the lipid lookups give the same rows and Storage decisions (golden results)', async () => {
@@ -569,8 +748,8 @@ describe('canonical manifest JSON', () => {
 });
 
 // Replay-safe (the admin-migration rule; 0058's, 0059's and 0062's replay tests apply every later file again): applied a
-// second time over a seeded database, 0066 changes no definition, grant, policy, trigger or row.
-test('0066 is replay-safe: applied again, definitions, grants, policies, triggers and rows are unchanged', async () => {
+// second time over a seeded database, 0069 changes no definition, grant, policy, trigger or row.
+test('0069 is replay-safe: applied again, definitions, grants, policies, triggers and rows are unchanged', async () => {
   db = await freshDb();
   await as(db, null);
   const state = async () => (await db.query(`SELECT
@@ -587,6 +766,24 @@ test('0066 is replay-safe: applied again, definitions, grants, policies, trigger
                                 'checked', (SELECT count(*) FROM admin.checked_behaviour_workbook), 'changes', (SELECT count(*) FROM admin.behaviour_change))) AS rows`)).rows[0];
   const before = await state();
   expect(before.rows.versions.length).toBeGreaterThan(0);
-  await applyMigrations(db, '0066');
+  await applyMigrations(db, '0069');
   expect(await state()).toEqual(before);
+});
+
+// G5.7 (P3ASTRA-9): run outside one transaction (statement by statement, as psql without -1 does), 0069 installs
+// nothing: its guard turns the session read-only, so no privileged function is ever visible half-installed.
+test('0069 outside one transaction installs nothing: the session turns read-only at the guard', async () => {
+  db = await freshDb({ seed: false, before: '0069' });
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new URL('../migrations/0069_behaviour_dataset.sql', import.meta.url), 'utf8');
+  const first = text.indexOf('SELECT set_config(\'lab.behaviour_0069_xact\'');
+  const guardEnd = text.indexOf('END $$;', first) + 'END $$;'.length;
+  const [mark, guard] = [text.slice(first, text.indexOf(';', first) + 1), text.slice(text.indexOf(';', first) + 1, guardEnd)];
+  await db.exec(mark); // its own transaction, as psql sends it
+  await db.exec(guard);
+  expect((await db.query('SHOW default_transaction_read_only')).rows[0].default_transaction_read_only).toBe('on');
+  await expect(db.exec(text.slice(guardEnd))).rejects.toThrow(/read-only transaction/);
+  await db.exec('SET default_transaction_read_only = off');
+  expect((await db.query("SELECT to_regclass('admin.behaviour_dataset') IS NULL AS absent, to_regprocedure('admin.record_checked_behaviour_workbook(uuid,uuid,int,text,int,jsonb,jsonb)') IS NULL AS fn")).rows[0])
+    .toEqual({ absent: true, fn: true });
 });

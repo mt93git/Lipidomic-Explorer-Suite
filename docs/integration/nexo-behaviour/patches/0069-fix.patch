@@ -1,0 +1,475 @@
+diff --git a/db/admin/migrations/0069_behaviour_dataset.sql b/db/admin/migrations/0069_behaviour_dataset.sql
+index 0c42053d..499dcc15 100644
+--- a/db/admin/migrations/0069_behaviour_dataset.sql
++++ b/db/admin/migrations/0069_behaviour_dataset.sql
+@@ -1,38 +1,60 @@
+--- Behaviour datasets (campaign "Nexo for behaviour datasets", phase P3, 2026-12-08; provisional number, renumbered at
+--- merge if another migration lands first). The contract is docs/integration/behaviour-admin.md; the workbook is
++-- Behaviour datasets (campaign "Nexo for behaviour datasets", phase P3, 2026-12-08; number 0069, after lab/main's 0066
++-- to 0068, P0-ANSWERS G5.1). The contract is docs/integration/behaviour-admin.md; the workbook is
+ -- docs/integration/behaviour-dataset.md; the Admin's reading rules for the bridge are docs/integration/admin-atlas-bridge.md,
+--- section "v1.7 behaviour". 0001-0065 are never edited. Everything here is additive: no lipid table, function, policy or
++-- section "v1.7 behaviour". 0001-0068 are never edited. Everything here is additive: no lipid table, function, policy or
+ -- grant is recreated, replaced or altered (P0-ANSWERS G1); db/admin/test/behaviour_dataset.test.js compares their
+ -- definitions and ACLs with a database stopped before this file.
+ --
+ -- 1. Tables, lab-only, insert-only except the version's one move: admin.behaviour_dataset (one row per version of a
+ --    study's behaviour dataset; versions counted within behaviour only; built -> released by the one lab signature;
+ --    built or released -> withdrawn), admin.checked_behaviour_workbook (the server's attestation: the workbook's sha256
+---    bound to the frozen draw-to-visit manifest and the bridge facts), admin.behaviour_draw (the frozen manifest of a
+---    published version), admin.behaviour_change (what changed since the previous behaviour version, by opaque draw id)
+---    and admin.behaviour_signature (the one signature of a version).
++--    and the Storage object it read back, bound to the frozen draw-to-visit manifest and the bridge facts),
++--    admin.checked_behaviour_bytes (the server's read-back of a built version's stored bytes right before a signature),
++--    admin.behaviour_draw (the frozen manifest of a published version), admin.behaviour_change (what changed since the
++--    previous behaviour version, by opaque draw id) and admin.behaviour_signature (the one signature of a version).
+ -- 2. admin.behaviour_build_snapshot: the Admin inputs of a build in one statement (lab writers).
+---    admin.behaviour_recheck: the one re-check over a frozen manifest (F9) used by the attestation, publish and sign.
+---    It never reads admin.atlas_registry_revision. admin.record_checked_behaviour_workbook (service role),
+---    admin.publish_behaviour_dataset (lab writers), admin.sign_behaviour_dataset (release signers; the builder may sign:
+---    F11 default, pending Gerardo), admin.withdraw_behaviour_dataset (release signers).
++--    admin.behaviour_recheck: the one re-check over a frozen manifest (F9) used by the attestation, publish and sign,
++--    with the full identifier scan of the conditions (G5.5). It never reads admin.atlas_registry_revision.
++--    admin.record_checked_behaviour_workbook and admin.record_checked_behaviour_bytes (service role),
++--    admin.publish_behaviour_dataset (lab writers), admin.sign_behaviour_dataset (release signers, after the server's
++--    read-back of the stored bytes; the builder may sign: F11 default, pending Gerardo), admin.withdraw_behaviour_dataset
++--    (release signers). Publishing and signing first lock what the re-check reads (G5.4): the patient and sample tables
++--    in SHARE mode (client-wide codes and terms), the release policy and the signer, the version, the study, the
++--    manifest's rows and the Storage object.
+ -- 3. Storage: lab writers upload <client>/<STDnnn>/behaviour-datasets/<sha256>/behaviour-dataset-v<N>.xlsx of a live
+ --    study and remove such an object while no version records it; nexo_reader downloads a built or released version of
+---    a live study, or any version within 5 minutes after an audited staff reopen.
+--- 4. Nexo: own lookups beside the lipid ones, CREATE only (G1): admin.nexo_behaviour_dataset,
++--    a live study, or any version within 5 minutes after an audited staff reopen. Signed-in users never get a link
++--    (signed URL) or a listing of the behaviour folder, and never read a withdrawn version or one of an archived study
++--    (G5.6; a restrictive policy beside 0006's staff read, which stays as it is).
++-- 4. Nexo: own lookups beside the lipid ones (G1): admin.nexo_behaviour_dataset,
+ --    admin.nexo_behaviour_dataset_for_caller, admin.nexo_behaviour_datasets_for_caller, admin.nexo_behaviour_dataset_reopen,
+ --    with the access rules of the lipid lookups: staff see built ("not signed", released_at null) and released versions;
+ --    a client member sees released (signed) versions of its clients with Nexo access on, carrying members_prepare.
+ --    Every behaviour version is built with pseudonyms (the workbook has no other patient column).
+--- Replay-safe (the admin-migration rule; the replay tests of 0058, 0059, 0060 and 0062 apply every later file again): tables and
+--- indexes IF NOT EXISTS, triggers and this file's own functions CREATE OR REPLACE with the same bodies, policies dropped
+--- if present and created again. "CREATE only" (G1) is kept where it matters: no lipid function, table or policy is
+--- named by a CREATE OR REPLACE, a DROP or an ALTER here; the only replaced functions are this file's own and the two
+--- bridge functions of section 5.
+ -- 5. Bridge, Admin to Atlas (F2; the gate gbarcia/behaviour-atlas#6 is deployed): admin.atlas_expectations() rows gain the
+---    key conditions (the visit's admin.visit_condition.conditions in stored order, [] when none), and
+---    admin.set_visit_conditions advances admin.atlas_registry_revision when it writes a visit's conditions. Same
+---    signatures, so CREATE OR REPLACE keeps their grants.
++--    key conditions (the visit's admin.visit_condition.conditions in stored order, [] when none) on top of lab/main
++--    0066's definition, every key and rule of it kept; admin.set_visit_conditions (0065's body) advances
++--    admin.atlas_registry_revision when it writes a visit's conditions; and installing the projection advances the
++--    revision once, so the Atlas re-reads the answer (G5.7). Same signatures, so CREATE OR REPLACE keeps their grants.
++--
++-- One transaction (G5.7): lab/main's deploy applies a deploy's migrations in one transaction, as the PGlite tests apply a
++-- file. Run by hand, use psql -1 -v ON_ERROR_STOP=1 (db/admin/README.md). The guard below makes a run outside one
++-- transaction install nothing: it then switches the session to read-only, so every later statement fails (psql without
++-- ON_ERROR_STOP goes on, and still installs nothing), and no privileged function is ever visible half-installed.
++-- Replay-safe (G5.7; the replay tests of 0058, 0059, 0060 and 0062 apply every later file again): tables and indexes IF
++-- NOT EXISTS, triggers and this file's own functions CREATE OR REPLACE with the same bodies, this file's own policies
++-- dropped if present and created again. CREATE OR REPLACE and DROP POLICY IF EXISTS name only objects 0069 itself
++-- creates, plus the two bridge functions of section 5; no lipid function, table or policy is named by a CREATE OR
++-- REPLACE, a DROP or an ALTER here.
++
++SELECT set_config('lab.behaviour_0069_xact', pg_current_xact_id()::text, true);
++DO $$
++BEGIN
++  IF current_setting('lab.behaviour_0069_xact', true) IS DISTINCT FROM pg_current_xact_id()::text THEN
++    PERFORM set_config('default_transaction_read_only', 'on', false);
++    RAISE WARNING '0069 must run in one transaction (psql -1 -v ON_ERROR_STOP=1): nothing is installed, and this session is now read-only';
++  END IF;
++END $$;
+ 
+ -- ---------------------------------------------------------------- 1. tables
+ 
+@@ -54,6 +76,7 @@ CREATE TABLE IF NOT EXISTS admin.checked_behaviour_workbook (
+   atlas_version            int NOT NULL CHECK (atlas_version >= 1),
+   bridge_registry_revision bigint NOT NULL CHECK (bridge_registry_revision >= 0),
+   admin_registry_revision  bigint NOT NULL,
++  object_id                uuid NOT NULL,           -- storage.objects.id of the version's path, read back by the server
+   checked_for              uuid NOT NULL REFERENCES auth.users,
+   UNIQUE (id, client_id),
+   FOREIGN KEY (study_id, client_id) REFERENCES admin.study (id, client_id),
+@@ -155,6 +178,22 @@ CREATE TABLE IF NOT EXISTS admin.behaviour_signature (
+   FOREIGN KEY (behaviour_dataset_id, client_id) REFERENCES admin.behaviour_dataset (id, client_id)
+ );
+ 
++-- The server's read-back of a built version's stored bytes right before a signature (G5.4; ASTRA-3): written only by
++-- admin.record_checked_behaviour_bytes (service role), after the server downloaded the version's object and found the
++-- version's sha256; admin.sign_behaviour_dataset accepts a signature only from the signer it was made for, within ten
++-- minutes, while that same Storage object is still there.
++CREATE TABLE IF NOT EXISTS admin.checked_behaviour_bytes (
++  id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
++  created_at           timestamptz NOT NULL DEFAULT now(),
++  client_id            uuid NOT NULL REFERENCES admin.client,
++  behaviour_dataset_id uuid NOT NULL,
++  object_id            uuid NOT NULL,
++  sha256               text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
++  checked_for          uuid NOT NULL REFERENCES auth.users,
++  FOREIGN KEY (behaviour_dataset_id, client_id) REFERENCES admin.behaviour_dataset (id, client_id)
++);
++CREATE INDEX IF NOT EXISTS checked_behaviour_bytes_version ON admin.checked_behaviour_bytes (behaviour_dataset_id, checked_for);
++
+ -- A version is frozen: built -> released (released_at, released_by), built or released -> withdrawn (archived_at,
+ -- archived_reason); nothing else of a row ever changes.
+ CREATE OR REPLACE FUNCTION admin.freeze_behaviour_dataset() RETURNS trigger
+@@ -181,10 +220,10 @@ CREATE OR REPLACE TRIGGER frozen_version BEFORE UPDATE ON admin.behaviour_datase
+ DO $$
+ DECLARE t text;
+ BEGIN
+-  FOREACH t IN ARRAY ARRAY['checked_behaviour_workbook', 'behaviour_draw', 'behaviour_change', 'behaviour_signature'] LOOP
++  FOREACH t IN ARRAY ARRAY['checked_behaviour_workbook', 'checked_behaviour_bytes', 'behaviour_draw', 'behaviour_change', 'behaviour_signature'] LOOP
+     EXECUTE format('CREATE OR REPLACE TRIGGER frozen_row BEFORE UPDATE ON admin.%I FOR EACH ROW EXECUTE FUNCTION admin.refuse_row_change()', t);
+   END LOOP;
+-  FOREACH t IN ARRAY ARRAY['behaviour_dataset', 'checked_behaviour_workbook', 'behaviour_draw', 'behaviour_change', 'behaviour_signature'] LOOP
++  FOREACH t IN ARRAY ARRAY['behaviour_dataset', 'checked_behaviour_workbook', 'checked_behaviour_bytes', 'behaviour_draw', 'behaviour_change', 'behaviour_signature'] LOOP
+     EXECUTE format('CREATE OR REPLACE TRIGGER refuse_delete BEFORE DELETE ON admin.%I FOR EACH ROW EXECUTE FUNCTION admin.refuse_delete()', t);
+     EXECUTE format('CREATE OR REPLACE TRIGGER refuse_truncate BEFORE TRUNCATE ON admin.%I FOR EACH STATEMENT EXECUTE FUNCTION admin.refuse_delete()', t);
+     EXECUTE format('CREATE OR REPLACE TRIGGER zz_audit AFTER INSERT OR UPDATE ON admin.%I FOR EACH ROW EXECUTE FUNCTION admin.record_audit()', t);
+@@ -200,6 +239,8 @@ CREATE POLICY behaviour_dataset_read ON admin.behaviour_dataset FOR SELECT TO au
+   USING (admin.is_lab_staff(auth.uid()) AND admin.can_read_client(client_id));
+ DROP POLICY IF EXISTS checked_behaviour_workbook_read ON admin.checked_behaviour_workbook;
+ CREATE POLICY checked_behaviour_workbook_read ON admin.checked_behaviour_workbook FOR SELECT TO authenticated USING (admin.is_lab_staff(auth.uid()));
++DROP POLICY IF EXISTS checked_behaviour_bytes_read ON admin.checked_behaviour_bytes;
++CREATE POLICY checked_behaviour_bytes_read ON admin.checked_behaviour_bytes FOR SELECT TO authenticated USING (admin.is_lab_staff(auth.uid()));
+ DROP POLICY IF EXISTS behaviour_draw_read ON admin.behaviour_draw;
+ CREATE POLICY behaviour_draw_read ON admin.behaviour_draw FOR SELECT TO authenticated USING (admin.is_lab_staff(auth.uid()));
+ DROP POLICY IF EXISTS behaviour_change_read ON admin.behaviour_change;
+@@ -253,8 +294,8 @@ CREATE OR REPLACE FUNCTION admin.behaviour_study_visits(p_study_id uuid) RETURNS
+ 
+ -- Everything the Admin contributes to one build, in one statement (one snapshot): the study, the next behaviour version,
+ -- the registry revision, the study's live visits with a token (eligibility fields and registered conditions), the
+--- current pseudonyms of their patients, the client's patient codes and sample patient terms (the allocator's inputs and
+--- the identifier checks), and every issued token (so the build tells a token of another study from a token nobody holds,
++-- current pseudonyms of their patients, the client's patient codes and sample patient terms, each patient's own sample
++-- terms (the allocator's inputs and the identifier checks), and every issued token (so the build tells a token of another study from a token nobody holds,
+ -- ASTRA3-19). Lab writers only. It writes nothing: pseudonyms are assigned before (ASTRA3-9).
+ CREATE OR REPLACE FUNCTION admin.behaviour_build_snapshot(p_study_id uuid) RETURNS jsonb
+   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, admin, pg_temp AS $$
+@@ -283,6 +324,13 @@ CREATE OR REPLACE FUNCTION admin.behaviour_build_snapshot(p_study_id uuid) RETUR
+       SELECT jsonb_agg(jsonb_build_object('patient_id', p.id, 'code', p.code, 'pseudonym', cp.pseudonym) ORDER BY p.created_at, p.id)
+         FROM admin.patient p LEFT JOIN admin.client_pseudonym cp ON cp.client_id = p.client_id AND cp.patient_id = p.id
+        WHERE p.client_id = s.client_id), '[]'::jsonb),
++    -- Each patient's own sample terms (live samples linked to one of its visits), for the allocator: one person keeps
++    -- one pseudonym across lipid and behaviour (0059 Review 7; G5.5).
++    'patient_terms', coalesce((
++      SELECT jsonb_agg(jsonb_build_array(t.patient_id, t.term) ORDER BY t.patient_id, t.term)
++        FROM (SELECT DISTINCT v.patient_id, sm.patient_term AS term
++                FROM admin.sample sm JOIN admin.visit v ON v.id = sm.visit_id
++               WHERE sm.client_id = s.client_id AND v.client_id = s.client_id AND sm.archived_at IS NULL AND sm.patient_term IS NOT NULL) t), '[]'::jsonb),
+     'client_terms', coalesce((
+       SELECT jsonb_agg(t.term ORDER BY t.term) FROM (SELECT DISTINCT sm.patient_term AS term FROM admin.sample sm
+                                                       WHERE sm.client_id = s.client_id AND sm.patient_term IS NOT NULL) t), '[]'::jsonb),
+@@ -291,6 +339,19 @@ CREATE OR REPLACE FUNCTION admin.behaviour_build_snapshot(p_study_id uuid) RETUR
+    WHERE s.id = p_study_id
+      AND admin.require_lab_writer('read a behaviour build snapshot')::text = '' $$;
+ 
++-- The person keys the full identifier scan reads in one condition unit (G5.5): a unit is letters, digits only (the
++-- condition alphabet split on '+'), so frontends/admin src/lib/identifier-check.ts carriesCode reads in it exactly the
++-- unit as one person (admin.person_key) and, when the unit is a tube label (letters and a number, then a day and a tube
++-- number, as sample-label.ts LABEL_BODY), that label's person (P31D7: patient:31). The parity cases are pinned in both
++-- test suites (db/admin/test/behaviour_dataset.test.js and frontends/admin/tests/behaviour-dataset-build.test.ts).
++CREATE OR REPLACE FUNCTION admin.behaviour_unit_keys(p_unit text) RETURNS text[]
++  LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, admin, pg_temp AS $$
++  SELECT array_remove(ARRAY[admin.person_key(p_unit),
++           (SELECT admin.person_key(m[1] || '-' || m[2])
++              FROM (SELECT regexp_match(p_unit COLLATE "C",
++                      '^([A-Za-z]+)[ ._-]*([0-9]+)(?:[ ._-]*(?:day|d)[ ._-]*[0-9]{1,5})?(?:[ ._-]*(?:tube|t|#)[ ._-]*[0-9]{1,3})?$', 'i') AS m) x
++             WHERE m IS NOT NULL)], NULL) $$;
++
+ -- The re-check over a frozen manifest (F9; behaviour-admin.md section 3): problems as [{code, draw_id}], codes only,
+ -- never a text of the client; [] when none. Read now, from the current rows; never reads admin.atlas_registry_revision.
+ CREATE OR REPLACE FUNCTION admin.behaviour_recheck(p_manifest jsonb, p_study_id uuid) RETURNS jsonb
+@@ -346,19 +407,30 @@ CREATE OR REPLACE FUNCTION admin.behaviour_recheck(p_manifest jsonb, p_study_id
+     UNION ALL SELECT draw_id, 'pseudonym_collision' FROM per
+      WHERE EXISTS (SELECT 1 FROM spelled sp WHERE sp.n IS NOT NULL AND sp.n = admin.pseudonym_number_in(per.pseudonym))
+     UNION ALL SELECT u.draw_id, 'condition_code' FROM units u
+-     WHERE EXISTS (SELECT 1 FROM keys k WHERE (k.person IS NOT NULL AND k.person = admin.person_key(u.unit))
++     WHERE EXISTS (SELECT 1 FROM keys k WHERE (k.person IS NOT NULL AND k.person = ANY (admin.behaviour_unit_keys(u.unit)))
+                                            OR (k.bare <> '' AND k.bare = lower(u.unit)))
+   )
+   SELECT coalesce(jsonb_agg(jsonb_build_object('code', q.code, 'draw_id', q.draw_id) ORDER BY length(q.draw_id), q.draw_id, q.code), '[]'::jsonb)
+     FROM (SELECT DISTINCT draw_id, code FROM problems) q $$;
+ 
+--- The locks that serialise a publish or a signature with a concurrent change of a manifest visit (ASTRA3-8): the client
+--- (pseudonym assignment locks it), its patients then its visits in id order (the order every visit writer takes,
+--- 0051's lock_atlas_visit, 0055), the study's orders and the samples that point at the visits.
++-- The locks that serialise a publish or a signature with every change the re-check reads (ASTRA3-8; G5.4): the patient
++-- and sample tables in SHARE mode, so no patient code or sample term of the client (or any visit link of a sample)
++-- changes or appears until this transaction ends (the client-wide collision and identifier checks read them all; a
++-- writer of either table waits, and they hold such locks only for one statement or one short transaction); then the
++-- client (pseudonym assignment and archiving write it), its patients then its visits in id order (the order every
++-- visit writer takes, 0051's lock_atlas_visit, 0055), the study's orders and the samples that point at the visits.
++-- The callers take the table locks before any row lock of theirs (admin.lock_behaviour_tables), so a writer that
++-- already holds a row of the patient or sample table is waited for, never deadlocked with.
++CREATE OR REPLACE FUNCTION admin.lock_behaviour_tables() RETURNS void
++  LANGUAGE plpgsql SET search_path = pg_catalog, admin, pg_temp AS $$
++BEGIN
++  LOCK TABLE admin.patient, admin.sample IN SHARE MODE;
++END $$;
+ CREATE OR REPLACE FUNCTION admin.lock_behaviour_manifest(p_client_id uuid, p_study_id uuid, p_manifest jsonb) RETURNS void
+   LANGUAGE plpgsql SET search_path = pg_catalog, admin, pg_temp AS $$
+ DECLARE v_visits uuid[];
+ BEGIN
++  PERFORM admin.lock_behaviour_tables();
+   v_visits := ARRAY(SELECT (e->>'visit_id')::uuid FROM jsonb_array_elements(p_manifest) AS x(e));
+   PERFORM FROM admin.client WHERE id = p_client_id FOR SHARE;
+   PERFORM FROM admin.patient WHERE id IN (SELECT patient_id FROM admin.visit WHERE id = ANY (v_visits)) ORDER BY id FOR SHARE;
+@@ -367,6 +439,15 @@ BEGIN
+   PERFORM FROM admin.sample WHERE visit_id = ANY (v_visits) ORDER BY id FOR SHARE;
+ END $$;
+ 
++-- The Storage object a version's bytes live in, still the one the server read back (its storage.objects id), locked
++-- until the transaction ends so it cannot be removed meanwhile (SOL-12, ASTRA-3). False when it is gone or replaced.
++CREATE OR REPLACE FUNCTION admin.lock_behaviour_object(p_path text, p_object_id uuid) RETURNS boolean
++  LANGUAGE plpgsql SET search_path = pg_catalog, admin, pg_temp AS $$
++BEGIN
++  PERFORM FROM storage.objects o WHERE o.bucket_id = 'admin-files' AND o.name = p_path AND o.id = p_object_id FOR SHARE;
++  RETURN FOUND;
++END $$;
++
+ -- The one message of a refused publish or signature: codes and opaque draw ids only.
+ CREATE OR REPLACE FUNCTION admin.raise_behaviour_problems(p_problems jsonb) RETURNS void
+   LANGUAGE plpgsql SET search_path = pg_catalog, admin, pg_temp AS $$
+@@ -381,13 +462,14 @@ END $$;
+ -- ---------------------------------------------------------------- 3. attest, publish, sign, withdraw
+ 
+ -- The server's record, made with the service role after it built the workbook, uploaded it and read it back with the same
+--- sha256, for p_user (the lab writer it built it for). p_manifest: the frozen manifest, one entry per Draws row in Draws
++-- sha256, for p_user (the lab writer it built it for). The object at the version's path must exist; its storage.objects id
++-- is bound to the attestation, and publishing and signing accept only that same object (SOL-12, ASTRA-3). p_manifest: the frozen manifest, one entry per Draws row in Draws
+ -- order, each exactly in admin.behaviour_manifest_entry's form. p_bridge: {publication_id, written_at, atlas_version,
+ -- bridge_registry_revision, admin_registry_revision}. Re-checks the manifest first (F9).
+ CREATE OR REPLACE FUNCTION admin.record_checked_behaviour_workbook(p_user uuid, p_study_id uuid, p_version int, p_sha256 text, p_size_bytes int,
+                                                         p_manifest jsonb, p_bridge jsonb) RETURNS uuid
+   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, admin, pg_temp AS $$
+-DECLARE s admin.study; v_bad int; v_problems jsonb; v_id uuid; v_samples int; v_admin_rev bigint; v_bridge_rev bigint;
++DECLARE s admin.study; v_bad int; v_problems jsonb; v_id uuid; v_samples int; v_admin_rev bigint; v_bridge_rev bigint; v_object uuid;
+ BEGIN
+   IF coalesce(admin.lab_role(p_user) IN ('owner', 'admin', 'operator'), false) IS NOT TRUE THEN
+     RAISE EXCEPTION 'a checked behaviour workbook is recorded for a lab writer only' USING ERRCODE = 'insufficient_privilege';
+@@ -414,7 +496,8 @@ BEGIN
+         OR (e->>'group' IS NULL) <> (e->>'status' <> 'exported')
+         OR (jsonb_array_length(e->'conditions') >= 1) <> (e->>'status' = 'exported')
+         OR NOT ((e->>'day') IS NULL OR (e->>'day')::int BETWEEN 0 AND 999)
+-        OR (e->>'draw_order')::int < 1;
++        OR (e->>'draw_order')::int < 1
++        OR (SELECT count(DISTINCT c) FROM jsonb_array_elements_text(e->'conditions') AS y(c)) <> jsonb_array_length(e->'conditions');
+   EXCEPTION WHEN others THEN
+     RAISE EXCEPTION 'the manifest is malformed' USING ERRCODE = '22023';
+   END;
+@@ -432,14 +515,19 @@ BEGIN
+   IF v_bridge_rev < v_admin_rev OR v_admin_rev > (SELECT r.revision FROM admin.atlas_registry_revision r) THEN
+     RAISE EXCEPTION 'The Atlas has not read the latest registry yet; try again in a few minutes' USING ERRCODE = 'object_not_in_prerequisite_state';
+   END IF;
++  SELECT o.id INTO v_object FROM storage.objects o
++   WHERE o.bucket_id = 'admin-files' AND o.name = admin.behaviour_dataset_path(s.client_id, s.code, p_sha256, p_version);
++  IF v_object IS NULL THEN
++    RAISE EXCEPTION 'the workbook is not stored at its path; build it again' USING ERRCODE = 'object_not_in_prerequisite_state';
++  END IF;
+   v_problems := admin.behaviour_recheck(p_manifest, s.id);
+   PERFORM admin.raise_behaviour_problems(v_problems);
+   INSERT INTO admin.checked_behaviour_workbook (client_id, study_id, version, sha256, size_bytes, manifest, manifest_sha256, draw_count,
+                                                 sample_count, bridge_publication_id, bridge_written_at, atlas_version,
+-                                                bridge_registry_revision, admin_registry_revision, checked_for)
++                                                bridge_registry_revision, admin_registry_revision, object_id, checked_for)
+   VALUES (s.client_id, s.id, p_version, p_sha256, p_size_bytes, p_manifest, admin.behaviour_manifest_sha256(p_manifest),
+           jsonb_array_length(p_manifest), v_samples, p_bridge->>'publication_id', p_bridge->>'written_at',
+-          (p_bridge->>'atlas_version')::int, v_bridge_rev, v_admin_rev, p_user)
++          (p_bridge->>'atlas_version')::int, v_bridge_rev, v_admin_rev, v_object, p_user)
+   RETURNING id INTO v_id;
+   RETURN v_id;
+ END $$;
+@@ -451,6 +539,7 @@ CREATE OR REPLACE FUNCTION admin.publish_behaviour_dataset(p_study_id uuid, p_ex
+ DECLARE s admin.study; next_version int; w admin.checked_behaviour_workbook; prev admin.behaviour_dataset; new_id uuid;
+ BEGIN
+   PERFORM admin.require_lab_writer('publish behaviour datasets');
++  PERFORM admin.lock_behaviour_tables(); -- before any row lock (G5.4)
+   SELECT * INTO s FROM admin.study WHERE id = p_study_id FOR UPDATE; -- one publish per study at a time
+   IF NOT FOUND THEN RAISE EXCEPTION 'study % not found', p_study_id USING ERRCODE = 'no_data_found'; END IF;
+   IF s.archived_at IS NOT NULL THEN RAISE EXCEPTION 'study % is archived', s.code USING ERRCODE = 'object_not_in_prerequisite_state'; END IF;
+@@ -468,6 +557,10 @@ BEGIN
+       USING ERRCODE = 'object_not_in_prerequisite_state';
+   END IF;
+   PERFORM admin.lock_behaviour_manifest(s.client_id, s.id, w.manifest);
++  IF NOT admin.lock_behaviour_object(admin.behaviour_dataset_path(s.client_id, s.code, w.sha256, next_version), w.object_id) THEN
++    RAISE EXCEPTION 'the stored workbook is gone or was replaced since it was checked; build it again'
++      USING ERRCODE = 'object_not_in_prerequisite_state';
++  END IF;
+   PERFORM admin.raise_behaviour_problems(admin.behaviour_recheck(w.manifest, s.id));
+ 
+   INSERT INTO admin.behaviour_dataset (client_id, study_id, version, storage_path, sha256, size_bytes, draw_count, sample_count, attestation_id,
+@@ -516,14 +609,49 @@ BEGIN
+   RETURN new_id;
+ END $$;
+ 
+--- The one lab signature (decisions 2 and 3; F9, F11): an eligible release signer under the current policy (the lipid
+--- minimum is neither read nor changed), the version built and its study live, the bytes shown, and the re-check over the
+--- version's frozen manifest read now. The signature and the client visibility (status released) in one transaction.
++-- The server's read-back of a built version's bytes before a signature (G5.4), made with the service role for p_user
++-- (the signer it is for) after it downloaded the version's object and found exactly the version's sha256. The version
++-- must be built, of a live study, and its object the attested one.
++CREATE OR REPLACE FUNCTION admin.record_checked_behaviour_bytes(p_user uuid, p_behaviour_dataset_id uuid, p_sha256 text) RETURNS uuid
++  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, admin, pg_temp AS $$
++DECLARE b admin.behaviour_dataset; w admin.checked_behaviour_workbook; v_id uuid;
++BEGIN
++  IF p_user IS NULL OR NOT admin.is_release_signer(p_user) THEN
++    RAISE EXCEPTION 'a read-back before signing is recorded for an eligible release signer only' USING ERRCODE = 'insufficient_privilege';
++  END IF;
++  SELECT * INTO b FROM admin.behaviour_dataset WHERE id = p_behaviour_dataset_id;
++  IF NOT FOUND OR b.status <> 'built' THEN
++    RAISE EXCEPTION 'this behaviour dataset version can no longer be signed' USING ERRCODE = 'object_not_in_prerequisite_state';
++  END IF;
++  IF p_sha256 IS DISTINCT FROM b.sha256 THEN
++    RAISE EXCEPTION 'the stored workbook does not match the digest recorded when it was built' USING ERRCODE = '22023';
++  END IF;
++  SELECT * INTO w FROM admin.checked_behaviour_workbook WHERE id = b.attestation_id;
++  IF NOT admin.lock_behaviour_object(b.storage_path, w.object_id) THEN
++    RAISE EXCEPTION 'the stored workbook is gone or was replaced since it was checked; build a new version'
++      USING ERRCODE = 'object_not_in_prerequisite_state';
++  END IF;
++  INSERT INTO admin.checked_behaviour_bytes (client_id, behaviour_dataset_id, object_id, sha256, checked_for)
++  VALUES (b.client_id, b.id, w.object_id, b.sha256, p_user)
++  RETURNING id INTO v_id;
++  RETURN v_id;
++END $$;
++
++-- The one lab signature (decisions 2 and 3; F9, F11; G5.4): an eligible release signer under the current policy (the
++-- lipid minimum is neither read nor changed), the version built and its study live, the stored bytes read back by the
++-- server for this signer within ten minutes and the Storage object still the attested one, and the re-check over the
++-- version's frozen manifest read now. First it locks what those checks read (the patient and sample tables, the
++-- release policy and the signer's staff row, the version, the study, the manifest's rows and the object), so a
++-- concurrent privacy change, archive or revocation either commits before and is seen, or waits until the signature is
++-- in. The signature and the client visibility (status released) in one transaction.
+ -- F11 default, pending Gerardo: the builder may sign (if decided otherwise, add auth.uid() <> built_by here).
+ CREATE OR REPLACE FUNCTION admin.sign_behaviour_dataset(p_behaviour_dataset_id uuid, p_sha256 text, p_note text) RETURNS uuid
+   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, admin, pg_temp AS $$
+-DECLARE b admin.behaviour_dataset; s admin.study; v_manifest jsonb; sid uuid;
++DECLARE b admin.behaviour_dataset; s admin.study; w admin.checked_behaviour_workbook; v_manifest jsonb; sid uuid;
+ BEGIN
++  PERFORM admin.lock_behaviour_tables();
++  PERFORM FROM admin.release_policy WHERE archived_at IS NULL FOR SHARE;
++  PERFORM FROM admin.lab_staff WHERE user_id = auth.uid() FOR SHARE;
+   IF NOT admin.is_release_signer(auth.uid()) THEN
+     RAISE EXCEPTION 'you are not an eligible release signer under the current policy' USING ERRCODE = 'insufficient_privilege';
+   END IF;
+@@ -532,11 +660,22 @@ BEGIN
+   IF b.status <> 'built' THEN
+     RAISE EXCEPTION 'this behaviour dataset version is %; it can no longer be signed', b.status USING ERRCODE = 'object_not_in_prerequisite_state';
+   END IF;
+-  SELECT * INTO s FROM admin.study WHERE id = b.study_id;
++  SELECT * INTO s FROM admin.study WHERE id = b.study_id FOR SHARE;
+   IF s.archived_at IS NOT NULL THEN RAISE EXCEPTION 'study % is archived', s.code USING ERRCODE = 'object_not_in_prerequisite_state'; END IF;
+   IF p_sha256 IS DISTINCT FROM b.sha256 THEN
+     RAISE EXCEPTION 'the workbook shown is not the one of this version; reload and sign again' USING ERRCODE = '22023';
+   END IF;
++  SELECT * INTO w FROM admin.checked_behaviour_workbook WHERE id = b.attestation_id;
++  IF NOT EXISTS (SELECT 1 FROM admin.checked_behaviour_bytes k
++                  WHERE k.behaviour_dataset_id = b.id AND k.checked_for = auth.uid() AND k.sha256 = b.sha256
++                    AND k.object_id = w.object_id AND k.created_at >= now() - interval '10 minutes') THEN
++    RAISE EXCEPTION 'the stored workbook was not read back by the Admin server for this signature; sign it from Admin'
++      USING ERRCODE = 'object_not_in_prerequisite_state';
++  END IF;
++  IF NOT admin.lock_behaviour_object(b.storage_path, w.object_id) THEN
++    RAISE EXCEPTION 'the stored workbook is gone or was replaced since it was checked; build a new version'
++      USING ERRCODE = 'object_not_in_prerequisite_state';
++  END IF;
+   v_manifest := admin.behaviour_version_manifest(b.id);
+   IF admin.behaviour_manifest_sha256(v_manifest) IS DISTINCT FROM b.manifest_sha256 THEN
+     RAISE EXCEPTION 'the frozen manifest of this version does not match its attestation' USING ERRCODE = 'internal_error';
+@@ -586,7 +725,26 @@ CREATE POLICY admin_files_behaviour_orphan_delete ON storage.objects FOR DELETE
+   USING (bucket_id = 'admin-files' AND admin.is_lab_writer() AND admin.is_behaviour_files_path(name)
+          AND NOT admin.is_referenced_behaviour_file(name));
+ 
+--- ---------------------------------------------------------------- 5. Nexo (own lookups, CREATE only; G1)
++-- Signed-in users and the behaviour folder (G5.6; ASTRA-2). 0006's admin_files_staff_read lets lab staff SELECT every
++-- admin-files object for any Storage operation, and Storage mints a signed URL (a bearer link that outlives a
++-- withdrawal) for anyone who may SELECT the object. This RESTRICTIVE policy, beside it and touching only behaviour
++-- paths, takes away from signed-in users: a signed URL (storage.object.sign, storage.object.sign_many) and a listing
++-- (storage.object.list) of any behaviour object, and every read of an object whose versions are all withdrawn or of an
++-- archived study. What stays: the server's read-back of an upload no version records yet, and of a built or released
++-- version of a live study (the sign action), with an authenticated download. Clients read behaviour versions only
++-- through Nexo (nexo_reader); staff reopen a withdrawn one there, audited.
++CREATE OR REPLACE FUNCTION admin.behaviour_object_readable(p_name text) RETURNS boolean
++  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, admin AS $$
++  SELECT coalesce(current_setting('storage.operation', true), '') NOT IN ('storage.object.sign', 'storage.object.sign_many', 'storage.object.list')
++     AND (NOT EXISTS (SELECT 1 FROM admin.behaviour_dataset b WHERE b.storage_path = p_name)
++          OR EXISTS (SELECT 1 FROM admin.behaviour_dataset b JOIN admin.study s ON s.id = b.study_id
++                      WHERE b.storage_path = p_name AND b.status IN ('built', 'released') AND s.archived_at IS NULL)) $$;
++DROP POLICY IF EXISTS admin_files_behaviour_signed_in_limit ON storage.objects;
++CREATE POLICY admin_files_behaviour_signed_in_limit ON storage.objects AS RESTRICTIVE FOR SELECT TO authenticated
++  USING (bucket_id IS DISTINCT FROM 'admin-files' OR name IS NULL OR strpos(name, '/behaviour-datasets/') = 0
++         OR admin.behaviour_object_readable(name));
++
++-- ---------------------------------------------------------------- 5. Nexo (own lookups; G1)
+ 
+ -- A version Nexo may open: built or released, of a live study (NEON3-15). Who may see it is decided by the caller
+ -- functions. Same columns as admin.nexo_dataset (0057).
+@@ -695,8 +853,9 @@ CREATE POLICY admin_files_nexo_behaviour_reopen_read ON storage.objects FOR SELE
+ 
+ -- ---------------------------------------------------------------- 6. bridge, Admin to Atlas: the conditions key (F2)
+ 
+--- 0064's function, one more key per row: conditions, the visit's registered conditions in stored order ([] when none).
+--- Same signature and result type: CREATE OR REPLACE keeps its grants (EXECUTE to atlas_reader only).
++-- lab/main 0066's function (0064's body, an archived VISIT withdrawn too), one more key per row: conditions, the visit's
++-- registered conditions in stored order ([] when none). Every key and rule of 0066 is kept (G5.1). Same signature and
++-- result type: CREATE OR REPLACE keeps its grants (EXECUTE to atlas_reader only).
+ CREATE OR REPLACE FUNCTION admin.atlas_expectations() RETURNS jsonb
+     LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, admin, pg_temp AS $$
+     WITH draws AS (
+@@ -704,9 +863,9 @@ CREATE OR REPLACE FUNCTION admin.atlas_expectations() RETURNS jsonb
+              CASE WHEN admin.atlas_label(p.code) IS NOT NULL
+                   THEN admin.atlas_label(p.code) || coalesce('-D' || v.day, '') END AS label,
+              to_char(v.received_on::timestamp, 'YYYY-MM-DD') AS received_on,
+-             CASE WHEN 'behaviour_atlas' = ANY(v.requested_for) AND p.archived_at IS NULL AND c.archived_at IS NULL
++             CASE WHEN 'behaviour_atlas' = ANY(v.requested_for) AND v.archived_at IS NULL AND p.archived_at IS NULL AND c.archived_at IS NULL
+                   THEN 'expected' ELSE 'withdrawn' END AS state,
+-             CASE WHEN p.archived_at IS NOT NULL OR c.archived_at IS NOT NULL THEN 'archived'
++             CASE WHEN v.archived_at IS NOT NULL OR p.archived_at IS NOT NULL OR c.archived_at IS NOT NULL THEN 'archived'
+                   WHEN NOT ('behaviour_atlas' = ANY(v.requested_for)) THEN 'request_removed' END AS reason,
+              coalesce((SELECT to_jsonb(vc.conditions) FROM admin.visit_condition vc WHERE vc.visit_id = v.id), '[]'::jsonb) AS conditions
+         FROM admin.visit v
+@@ -719,6 +878,14 @@ CREATE OR REPLACE FUNCTION admin.atlas_expectations() RETURNS jsonb
+       CROSS JOIN (SELECT count(*) AS count, coalesce(jsonb_agg(to_jsonb(draws) ORDER BY token), '[]'::jsonb) AS rows
+                     FROM draws) snapshot $$;
+ 
++-- The answer changed (every row gained conditions, and registered conditions appear at once): advance the revision in
++-- this same transaction, so an Atlas answer read before the install never passes the build's freshness gate as current
++-- (ASTRA-8; admin-atlas-bridge.md, equal revisions give the same answer). A replay advances it again, which only makes
++-- the Atlas read once more.
++UPDATE admin.atlas_registry_revision
++   SET revision = greatest(revision + 1, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint)
++ WHERE singleton;
++
+ -- 0065's function, plus: writing a visit's conditions advances the registry revision in the same transaction (the
+ -- Atlas reads the conditions with the revision; equal revisions keep the same answer). Nothing else changes; same
+ -- signature, so its grants are kept.
+@@ -766,9 +933,11 @@ END $$;
+ REVOKE EXECUTE ON FUNCTION admin.freeze_behaviour_dataset(), admin.behaviour_dataset_path(uuid, text, text, int),
+   admin.behaviour_manifest_entry(text, uuid, uuid, uuid, text, int, date, int, text, text, text[], text),
+   admin.behaviour_manifest_sha256(jsonb), admin.behaviour_version_manifest(uuid), admin.behaviour_study_visits(uuid),
+-  admin.behaviour_build_snapshot(uuid), admin.behaviour_recheck(jsonb, uuid), admin.lock_behaviour_manifest(uuid, uuid, jsonb),
++  admin.behaviour_build_snapshot(uuid), admin.behaviour_unit_keys(text), admin.behaviour_recheck(jsonb, uuid),
++  admin.lock_behaviour_tables(), admin.lock_behaviour_manifest(uuid, uuid, jsonb), admin.lock_behaviour_object(text, uuid),
+   admin.raise_behaviour_problems(jsonb),
+-  admin.record_checked_behaviour_workbook(uuid, uuid, int, text, int, jsonb, jsonb),
++  admin.record_checked_behaviour_workbook(uuid, uuid, int, text, int, jsonb, jsonb), admin.record_checked_behaviour_bytes(uuid, uuid, text),
++  admin.behaviour_object_readable(text),
+   admin.publish_behaviour_dataset(uuid, int, text), admin.sign_behaviour_dataset(uuid, text, text),
+   admin.withdraw_behaviour_dataset(uuid, text), admin.is_behaviour_files_path(text), admin.is_referenced_behaviour_file(text),
+   admin.nexo_behaviour_dataset(uuid), admin.is_nexo_behaviour_object(text), admin.nexo_behaviour_dataset_for_caller(uuid),
+@@ -777,9 +946,11 @@ REVOKE EXECUTE ON FUNCTION admin.freeze_behaviour_dataset(), admin.behaviour_dat
+ GRANT EXECUTE ON FUNCTION admin.behaviour_build_snapshot(uuid), admin.publish_behaviour_dataset(uuid, int, text),
+   admin.sign_behaviour_dataset(uuid, text, text), admin.withdraw_behaviour_dataset(uuid, text),
+   admin.nexo_behaviour_dataset_for_caller(uuid), admin.nexo_behaviour_datasets_for_caller() TO authenticated;
+--- Evaluated inside the two storage policies of section 4, with the caller's privileges.
++-- Evaluated inside the storage policies of section 4, with the caller's privileges.
+ GRANT EXECUTE ON FUNCTION admin.is_behaviour_files_path(text), admin.is_referenced_behaviour_file(text) TO authenticated;
+-GRANT EXECUTE ON FUNCTION admin.record_checked_behaviour_workbook(uuid, uuid, int, text, int, jsonb, jsonb) TO service_role;
++GRANT EXECUTE ON FUNCTION admin.behaviour_object_readable(text) TO authenticated;
++GRANT EXECUTE ON FUNCTION admin.record_checked_behaviour_workbook(uuid, uuid, int, text, int, jsonb, jsonb),
++  admin.record_checked_behaviour_bytes(uuid, uuid, text) TO service_role;
+ GRANT EXECUTE ON FUNCTION admin.nexo_behaviour_dataset(uuid), admin.is_nexo_behaviour_object(text),
+   admin.nexo_behaviour_dataset_reopen(uuid, uuid), admin.is_nexo_behaviour_reopen_object(text) TO nexo_reader;
+ 

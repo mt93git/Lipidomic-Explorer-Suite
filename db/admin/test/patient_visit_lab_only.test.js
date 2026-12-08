@@ -52,8 +52,8 @@ describe('0056: patients and visits are read by lab staff only', () => {
     }
     expect(registryBefore.count).toBeGreaterThan(0);
 
-    // Up to 0066, which only adds the key conditions to the registry rows (checked at the end).
-    await applyMigrations(db, '0056', '0066');
+    // Up to 0069, which only adds the key conditions to the registry rows and advances the revision (checked at the end).
+    await applyMigrations(db, '0056', '0069');
     const after = await reads([...STAFF, ...CLIENT_USERS, U.member]);
     for (const u of STAFF) expect(after[u], `staff ${u}`).toEqual(before[u]);
     for (const u of CLIENT_USERS) expect(after[u], `client ${u}`).toEqual({ patient: [], visit: [] });
@@ -62,9 +62,11 @@ describe('0056: patients and visits are read by lab staff only', () => {
     expect(after[U.member]).toEqual({ patient: [], visit: [] });
     // The Atlas reader reads through a SECURITY DEFINER function, not under the caller's RLS: the same registry.
     expect(await registry()).toEqual(registryBefore);
-    await applyMigrations(db, '0066');
+    await applyMigrations(db, '0069');
     expect(await reads([...STAFF, ...CLIENT_USERS, U.member])).toEqual(after);
-    expect(await registry()).toEqual({ ...registryBefore, rows: registryBefore.rows.map((row) => ({ ...row, conditions: [] })) });
+    const installed = await registry();
+    expect(BigInt(installed.revision)).toBeGreaterThan(BigInt(registryBefore.revision));
+    expect({ ...installed, revision: registryBefore.revision }).toEqual({ ...registryBefore, rows: registryBefore.rows.map((row) => ({ ...row, conditions: [] })) });
   });
 
   test('a client member of the owning client reads no patient and no visit, even filtered by its own client', async () => {
