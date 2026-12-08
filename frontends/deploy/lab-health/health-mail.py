@@ -137,7 +137,8 @@ def admin_deploys():
 
 def atlas_deploy():
     d = env_file(ATLAS/'DEPLOYED.txt')
-    history = (ATLAS/'deploy-history.log').read_text().strip().splitlines()
+    # The newest deploy or rollback line (the log also holds restore test notes written by hand, RUNBOOK section 7).
+    history = [l for l in (ATLAS/'deploy-history.log').read_text().splitlines() if re.search(r'\s(deploy|rollback)\s', l)]
     last = history[-1] if history else ''
     add('Deploys', 'Atlas', f"{d.get('sha', '')[:8]} since {d.get('updated_at', '?')}; last deploy run: {' '.join(last.split()[:2])} {'OK' if ' OK' in last else last.split()[-1] if last else '?'}",
         ' OK' in last)
