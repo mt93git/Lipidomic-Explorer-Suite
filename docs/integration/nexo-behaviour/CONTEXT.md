@@ -34,7 +34,7 @@ plots at three levels: one patient at one visit, groups of patients, and the sam
 
 - Cells per sample in the cell sheet: **400**, taken at regular intervals with no randomness.
 - Signatures before a client sees a behaviour dataset: **one lab signature** (lipid study datasets need none because
-  their sources were already signed, LES `db/admin/migrations/0048_study_dataset.sql:83-139`; behaviour datasets have
+  their sources were already signed, LES `db/admin/migrations/0048_study_dataset.sql:89-139`; behaviour datasets have
   no signed source, so the version itself gets one signature from a lab release signer before clients can open it).
 - Who prepares a client's behaviour dataset: **same rule as lipids** (`members_prepare`, LES `0024_nexo_members_prepare.sql:16`).
 - Units of the 27 measures: **left without units**; Nexo shows "units not confirmed" (ATLAS `app/lib/core/measureInfo.ts:7`).
@@ -79,7 +79,7 @@ LES (Admin and Nexo):
 - Follow-up cards are local nodes (`frontends/nexo/src/canvas.ts:746-755`) saved in the Nexo checkpoint member
   (`followUpCharts/checkpoint.ts:11-31`), added to the library by `sessionCatalog` (`api/followUp.ts:86-88`).
 - Study datasets: built by `frontends/admin/src/lib/study-dataset-build.ts` (pseudonyms `:220-221`, blockers
-  `:123-167`), published by `publish_study_dataset` (`0048:83-139`), shown in `components/study-dataset-panel.tsx`.
+  `:123-167`), published by `publish_study_dataset` (`0048:89-139`), shown in `components/study-dataset-panel.tsx`.
 - Admin reads the Atlas only through the status file (`frontends/admin/src/lib/data/atlas-status.ts:32-63`);
   bridge contract on the Admin side: `docs/integration/admin-atlas-bridge.md` (what flows: `:60-84`).
 - Collaboration: Hocuspocus + Yjs sidecar; project origins are `checkpoint` or `dataset`
@@ -92,13 +92,13 @@ ATLAS:
   to_review)` and `meta` (`app/lib/server/registry.ts:587-589`, `publishStatusFile` at `:615`). Counts only.
 - Contract 1.5 lists "any change to Nexo" as out of scope (`followup/proposals/sample-registry/CONTRACT.md:292`).
 - Tube token: last chunk of the file name, `T-[BCDFGHJKLMNPQRSTVWXZ23456789]{5}` (`app/lib/core/tubeToken.ts:3-13`);
-  credit rule: recording day must equal `received_on` (`app/lib/core/registry.ts:181`).
+  credit rule: `creditOf` (`app/lib/core/registry.ts:186-203`; the recording-day veto is `:181`).
 - Pooled counts per sample and condition: `patientSeries` (`app/lib/core/followup.ts:72`) over `runCounts`
   (`compare.ts:53`); positions of one sample and condition are pooled, samples never.
 - Transitions: consecutive smoothed window states into a 5x5 matrix (`app/lib/core/transitions.ts:23-39`); per sample
   `sampleTransitions` (`followup.ts:254`); window behaviour is not the track behaviour (`transitions.ts:16-17`).
-- Cells: `tracks(run_id, cell_id, umap_x, umap_y, state, features_json)` (`migrations/0002_atlas.sql:30-43`); the 27
-  measures in `measureInfo.ts:9-38`; maps subsample at regular intervals with no randomness (`app/lib/server/patientData.ts:110-114`).
+- Cells: `tracks(run_id, cell_id, umap_x, umap_y, state, features_json)` (`app/migrations/0002_atlas.sql:30-43`); the 27
+  measures in `measureInfo.ts:9-38`; maps subsample at regular intervals with no randomness (`evenSubsample`, `app/lib/server/patientData.ts:114-118`; 2,000 grey atlas cells per map, `:110`).
 - Long follow-up CSV: `patient, sample, day, collection_date, disease, condition, cells, low, B1..B5`
   (`app/lib/core/followupCsv.ts:13`), route `app/app/api/explore/followup/route.ts`.
 - Day 0 = first blood sample; the day is the number in the sample code (`app/lib/core/samples.ts:117-123`).
@@ -128,6 +128,10 @@ ATLAS:
 - P5 Nexo app: behaviour Prepare and check, library, chart builders (level 3 first, reusing the follow-up builders
   with a unit option), inspector Stats tab = median and range.
 - P6 pilot: staging, then lab staff in production, then clients.
+
+## Round answers
+
+Coordinator answers per round live next to this file: `P0-ANSWERS.md`. They bind later work.
 
 ## How to report
 
