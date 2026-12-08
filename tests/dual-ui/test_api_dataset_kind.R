@@ -178,13 +178,17 @@ today <- function(row) list(adminDatasetId = row$dataset_id, orderCode = row$ord
   clientId = row$client_id, clientName = row$client_name, releasedAt = row$released_at, membersPrepare = row$members_prepare)
 second <- replace(list_row, c("dataset_id", "order_code"), list("12345678-1234-4234-8234-123456789abd", "SYN042"))
 rows <- list(list_row, c(second, list(kind = "behaviour", dataset_kind = "behaviour")))
+# Today's requests, the whole sequence: the lipid list, then nexo_caller (membersPrepare). Any extra request fails.
+person_headers <- c(apikey = anon, Authorization = person, `Content-Profile` = "admin", `Accept-Profile` = "admin",
+  `Content-Type` = "application/json")
+rpc_request <- function(lookup) list(method = "POST", url = paste0("https://admin.invalid/rest/v1/rpc/", lookup),
+  headers = person_headers, body = "{}")
+today_list_requests <- list(rpc_request("nexo_datasets_for_caller"), rpc_request("nexo_caller"))
 got <- listed(charToRaw(jsonlite::toJSON(rows, auto_unbox = TRUE)))
 stopifnot(identical(got, list(c(today(list_row), datasetKind = "lipidomics"), c(today(second), datasetKind = "lipidomics"))),
-  identical(list_requests[[1L]], list(method = "POST", url = "https://admin.invalid/rest/v1/rpc/nexo_datasets_for_caller",
-    headers = c(apikey = anon, Authorization = person, `Content-Profile` = "admin", `Accept-Profile` = "admin",
-      `Content-Type` = "application/json"), body = "{}")),
-  length(listed(charToRaw("[]"))) == 0L)
-pass("GET /datasets sends today's request and answers today's rows plus datasetKind lipidomics")
+  identical(list_requests, today_list_requests),
+  length(listed(charToRaw("[]"))) == 0L, identical(list_requests, today_list_requests))
+pass("GET /datasets sends exactly today's requests and answers today's rows plus datasetKind lipidomics")
 
 # 8. The 64 KiB caps are unchanged: an Admin answer of exactly 64 KiB (padded JSON) is read, one byte more is refused
 #    (503), for the list and for the dataset lookup alike.
@@ -201,6 +205,47 @@ too_big <- open_admin(who$person)
 stopifnot(inherits(too_big$error, "api_dataset_admin_error"), too_big$error$status == 503L)
 pass("the 64 KiB caps of the list and of the dataset lookup are unchanged")
 
+# 9. GET /datasets with a second kind registered (a synthetic behaviour list, as phase P3 will add): each kind's list is
+#    requested in the registry's order (the lipid request first and unchanged), then nexo_caller; each row says the kind of
+#    the list that answered it; each list is read under its own 64 KiB cap (two lists of exactly 64 KiB are both read, one
+#    byte more in either is a 503).
+behaviour_row <- replace(list_row, c("dataset_id", "order_code"), list("12345678-1234-4234-8234-123456789abe", "SYN043"))
+listed_by_kind <- function(answers) {
+  rm(list = ls(api_admin_caller_cache), envir = api_admin_caller_cache)
+  list_requests <<- list()
+  options(lipidomic.admin.http_fetcher = function(method, url, headers, body_sent = NULL) {
+    list_requests[[length(list_requests) + 1L]] <<- list(method = method, url = url, headers = headers, body = body_sent)
+    lookup <- sub(".*/rest/v1/rpc/", "", url)
+    list(status = 200L, body = if (lookup == "nexo_caller") charToRaw("[]") else answers[[lookup]])
+  })
+  tryCatch(api_datasets_list(person)$datasets, api_dataset_admin_error = identity)
+}
+behaviour_on()
+behaviour_json <- as.character(jsonlite::toJSON(list(behaviour_row), auto_unbox = TRUE))
+two_list_requests <- list(rpc_request("nexo_datasets_for_caller"), rpc_request("nexo_behaviour_datasets_for_caller"),
+  rpc_request("nexo_caller"))
+both <- listed_by_kind(list(nexo_datasets_for_caller = charToRaw(row_json), nexo_behaviour_datasets_for_caller = charToRaw(behaviour_json)))
+stopifnot(identical(both, list(c(today(list_row), datasetKind = "lipidomics"), c(today(behaviour_row), datasetKind = "behaviour"))),
+  identical(list_requests, two_list_requests))
+# A row a behaviour list answers is behaviour whatever its own fields say; an empty list adds nothing.
+odd_behaviour <- listed_by_kind(list(nexo_datasets_for_caller = charToRaw("[]"),
+  nexo_behaviour_datasets_for_caller = charToRaw(jsonlite::toJSON(list(c(behaviour_row, list(kind = "lipidomics", dataset_kind = "lipidomics"))), auto_unbox = TRUE))))
+stopifnot(identical(odd_behaviour, list(c(today(behaviour_row), datasetKind = "behaviour"))))
+full <- listed_by_kind(list(nexo_datasets_for_caller = padded(row_json, 64 * 1024),
+  nexo_behaviour_datasets_for_caller = padded(behaviour_json, 64 * 1024)))
+stopifnot(identical(full, both), identical(list_requests, two_list_requests))
+for (over_kind in c("nexo_datasets_for_caller", "nexo_behaviour_datasets_for_caller")) {
+  answers <- list(nexo_datasets_for_caller = padded(row_json, 64 * 1024), nexo_behaviour_datasets_for_caller = padded(behaviour_json, 64 * 1024))
+  answers[[over_kind]] <- padded(if (over_kind == "nexo_datasets_for_caller") row_json else behaviour_json, 64 * 1024 + 1)
+  over <- listed_by_kind(answers)
+  stopifnot(inherits(over, "api_dataset_admin_error"), over$status == 503L)
+}
+behaviour_off()
+# Back to the lipid kind alone: exactly today's requests again.
+stopifnot(identical(listed(charToRaw(row_json)), list(c(today(list_row), datasetKind = "lipidomics"))),
+  identical(list_requests, today_list_requests))
+pass("GET /datasets merges every registered kind's list, each under its own 64 KiB cap, the lipid request unchanged")
+
 # Every check above ran (a check that does not run is a failure, not a pass).
-stopifnot(checks == 8L)
+stopifnot(checks == 9L)
 cat("PASS all", checks, "dataset kind checks\n")

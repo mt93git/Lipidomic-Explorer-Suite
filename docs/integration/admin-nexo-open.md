@@ -29,8 +29,10 @@ takes the flow above unchanged: the same requests to the Admin and the same Admi
 Behaviour datasets get their own lookups in phase P3; a row from one of them answers 422
 `{"error": "unprocessable", "reason": "kind_not_supported", "message": "..."}` in step 2, after the client-workspace
 check and before the workbook is downloaded; Nexo shows a plain sentence on the open screen and opens nothing.
-`GET /api/v1/datasets` adds `"datasetKind": "lipidomics"` to each row of the API's own answer; Nexo reads any value it
-does not know as `other`. The API's session field `kind` (legacy or collab) is a different thing and is never used for
+`GET /api/v1/datasets` asks each registered kind's list lookup in turn (today only `nexo_datasets_for_caller`), each
+answer under its own 64 KiB cap, merges the rows and adds the kind of the list that answered as `"datasetKind"` to each
+row of the API's own answer (`lipidomics` for every row today). Nexo reads any value it does not know as `other`, in the
+list and in an opened session alike. The API's session field `kind` (legacy or collab) is a different thing and is never used for
 the dataset's kind.
 
 ## Contract

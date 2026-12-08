@@ -627,23 +627,28 @@ api_datasets_list <- function(authorization) {
   headers <- c(apikey = config[[2L]], Authorization = authorization, `Content-Profile` = "admin",
     `Accept-Profile` = "admin", `Content-Type` = "application/json")
   fetch <- getOption("lipidomic.admin.http_fetcher", api_dataset_admin_http)
-  lookup <- api_dataset_lookups$lipidomics[["list"]]
-  response <- tryCatch(fetch("POST", paste0(sub("/+$", "", config[[1L]]), "/rest/v1/rpc/", lookup), headers, "{}"),
-    error = function(e) if (grepl("HTTP error 401", conditionMessage(e), fixed = TRUE)) list(status = 401L) else NULL)
-  if (!is.list(response) || length(response$status) != 1L || is.na(response$status)) fail()
-  if (response$status == 401L) api_dataset_admin_fail(401L, "admin_auth_required")
-  if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
-  rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
   fields <- c(adminDatasetId = "dataset_id", orderCode = "order_code", version = "version", clientId = "client_id",
     clientName = "client_name", releasedAt = "released_at", membersPrepare = "members_prepare")
-  if (!is.list(rows) || !all(vapply(rows, function(row) is.list(row) && all(fields %in% names(row)), logical(1)))) fail()
+  # Decision G1: every registered kind's list lookup in the registry's order (lipidomics first), each answer read under its
+  # own 64 KiB cap, the rows merged. datasetKind is the kind of the lookup that answered, added to this API's own answer;
+  # the Admin's rows carry no kind, and any field of a row named kind or dataset_kind is never read for it. With the lipid
+  # lookups alone (phase 1) this is the one request and the rows it always was.
+  read_list <- function(lookup) {
+    response <- tryCatch(fetch("POST", paste0(sub("/+$", "", config[[1L]]), "/rest/v1/rpc/", lookup), headers, "{}"),
+      error = function(e) if (grepl("HTTP error 401", conditionMessage(e), fixed = TRUE)) list(status = 401L) else NULL)
+    if (!is.list(response) || length(response$status) != 1L || is.na(response$status)) fail()
+    if (response$status == 401L) api_dataset_admin_fail(401L, "admin_auth_required")
+    if (response$status < 200L || response$status >= 300L || !is.raw(response$body) || length(response$body) > 64 * 1024) fail()
+    rows <- tryCatch(jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE), error = function(e) fail())
+    if (!is.list(rows) || !all(vapply(rows, function(row) is.list(row) && all(fields %in% names(row)), logical(1)))) fail()
+    kind <- api_dataset_kind_of(lookup)
+    lapply(rows, function(row) c(stats::setNames(row[fields], names(fields)), list(datasetKind = kind)))
+  }
+  datasets <- unlist(lapply(api_dataset_lookups_for("list"), read_list), recursive = FALSE)
   # membersPrepare: the caller is a client member whose client prepares (C5), from the nexo_caller rows the checkpoint
   # scope reads, so Start offers the Excel upload with nothing released too.
-  # datasetKind (decision G1): the kind of the lookup that answered, added to this API's own answer; the Admin's rows
-  # carry no kind. Any field of the row named kind or dataset_kind is never read for it.
-  kind <- api_dataset_kind_of(lookup)
   caller <- api_admin_caller(authorization, required = TRUE)
-  list(datasets = unname(lapply(rows, function(row) c(stats::setNames(row[fields], names(fields)), list(datasetKind = kind)))),
+  list(datasets = unname(if (is.null(datasets)) list() else datasets),
     membersPrepare = any(vapply(caller$membersPrepare, isTRUE, logical(1))))
 }
 

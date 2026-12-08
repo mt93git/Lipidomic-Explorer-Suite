@@ -20,9 +20,10 @@ which Admin lookup answered its row, never from a field of the row. `api_dataset
 and `api_dataset_kind_of(lookup)` is the one place a kind is derived. A row from a lipid lookup takes the path below
 with the same requests and the same answers as before. A row of another kind (behaviour, whose own lookups phase P3
 registers beside the lipid ones) answers 422 `{"error": "unprocessable", "reason": "kind_not_supported", "message": ...}`
-after the client-workspace check and before its workbook is downloaded. `GET /api/v1/datasets` adds
-`"datasetKind": "lipidomics"` to each row of its own answer; the request to the Admin and the Admin rows it reads are
-unchanged. The API's session field `kind` (legacy or collab) is a different thing and is never used for this
+after the client-workspace check and before its workbook is downloaded. `GET /api/v1/datasets` asks every registered
+kind's list lookup in turn (today only the lipid one), reads each answer under its own 64 KiB cap, merges the rows and
+adds the kind of the list that answered as `"datasetKind"` to each row of its own answer; the lipid request to the Admin
+and the Admin rows it reads are unchanged. The API's session field `kind` (legacy or collab) is a different thing and is never used for this
 (`tests/dual-ui/test_api_dataset_kind.R`).
 
 Files: `datasets.R` (reader, choices, session, route handler), route in `plumber.R`.
