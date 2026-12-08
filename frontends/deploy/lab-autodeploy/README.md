@@ -41,7 +41,7 @@ Runs never overlap, and a run is skipped when less than 8 GB of memory is availa
 
 ```bash
 mkdir -p ~/lab-deploy/staging ~/lab-deploy/production ~/.config/lab-autodeploy ~/.config/systemd/user
-cp autodeploy.sh github_checks.py ~/lab-deploy/
+cp autodeploy.sh github_checks.py restore-db-dump.sh ~/lab-deploy/
 cp env.example ~/.config/lab-autodeploy/staging.env       # fill in; same for production.env
 cp lab-autodeploy@.service lab-autodeploy@.timer ~/.config/systemd/user/
 # list the migrations already applied in each database, one file name per line:
