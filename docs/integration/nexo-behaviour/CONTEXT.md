@@ -145,6 +145,20 @@ range, the n rules, low samples marked not dropped). No route ever returns a p-v
 Errors: 422 `{reason, message}` with fixed reason codes, never echoing a cell value. Session field `kind` untouched;
 the session carries `datasetKind: "behaviour"`.
 
+Interface amendments after P5a (coordinator, 2026-12-08), binding for P4 and P5b:
+- `/pairs` returns `summary` (all pairs) AND `summaries: [{key: group, n, median|null, min|null, max|null, note|null}]`.
+- `/measures` returns `byBehaviour: [{behaviour, values: [..], n, median|null, min|null, max|null}]` (the API computes
+  them with the section 11 rule; the client never recomputes a median).
+- `/summary` adds `referenceGroup: "Healthy donor"` for the difference-from-donors plot.
+- Notes: when a summary covers fewer than 3 subjects the API sets `note` to the Atlas wording
+  "A group has fewer than 3 people: shown, but too small to test." (ATLAS `app/lib/core/compare.ts:449`); clients show
+  the API's note and only fall back to that same sentence.
+- Visit keys are the day labels ("D0", "D2", ...); group mix `counts` are summed over the subjects' first draws so that
+  `counts / cells` is the pooled share, and `n` is the number of subjects.
+- One draw per patient and numbered day is guaranteed by the workbook (no duplicates to resolve).
+- P5b titles behaviour cards with `withBehaviourTitle` (frontends/nexo/src/behaviourCharts/style.ts), not `withTitle`;
+  the follow-up builders' log2 titles are now defaults (`trajectories.ts:9`, `pairedChange.ts:30` `pairedFigure`).
+
 ## Phases (plan approved for preparation on 2026-12-08)
 
 - P0 contracts: bridge contract 1.7 (ATLAS `CONTRACT-1.7-behaviour.md`; 1.8 if another bridge change lands first),
