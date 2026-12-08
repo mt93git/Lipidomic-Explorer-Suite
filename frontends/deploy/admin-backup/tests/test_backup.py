@@ -109,6 +109,18 @@ class Offsite(Folders):
             self.quiet(backup.offsite, self.root)
         self.assertEqual(sorted(p.name for p in (target/'nightly'/name).iterdir()), ['COMPLETE', 'admin-prod-backup.enc', 'manifest.json'])
 
+    def test_copies_made_before_the_master_key_get_their_wrapped_key_later(self):
+        name = daily(7, 1)[0]; key = self.make_backup(name)
+        target = Path(self.tmp.name)/'disk-d'/'admin-backups'; target.parent.mkdir()
+        with mock.patch.dict(os.environ, {'ADMIN_BACKUP_TARGETS': str(target)}):
+            self.quiet(backup.offsite, self.root)
+        wrapped = target/'nightly'/name/'admin-prod-backup.key.wrapped'
+        self.assertFalse(wrapped.exists())
+        with mock.patch.dict(os.environ, {'ADMIN_BACKUP_TARGETS': str(target), 'ADMIN_BACKUP_MASTER_PUBLIC_KEY': str(self.public_pem)}):
+            self.quiet(backup.offsite, self.root)
+        self.assertEqual(backup.unwrap(wrapped.read_bytes(), self.private_pem), key)
+        self.assertFalse(any(p.name.endswith('.partial') for p in target.rglob('*')))
+
     def test_a_copy_that_does_not_match_its_sha256_is_never_marked_complete(self):
         name = daily(7, 1)[0]; self.make_backup(name)
         (self.root/'backups'/name/'manifest.json').write_text(json.dumps({'encrypted_sha256': '0' * 64}))

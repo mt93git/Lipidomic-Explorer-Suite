@@ -175,16 +175,21 @@ def backup(root):
     return dest
 
 def copy_backup(src, keydir, target, public_pem):
-    """Copy one complete backup to <target>/nightly/<name>/, checked against its manifest, COMPLETE last."""
+    """Copy one complete backup to <target>/nightly/<name>/, checked against its manifest, COMPLETE last. A copy made
+    before the master key was set gets its wrapped key on the first run that has the key."""
     final = target/'nightly'/src.name
-    if (final/'COMPLETE').is_file(): return False
+    keypath = keydir/(src.name+'.key')
+    if (final/'COMPLETE').is_file():
+        wrapped = final/'admin-prod-backup.key.wrapped'
+        if public_pem and keypath.is_file() and not wrapped.is_file():
+            tmp = final/'.key.wrapped.partial'; tmp.write_bytes(wrap(keypath.read_bytes(), public_pem)); tmp.rename(wrapped)
+        return False
     part = target/'nightly'/('.'+src.name+'.partial')
     if part.exists(): shutil.rmtree(part)
     part.mkdir(parents=True)
     for name in ('admin-prod-backup.enc', 'manifest.json'): shutil.copyfile(src/name, part/name)
     want = json.loads((src/'manifest.json').read_text())['encrypted_sha256']
     if sha(part/'admin-prod-backup.enc') != want: raise RuntimeError(f'copy of {src.name} does not match its sha256')
-    keypath = keydir/(src.name+'.key')
     if public_pem and keypath.is_file(): (part/'admin-prod-backup.key.wrapped').write_bytes(wrap(keypath.read_bytes(), public_pem))
     (part/'COMPLETE').write_text('verified\n')
     if final.exists(): shutil.rmtree(final)   # an incomplete copy from an earlier run
