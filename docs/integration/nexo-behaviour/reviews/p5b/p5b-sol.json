@@ -1,0 +1,161 @@
+{
+ "verdict": "cambios",
+ "questions": [
+  {
+   "id": "1",
+   "answer": "Prepare should show unique patient counts for an explicitly named condition, using the same selection as the group plots. A whole-dataset inventory can show diagnosis labels across draws if it clearly says those counts overlap. For each group plot, take the first exported draw with the selected condition and use that draw’s Atlas group. For a condition response, take the first draw containing both conditions. Count a patient apart as Diagnosis pending only when the selected draw has that label.",
+   "why": "docs/integration/behaviour-dataset.md:264–275 defines the selection rule. The local R probe selected PX-19’s D0 draw DR044 as Septic shock for Control and TL0259. Its later D2 draw DR045 remains Diagnosis pending in visit views. The R environment lacks xml2, so the probe used the repository’s Python workbook reader and called the R route handlers directly."
+  },
+  {
+   "id": "6",
+   "answer": "Confirmed in the Start renderer. An unsigned behaviour version would be labelled Released. The branch’s Admin list is lipid-only, so the defect becomes visible when the P3 behaviour rows are wired in.",
+   "why": "P3 defines released_at as null for unsigned versions in docs/integration/behaviour-admin.md:269. frontends/nexo/src/ui/entry/StartScreen.tsx:57–58 converts that null to the Unix epoch and line 107 always renders Released. frontends/nexo-api/datasets.R:256–257 registers only the lipid lookups on this branch."
+  }
+ ],
+ "findings": [
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 256,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Real Start and Admin links cannot open behaviour datasets on this branch",
+   "evidence": "The registry contains only lipid lookups. The Admin open at datasets.R:382–387 and the list at datasets.R:671 both depend on that registry. The Admin-backed R test adds the four behaviour lookups itself at tests/dual-ui/test_api_behaviour_session.R:285–287. This integration dependency is inherited from the base."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 474,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Client membership checks hide saved behaviour checkpoints",
+   "evidence": "Even after registering the behaviour lookups, api_admin_dataset_allowed calls only nexo_dataset_for_caller. A saved behaviour checkpoint records its source at frontends/nexo-api/behaviour.R:1009–1010. frontends/nexo-api/storage.R:41–51 applies that lipid-only check to client members, and storage.R:73–76 filters out their checkpoints before they can reopen them."
+  },
+  {
+   "file": "frontends/nexo/src/ui/App.tsx",
+   "line": 396,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Copying behaviour cards across tabs fetches the Team catalogue",
+   "evidence": "The copy helper awaits getCatalog before checking whether any selected card belongs to Team. Duplicate tab calls it at App.tsx:439, and selection-level Copy to tab calls it at line 422. frontends/nexo/src/api.ts:196–197 sends GET /catalog, so a Team catalogue failure also blocks copying entirely local behaviour cards."
+  },
+  {
+   "file": "frontends/nexo/src/ui/Dialogs/ExportDialog.tsx",
+   "line": 172,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Behaviour boards expose Team’s publication export",
+   "evidence": "Toolbar.tsx:63 offers Publication export on a behaviour board, and ExportDialog.tsx:128 also makes that scope reachable from Selected plot. The figure picker includes Volcano at lines 151–152. Submitting calls the Team session export at frontends/nexo-api/plumber.R:481–483, which reaches the behaviour rejection through export.R:57 and session.R:359–361."
+  },
+  {
+   "file": "frontends/nexo/src/followUpCharts/checkpoint.ts",
+   "line": 41,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Checkpoint save and reopen accept cards from the other dataset kind",
+   "evidence": "A local probe passed a behaviour card and a lipid dataset receipt through packCharts, unpackCharts and fromCanvasV1. The card survived. main.tsx:88–90 restores the member without passing the session’s dataset kind. The reverse is also admitted by frontends/nexo-api/behaviour.R:951–960, which accepts any object as a canvas node, and by frontends/nexo/src/state/validate.ts:7, which accepts Team and behaviour sources in the same validator."
+  },
+  {
+   "file": "frontends/nexo/src/ui/App.tsx",
+   "line": 445,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Unsupported shared-board status leaves the canvas mounted and interactive",
+   "evidence": "The status adds a visual overlay while the canvas host, zoom control, toolbar and inspector stay mounted. App.tsx:194 mounts the canvas first, and canvas.ts:109–115 joins the project whenever the URL carries an active project. The behaviour checkpoint branch in main.tsx:172–176 keeps that project parameter, so a standalone reopen can attach to an existing shared document and skip standalone autosave at App.tsx:302. The fallback at collab/session.ts:98–109 also waits for a session ID when the sidecar reports unsupported."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 615,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The real summary omits referenceGroup",
+   "evidence": "The local R probe found no referenceGroup in the summary required by docs/integration/nexo-behaviour/CONTEXT.md:152. The mock generator inserts Healthy donor at frontends/nexo/scripts/behaviour-mock-snapshot.py:19 and cards.ts:161 falls back to the same value. The R test named “the answers have the interface’s shapes” checks the pre-amendment keys at tests/dual-ui/test_api_behaviour_session.R:145–149, so it passes with this field absent."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/transitions.ts",
+   "line": 131,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Group transition heatmaps turn undefined statistics into zero",
+   "evidence": "For one contributing subject, frontends/nexo-api/behaviour.R:793–797 returns a cell with null median, min and max. The renderer multiplies those nulls by 100. The local chart probe reproduced a Severe sepsis cell for LTB4+fMLP with a displayed median of 0% and range of 0–0%. Section 11 permits a median and range from two subjects."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 100,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Several plots omit the count of patients with Diagnosis pending",
+   "evidence": "Donor difference looks for a pending summary, while frontends/nexo-api/behaviour.R:706–709 returns pending patients only in points. The Control fixture produced one pending patient and the donor figure omitted the count. Switches by group has the same gap at transitions.ts:138 because behaviour.R:782 excludes that group. Change from D0 plots all pairs at visits.ts:163 and captions them with the API summary that excludes pending pairs. The fixture draws 10 Control pairs from D0 to D2 and reports n = 9 without accounting for PX-19 on the figure."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 103,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Donor difference loses comparison notes and low-sample flags",
+   "evidence": "When the reference median is unavailable, groups.ts:81 empties the heatmap rows and line 103 uses those rows to select the comparison-side API notes. CONTEXT.md:172–173 requires both sides’ notes. The card also passes only summaries at behaviour/cards.ts:159–161, dropping the low flags carried by the underlying points, so readers cannot tell whether a displayed median includes a low sample."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/shell.ts",
+   "line": 65,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Prepare counts the same patient in multiple diagnosis buckets",
+   "evidence": "Prepare counts distinct patients independently for every label across all draws. It includes PX-19 in Septic shock and in the pending total, then BehaviourScreens.tsx:22 and :58 says the pending patients are left out of group plots. The Control selection keeps PX-19 in Septic shock and has one pending patient, while Prepare reports two."
+  },
+  {
+   "file": "frontends/nexo/src/ui/entry/StartScreen.tsx",
+   "line": 107,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Unsigned behaviour versions are presented as released to staff",
+   "evidence": "The row renderer always uses releasedWhen, and startLists drops datasetKind when it constructs the row at lines 52–53. P0-ANSWERS.md:178 requires staff to see unsigned versions marked “not signed”. The branch still lacks the P3 lookup that would supply these rows."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/cards.ts",
+   "line": 136,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Visit plots lose undated draws and mislabel withheld visits",
+   "evidence": "The visit mix API supplies numbered draws only at frontends/nexo-api/behaviour.R:678, while visits.ts:37 tries to count undated draws from those rows and cards.ts:136 supplies only the day list. For transitions, behaviour.R:814–815 selects exported samples only and transitions.ts:112 calls any unmatched day “No draw at this visit”. The local probe found withheld draw DR034 at D2 with reason samples_differ in the mix response and no corresponding transition item. The workbook requires the withheld day to say “no behaviour” with its reason."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/cards.ts",
+   "line": 126,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "CSV exports can differ from the displayed plot",
+   "evidence": "Cells per sample passes the selected condition to the plot at line 124 and exports every condition at line 126. Donor difference exports absolute group medians at line 163 while the heatmap shows group median minus the reference median. Group mix also exports mean shares for the pending row at lines 137–138, although groups.ts:21–27 displays only its count."
+  },
+  {
+   "file": "frontends/nexo/src/ui/datasetVersion.ts",
+   "line": 8,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "A behaviour release can mask a newer lipid version on reopen",
+   "evidence": "Candidate versions are ordered by client, study code and version without checking dataset kind. P3 versions count independently by kind under P0-ANSWERS.md:69–71. If behaviour v3 and lipid v2 share the code of a lipid v1 checkpoint, newerRelease picks behaviour v3. reopenDatasetVersion.ts:17–18 then drops that ready response and misses the lipid v2 update."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/transitions.ts",
+   "line": 57,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Transition layouts can reverse the axes for long follow-ups",
+   "evidence": "The vertical space reserved per row remains fixed as rows accumulate. A local probe with 25 numbered visits produced the reversed first y-axis domain [0.896, 0.89]. The workbook permits days from 0 to 999 at docs/integration/behaviour-dataset.md:136."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/shell.test.ts",
+   "line": 70,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The unsupported-board test passes without any unsupported page",
+   "evidence": "“Follows meta engineStatus, so the page shows its plain message for unsupported” asserts only the sequence of values received from a Yjs map observer. Removing the entire App status UI and leaving the canvas accessible would preserve all assertions."
+  },
+  {
+   "file": "tests/dual-ui/test_nexo_behaviour.cjs",
+   "line": 57,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Browser passes leave key claims untested",
+   "evidence": "start-lists-dataset waits only for STD900 after enabling the flag, so it passes with every lipid row removed. quality-check accepts the same positions text supplied by the fallback in behaviour/quality.ts:19–21, so it passes if the API omits the note. inspector waits for the CSV button without downloading it at lines 148–149. lenses checks the trajectory title at line 164 without checking patient highlighting. save-reopen checks the mock member and restored cards at lines 170–192 without asserting that no shared project was created."
+  }
+ ]
+}
