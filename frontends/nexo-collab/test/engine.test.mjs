@@ -331,3 +331,34 @@ test('a checkpoint open never asks for the staff reopen read', async t => {
   await engine.connect(doc, 'staff', allowed, 'socket-staff', async () => true);
   assert.deepEqual(r.calls[0].body.collab, { project: 'project', workspace: 'lab', source: 'ds-retired' });
 });
+// P4 (docs/integration/nexo-behaviour/P0-ANSWERS.md, notes for P4): R refuses a behaviour dataset or checkpoint in a
+// shared project with 422 {error: 'unprocessable', reason: 'kind_not_supported'}. The board says so in meta
+// (engineStatus 'unsupported', engineReason) instead of a generic failure, and the lease timer does not ask R again every
+// minute while the same people stay; a later connect after everyone left asks once more.
+for (const origin of [{ adminDatasetId: 'synthetic-dataset' }, { checkpointId: 'synthetic' }]) {
+  test(`a kind_not_supported answer marks the board unsupported and is not retried (${Object.keys(origin)[0]})`, async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const { r, doc, engine } = await setup(t, origin);
+    r.replies.push({ status: 422, body: { error: 'unprocessable', reason: 'kind_not_supported', message: 'synthetic' } });
+    await assert.rejects(engine.connect(doc, 'a', allowed), e => e.code === 'kind_not_supported' && e.status === 422);
+    const meta = doc.getMap('meta');
+    assert.equal(meta.get('engineStatus'), 'unsupported');
+    assert.equal(meta.get('engineReason'), 'kind_not_supported');
+    assert.equal(meta.has('session'), false);
+    const count = r.calls.length;
+    t.mock.timers.tick(180_000); await engine.idle('project');
+    assert.equal(r.calls.length, count);
+    engine.disconnect('project');
+    r.replies.push({ status: 422, body: { error: 'unprocessable', reason: 'kind_not_supported', message: 'synthetic' } });
+    await assert.rejects(engine.connect(doc, 'b', allowed), e => e.code === 'kind_not_supported');
+    assert.equal(r.calls.length, count + 1);
+  });
+}
+test('another 422 keeps the generic failure and the board is not marked unsupported', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'synthetic-dataset' });
+  r.replies.push({ status: 422, body: { error: 'unprocessable', reason: 'dataset_invalid', message: 'synthetic' } });
+  await assert.rejects(engine.connect(doc, 'a', allowed), e => e.code === 'unprocessable' && e.reason === 'dataset_invalid');
+  assert.equal(doc.getMap('meta').has('engineStatus'), false);
+  await engine.connect(doc, 'b', allowed);
+  assert.equal(doc.getMap('meta').get('session').id, 'generation.2');
+});

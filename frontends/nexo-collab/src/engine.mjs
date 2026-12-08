@@ -34,6 +34,7 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       // An answer without a body (R or a proxy in between) is no answer, not a JSON error; a refusal then says its status.
       const text = await response.text(), value = text ? JSON.parse(text) : {};
       const failure = () => Object.assign(new Error(value.message ?? value.error ?? `R answered ${response.status}`), { status: response.status, code: value.error,
+        ...(typeof value.reason === 'string' && { reason: value.reason }), // a 422's fixed reason code
         ...(typeof value.source === 'string' && { source: value.source }) }); // checkpoint_source: the source R recorded
       // capacity: no worker for the project yet; busy: R's api_exclusive held by another request, retried with the
       // same intent id until BUSY_DEADLINE after the first ask.
@@ -101,6 +102,13 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     try {
       opened = await call(state, checkpointId ? '/sessions' : '/datasets/sessions', body);
     } catch (error) {
+      // P4: R opens a behaviour dataset or checkpoint only outside a shared project (422 kind_not_supported). The board
+      // says so (meta engineStatus 'unsupported', engineReason) and renewals stop asking R until everyone has left.
+      if (error.status === 422 && error.reason === 'kind_not_supported') {
+        state.unsupported = true;
+        write(state, { engineStatus: 'unsupported', engineReason: 'kind_not_supported' });
+        throw Object.assign(error, { code: 'kind_not_supported' });
+      }
       // R records the source of every checkpoint saved since Review 2 and opens one only with that source named (409
       // checkpoint_source). A board that did not know it (a pruned version row, a checkpoint saved outside Collab) takes
       // it once the person the session is for is allowed it; a board whose own source differs opens nothing.
@@ -154,7 +162,7 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
     state.revision = revision;
   }
   async function renew(state) {
-    if (!state.connections || closed) return;
+    if (!state.connections || closed || state.unsupported) return;
     const session = state.doc.getMap('meta').get('session');
     if (!session) return open(state);
     try {
@@ -184,6 +192,8 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
       const project = doc.getMap('meta').get('project');
       let state = projects.get(project);
       if (!state) { state = { doc, actor, connections: 0, people: new Map(), left: new Set(), tail: Promise.resolve() }; projects.set(project, state); }
+      // The first connection after everyone left asks R again (an unsupported kind may open after an update).
+      if (!state.connections) state.unsupported = false;
       state.doc = doc; state.connections++;
       if (!state.timer) state.timer = setInterval(() => { void queue(state, () => renew(state)).catch(() => write(state, { engineStatus: 'error' })); }, 60_000);
       // Each connect asks for the person connecting (Admin 0058; second review, finding 3), also when the session a staff
