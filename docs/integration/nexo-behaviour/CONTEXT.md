@@ -115,6 +115,36 @@ ATLAS:
 - Nexo app: `datasetKind` on the session and list types (unknown wire values read as `other`); a 422
   `kind_not_supported` shows a plain message that names no kind and opens nothing.
 
+## P4/P5 interface (coordinator, 2026-12-08): the JSON the Nexo API returns for a behaviour session
+
+P4 implements these routes; P5's chart builders consume exactly these shapes (camelCase JSON, shares 0..1, counts as
+integers, days as integers or null). Statistics follow `docs/integration/behaviour-dataset.md` section 11 (median and
+range, the n rules, low samples marked not dropped). No route ever returns a p-value or a test name.
+
+- `GET /sessions/{id}/behaviour/summary` -> `{datasetKind: "behaviour", draws, samples, subjects, cells,
+  conditions: [..], groups: [..], days: [{label: "D0", day: 0}], minCells, backgroundStatus, windowFrames,
+  smoothing: "on"|"off", measureUnits, missingMeasures: [..]}`
+- `GET /sessions/{id}/behaviour/quality` -> `{cellsPerSample: [{sampleId, cells, low}], positionsAgree: [{sampleId,
+  maxGapPoints}], minutes: [{sampleId, condition, minutes|null}]}`
+- `POST /sessions/{id}/behaviour/mix` body `{level: "sample"|"group"|"visit", condition, patient?, drawId?}` ->
+  `{rows: [{key, label, counts: [b1..b5], cells, low, n?}]}` (group rows: one value per subject, first draw with the
+  condition; `n` = subjects)
+- `POST /sessions/{id}/behaviour/points` body `{behaviour: "B1".."B5", condition, level: "group"|"visit"}` ->
+  `{points: [{patient, group, drawId, drawOrder, day|null, value, cells, low}], summaries: [{key, n, median|null,
+  min|null, max|null, note|null}]}` (visit summaries per numbered day only; undated draws in points, never on the axis)
+- `POST /sessions/{id}/behaviour/pairs` body `{behaviour, mode: "condition"|"visit", a, b}` -> `{pairs: [{patient,
+  group, drawId, a, b, change}], summary: {n, median|null, min|null, max|null, note|null}}` (condition: within one draw,
+  first draw by drawOrder with both; visit: day a vs day b of the same patient)
+- `POST /sessions/{id}/behaviour/transitions` body `{drawId?|patient?, condition}` -> `{items: [{drawId, day|null,
+  status: "ok"|"missing", reason|null, counts: [[5x5]]|null}]}`
+- `POST /sessions/{id}/behaviour/cells` body `{drawId, condition}` -> `{cells: [{seq, behaviour, x|null, y|null}],
+  background: [{behaviour, x, y}], backgroundStatus}`
+- `POST /sessions/{id}/behaviour/measures` body `{drawId, condition, measure}` -> `{measure, unitsNote,
+  byBehaviour: [{behaviour, values: [..]}]}`
+
+Errors: 422 `{reason, message}` with fixed reason codes, never echoing a cell value. Session field `kind` untouched;
+the session carries `datasetKind: "behaviour"`.
+
 ## Phases (plan approved for preparation on 2026-12-08)
 
 - P0 contracts: bridge contract 1.7 (ATLAS `CONTRACT-1.7-behaviour.md`; 1.8 if another bridge change lands first),
