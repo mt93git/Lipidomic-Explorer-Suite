@@ -22,3 +22,15 @@
 #inspector .behaviour-stats-table th,#inspector .behaviour-stats-table td{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;vertical-align:top}
 #inspector .behaviour-stats-table td:nth-child(2){white-space:nowrap}
 #inspector .behaviour-stats-table .behaviour-low{color:var(--muted);font-weight:normal}
+/* Prepare: the condition the group counts use, and the draws without behaviour. */
+.behaviour-entry .behaviour-condition{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:var(--font-chrome)}
+.behaviour-entry .behaviour-condition select{min-height:32px}
+.behaviour-lost li{overflow-wrap:anywhere}
+/* Quality check: the flagged samples, a table the keyboard reaches (P5BNEON-8). */
+.behaviour-check .behaviour-table{max-height:320px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:8px}
+.behaviour-check .behaviour-table:focus-visible{outline:2px solid var(--focus,#1d4ed8);outline-offset:2px}
+.behaviour-check .behaviour-table table{width:100%;border-collapse:collapse;font-size:var(--font-chrome)}
+.behaviour-check .behaviour-table :is(th,td){padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.behaviour-check .behaviour-table thead th{position:sticky;top:0;background:var(--paper)}
+.behaviour-check .behaviour-lost{margin-top:8px}
+.behaviour-check section h2{font-size:var(--h3,16px);margin:0}

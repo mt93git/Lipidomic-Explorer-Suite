@@ -56,3 +56,20 @@ export function withoutHeaderRows(figure: Figure): Figure {
   const header = (a: {yref?: string; y?: number; yanchor?: string}) => a.yref === 'paper' && a.y === 1 && a.yanchor === 'bottom';
   return {...figure, layout: {...figure.layout, margin: {...figure.layout.margin, t: 16}, annotations: (figure.layout.annotations ?? []).filter((a: object) => !header(a))}};
 }
+
+/** A sample the quality check flags: low (fewer than minCells cells) or without minutes since the first recording. */
+export interface FlaggedSample { sampleId: string; name: string; cells: number | null; low: boolean; minutes: number | null; condition: string }
+/** The flagged samples in the API's order, each named by its patient, day (or undated draw) and condition, so the check
+ *  lists them in words, not only as bars and dots (decision G7.7). */
+export function flaggedSamples(quality: QualityAnswer, summary: {sampleList?: SampleInfo[]; drawList?: DrawInfo[]}): FlaggedSample[] {
+  const byId = new Map((summary.sampleList ?? []).map(s => [s.sampleId, s]));
+  const cells = new Map(quality.cellsPerSample.map(r => [r.sampleId, r])), minutes = new Map(quality.minutes.map(m => [m.sampleId, m]));
+  const ids = [...new Set([...quality.cellsPerSample.map(r => r.sampleId), ...quality.minutes.map(m => m.sampleId)])];
+  return ids.flatMap(id => {
+    const c = cells.get(id), m = minutes.get(id), low = !!c?.low, noMinutes = !!m && m.minutes === null;
+    if (!low && !noMinutes) return [];
+    const sample = byId.get(id);
+    return [{sampleId: id, name: sampleName(sample, summary.drawList, id), cells: c?.cells ?? null, low, minutes: noMinutes ? null : m?.minutes ?? null,
+      condition: sample?.condition ?? m?.condition ?? ''}];
+  });
+}

@@ -53,9 +53,11 @@ describe('the read-only behaviour Prepare', () => {
     const m = prepareModel(summary);
     expect(m.groups.map(g => g.name)).toEqual(summary.groups.filter(g => g !== 'Diagnosis pending'));
     expect(m.groups.every(g => g.subjects > 0)).toBe(true);
-    // A patient's group is each draw's: one whose later draw is pending counts in its group and in pending.
-    expect(m.pending).toBe(new Set(summary.drawList!.filter(d => d.group === 'Diagnosis pending').map(d => d.patient)).size);
-    expect(m.pending).toBeGreaterThan(0);
+    // Each patient once (G7.2): the group of their first draw with Control. PX-19 (D0 Septic shock, D2 pending) is in
+    // Septic shock; only PX-100 is pending.
+    expect(m.condition).toBe('Control');
+    expect(m.pending).toBe(1);
+    expect(m.groups.find(g => g.name === 'Septic shock')!.subjects).toBe(4);
     expect(m.days.map(d => d.label)).toEqual(['D0', 'D2', 'D5']);
     expect(m.undated).toBe(summary.drawList!.filter(d => d.status === 'exported' && d.day === null).length);
     expect(m.conditions).toEqual(summary.conditions);

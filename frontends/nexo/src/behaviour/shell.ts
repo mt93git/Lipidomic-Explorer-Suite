@@ -6,6 +6,10 @@ import type { CanvasFollowUp } from '../followUpView/preference';
 import type { FollowUpIndex } from '../followUpView/model';
 import type { BehaviourSummary, DrawInfo } from '../behaviourCharts/types';
 import { PENDING } from '../behaviourCharts/style';
+import { visitStatusText } from '../behaviourCharts/drawReasons';
+import { windowSettings } from '../behaviourCharts/transitions';
+import type { VisitStatus } from '../behaviourCharts/types';
+import { CONTROL, MEASURES } from './cards';
 import { isBehaviourSession } from './session';
 
 /** The first screen of a dataset session the API has opened: a behaviour session passes its own Prepare and quality
@@ -42,16 +46,25 @@ export function behaviourFollowUp(session: { dataset?: { adminDatasetId?: string
 
 /** What the read-only behaviour Prepare screen shows (v1 has no setting to change). */
 export interface PrepareModel {
-  counts: { cells: number; samples: number; subjects: number; draws: number };
-  /** Each group with the patients that have a draw in it. */
+  counts: { cells: number; samples: number; subjects: number; draws: number; exported: number };
+  /** The named condition the group counts use (decision G7.2). */
+  condition: string;
+  /** Each group with its patients in `condition`: each patient once, by the group of their first exported draw with it
+   *  (the selection every group plot uses, behaviour-dataset.md section 4). */
   groups: { name: string; subjects: number }[];
-  /** Patients with a draw whose group is "Diagnosis pending": shown apart, never inside a group. */
+  /** Patients whose chosen draw is "Diagnosis pending": shown apart ("n pending, not in groups"), never in a group. */
   pending: number;
   days: { label: string; patients: number }[];
   undated: number;
   conditions: string[];
   minCells: number;
   rules: string[];
+  /** Draws with no behaviour (withheld or nothing exported), with their reasons in words (section 3.2). */
+  notExported: { drawId: string; patient: string; when: string; mark: string; why: string }[];
+  /** The cell measures the dataset carries, those its Atlas version lacks, and the units note. */
+  measures: { kept: number; total: number; missing: string[]; units: string };
+  /** The window settings of the transitions. */
+  window: string;
 }
 export const PREPARE_RULES = (minCells: number) => [
   'Each patient counts once between groups: the first draw that has the condition.',
@@ -59,17 +72,36 @@ export const PREPARE_RULES = (minCells: number) => [
   `Samples with fewer than ${minCells} cells are marked low and kept in every median.`,
 ];
 const exported = (d: DrawInfo) => d.status === 'exported';
-export function prepareModel(summary: BehaviourSummary): PrepareModel {
+/** The units note when the dataset does not confirm them (CONTEXT.md: the 27 measures are left without units). */
+export const UNITS_NOT_CONFIRMED = 'Units not confirmed.';
+/** Each patient's group in `condition`: the group of their first exported draw (by draw order) with a sample in it. */
+export function groupsIn(summary: BehaviourSummary, condition: string): Map<string, string> {
+  const withCondition = new Set((summary.sampleList ?? []).filter(s => s.condition === condition).map(s => s.drawId));
+  const chosen = new Map<string, DrawInfo>();
+  for (const d of summary.drawList ?? []) if (exported(d) && withCondition.has(d.drawId)) {
+    const kept = chosen.get(d.patient); if (!kept || d.drawOrder < kept.drawOrder) chosen.set(d.patient, d);
+  }
+  return new Map([...chosen].map(([patient, d]) => [patient, d.group]));
+}
+export function prepareModel(summary: BehaviourSummary, condition?: string): PrepareModel {
   const draws = summary.drawList ?? [];
-  // The group is the draw's (the Atlas rule per sample): a patient counts in each group one of their draws has.
-  const count = (group: string) => new Set(draws.filter(d => d.group === group).map(d => d.patient)).size;
   const named = summary.groups.filter(g => g !== PENDING);
+  const chosenCondition = condition && summary.conditions.includes(condition) ? condition : summary.conditions.includes(CONTROL) ? CONTROL : summary.conditions[0] ?? '';
+  const groupOf = [...groupsIn(summary, chosenCondition).values()];
+  const count = (group: string) => groupOf.filter(g => g === group).length;
   const days = summary.days.map(day => ({ label: day.label, patients: new Set(draws.filter(d => exported(d) && d.day === day.day).map(d => d.patient)).size }));
+  const notExported = draws.filter(d => !exported(d)).map(d => {
+    const text = visitStatusText({ status: d.status as VisitStatus, reasons: (d.losses ?? []).map(l => l.code + ':' + l.n) });
+    return { drawId: d.drawId, patient: d.patient, when: d.day === null ? 'undated draw ' + d.drawOrder : 'D' + d.day, mark: text.mark, why: text.why ?? text.mark };
+  });
+  const missing = MEASURES.filter(m => summary.missingMeasures.includes(m));
   return {
-    counts: { cells: summary.cells, samples: summary.samples, subjects: summary.subjects, draws: summary.draws },
-    groups: named.map(name => ({ name, subjects: count(name) })), pending: count(PENDING), days,
+    counts: { cells: summary.cells, samples: summary.samples, subjects: summary.subjects, draws: summary.draws, exported: draws.length ? draws.filter(exported).length : summary.draws },
+    condition: chosenCondition, groups: named.map(name => ({ name, subjects: count(name) })), pending: count(PENDING), days,
     undated: draws.filter(d => exported(d) && d.day === null).length, conditions: [...summary.conditions], minCells: summary.minCells,
-    rules: PREPARE_RULES(summary.minCells),
+    rules: PREPARE_RULES(summary.minCells), notExported,
+    measures: { kept: MEASURES.length - missing.length, total: MEASURES.length, missing, units: UNITS_NOT_CONFIRMED },
+    window: windowSettings(summary),
   };
 }
 
