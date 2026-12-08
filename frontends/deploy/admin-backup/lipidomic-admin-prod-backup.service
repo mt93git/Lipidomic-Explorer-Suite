@@ -1,0 +1,17 @@
+[Unit]
+Description=Encrypted backup of Lipidomic Admin production (database, auth, files)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/lipidomic-admin-prod
+# Rotation settings (ADMIN_BACKUP_ROTATE_FROM, ADMIN_BACKUP_KEEP_*): backup.env.example. Optional: without it, no rotation.
+EnvironmentFile=-%h/.config/admin-backup/backup.env
+ExecStart=/usr/bin/sg docker -c "/usr/bin/python3 %h/lipidomic-admin-prod/backup.py"
+ExecStopPost=/usr/bin/sg docker -c "cd %h/lipidomic-admin-prod && docker compose -p lipidomic-admin-prod -f compose.yml -f compose.admin.yml -f compose.mail.yml up -d --wait rest storage auth"
+# The gateway keeps the old container addresses after that restart (some nights it answered 502 until
+# admin-gateway-watch reloaded it, up to 5 minutes later): reload it now. A reload drops no connection.
+ExecStopPost=-/usr/bin/sg docker -c "docker exec lipidomic-admin-prod-gateway-1 nginx -s reload"
+UMask=0077
+Nice=10
+MemoryMax=256M
+TimeoutStartSec=15min

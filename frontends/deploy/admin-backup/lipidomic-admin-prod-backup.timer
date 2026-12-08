@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly Lipidomic Admin production backup
+
+[Timer]
+OnCalendar=*-*-* 03:45:00 America/New_York
+Persistent=true
+RandomizedDelaySec=300
+Unit=lipidomic-admin-prod-backup.service
+
+[Install]
+WantedBy=timers.target

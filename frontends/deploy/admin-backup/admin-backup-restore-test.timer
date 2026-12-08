@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly restore test of the Admin production backup
+
+[Timer]
+OnCalendar=*-*-01 05:15:00 America/New_York
+Persistent=true
+Unit=admin-backup-restore-test.service
+
+[Install]
+WantedBy=timers.target
