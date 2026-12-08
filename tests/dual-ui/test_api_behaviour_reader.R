@@ -50,13 +50,45 @@ set_cell <- function(xml, ref, value) {
   replacement <- if (is.null(value)) "" else cell_xml(ref, value)
   if (found) return(sub(pattern, replacement, xml, perl = TRUE))
   if (is.null(value)) return(xml)
+  # A new cell goes in column order (cells of a row follow their columns).
   row <- sub("^[A-Z]+", "", ref)
-  sub(sprintf('(<row r="%s"[^>]*>)', row), paste0("\\1", replacement), xml, perl = TRUE)
+  colnum <- function(letters) vapply(letters, function(l) sum((match(strsplit(l, "")[[1L]], LETTERS)) * 26^(rev(seq_len(nchar(l))) - 1)), numeric(1))
+  m <- regexpr(sprintf('<row r="%s"[^>]*>.*?</row>', row), xml, perl = TRUE)
+  text <- regmatches(xml, m)
+  cells <- gregexpr('<c r="([A-Z]+)[0-9]+"', text, perl = TRUE)[[1L]]
+  letters_at <- sub('<c r="([A-Z]+)[0-9]+"', "\\1", regmatches(text, list(cells))[[1L]])
+  after <- which(colnum(letters_at) > colnum(sub("[0-9]+$", "", ref)))
+  at <- if (length(after)) cells[after[[1L]]] else regexpr("</row>", text, fixed = TRUE)
+  regmatches(xml, m) <- paste0(substr(text, 1L, at - 1L), replacement, substring(text, at))
+  xml
 }
-mutate <- function(change) {
+# After an edit, the shared strings no cell uses any more are dropped and the indices renumbered, so each case breaks
+# only what it means to break (an unused shared string is hidden text the reader refuses on its own).
+compact_sst <- function(dir) {
+  sheets <- sprintf("xl/worksheets/sheet%d.xml", 1:7)
+  texts <- lapply(sheets, function(f) read_text(dir, f))
+  pattern <- '(<c [^>]*t="s"[^>]*><v>)([0-9]+)(</v>)'
+  used <- sort(unique(unlist(lapply(texts, function(x) as.integer(sub(pattern, "\\2", regmatches(x, gregexpr(pattern, x, perl = TRUE))[[1L]], perl = TRUE))))))
+  sst <- read_text(dir, "xl/sharedStrings.xml")
+  si <- regmatches(sst, gregexpr("<si>.*?</si>", sst, perl = TRUE))[[1L]]
+  if (length(used) == length(si)) return(invisible())
+  map <- match(seq_along(si) - 1L, used) - 1L
+  for (k in seq_along(sheets)) {
+    x <- texts[[k]]; m <- gregexpr(pattern, x, perl = TRUE)
+    regmatches(x, m) <- lapply(regmatches(x, m), function(v) {
+      i <- as.integer(sub(pattern, "\\2", v, perl = TRUE))
+      paste0(sub(pattern, "\\1", v, perl = TRUE), map[i + 1L], "</v>")
+    })
+    write_text(dir, sheets[[k]], x)
+  }
+  head <- sub("<si>.*$", "", sst); head <- sub('uniqueCount="[0-9]+"', sprintf('uniqueCount="%d"', length(used)), head)
+  write_text(dir, "xl/sharedStrings.xml", paste0(head, paste(si[used + 1L], collapse = ""), "</sst>"))
+}
+mutate <- function(change, compact = TRUE) {
   dir <- tempfile("behaviour-case-"); dir.create(dir)
   file.copy(file.path(original, "."), dir, recursive = TRUE)
   extra <- change(dir)
+  if (compact) compact_sst(dir)
   out <- tempfile(fileext = ".xlsx")
   zip::zip(out, files = c(members, extra), root = dir)
   unlink(dir, recursive = TRUE)
@@ -91,7 +123,7 @@ cases <- list(
   list("provenance_value", "2099-06-30T12:00:00Z", provenance("bridge_written_at", "2099-06-30T12:00:00Z")),
   list("provenance_value", "0f1e2d3c-4b5a-4968-8776-655443322110", provenance("bridge_publication_id", "0f1e2d3c-4b5a-4968-8776-655443322110")),
   list("provenance_value", NULL, provenance("smoothing", 1)),
-  list("provenance_value", NULL, provenance("min_cells", 1001)),
+  list("provenance_value", NULL, provenance("min_cells", 10001)),
   list("provenance_value", NULL, provenance("window_frames", 4)),
   list("background_rows", NULL, provenance("background_status", "withheld")),
   list("conditions_filmed", NULL, draw_cell(dr$status == "exported", "conditions_filmed", 100)),
@@ -161,5 +193,115 @@ stopifnot(identical(names(got), c("error", "reason", "message", "check", "sheet"
   identical(got$sheet, "Samples"), identical(got$row, 2L), identical(got$column, "condition"))
 pass("a refusal names the contract's sheet, row and column, never a value")
 
-stopifnot(checks == 5L)
+# 5. The P4 review reproductions (docs/integration/nexo-behaviour/reviews/p4): each ran against the reader before this
+#    fix and was accepted or answered wrongly; every one is checked and all failures are listed together.
+python <- Sys.which("python3")
+if (!nzchar(python)) stop("Missing test dependency: python3 (zip entries R's zip cannot write)")
+zip_with <- function(entries) {   # a zip of the fixture's members plus raw entries (name, bytes, mode) written by Python
+  script <- tempfile(fileext = ".py"); spec <- tempfile(fileext = ".json"); out <- tempfile(fileext = ".xlsx")
+  writeLines(c("import json, sys, zipfile",
+    "spec = json.load(open(sys.argv[1]))",
+    "with zipfile.ZipFile(sys.argv[2], 'w', zipfile.ZIP_DEFLATED) as z:",
+    "    for e in spec:",
+    "        info = zipfile.ZipInfo(e['name'], date_time=(1980, 1, 1, 0, 0, 0))",
+    "        info.external_attr = int(e['mode'], 8) << 16",
+    "        info.compress_type = zipfile.ZIP_DEFLATED",
+    "        z.writestr(info, bytes.fromhex(e['hex']))"), script)
+  base <- lapply(members, function(m) list(name = m, mode = "100644", hex = paste(readBin(file.path(original, m), "raw", 1e8), collapse = "")))
+  base <- Filter(function(e) !e$name %in% vapply(entries, `[[`, "", "name"), base)
+  writeLines(jsonlite::toJSON(c(base, entries), auto_unbox = TRUE), spec)
+  status <- system2(python, c("-I", script, spec, out))
+  stopifnot(status == 0L)
+  out
+}
+hex <- function(text) paste(charToRaw(text), collapse = "")
+mutate_without <- function(name) {
+  dir <- tempfile("behaviour-case-"); dir.create(dir); file.copy(file.path(original, "."), dir, recursive = TRUE)
+  out <- tempfile(fileext = ".xlsx"); zip::zip(out, files = setdiff(members, name), root = dir); unlink(dir, recursive = TRUE); out
+}
+quietly <- function(path) {   # the refusal, and every warning or message the read let out
+  seen <- character()
+  got <- withCallingHandlers(tryCatch({ api_behaviour_read(path); NULL }, api_behaviour_error = function(e) e$payload),
+    warning = function(w) { seen <<- c(seen, conditionMessage(w)); invokeRestart("muffleWarning") },
+    message = function(m) { seen <<- c(seen, conditionMessage(m)); invokeRestart("muffleMessage") })
+  list(got = got, seen = seen)
+}
+expect <- function(path, check, secret = NULL, row = NULL, column = NULL) {
+  r <- quietly(path); got <- r$got
+  body <- if (is.null(got)) "" else as.character(jsonlite::toJSON(got, auto_unbox = TRUE, na = "null"))
+  !is.null(got) && identical(got$check, check) && (is.null(row) || identical(got$row, as.integer(row))) &&
+    (is.null(column) || identical(got$column, column)) && !length(r$seen) &&
+    (is.null(secret) || !grepl(secret, body, fixed = TRUE))
+}
+losses_text <- function(loss) paste(names(loss), loss, sep = ":", collapse = ",")
+bad_state <- which(vapply(dr$losses, function(l) "transitions_bad_state" %in% names(l), TRUE) & dr$conditions_exported >= 2)[1L]
+window_loss <- dr$losses[[bad_state]]; names(window_loss)[names(window_loss) == "transitions_bad_state"] <- "window_settings_unknown"
+window_loss <- window_loss[order(match(names(window_loss), api_behaviour_reasons))]
+big <- which(d$samples$cells > 400)[1L]
+pending <- c("A", "B")[0]
+results <- list(
+  # P4SOL-1: a hidden sheet in another XML spelling, a namespace-prefixed merged range, a code name.
+  `P4SOL-1 single-quoted hidden state` = expect(mutate(text_edit("xl/workbook.xml", 'name="Cells" state="visible"', "name=\"Cells\" state='hidden'")), "sheets"),
+  `P4SOL-1 prefixed merge` = expect(mutate(text_edit(sheet_file("Samples"), "<pageMargins", '<x:mergeCells xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1"><x:mergeCell ref="A1:B1"/></x:mergeCells><pageMargins')), "package_part"),
+  `P4SOL-1 code name` = expect(mutate(text_edit(sheet_file("Draws"), "<dimension", '<sheetPr codeName="Zz901private"/><dimension')), "package_part", "Zz901private"),
+  # P4SOL-2: document metadata omitted, or text hidden in CDATA.
+  `P4SOL-2 app.xml omitted` = expect(mutate_without("docProps/app.xml"), "metadata"),
+  `P4SOL-2 core.xml omitted` = expect(mutate_without("docProps/core.xml"), "metadata"),
+  `P4SOL-2 CDATA title` = expect(mutate(text_edit("docProps/core.xml", "<dc:title></dc:title>", "<dc:title><![CDATA[Zz-901 2099]]></dc:title>")), "metadata", "Zz-901"),
+  # P4ASTRA-9: package-root and external relationships, an unused shared string.
+  `P4ASTRA-9 package-root relationship` = expect(mutate(text_edit("_rels/.rels", "</Relationships>", '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://zz.example/Zz-901" TargetMode="External"/></Relationships>')), "package_part", "Zz-901"),
+  `P4ASTRA-9 external workbook relationship` = expect(mutate(text_edit("xl/_rels/workbook.xml.rels", "</Relationships>", '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink" Target="file:///Zz-901.xlsx" TargetMode="External"/></Relationships>')), "package_part", "Zz-901"),
+  `P4ASTRA-9 unused shared string` = expect(mutate(text_edit("xl/sharedStrings.xml", "</sst>", "<si><t>Zz-901 private label</t></si></sst>"), compact = FALSE), "package_part", "Zz-901"),
+  # P4SOL-3: the first failure by sheet, row and column, then the cross-sheet checks; no early formula scan.
+  `P4SOL-3 row before column check` = expect(mutate(edits(sample_cell(2L, "positions", 0), sample_cell(3L, "sample_id", "Zz3"))), "positions", row = 2L, column = "positions"),
+  `P4SOL-3 local before cross-sheet` = expect(mutate(edits(draw_cell(dr$status == "nothing" & dr$conditions_filmed == 2L, "losses", NULL), edit("Background", "A2", 5))), "seq", row = 2L),
+  `P4SOL-3 metadata before formula` = expect(mutate(edits(sample_cell(2L, "positions", I('<c r="%s"><f>1+1</f><v>2</v></c>')),
+    text_edit("docProps/app.xml", "<Application>Microsoft Excel</Application>", "<Application>Zz</Application>"))), "metadata"),
+  # P4SOL-4: unknown window settings leave no exported condition of the draw with transitions.
+  `P4SOL-4 window settings` = expect(mutate(draw_cell(seq_len(nrow(dr)) == bad_state, "losses", losses_text(window_loss))), "losses_identity", row = dr$row[[bad_state]]),
+  # P4SOL-6 / P4ASTRA-6: coordinates far below the rows never size an allocation.
+  `P4ASTRA-6 sparse row` = {
+    t0 <- Sys.time(); ok <- expect(mutate(text_edit(sheet_file("Background"), "</sheetData>", '<row r="1048576"><c r="A1048576"><v>1</v></c></row></sheetData>')), "blank_row")
+    ok && as.numeric(difftime(Sys.time(), t0, units = "secs")) < 30 },
+  `P4ASTRA-6 cell below its row` = expect(mutate(text_edit(sheet_file("Background"), '<c r="A2">', '<c r="A99999999">')), "xlsx"),
+  # P4ASTRA-4: symbolic links and names outside the package are refused before anything is inflated.
+  `P4ASTRA-4 symlink part` = { z <- zip_with(list(list(name = "xl/theme/theme1.xml", mode = "120777", hex = hex("/etc/hostname"))))
+    expect(z, "xlsx") && identical(api_behaviour_probe(z), FALSE) },
+  `P4ASTRA-4 traversal name` = { z <- zip_with(list(list(name = "../zz.xml", mode = "100644", hex = hex("<a/>"))))
+    expect(z, "xlsx") && identical(api_behaviour_probe(z), FALSE) },
+  # P4ASTRA-5: a part over its cap is refused from the listing (the probe answers FALSE) without inflating it.
+  `P4ASTRA-5 part over its cap` = { z <- zip_with(list(list(name = "xl/sharedStrings.xml", mode = "100644", hex = paste(rep("20", 9 * 1024^2), collapse = ""))))
+    t0 <- Sys.time(); ok <- expect(z, "size") && identical(api_behaviour_probe(z), FALSE)
+    ok && as.numeric(difftime(Sys.time(), t0, units = "secs")) < 10 },
+  # P4ASTRA-10: a parser diagnostic about workbook text never reaches the warning stream.
+  `P4ASTRA-10 quiet parser` = expect(mutate(text_edit("xl/sharedStrings.xml", '<sst xmlns=', '<sst xmlns:zz="Zz-901 private" xmlns=')), "package_part", "Zz-901"),
+  # P4SOL-7: a dataset with no exported sample (one draw with nothing exported) is a dataset (section 9 has a maximum only).
+  `P4SOL-7 no sample` = {
+    keep_header <- function(sheet) function(dir) { x <- read_text(dir, sheet_file(sheet)); write_text(dir, sheet_file(sheet), sub('<row r="2".*</sheetData>', "</sheetData>", x, perl = TRUE)); NULL }
+    one_draw <- function(dir) { x <- read_text(dir, sheet_file("Draws"))
+      row <- '<row r="2"><c r="A2" t="inlineStr"><is><t>DR001</t></is></c><c r="B2"><v>1</v></c><c r="C2" t="inlineStr"><is><t>PX-01</t></is></c><c r="F2" t="inlineStr"><is><t>nothing</t></is></c><c r="G2"><v>0</v></c><c r="H2"><v>0</v></c></row>'
+      write_text(dir, sheet_file("Draws"), sub('<row r="2".*</sheetData>', paste0(row, "</sheetData>"), x, perl = TRUE)); NULL }
+    z <- mutate(edits(one_draw, keep_header("Samples"), keep_header("Behaviours"), keep_header("Transitions"), keep_header("Cells")))
+    got <- tryCatch(api_behaviour_read(z), api_behaviour_error = function(e) NULL)
+    !is.null(got) && nrow(got$samples) == 0L && nrow(got$draws) == 1L },
+  # P4SOL-5 / P4ASTRA-20: whole counts above 2^31 - 1 stay counts.
+  `P4SOL-5 large counts` = {
+    s_row <- big + 1L; b_ref <- function(b) paste0(letter("Behaviours", b), s_row)
+    z <- mutate(edits(edit("Transitions", "D2", 2147483648), edit("Behaviours", b_ref("B1"), d$samples$B1[[big]] + 2147483648),
+      sample_cell(s_row, "cells", d$samples$cells[[big]] + 2147483648)))
+    got <- tryCatch(api_behaviour_read(z), api_behaviour_error = function(e) NULL)
+    !is.null(got) && identical(got$transitions[[1L]][1L, 1L], 2147483648) && identical(got$samples$cells[[big]], d$samples$cells[[big]] + 2147483648) &&
+      identical(got$samples$B1[[big]], d$samples$B1[[big]] + 2147483648) },
+  # Decision G2: min_cells 1 to 10,000.
+  `G2 min_cells 10000` = { got <- tryCatch(api_behaviour_read(mutate(provenance("min_cells", 10000))), api_behaviour_error = function(e) NULL)
+    !is.null(got) && identical(got$provenance$minCells, 10000) && all(got$samples$low) },
+  # Decision G3: Cells and Background are not read at open, and load on the first cell route.
+  `G3 lazy Cells and Background` = { got <- api_behaviour_read(fixture)
+    is.null(got$lazy$Cells) && is.null(got$lazy$Background) && nrow(api_behaviour_cells_of(got, "S001")) == min(d$samples$cells[[1L]], 400) &&
+      nrow(api_behaviour_background_of(got)) == 2000L && !is.null(got$lazy$Cells) })
+failed <- names(results)[!vapply(results, isTRUE, logical(1))]
+if (length(failed)) stop("P4 review reproductions failing: ", paste(failed, collapse = "; "))
+pass(sprintf("%d P4 review reproductions: hidden sheets, merges, code names, metadata, relationships, unused strings, precedence, window settings, sparse rows, links, caps, quiet parser, empty dataset, large counts, G2, G3", length(results)))
+
+stopifnot(checks == 6L)
 cat("PASS all", checks, "behaviour reader checks\n")

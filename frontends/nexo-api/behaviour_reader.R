@@ -76,101 +76,6 @@ api_behaviour_invalid <- function(check, sheet = NA_character_, row = NA_integer
     row = if (is.na(row)) NA_integer_ else as.integer(row), column = column)
 }
 
-# ---------------------------------------------------------------------------------------------------------- the package
-# Reads one sheet's cells into two matrices of the contract's width (num: numbers, txt: texts; both NA = empty), with
-# the row numbers the sheet has, the values right of the contract's last column, and the first cell type failure.
-api_behaviour_sheet_cells <- function(file, sst, date_styles, width) {
-  doc <- xml2::read_xml(file, options = c("NOBLANKS", "HUGE"))
-  rows <- xml2::xml_find_all(doc, "/d1:worksheet/d1:sheetData/d1:row", api_behaviour_ns)
-  row_numbers <- suppressWarnings(as.integer(xml2::xml_attr(rows, "r")))
-  if (anyNA(row_numbers)) row_numbers <- seq_along(rows)   # rows without r follow each other
-  cells <- xml2::xml_find_all(rows, "d1:c", api_behaviour_ns)
-  out <- list(rows = row_numbers, extra = integer(), type_row = NA_integer_, type_col = NA_integer_)
-  n_rows <- if (length(row_numbers)) max(row_numbers) else 0L
-  out$num <- matrix(NA_real_, n_rows, width); out$txt <- matrix(NA_character_, n_rows, width)
-  if (!length(cells)) return(out)
-  ref <- xml2::xml_attr(cells, "r")
-  # Column letters (A..XFD) to a number, vectorised.
-  letters_of <- toupper(sub("[0-9]+$", "", ref))
-  col <- rep(0L, length(ref)); well_formed <- !is.na(ref) & grepl("^[A-Za-z]{1,3}[1-9][0-9]*$", ref)
-  for (k in 1:3) {
-    has <- well_formed & nchar(letters_of) >= k
-    col[has] <- col[has] * 26L + match(substr(letters_of[has], k, k), LETTERS)
-  }
-  col[!well_formed] <- NA_integer_
-  row <- suppressWarnings(as.integer(sub("^[A-Za-z]+", "", ref)))
-  row[!well_formed] <- NA_integer_
-  type <- xml2::xml_attr(cells, "t"); type[is.na(type)] <- "n"
-  style <- suppressWarnings(as.integer(xml2::xml_attr(cells, "s"))); style[is.na(style)] <- 0L
-  if (all(well_formed) && !anyDuplicated(ref)) {
-    # Every cell names its place: the text of a cell element is its value (v, or the inline string's runs); formulas
-    # and rich inline strings are found by one query each and matched by reference.
-    v <- xml2::xml_text(cells); v[!nzchar(v)] <- NA_character_
-    formula <- ref %in% xml2::xml_attr(xml2::xml_find_all(rows, "d1:c[d1:f]", api_behaviour_ns), "r")
-    inline_rich <- ref %in% xml2::xml_attr(xml2::xml_find_all(rows, "d1:c[d1:is/d1:r]", api_behaviour_ns), "r")
-    inline <- v
-  } else {
-    # Cells without a reference (allowed by the format) follow their row and the cells before them.
-    parent <- suppressWarnings(as.integer(xml2::xml_attr(xml2::xml_parent(cells), "r")))
-    position <- as.integer(xml2::xml_find_num(cells, "count(preceding-sibling::d1:c)", api_behaviour_ns)) + 1L
-    col[is.na(col)] <- position[is.na(col)]
-    row[is.na(row)] <- parent[is.na(row)]
-    v <- xml2::xml_text(xml2::xml_find_first(cells, "d1:v", api_behaviour_ns))
-    formula <- xml2::xml_find_num(cells, "count(d1:f)", api_behaviour_ns) > 0
-    inline_rich <- xml2::xml_find_num(cells, "count(d1:is/d1:r)", api_behaviour_ns) > 0
-    inline <- xml2::xml_text(xml2::xml_find_first(cells, "d1:is/d1:t", api_behaviour_ns))
-  }
-  num <- rep(NA_real_, length(cells)); txt <- rep(NA_character_, length(cells)); bad <- formula
-  numeric_cell <- type == "n" & !is.na(v)
-  num[numeric_cell] <- suppressWarnings(as.numeric(v[numeric_cell]))
-  bad <- bad | (numeric_cell & (is.na(num) | !is.finite(num) | style %in% date_styles))
-  shared <- type == "s"
-  index <- suppressWarnings(as.integer(v[shared])) + 1L
-  txt[shared] <- ifelse(!is.na(index) & index >= 1L & index <= length(sst), sst[pmax(1L, pmin(index, length(sst)))], NA_character_)
-  bad[shared] <- bad[shared] | is.na(index) | index < 1L | index > length(sst)
-  is_inline <- type == "inlineStr"
-  txt[is_inline] <- inline[is_inline]
-  bad <- bad | (is_inline & (inline_rich | is.na(inline)))
-  bad <- bad | !type %in% c("n", "s", "inlineStr")      # booleans, errors, formula strings, dates
-  text <- !is.na(txt)
-  bad <- bad | (text & (!nzchar(txt) | txt != trimws(txt, whitespace = "[\\h\\v]")))
-  txt[text & !nzchar(txt)] <- NA_character_
-  keep <- !is.na(row) & row >= 1L & !is.na(col) & col >= 1L
-  inside <- keep & col <= width
-  # A value right of the contract's last column (extra_column); an empty styled cell there is no value.
-  has_value <- !is.na(num) | !is.na(txt) | bad
-  out$extra <- sort(unique(row[keep & col > width & has_value]))
-  if (any(bad & inside)) {
-    first <- which(bad & inside)[order(row[bad & inside], col[bad & inside])][1L]
-    out$type_row <- row[first]; out$type_col <- col[first]
-  }
-  index <- cbind(row[inside], col[inside])
-  if (nrow(index) && max(index[, 1L]) > n_rows) {     # a cell reference below the row elements
-    grow <- max(index[, 1L]) - n_rows
-    out$num <- rbind(out$num, matrix(NA_real_, grow, width)); out$txt <- rbind(out$txt, matrix(NA_character_, grow, width))
-    out$rows <- c(out$rows, setdiff(unique(index[, 1L]), out$rows))
-  }
-  out$num[index] <- num[inside]; out$txt[index] <- txt[inside]
-  out
-}
-
-# Number formats that make a numeric cell a date (built-in ids and custom codes with date or time letters).
-api_behaviour_date_styles <- function(styles_xml) {
-  if (is.null(styles_xml)) return(integer())
-  doc <- tryCatch(xml2::read_xml(styles_xml), error = function(e) NULL)
-  if (is.null(doc)) return(integer())
-  formats <- xml2::xml_find_all(doc, "/d1:styleSheet/d1:numFmts/d1:numFmt", api_behaviour_ns)
-  custom <- stats::setNames(xml2::xml_attr(formats, "formatCode"), xml2::xml_attr(formats, "numFmtId"))
-  date_code <- function(code) {
-    code <- gsub('"[^"]*"|\\[[^]]*\\]|\\\\.', "", code)
-    grepl("[dmyhsDMYHS]", code) && !grepl("^General$", code, ignore.case = TRUE)
-  }
-  ids <- suppressWarnings(as.integer(xml2::xml_attr(xml2::xml_find_all(doc, "/d1:styleSheet/d1:cellXfs/d1:xf", api_behaviour_ns), "numFmtId")))
-  builtin <- c(14:22, 27:36, 45:47, 50:58)
-  which(vapply(ids, function(id) !is.na(id) && (id %in% builtin ||
-    (as.character(id) %in% names(custom) && date_code(custom[[as.character(id)]]))), logical(1))) - 1L
-}
-
 # ------------------------------------------------------------------------------------------ section 6: condition rules
 api_behaviour_condition_grammar <- function(x) {
   ok <- !is.na(x) & grepl("^[A-Za-z0-9+]{1,30}$", x) & !grepl("^\\+|\\+$|\\+\\+", x)
@@ -200,128 +105,561 @@ api_behaviour_instant <- function(x) {
   !is.na(date) && identical(format(date, "%Y-%m-%d"), substr(x, 1L, 10L)) && hms[[1L]] <= 23L && hms[[2L]] <= 59L && hms[[3L]] <= 59L
 }
 
-# ------------------------------------------------------------------------------------------------------------ the reader
-# `kind`: the kind of the Admin lookup that answered (decision G1); Provenance.dataset_kind must equal it.
-api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) {
-  ok_int <- function(n, min = 0) !is.na(n) & n == floor(n) & n >= min
+# ------------------------------------------------------------------------------------------------ package and streaming
+# Reader bounds checked from the zip central directory BEFORE anything is inflated (P4ASTRA-5): each part has its own
+# cap (generous against the largest workbook section 9 allows, about 10x a part's real size), the sum the unpacked cap.
+api_behaviour_part_caps <- c(`[Content_Types].xml` = 65536, `_rels/.rels` = 65536, `docProps/app.xml` = 65536,
+  `docProps/core.xml` = 65536, `xl/workbook.xml` = 65536, `xl/_rels/workbook.xml.rels` = 65536, `xl/styles.xml` = 65536,
+  `xl/theme/theme1.xml` = 65536, `xl/sharedStrings.xml` = 8 * 1024^2,
+  `xl/worksheets/sheet1.xml` = 1024^2, `xl/worksheets/sheet2.xml` = 16 * 1024^2, `xl/worksheets/sheet3.xml` = 16 * 1024^2,
+  `xl/worksheets/sheet4.xml` = 16 * 1024^2, `xl/worksheets/sheet5.xml` = 64 * 1024^2, `xl/worksheets/sheet6.xml` = 1024^3,
+  `xl/worksheets/sheet7.xml` = 16 * 1024^2)
+# Data rows a sheet may hold (section 9; Provenance has 15, Behaviours one per sample, Transitions 25 per sample).
+api_behaviour_row_caps <- c(Provenance = 1000, Draws = 1000, Samples = 1000, Behaviours = 1000, Transitions = 25000,
+  Cells = 400000, Background = 2000)
+api_behaviour_folders <- c("_rels/", "docProps/", "xl/", "xl/_rels/", "xl/theme/", "xl/worksheets/")
+# The parts the v1 writer (exceljs 4.4.0, section 8) writes the same for every workbook, pinned by sha256: nothing can
+# hide in them (package-root and external relationships, styles, theme). Document metadata (decision 28) likewise.
+api_behaviour_pinned <- c(
+  `[Content_Types].xml` = "362c9d0fd4187306003a59ae2bb170f00f90ff9dfaba50f37b7fe3d249929d54",
+  `_rels/.rels` = "1285b20099c64699001f9d90ea040ca1c177fa99bc3ae8a841128874820f01a4",
+  `xl/_rels/workbook.xml.rels` = "3578782a73288c18b7c57c5a28da27f5585ed6c7644815a2205d371b55e925b5",
+  `xl/styles.xml` = "b162294abd5acb68586c0433eae4f5c97480787c08dda49d1fa145f3b7b0a692",
+  `xl/theme/theme1.xml` = "f857ef82e4c0e273a16e5efcf5cb12ff7a9943851cbdbd992cd2722616b271ed")
+api_behaviour_pinned_metadata <- c(
+  `docProps/core.xml` = "f9e0697f0f176e021899d1dc368c57e68cb9c912a5b7dbf356320ebc5c952721",
+  `docProps/app.xml` = "dc373da6c263c06dca095253ac4e74e810a58ada95c3f0b9a70370570b7b7e08")
+api_behaviour_book_head <- paste0('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',
+  '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ',
+  'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ',
+  'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x15" ',
+  'xmlns:x15="http://schemas.microsoft.com/office/spreadsheetml/2010/11/main">',
+  '<fileVersion appName="xl" lastEdited="5" lowestEdited="5" rupBuild="9303"/>',
+  '<workbookPr defaultThemeVersion="164011" filterPrivacy="1"/>')
+api_behaviour_book_sheets <- paste0("<sheets>", paste(sprintf('<sheet sheetId="%d" name="%s" state="visible" r:id="rId%d"/>',
+  seq_along(api_behaviour_sheets), api_behaviour_sheets, seq_along(api_behaviour_sheets) + 3L), collapse = ""), "</sheets>")
+api_behaviour_book_tail <- '<calcPr calcId="171027"/></workbook>'
+api_behaviour_sheet_head <- paste0('^<\\?xml version="1\\.0" encoding="UTF-8" standalone="yes"\\?>\n',
+  '<worksheet xmlns="http://schemas\\.openxmlformats\\.org/spreadsheetml/2006/main" ',
+  'xmlns:r="http://schemas\\.openxmlformats\\.org/officeDocument/2006/relationships" ',
+  'xmlns:mc="http://schemas\\.openxmlformats\\.org/markup-compatibility/2006" mc:Ignorable="x14ac" ',
+  'xmlns:x14ac="http://schemas\\.microsoft\\.com/office/spreadsheetml/2009/9/ac">',
+  '<dimension ref="A1(?::[A-Z]{1,3}[1-9][0-9]{0,6})?"/>',
+  '<sheetFormatPr defaultRowHeight="15" outlineLevelRow="0" outlineLevelCol="0" x14ac:dyDescent="55"/><sheetData>$')
+api_behaviour_sheet_tail <- paste0('</sheetData><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" ',
+  'footer="0.3"/><pageSetup orientation="portrait" horizontalDpi="4294967295" verticalDpi="4294967295" scale="100" ',
+  'fitToWidth="1" fitToHeight="1"/></worksheet>')
+api_behaviour_chunk <- 4 * 1024^2
+
+# XML and zip diagnostics can carry workbook text: none reaches the R warning stream or the logs (P4ASTRA-10).
+api_behaviour_quiet <- function(expr) withCallingHandlers(expr,
+  warning = function(w) invokeRestart("muffleWarning"), message = function(m) invokeRestart("muffleMessage"))
+
+# Step (3): the zip's central directory. Refuses (xlsx) what cannot be a plain xlsx package: no listing, encryption,
+# symbolic links or other non-file kinds, names that are absolute, climb with "..", use backslashes or repeat; (size) a
+# known part over its cap or the sum over the unpacked cap. Unknown parts are never inflated (step 6 refuses them).
+api_behaviour_entries <- function(path) {
   fail <- api_behaviour_invalid
-  first_bad <- function(bad, rows, check, sheet, column = NA_character_) {
-    bad[is.na(bad)] <- TRUE
-    if (any(bad)) fail(check, sheet, rows[which(bad)[1L]], column)
+  entries <- tryCatch(api_behaviour_quiet(zip::zip_list(path)), error = function(e) NULL)
+  if (is.null(entries) || !nrow(entries) || !all(c("filename", "uncompressed_size", "type") %in% names(entries))) fail("xlsx")
+  name <- entries$filename
+  if (anyNA(name) || anyDuplicated(name) || any(!entries$type %in% c("file", "directory")) ||
+      ("encryption" %in% names(entries) && any(!is.na(entries$encryption) & entries$encryption != "none")) ||
+      any(!validUTF8(name)) || any(grepl("^/|\\\\|^[A-Za-z]:|(^|/)\\.\\.?(/|$)|//|[[:cntrl:]]", name)))
+    fail("xlsx")
+  folder <- entries$type == "directory"
+  if (any(folder != grepl("/$", name))) fail("xlsx")
+  size <- as.numeric(entries$uncompressed_size)
+  if (anyNA(size) || any(size < 0)) fail("xlsx")
+  known <- !folder & name %in% names(api_behaviour_part_caps)
+  if (any(size[known] > api_behaviour_part_caps[name[known]]) || sum(size[known]) > api_behaviour_max_unpacked) fail("size")
+  list(size = stats::setNames(size, name), folder = name[folder], files = name[!folder])
+}
+# One known part's bytes, at most its declared size (an inflated stream longer or shorter than declared: xlsx).
+api_behaviour_part_raw <- function(path, pk, name) {
+  size <- pk$size[[name]]
+  con <- tryCatch(unz(path, name, open = "rb"), error = function(e) NULL)
+  if (is.null(con)) api_behaviour_invalid("xlsx")
+  on.exit(close(con))
+  bytes <- tryCatch(readBin(con, "raw", size + 1), error = function(e) NULL)
+  if (is.null(bytes) || length(bytes) != size) api_behaviour_invalid("xlsx")
+  bytes
+}
+# A small XML part as a document: no DTD or entity declaration, parsed from bytes (never a path or URL), quietly.
+api_behaviour_xml <- function(bytes) {
+  if (length(grepRaw("<!DOCTYPE|<!ENTITY", bytes))) api_behaviour_invalid("xlsx")
+  doc <- tryCatch(api_behaviour_quiet(xml2::read_xml(bytes, options = "NONET")), error = function(e) NULL)
+  if (is.null(doc)) api_behaviour_invalid("xlsx")
+  doc
+}
+
+# The shared strings: <sst> with <si> entries, each one <t> (a plain text) or runs (rich text, refused when a cell uses
+# it). Anything else in the part (phonetic runs, other elements or attributes, comments, CDATA, processing
+# instructions, extra namespaces) is hidden text: markup = TRUE (package_part, step 6).
+api_behaviour_sst <- function(path, pk) {
+  out <- list(text = character(), rich = logical(), markup = FALSE)
+  if (!"xl/sharedStrings.xml" %in% pk$files) return(out)
+  bytes <- api_behaviour_part_raw(path, pk, "xl/sharedStrings.xml")
+  doc <- api_behaviour_xml(bytes)
+  root <- xml2::xml_root(doc)
+  main <- unname(api_behaviour_ns)
+  if (!identical(xml2::xml_name(root), "sst") || !identical(xml2::xml_ns(doc)[["d1"]] %||% "", main) ||
+      length(xml2::xml_ns(doc)) != 1L) out$markup <- TRUE
+  if (length(grepRaw("<!--|<!\\[CDATA\\[|<\\?[^x]|<\\?x[^m]", bytes[-(1:5)]))) out$markup <- TRUE
+  attrs <- xml2::xml_attrs(root)
+  attrs <- attrs[names(attrs) != "xmlns"]
+  if (!all(names(attrs) %in% c("count", "uniqueCount")) || any(!grepl("^[0-9]{1,9}$", attrs))) out$markup <- TRUE
+  kids <- xml2::xml_children(root)
+  if (length(kids) && any(xml2::xml_name(kids) != "si")) out$markup <- TRUE
+  if (length(xml2::xml_find_all(root, "text()[normalize-space(.) != '']"))) out$markup <- TRUE
+  si <- xml2::xml_find_all(root, "d1:si", api_behaviour_ns)
+  n_t <- xml2::xml_find_num(si, "count(d1:t)", api_behaviour_ns)
+  n_r <- xml2::xml_find_num(si, "count(d1:r)", api_behaviour_ns)
+  n_all <- xml2::xml_find_num(si, "count(*)")
+  # Inside an entry: <t> alone, or runs <r> of <rPr>? and <t>; nothing else, and no text outside <t>.
+  if (any(n_all != n_t + n_r) || any(n_t > 1L | (n_t == 1L & n_r > 0L) | (n_t == 0L & n_r == 0L))) out$markup <- TRUE
+  if (length(xml2::xml_find_all(si, ".//text()[not(parent::d1:t)][normalize-space(.) != '']", api_behaviour_ns)))
+    out$markup <- TRUE
+  t_attrs <- unlist(lapply(xml2::xml_find_all(si, ".//d1:t", api_behaviour_ns), function(t) names(xml2::xml_attrs(t))))
+  if (length(t_attrs) && any(t_attrs != "xml:space")) out$markup <- TRUE
+  if (length(xml2::xml_find_all(si, ".//d1:t/*", api_behaviour_ns))) out$markup <- TRUE
+  out$rich <- n_r > 0L
+  out$text <- vapply(si, function(x) paste(xml2::xml_text(xml2::xml_find_all(x, ".//d1:t", api_behaviour_ns)), collapse = ""),
+    character(1))
+  out
+}
+
+# Entity references of an inline string's text; NA when an ampersand starts no XML entity.
+api_behaviour_unescape <- function(x) {
+  amp <- !is.na(x) & grepl("&", x, fixed = TRUE)
+  if (!any(amp)) return(x)
+  y <- x[amp]
+  bad <- grepl("&(?!(lt|gt|amp|quot|apos|#[0-9]{1,7}|#x[0-9A-Fa-f]{1,6});)", y, perl = TRUE)
+  y <- gsub("&lt;", "<", y, fixed = TRUE); y <- gsub("&gt;", ">", y, fixed = TRUE)
+  y <- gsub("&quot;", "\"", y, fixed = TRUE); y <- gsub("&apos;", "'", y, fixed = TRUE)
+  refs <- grepl("&#", y, fixed = TRUE)
+  if (any(refs)) {
+    m <- gregexpr("&#x?[0-9A-Fa-f]+;", y[refs], perl = TRUE)
+    regmatches(y[refs], m) <- lapply(regmatches(y[refs], m), function(r) vapply(r, function(e) {
+      code <- if (startsWith(e, "&#x")) strtoi(substr(e, 4L, nchar(e) - 1L), 16L) else suppressWarnings(as.numeric(substr(e, 3L, nchar(e) - 1L)))
+      if (is.na(code) || code < 1 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) return("\001")
+      intToUtf8(code)
+    }, character(1), USE.NAMES = FALSE))
+    bad[refs] <- bad[refs] | grepl("\001", y[refs], fixed = TRUE)
   }
+  y <- gsub("&amp;", "&", y, fixed = TRUE)
+  y[bad] <- NA_character_
+  x[amp] <- y
+  x
+}
+
+api_behaviour_re_row <- '(?s)<row((?:\\s+[A-Za-z_:][-A-Za-z0-9_:.]*\\s*=\\s*(?:"[^"<]*"|\'[^\'<]*\'))*)\\s*(?:/>|>(.*?)</row\\s*>)'
+api_behaviour_re_cell <- '(?s)<c((?:\\s+[A-Za-z_:][-A-Za-z0-9_:.]*\\s*=\\s*(?:"[^"<]*"|\'[^\'<]*\'))*)\\s*(?:/>|>(.*?)</c\\s*>)'
+api_behaviour_re_number <- "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][-+]?[0-9]+)?$"
+api_behaviour_capture <- function(x, pattern) {
+  m <- regexpr(pattern, x, perl = TRUE, useBytes = TRUE)
+  cs <- attr(m, "capture.start")[, 1L]; cl <- attr(m, "capture.length")[, 1L]
+  out <- substring(x, cs, cs + cl - 1L); out[m < 0L] <- NA_character_
+  out
+}
+api_behaviour_column_number <- function(letters) {
+  col <- rep(0, length(letters))
+  for (k in 1:3) {
+    has <- nchar(letters) >= k
+    col[has] <- col[has] * 26 + match(substr(letters[has], k, k), LETTERS)
+  }
+  col
+}
+
+# Streams one worksheet (P4SOL-6, P4ASTRA-6/7, decision G3): the part is inflated in chunks of complete rows, never
+# extracted to disk (P4ASTRA-4) and never parsed into a tree; each chunk becomes a dense block of the contract's width
+# for its own rows only, handed to `consume(num, txt, rows)` (data rows, from row 2). Nothing is allocated from a row
+# or cell coordinate: rows must follow each other (a gap is a blank row), a row past the sheet's cap is `size`, and
+# after the first gap or cap no block is built (the sheet fails anyway; the scan goes on only for the earlier checks).
+# Returns what the step 6 and 7 checks need: markup (anything but rows and cells in sheetData, unknown attributes, a
+# head or tail other than the writer's: package_part), header (row 1), extra_row, type_row/type_col, blank_row,
+# size, rows (data rows), used (shared strings referenced).
+api_behaviour_sheet <- function(path, pk, name, width, sst, cap, consume = NULL) {
+  fail <- api_behaviour_invalid
+  declared <- pk$size[[name]]
+  st <- list(markup = FALSE, header = NULL, extra_row = NA_real_, type_row = NA_real_, type_col = NA_real_,
+    blank_row = NA_real_, size = FALSE, last = 0, broken = FALSE, rows = 0, used = logical(length(sst$text)))
+  con <- tryCatch(unz(path, name, open = "rb"), error = function(e) NULL)
+  if (is.null(con)) fail("xlsx")
+  on.exit(close(con))
+  total <- 0; carry <- raw(); head_done <- FALSE
+  as_bytes <- function(r) {
+    if (length(r) && any(r == as.raw(0L))) fail("xlsx")
+    s <- rawToChar(r); Encoding(s) <- "bytes"; s
+  }
+  last_of <- function(buf, pattern) {
+    n <- length(buf); from <- max(1L, n - 65535L)
+    at <- grepRaw(pattern, buf[from:n], fixed = TRUE, all = TRUE)
+    if (length(at)) return(from - 1L + at[[length(at)]])
+    if (from == 1L) return(NA_integer_)
+    at <- grepRaw(pattern, buf, fixed = TRUE, all = TRUE)
+    if (length(at)) at[[length(at)]] else NA_integer_
+  }
+  repeat {
+    chunk <- tryCatch(readBin(con, "raw", api_behaviour_chunk), error = function(e) NULL)
+    if (is.null(chunk)) fail("xlsx")
+    total <- total + length(chunk)
+    if (total > declared) fail("xlsx")
+    final <- !length(chunk)
+    buf <- if (length(carry)) c(carry, chunk) else chunk
+    carry <- raw()
+    if (!head_done) {
+      at <- grepRaw("<sheetData>", buf, fixed = TRUE)
+      if (!length(at)) {
+        if (length(buf) > 65536L || final) { st$markup <- TRUE; break }
+        carry <- buf; next
+      }
+      head <- as_bytes(buf[seq_len(at + 10L)])
+      if (!grepl(api_behaviour_sheet_head, head, useBytes = TRUE)) st$markup <- TRUE
+      buf <- buf[-seq_len(at + 10L)]
+      head_done <- TRUE
+    }
+    if (final) {
+      end <- last_of(buf, "</sheetData>")
+      if (is.na(end)) { st$markup <- TRUE; break }
+      if (!identical(as_bytes(buf[end:length(buf)]), api_behaviour_sheet_tail)) st$markup <- TRUE
+      st <- api_behaviour_rows(as_bytes(buf[seq_len(end - 1L)]), st, width, sst, cap, consume)
+      break
+    }
+    end <- last_of(buf, "</row>")
+    if (is.na(end)) {
+      if (length(buf) > 2 * api_behaviour_chunk) fail("xlsx")   # a row larger than any v1 row
+      carry <- buf; next
+    }
+    end <- end + 5L
+    st <- api_behaviour_rows(as_bytes(buf[seq_len(end)]), st, width, sst, cap, consume)
+    if (end < length(buf)) carry <- buf[(end + 1L):length(buf)]
+  }
+  if (total != declared && head_done) fail("xlsx")
+  st
+}
+
+# One chunk of complete rows (a bytes string) into the stream state; see api_behaviour_sheet.
+api_behaviour_rows <- function(S, st, width, sst, cap, consume) {
+  fail <- api_behaviour_invalid
+  if (!nzchar(S)) return(st)
+  m <- gregexpr(api_behaviour_re_row, S, perl = TRUE, useBytes = TRUE)[[1L]]
+  if (m[[1L]] == -1L) { if (grepl("[^ \t\r\n]", S, useBytes = TRUE)) st$markup <- TRUE; return(st) }
+  start <- as.integer(m); len <- attr(m, "match.length")
+  gaps <- substring(S, c(1L, start + len), c(start - 1L, nchar(S, type = "bytes")))
+  if (any(grepl("[^ \t\r\n]", gaps, useBytes = TRUE))) st$markup <- TRUE
+  cs <- attr(m, "capture.start"); cl <- attr(m, "capture.length")
+  rattr <- gsub("'", "\"", substring(S, cs[, 1L], cs[, 1L] + cl[, 1L] - 1L), fixed = TRUE, useBytes = TRUE)
+  content <- substring(S, cs[, 2L], cs[, 2L] + cl[, 2L] - 1L)
+  rest <- gsub('\\s+(?:r|spans|x14ac:dyDescent|ht|customHeight|s|customFormat)\\s*=\\s*"[0-9.: ]*"', "", rattr, perl = TRUE, useBytes = TRUE)
+  if (any(grepl("[^ \t\r\n]", rest, useBytes = TRUE))) st$markup <- TRUE
+  r <- as.numeric(api_behaviour_capture(rattr, '(?:^|\\s)r\\s*=\\s*"([1-9][0-9]{0,7})"'))
+  if (anyNA(r)) {   # rows without r follow the row before them; a malformed r is a broken package
+    if (any(grepl('(?:^|\\s)r\\s*=', rattr[is.na(r)], perl = TRUE, useBytes = TRUE))) fail("xlsx")
+    prev <- st$last
+    for (k in seq_along(r)) { if (is.na(r[[k]])) r[[k]] <- prev + 1; prev <- r[[k]] }
+  }
+  steps <- diff(c(st$last, r))
+  if (any(steps <= 0)) fail("xlsx")
+  gap <- which(steps > 1)
+  if (length(gap) && is.na(st$blank_row)) st$blank_row <- c(st$last, r)[gap[[1L]]] + 1
+  over <- which(r > cap + 1)
+  if (length(over)) st$size <- TRUE
+  # Cells of every row.
+  cm <- gregexpr(api_behaviour_re_cell, content, perl = TRUE, useBytes = TRUE)
+  count <- vapply(cm, function(x) if (x[[1L]] == -1L) 0L else length(x), integer(1))
+  lone <- count == 0L & grepl("[^ \t\r\n]", content, useBytes = TRUE)
+  if (any(lone)) st$markup <- TRUE
+  has <- which(count > 0L)
+  if (length(has)) {
+    ri <- rep(has, count[has])
+    cstart <- unlist(lapply(cm[has], as.integer)); clen <- unlist(lapply(cm[has], attr, "match.length"))
+    first <- !duplicated(ri); lastc <- !duplicated(ri, fromLast = TRUE)
+    gstart <- c(1L, utils::head(cstart + clen, -1L)); gstart[first] <- 1L
+    between <- substring(content[ri], gstart, cstart - 1L)
+    after <- substring(content[ri[lastc]], (cstart + clen)[lastc], nchar(content[ri[lastc]], type = "bytes"))
+    if (any(grepl("[^ \t\r\n]", c(between, after), useBytes = TRUE))) st$markup <- TRUE
+    ccs <- do.call(rbind, lapply(cm[has], attr, "capture.start")); ccl <- do.call(rbind, lapply(cm[has], attr, "capture.length"))
+    cattr <- gsub("'", "\"", substring(content[ri], ccs[, 1L], ccs[, 1L] + ccl[, 1L] - 1L), fixed = TRUE, useBytes = TRUE)
+    inner <- substring(content[ri], ccs[, 2L], ccs[, 2L] + ccl[, 2L] - 1L)
+    ref <- api_behaviour_capture(cattr, '(?:^|\\s)r\\s*=\\s*"([^"]*)"')
+    type <- api_behaviour_capture(cattr, '(?:^|\\s)t\\s*=\\s*"([^"]*)"')
+    style <- api_behaviour_capture(cattr, '(?:^|\\s)s\\s*=\\s*"([^"]*)"')
+    rest <- gsub('\\s+[rts]\\s*=\\s*"[^"]*"', "", cattr, perl = TRUE, useBytes = TRUE)
+    n_attr <- nchar(gsub("[^=]", "", cattr, useBytes = TRUE), type = "bytes")
+    if (any(grepl("[^ \t\r\n]", rest, useBytes = TRUE)) || any(n_attr != (!is.na(ref)) + (!is.na(type)) + (!is.na(style))))
+      st$markup <- TRUE
+    row <- r[ri]
+    well <- !is.na(ref) & grepl("^[A-Z]{1,3}[1-9][0-9]{0,7}$", ref, useBytes = TRUE)
+    if (any(!is.na(ref) & !well)) fail("xlsx")
+    col <- rep(NA_real_, length(ri))
+    col[well] <- api_behaviour_column_number(sub("[0-9]+$", "", ref[well]))
+    if (any(well & as.numeric(sub("^[A-Z]+", "", ref)) != row, na.rm = TRUE)) fail("xlsx")
+    if (anyNA(col)) {   # cells without r follow the cell before them in their row
+      prev <- 0; at <- 0
+      for (k in seq_along(col)) {
+        if (ri[[k]] != at) { at <- ri[[k]]; prev <- 0 }
+        if (is.na(col[[k]])) col[[k]] <- prev + 1
+        prev <- col[[k]]
+      }
+    }
+    order_ok <- c(TRUE, diff(col) > 0 | diff(ri) != 0)
+    if (!all(order_ok) || any(col > 16384)) fail("xlsx")
+    # Values: a number <v>, a shared string index <v> (t="s"), an inline string <is><t> (t="inlineStr"), or nothing.
+    type[is.na(type)] <- "n"
+    empty <- !nzchar(inner)
+    v <- api_behaviour_capture(inner, "^<v>([^<]*)</v>$")
+    it <- api_behaviour_capture(inner, '^<is>\\s*<t(?:\\s+xml:space\\s*=\\s*"preserve"|\\s+xml:space\\s*=\\s*\'preserve\')?>([^<]*)</t>\\s*</is>$')
+    num <- rep(NA_real_, length(ri)); txt <- rep(NA_character_, length(ri))
+    bad <- !empty
+    numeric_cell <- type == "n" & !is.na(v)
+    ok_number <- numeric_cell & grepl(api_behaviour_re_number, v, useBytes = TRUE)
+    num[ok_number] <- as.numeric(v[ok_number])
+    ok_number <- ok_number & is.finite(num)
+    num[!ok_number] <- NA_real_
+    bad[ok_number] <- FALSE
+    shared <- type == "s" & !is.na(v) & grepl("^[0-9]{1,9}$", v, useBytes = TRUE)
+    index <- rep(NA_real_, length(ri)); index[shared] <- as.numeric(v[shared]) + 1
+    shared <- shared & index <= length(sst$text)
+    if (any(shared)) {
+      st$used[index[shared]] <- TRUE
+      txt[shared] <- sst$text[index[shared]]
+      bad[shared] <- sst$rich[index[shared]]
+    }
+    inline <- type == "inlineStr" & !is.na(it)
+    if (any(inline)) {
+      raw_text <- it[inline]
+      ok_utf8 <- validUTF8(raw_text)
+      raw_text[!ok_utf8] <- NA_character_
+      Encoding(raw_text) <- "UTF-8"
+      txt[inline] <- api_behaviour_unescape(raw_text)
+      bad[inline] <- is.na(txt[inline])
+    }
+    text <- !is.na(txt)
+    bad <- bad | (text & (!nzchar(txt) | txt != trimws(txt, whitespace = "[\\h\\v]")))
+    txt[bad] <- NA_character_; num[bad] <- NA_real_
+    bad <- bad | (!empty & !is.na(style) & style != "0")
+    value <- !is.na(num) | !is.na(txt) | bad
+    outside <- col > width
+    if (any(value & outside) && is.na(st$extra_row)) st$extra_row <- min(row[value & outside])
+    inside <- !outside
+    if (any(bad & inside) && is.na(st$type_row)) {
+      k <- which(bad & inside)[1L]   # rows and cells come in order: the first is the earliest
+      st$type_row <- row[[k]]; st$type_col <- col[[k]]
+    }
+  } else {
+    row <- numeric(); col <- numeric(); num <- numeric(); txt <- character(); value <- logical(); inside <- logical()
+  }
+  # Row 1 is the header; data rows go to the consumer as one dense block of this chunk's rows.
+  if (st$last == 0 && r[[1L]] != 1) st$header <- list(num = rep(NA_real_, width), txt = rep(NA_character_, width))
+  if (r[[1L]] == 1) {
+    k <- inside & row == 1
+    h <- list(num = rep(NA_real_, width), txt = rep(NA_character_, width))
+    h$num[col[k]] <- num[k]; h$txt[col[k]] <- txt[k]
+    st$header <- h
+  }
+  data_rows <- r[r >= 2]
+  filled <- unique(row[inside & value & row >= 2])
+  blank <- setdiff(data_rows, filled)
+  if (length(blank) && (is.na(st$blank_row) || min(blank) < st$blank_row)) st$blank_row <- min(blank)
+  st$rows <- st$rows + length(data_rows)
+  if (length(gap) || length(over)) st$broken <- TRUE
+  if (!st$broken && !is.null(consume) && length(data_rows)) {
+    keep <- inside & row >= 2
+    at <- cbind(match(row[keep], data_rows), col[keep])
+    N <- matrix(NA_real_, length(data_rows), width); X <- matrix(NA_character_, length(data_rows), width)
+    N[at] <- num[keep]; X[at] <- txt[keep]
+    consume(N, X, data_rows)
+  }
+  st$last <- r[[length(r)]]
+  st
+}
+
+# A consumer that keeps a sheet whole (the small sheets: at most 25,000 rows).
+api_behaviour_collect <- function() {
+  e <- new.env(parent = emptyenv()); e$num <- list(); e$txt <- list(); e$rows <- list()
+  e$consume <- function(N, X, rows) {
+    k <- length(e$num) + 1L
+    e$num[[k]] <- N; e$txt[[k]] <- X; e$rows[[k]] <- rows
+  }
+  e$table <- function(width) list(num = if (length(e$num)) do.call(rbind, e$num) else matrix(NA_real_, 0L, width),
+    txt = if (length(e$txt)) do.call(rbind, e$txt) else matrix(NA_character_, 0L, width), rows = unlist(e$rows) %||% numeric())
+  e
+}
+
+# ------------------------------------------------------------------------------------------------------------ the reader
+# The first failure in a sheet, row by row and column by column (section 7, step 9; P4SOL-3). `checks`: a list of
+# list(code, column, bad) with `bad` a logical over the data rows (NA counts as a failure); `report` the column the
+# error names (NA when a check spans the row).
+api_behaviour_first_failure <- function(sheet, rows, checks) {
+  header <- api_behaviour_headers[[sheet]]
+  best <- NULL
+  for (k in seq_along(checks)) {
+    x <- checks[[k]]; bad <- x$bad; bad[is.na(bad)] <- TRUE
+    i <- which(bad)[1L]
+    if (is.na(i)) next
+    key <- c(i, match(x$column, header), k)
+    if (is.null(best) || key[[1L]] < best$key[[1L]] || (key[[1L]] == best$key[[1L]] &&
+        (key[[2L]] < best$key[[2L]] || (key[[2L]] == best$key[[2L]] && key[[3L]] < best$key[[3L]]))))
+      best <- list(key = key, check = x)
+  }
+  if (!is.null(best)) api_behaviour_invalid(best$check$code, sheet, rows[[best$key[[1L]]]],
+    if (isTRUE(best$check$span)) NA_character_ else best$check$column)
+}
+api_behaviour_ok_int <- function(n, min = 0) !is.na(n) & is.finite(n) & n == floor(n) & n >= min
+
+# Validation of the Cells sheet while it streams (decision G3: nothing of it is kept at open): the step 9 checks of each
+# row and the per-sample totals the step 10 checks need.
+api_behaviour_cells_check <- function(s_id, missing_measures) {
+  e <- new.env(parent = emptyenv())
+  e$seen <- numeric(length(s_id)); e$by <- matrix(0, length(s_id), 5L); e$unknown <- NA_real_; e$seq <- NA_real_; e$first <- NULL
+  header <- api_behaviour_headers$Cells
+  e$consume <- function(N, X, rows) {
+    id <- X[, 1L]; i <- match(id, s_id)
+    if (anyNA(i) && is.na(e$unknown)) e$unknown <- rows[which(is.na(i))[1L]]
+    running <- rep(NA_real_, length(i)); known <- !is.na(i)
+    if (any(known)) {
+      running[known] <- e$seen[i[known]] + stats::ave(seq_len(sum(known)), i[known], FUN = seq_along)
+      e$seen <- e$seen + tabulate(i[known], nbins = length(s_id))
+    }
+    behaviour <- match(X[, 3L], api_behaviour_states)
+    ok <- known & !is.na(behaviour)
+    if (any(ok)) for (b in 1:5) e$by[, b] <- e$by[, b] + tabulate(i[ok & behaviour == b], nbins = length(s_id))
+    empty <- function(j) is.na(N[, j]) & is.na(X[, j])
+    # cell_seq numbers the rows of one sample: a check across rows (step 10, after unknown_sample).
+    seq_bad <- known & (is.na(N[, 2L]) | N[, 2L] != running)
+    if (any(seq_bad) && is.na(e$seq)) e$seq <- rows[which(seq_bad)[1L]]
+    checks <- list(
+      list(code = "behaviour", column = "behaviour", bad = is.na(behaviour)),
+      list(code = "umap", column = "umap_x", bad = !((empty(4L) & empty(5L)) | (!is.na(N[, 4L]) & !is.na(N[, 5L])))))
+    for (j in 6:length(header)) {
+      checks[[length(checks) + 1L]] <- list(code = "measure", column = header[[j]], bad = !(empty(j) | !is.na(N[, j])))
+      if (header[[j]] %in% missing_measures)
+        checks[[length(checks) + 1L]] <- list(code = "missing_measure", column = header[[j]], bad = !empty(j))
+    }
+    if (is.null(e$first))
+      e$first <- tryCatch({ api_behaviour_first_failure("Cells", rows, checks); NULL }, api_behaviour_error = identity)
+  }
+  e
+}
+api_behaviour_background_check <- function() {
+  e <- new.env(parent = emptyenv()); e$n <- 0; e$first <- NULL
+  e$consume <- function(N, X, rows) {
+    seq_expected <- e$n + seq_along(rows); e$n <- e$n + length(rows)
+    if (!is.null(e$first)) return(invisible())
+    checks <- list(list(code = "seq", column = "seq", bad = is.na(N[, 1L]) | N[, 1L] != seq_expected),
+      list(code = "behaviour", column = "behaviour", bad = !X[, 2L] %in% api_behaviour_states),
+      list(code = "umap", column = "umap_x", bad = is.na(N[, 3L]) | is.na(N[, 4L])))
+    e$first <- tryCatch({ api_behaviour_first_failure("Background", rows, checks); NULL }, api_behaviour_error = identity)
+  }
+  e
+}
+
+# The format probe's parts (steps 3 and 4): the package listing, the shared strings and the first sheet's name and part.
+api_behaviour_open <- function(path) {
+  pk <- api_behaviour_entries(path)
+  if (!all(c("xl/workbook.xml", "xl/_rels/workbook.xml.rels") %in% pk$files)) api_behaviour_invalid("xlsx")
+  book_raw <- api_behaviour_part_raw(path, pk, "xl/workbook.xml")
+  book <- api_behaviour_xml(book_raw)
+  sheets <- xml2::xml_find_all(book, "/*[local-name()='workbook']/*[local-name()='sheets']/*[local-name()='sheet']")
+  if (!length(sheets)) api_behaviour_invalid("xlsx")
+  rels <- api_behaviour_xml(api_behaviour_part_raw(path, pk, "xl/_rels/workbook.xml.rels"))
+  rel <- xml2::xml_find_all(rels, "/*[local-name()='Relationships']/*[local-name()='Relationship']")
+  rid <- xml2::xml_attr(sheets[[1L]], "r:id", ns = c(r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"))
+  target <- xml2::xml_attr(rel, "Target")[match(rid, xml2::xml_attr(rel, "Id"))]
+  first <- if (!is.na(target) && grepl("^worksheets/sheet[1-7]\\.xml$", target)) paste0("xl/", target) else NA_character_
+  list(pk = pk, book_raw = book_raw, first_name = xml2::xml_attr(sheets[[1L]], "name"), first_part = first)
+}
+
+# `kind`: the kind of the Admin lookup that answered (decision G1); Provenance.dataset_kind must equal it.
+# The workbook is copied first into a file this reader owns: every byte checked is a byte of that copy, its sha256 is
+# the one reported, and the lazily loaded Cells and Background sheets are read from it later (G3).
+api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) api_behaviour_quiet({
+  fail <- api_behaviour_invalid
+  ok_int <- api_behaviour_ok_int
   size <- file.info(path)$size
   if (is.na(size)) fail("xlsx")
-  # check.mjs checks the size first: a file at or above the bound is never unpacked.
-  if (size >= api_behaviour_max_bytes) fail("size")
-  # (3) The bytes open as an xlsx package.
-  entries <- tryCatch(zip::zip_list(path), error = function(e) NULL)
-  if (is.null(entries) || !nrow(entries)) fail("xlsx")
-  files <- entries[!grepl("/$", entries$filename), , drop = FALSE]
-  if (sum(as.numeric(files$uncompressed_size)) > api_behaviour_max_unpacked) fail("size")
-  stage <- tempfile("behaviour-xlsx-"); dir.create(stage)
-  on.exit(unlink(stage, recursive = TRUE), add = TRUE)
-  known <- intersect(files$filename, api_behaviour_parts)
-  unpacked <- tryCatch({ zip::unzip(path, files = known, exdir = stage); TRUE }, error = function(e) FALSE)
-  if (!unpacked) fail("xlsx")
-  part <- function(name) { p <- file.path(stage, name); if (name %in% known && file.exists(p)) p else NULL }
-  text_of <- function(name) { p <- part(name); if (is.null(p)) "" else paste(readLines(p, warn = FALSE, encoding = "UTF-8"), collapse = "\n") }
-  read_xml_part <- function(name) { p <- part(name); if (is.null(p)) NULL else tryCatch(xml2::read_xml(p, options = c("NOBLANKS", "HUGE")), error = function(e) NULL) }
-  workbook <- read_xml_part("xl/workbook.xml")
-  rels <- read_xml_part("xl/_rels/workbook.xml.rels")
-  if (is.null(workbook) || is.null(rels)) fail("xlsx")
-  sheet_nodes <- xml2::xml_find_all(workbook, "/d1:workbook/d1:sheets/d1:sheet", api_behaviour_ns)
-  if (!length(sheet_nodes)) fail("xlsx")
-  names_in_book <- xml2::xml_attr(sheet_nodes, "name")
-  rid <- xml2::xml_attr(sheet_nodes, "r:id", ns = c(r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"))
-  rel_nodes <- xml2::xml_find_all(rels, "/*[local-name()='Relationships']/*[local-name()='Relationship']")
-  targets <- stats::setNames(xml2::xml_attr(rel_nodes, "Target"), xml2::xml_attr(rel_nodes, "Id"))
-  sheet_part <- function(i) {
-    target <- unname(targets[rid[[i]]])
-    if (is.na(target)) return(NULL)
-    target <- sub("^/", "", target); if (!startsWith(target, "xl/")) target <- paste0("xl/", target)
-    part(target)
-  }
-  sst <- character()
-  sst_doc <- read_xml_part("xl/sharedStrings.xml")
-  rich_strings <- FALSE
-  if (!is.null(sst_doc)) {
-    si <- xml2::xml_find_all(sst_doc, "/d1:sst/d1:si", api_behaviour_ns)
-    rich_strings <- any(xml2::xml_find_num(si, "count(d1:r)", api_behaviour_ns) > 0)
-    sst <- xml2::xml_text(xml2::xml_find_first(si, "d1:t", api_behaviour_ns))
-  } else if (!is.null(part("xl/sharedStrings.xml"))) fail("xlsx")
-  date_styles <- api_behaviour_date_styles(part("xl/styles.xml"))
-  read_sheet <- function(i, width) {
-    p <- sheet_part(i)
-    if (is.null(p)) fail("xlsx")
-    tryCatch(api_behaviour_sheet_cells(p, sst, date_styles, width), error = function(e) fail("xlsx"))
-  }
-  # (4) The format probe: the first sheet is Provenance, rows 2 and 3 are dataset_kind and dataset_format; a
-  #     dataset_format other than the number 1 is dataset_format_unsupported before any layout check.
-  if (!identical(names_in_book[[1L]], "Provenance")) fail("provenance_keys")
-  first <- read_sheet(1L, 2L)
-  cell <- function(sheet, r, c, what = "txt") if (nrow(sheet[[what]]) >= r) sheet[[what]][r, c] else NA
-  if (!identical(cell(first, 2L, 1L), "dataset_kind") || !identical(cell(first, 3L, 1L), "dataset_format")) fail("provenance_keys")
-  format <- cell(first, 3L, 2L, "num")
+  if (size >= api_behaviour_max_bytes) fail("size")   # check.mjs checks the size first: never unpacked
+  kept <- tempfile("behaviour-data-", fileext = ".xlsx")
+  done <- FALSE
+  on.exit(if (!done) unlink(kept), add = TRUE)
+  if (!isTRUE(file.copy(path, kept, overwrite = TRUE)) || !identical(file.info(kept)$size, size)) fail("xlsx")
+  sha <- digest::digest(file = kept, algo = "sha256")
+  # (3) The package and (4) the format probe.
+  o <- api_behaviour_open(kept); pk <- o$pk
+  if (!identical(o$first_name, "Provenance") || is.na(o$first_part)) fail("provenance_keys")
+  sst <- api_behaviour_sst(kept, pk)
+  collect <- list()
+  collect$Provenance <- api_behaviour_collect()
+  scans <- list()
+  scans$Provenance <- api_behaviour_sheet(kept, pk, o$first_part, 2L, sst, api_behaviour_row_caps[["Provenance"]],
+    collect$Provenance$consume)
+  first <- collect$Provenance$table(2L)
+  cell <- function(r, c, what = "txt") { i <- match(r, first$rows); if (is.na(i)) NA else first[[what]][i, c] }
+  if (!identical(cell(2, 1L), "dataset_kind") || !identical(cell(3, 1L), "dataset_format")) fail("provenance_keys")
+  format <- cell(3, 2L, "num")
   if (is.na(format) || format != 1) api_behaviour_fail("dataset_format_unsupported",
     "This behaviour dataset uses a format this Nexo does not read yet.")
   # (5) dataset_kind is behaviour and equals the kind of the lookup that answered.
-  if (!identical(cell(first, 2L, 2L), "behaviour") || !identical(kind, "behaviour")) fail("dataset_kind", "Provenance", 2L, "Value")
-  # (6) Package parts and document metadata (section 2).
-  if (any(!files$filename %in% api_behaviour_parts)) fail("package_part")
-  workbook_text <- text_of("xl/workbook.xml")
-  if (grepl("<definedNames?\\b", workbook_text, perl = TRUE)) fail("package_part")
-  if (grepl("state=\"(hidden|veryHidden)\"", workbook_text)) fail("sheets")
-  for (i in seq_along(api_behaviour_sheets)) {
-    xml <- text_of(sprintf("xl/worksheets/sheet%d.xml", i))
-    if (grepl("<(mergeCells?|dataValidations?|hyperlinks?|conditionalFormatting|legacyDrawing|drawing|headerFooter)\\b", xml, perl = TRUE))
+  if (!identical(cell(2, 2L), "behaviour") || !identical(kind, "behaviour")) fail("dataset_kind", "Provenance", 2L, "Value")
+  # (6) Package parts and document metadata (section 2), first what needs no sheet: exactly the v1 parts, the writer's
+  #     fixed parts, the fixed document properties, the workbook part around its sheet list.
+  if (any(!pk$files %in% api_behaviour_parts) || any(!api_behaviour_parts %in% c(pk$files, names(api_behaviour_pinned_metadata))) ||
+      any(!pk$folder %in% api_behaviour_folders) || any(pk$size[pk$folder] != 0)) fail("package_part")
+  for (part in names(api_behaviour_pinned))
+    if (!identical(digest::digest(api_behaviour_part_raw(kept, pk, part), algo = "sha256", serialize = FALSE), api_behaviour_pinned[[part]]))
       fail("package_part")
-    if (grepl("<f[ >]", xml)) fail("cell_type", api_behaviour_sheets[[i]])
+  for (part in names(api_behaviour_pinned_metadata))
+    if (!part %in% pk$files || !identical(digest::digest(api_behaviour_part_raw(kept, pk, part), algo = "sha256", serialize = FALSE),
+        api_behaviour_pinned_metadata[[part]])) fail("metadata")
+  book_text <- rawToChar(o$book_raw); Encoding(book_text) <- "bytes"
+  head_n <- nchar(api_behaviour_book_head, type = "bytes"); tail_n <- nchar(api_behaviour_book_tail, type = "bytes")
+  book_n <- nchar(book_text, type = "bytes")
+  if (book_n < head_n + tail_n || !identical(substr(book_text, 1L, head_n), api_behaviour_book_head) ||
+      !identical(substr(book_text, book_n - tail_n + 1L, book_n), api_behaviour_book_tail)) fail("package_part")
+  book_sheets <- substr(book_text, head_n + 1L, book_n - tail_n)
+  if (!grepl("^<sheets>.*</sheets>$", book_sheets, useBytes = TRUE) ||
+      grepl("<(?!/?sheets?[ />])", book_sheets, perl = TRUE, useBytes = TRUE)) fail("package_part")
+  # The other sheets, streamed in order. Cells and Background are checked while they stream and not kept (G3).
+  mm_text <- if (length(first$rows) >= 15L) first$txt[match(16, first$rows), 2L] else NA_character_
+  early_missing <- if (is.na(mm_text)) character() else strsplit(mm_text, ",", fixed = TRUE)[[1L]]
+  for (i in 2:5) {
+    sheet <- api_behaviour_sheets[[i]]
+    collect[[sheet]] <- api_behaviour_collect()
+    scans[[sheet]] <- api_behaviour_sheet(kept, pk, sprintf("xl/worksheets/sheet%d.xml", i), length(api_behaviour_headers[[sheet]]),
+      sst, api_behaviour_row_caps[[sheet]], collect[[sheet]]$consume)
   }
-  if (rich_strings) fail("cell_type")
-  elements <- function(xml, pattern) {
-    m <- regmatches(xml, gregexpr(pattern, xml, perl = TRUE))[[1L]]
-    if (!length(m)) return(list(tags = character(), values = character()))
-    list(tags = sub(pattern, "\\1", m, perl = TRUE), values = sub(pattern, "\\2", m, perl = TRUE))
+  tables <- lapply(stats::setNames(names(collect), names(collect)), function(s) collect[[s]]$table(length(api_behaviour_headers[[s]])))
+  samples_table <- tables$Samples
+  s_id_early <- if (nrow(samples_table$txt)) samples_table$txt[, 1L] else character()
+  cells_check <- api_behaviour_cells_check(s_id_early, early_missing)
+  scans$Cells <- api_behaviour_sheet(kept, pk, "xl/worksheets/sheet6.xml", length(api_behaviour_headers$Cells), sst,
+    api_behaviour_row_caps[["Cells"]], cells_check$consume)
+  background_check <- api_behaviour_background_check()
+  scans$Background <- api_behaviour_sheet(kept, pk, "xl/worksheets/sheet7.xml", length(api_behaviour_headers$Background), sst,
+    api_behaviour_row_caps[["Background"]], background_check$consume)
+  # (6, continued) Nothing but rows and cells in any sheet, the writer's head and tail; no hidden text in the shared
+  # strings, and every shared string used by a cell (P4ASTRA-9).
+  for (sheet in api_behaviour_sheets) if (isTRUE(scans[[sheet]]$markup)) fail("package_part", sheet)
+  used <- Reduce(`|`, lapply(scans, `[[`, "used"), logical(length(sst$text)))
+  if (isTRUE(sst$markup) || !all(used)) fail("package_part")
+  # (7) The seven sheets in order and visible, then per sheet: header, nothing right of the last column, cell types,
+  #     no blank row, at most the rows of section 9.
+  if (!identical(book_sheets, api_behaviour_book_sheets)) fail("sheets")
+  for (sheet in api_behaviour_sheets) {
+    x <- scans[[sheet]]; header <- api_behaviour_headers[[sheet]]
+    if (is.null(x$header) || anyNA(x$header$txt) || !identical(x$header$txt, header) || any(!is.na(x$header$num)))
+      fail("header", sheet, 1L)
+    if (!is.na(x$extra_row)) fail("extra_column", sheet, x$extra_row)
+    if (!is.na(x$type_row)) fail("cell_type", sheet, x$type_row, header[[x$type_col]])
+    if (!is.na(x$blank_row)) fail("blank_row", sheet, x$blank_row)
+    if (isTRUE(x$size)) fail("size", sheet)
   }
-  core <- elements(text_of("docProps/core.xml"), "<([a-zA-Z]+:[a-zA-Z]+)(?: [^>]*)?>([^<]*)</\\1>")
-  for (i in seq_along(core$tags)) {
-    tag <- core$tags[[i]]; value <- core$values[[i]]
-    allowed <- if (tag %in% names(api_behaviour_core_values)) api_behaviour_core_values[[tag]] else ""
-    if (!identical(value, allowed)) fail("metadata")
-  }
-  if (!all(names(api_behaviour_core_values) %in% core$tags)) fail("metadata")
-  app <- elements(text_of("docProps/app.xml"), "<([A-Za-z:]+[A-Za-z0-9]*)(?: [^>]*)?>([^<]*)</\\1>")
-  for (i in seq_along(app$tags)) {
-    tag <- app$tags[[i]]; value <- app$values[[i]]
-    if (identical(tag, "vt:lpstr")) { if (!value %in% c("Worksheets", api_behaviour_sheets)) fail("metadata") }
-    else if (!tag %in% names(api_behaviour_app_values) || !identical(api_behaviour_app_values[[tag]], value)) fail("metadata")
-  }
-  # (7) The seven sheets in order, then per sheet: header, nothing right of the last column, cell types, no blank row.
-  if (!identical(names_in_book, api_behaviour_sheets)) fail("sheets")
-  sheets <- list()
-  for (i in seq_along(api_behaviour_sheets)) {
-    name <- api_behaviour_sheets[[i]]; header <- api_behaviour_headers[[name]]
-    x <- if (i == 1L) first else read_sheet(i, length(header))
-    got <- if (nrow(x$txt) >= 1L) x$txt[1L, ] else rep(NA_character_, length(header))
-    if (!(1L %in% x$rows) || anyNA(got) || !identical(unname(got), header) ||
-        (nrow(x$num) >= 1L && any(!is.na(x$num[1L, ])))) fail("header", name, 1L)
-    if (length(x$extra)) fail("extra_column", name, x$extra[[1L]])
-    if (!is.na(x$type_row)) fail("cell_type", name, x$type_row, header[[x$type_col]])
-    n <- nrow(x$num)
-    if (n >= 2L) {
-      missing_rows <- setdiff(2:n, x$rows)
-      empty <- which(rowSums(!is.na(x$num[-1L, , drop = FALSE]) | !is.na(x$txt[-1L, , drop = FALSE])) == 0L) + 1L
-      blank <- sort(unique(c(missing_rows, empty)))
-      if (length(blank)) fail("blank_row", name, blank[[1L]])
-    }
-    if (n - 1L > 1048575L) fail("size", name)
-    sheets[[name]] <- x
-  }
-  # Column accessors: N (number or NA) and X (text or NA) of a data column, data rows only (row r = index + 1).
-  N <- function(sheet, column) { x <- sheets[[sheet]]; j <- match(column, api_behaviour_headers[[sheet]]); if (nrow(x$num) < 2L) numeric() else x$num[-1L, j] }
-  X <- function(sheet, column) { x <- sheets[[sheet]]; j <- match(column, api_behaviour_headers[[sheet]]); if (nrow(x$txt) < 2L) character() else x$txt[-1L, j] }
+  # Column accessors: N (number or NA) and X (text or NA) of a data column (row r = index + 1).
+  N <- function(sheet, column) tables[[sheet]]$num[, match(column, api_behaviour_headers[[sheet]])]
+  X <- function(sheet, column) tables[[sheet]]$txt[, match(column, api_behaviour_headers[[sheet]])]
   empty <- function(sheet, column) is.na(N(sheet, column)) & is.na(X(sheet, column))
-  rows_of <- function(sheet) seq_len(max(0L, nrow(sheets[[sheet]]$num) - 1L)) + 1L
+  rows_of <- function(sheet) tables[[sheet]]$rows
 
   # (8) Provenance: exactly the fifteen keys in order, then each value.
   keys <- X("Provenance", "Key")
@@ -336,7 +674,7 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
   pv(is_int("atlas_version", 1), "atlas_version")
   pv(!is.na(px[["bridge_publication_id"]]) && grepl("^[0-9a-f]{32}$", px[["bridge_publication_id"]]), "bridge_publication_id")
   pv(api_behaviour_instant(px[["bridge_written_at"]]), "bridge_written_at")
-  pv(is_int("min_cells", 1, 1000), "min_cells")
+  pv(is_int("min_cells", 1, 10000), "min_cells")   # decision G2: 1 to 10,000, the Atlas setting's bound
   pv(identical(unname(pn[["cells_per_sample_cap"]]), 400), "cells_per_sample_cap")
   pv(identical(unname(pn[["background_cap"]]), 2000), "background_cap")
   pv(px[["background_status"]] %in% c("ok", "none", "withheld"), "background_status")
@@ -348,44 +686,82 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
   if (!is.na(px[["missing_measures"]]) && endsWith(px[["missing_measures"]], ",")) missing_measures <- c(missing_measures, "")
   at <- match(missing_measures, api_behaviour_measures)
   pv(!anyNA(at) && !is.unsorted(at, strictly = TRUE), "missing_measures")
-  cap <- 400L
+  cap <- 400
   provenance <- list(datasetKind = "behaviour", datasetFormat = 1L, studyCode = px[["study_code"]],
-    studyVersion = as.integer(pn[["study_version"]]), atlasVersion = as.integer(pn[["atlas_version"]]),
+    studyVersion = pn[["study_version"]], atlasVersion = pn[["atlas_version"]],
     bridgePublicationId = px[["bridge_publication_id"]], bridgeWrittenAt = px[["bridge_written_at"]],
-    minCells = as.integer(pn[["min_cells"]]), cellsPerSampleCap = cap, backgroundCap = 2000L,
-    backgroundStatus = px[["background_status"]], windowFrames = as.integer(pn[["window_frames"]]),
+    minCells = pn[["min_cells"]], cellsPerSampleCap = cap, backgroundCap = 2000,
+    backgroundStatus = px[["background_status"]], windowFrames = pn[["window_frames"]],
     smoothing = px[["smoothing"]], measureUnits = px[["measure_units"]], missingMeasures = missing_measures)
 
-  # (9) Draws, row by row (check by check, the first failing row).
+  # (9) Each sheet's own rows: the first failing row, then the first failing column in it (P4SOL-3).
   dr <- rows_of("Draws")
-  if (length(dr) > 1000L) fail("size", "Draws")
   d_id <- X("Draws", "draw_id"); d_order <- N("Draws", "draw_order"); d_patient <- X("Draws", "patient")
   d_group <- X("Draws", "group"); d_status <- X("Draws", "status"); d_day <- N("Draws", "day")
   d_filmed <- N("Draws", "conditions_filmed"); d_exported <- N("Draws", "conditions_exported"); d_losses <- X("Draws", "losses")
-  valid_id <- !is.na(d_id) & grepl("^DR[0-9]{3,}$", d_id)
-  first_bad(!valid_id, dr, "draw_id", "Draws", "draw_id")
-  first_bad(duplicated(d_id), dr, "draw_id_duplicate", "Draws", "draw_id")
-  first_bad(!ok_int(d_order, 1), dr, "draw_order", "Draws", "draw_order")
   pseudonym <- function(x) !is.na(x) & grepl("^PX-(0[1-9]|[1-9][0-9]+)$", x)
-  first_bad(!pseudonym(d_patient), dr, "patient", "Draws", "patient")
-  first_bad(!d_status %in% c("exported", "withheld", "nothing"), dr, "status", "Draws", "status")
-  first_bad(ifelse(d_status %in% "exported", !d_group %in% api_behaviour_groups, !empty("Draws", "group")), dr, "group", "Draws", "group")
-  first_bad(!(empty("Draws", "day") | (ok_int(d_day, 0) & d_day <= 999)), dr, "day", "Draws", "day")
-  first_bad(!(ok_int(d_filmed, 0) & d_filmed <= 99), dr, "conditions_filmed", "Draws", "conditions_filmed")
-  first_bad(!ok_int(d_exported, 0) | (ok_int(d_filmed, 0) & d_exported > d_filmed) |
-    ((d_status %in% "exported") != (ok_int(d_exported, 0) & d_exported >= 1)), dr, "conditions_exported", "Draws", "conditions_exported")
+  d_empty_losses <- empty("Draws", "losses")
   losses <- lapply(seq_along(dr), function(i) {
-    if (empty("Draws", "losses")[[i]]) return(integer())
+    if (d_empty_losses[[i]]) return(stats::setNames(numeric(), character()))
     text <- d_losses[[i]]
-    if (is.na(text) || !grepl("^[a-z_]+:[1-9][0-9]*(,[a-z_]+:[1-9][0-9]*)*$", text)) return(NULL)
+    if (is.na(text) || !grepl("^[a-z_]+:[1-9][0-9]{0,8}(,[a-z_]+:[1-9][0-9]{0,8})*$", text)) return(NULL)
     pairs <- strsplit(strsplit(text, ",", fixed = TRUE)[[1L]], ":", fixed = TRUE)
     codes <- vapply(pairs, `[[`, character(1), 1L)
     at <- match(codes, api_behaviour_reasons)
     if (anyNA(at) || is.unsorted(at, strictly = TRUE)) return(NULL)
-    stats::setNames(as.integer(vapply(pairs, `[[`, character(1), 2L)), codes)
+    stats::setNames(as.numeric(vapply(pairs, `[[`, character(1), 2L)), codes)
   })
-  first_bad(vapply(losses, is.null, logical(1)), dr, "losses", "Draws", "losses")
-  day <- ifelse(empty("Draws", "day"), NA_integer_, as.integer(d_day))
+  api_behaviour_first_failure("Draws", dr, list(
+    list(code = "draw_id", column = "draw_id", bad = !(!is.na(d_id) & grepl("^DR[0-9]{3,}$", d_id))),
+    list(code = "draw_id_duplicate", column = "draw_id", bad = duplicated(d_id)),
+    list(code = "draw_order", column = "draw_order", bad = !ok_int(d_order, 1)),
+    list(code = "patient", column = "patient", bad = !pseudonym(d_patient)),
+    list(code = "group", column = "group", bad = ifelse(d_status %in% "exported", !d_group %in% api_behaviour_groups, !empty("Draws", "group"))),
+    list(code = "day", column = "day", bad = !(empty("Draws", "day") | (ok_int(d_day, 0) & d_day <= 999))),
+    list(code = "status", column = "status", bad = !d_status %in% c("exported", "withheld", "nothing")),
+    list(code = "conditions_filmed", column = "conditions_filmed", bad = !(ok_int(d_filmed, 0) & d_filmed <= 99)),
+    list(code = "conditions_exported", column = "conditions_exported", bad = !ok_int(d_exported, 0) |
+      (ok_int(d_filmed, 0) & d_exported > d_filmed) | ((d_status %in% "exported") != (ok_int(d_exported, 0) & d_exported >= 1))),
+    list(code = "losses", column = "losses", bad = vapply(losses, is.null, logical(1)))))
+  day <- ifelse(empty("Draws", "day"), NA_real_, d_day)
+
+  sr <- rows_of("Samples")
+  s_id <- X("Samples", "sample_id"); s_draw <- X("Samples", "draw_id"); s_condition <- X("Samples", "condition")
+  positions <- N("Samples", "positions"); movies <- N("Samples", "movies"); cells <- N("Samples", "cells")
+  minutes <- N("Samples", "minutes_since_first_recording"); tstatus <- X("Samples", "transitions_status")
+  grammar <- api_behaviour_condition_grammar(s_condition) & is.na(N("Samples", "condition"))
+  guard <- rep(TRUE, length(sr)); guard[grammar] <- api_behaviour_condition_guard(s_condition[grammar])
+  api_behaviour_first_failure("Samples", sr, list(
+    list(code = "sample_id", column = "sample_id", bad = !(!is.na(s_id) & grepl("^S[0-9]{3,}$", s_id))),
+    list(code = "sample_id_duplicate", column = "sample_id", bad = duplicated(s_id)),
+    list(code = "condition", column = "condition", bad = !grammar),
+    list(code = "condition_text", column = "condition", bad = !guard),
+    list(code = "draw_condition_duplicate", column = "condition", bad = duplicated(paste(s_draw, s_condition, sep = "\r"))),
+    list(code = "positions", column = "positions", bad = !ok_int(positions, 1)),
+    list(code = "movies", column = "movies", bad = !ok_int(movies, 1) | (ok_int(positions, 1) & movies > positions)),
+    list(code = "cells", column = "cells", bad = !ok_int(cells, 1)),
+    list(code = "minutes", column = "minutes_since_first_recording",
+      bad = !(empty("Samples", "minutes_since_first_recording") | ok_int(minutes, 0))),
+    list(code = "transitions_status", column = "transitions_status", bad = !tstatus %in% c("ok", "missing"))))
+
+  br <- rows_of("Behaviours")
+  b_id <- X("Behaviours", "sample_id")
+  counts <- matrix(unlist(lapply(api_behaviour_states, function(b) N("Behaviours", b))), nrow = length(br), ncol = 5L,
+    dimnames = list(NULL, api_behaviour_states))
+  api_behaviour_first_failure("Behaviours", br, c(list(list(code = "behaviours_rows", column = "sample_id", bad = duplicated(b_id))),
+    lapply(api_behaviour_states, function(b) list(code = "count", column = b, bad = !ok_int(counts[, b], 0)))))
+
+  tr <- rows_of("Transitions")
+  t_id <- X("Transitions", "sample_id"); t_from <- X("Transitions", "from"); t_to <- X("Transitions", "to")
+  t_count <- N("Transitions", "count")
+  api_behaviour_first_failure("Transitions", tr, list(
+    list(code = "transitions_rows", column = "from", span = TRUE, bad = !t_from %in% api_behaviour_states | !t_to %in% api_behaviour_states),
+    list(code = "count", column = "count", bad = !ok_int(t_count, 0))))
+  if (!is.null(cells_check$first)) stop(cells_check$first)
+  if (!is.null(background_check$first)) stop(background_check$first)
+
+  # (10) Across rows and sheets (sections 3.2 and 4): each patient's draws, Samples against Draws, the Draws counts and
+  #      loss identities, then Behaviours, Transitions, Cells and Background against Samples and Provenance.
   for (p in unique(d_patient)) {
     i <- which(d_patient == p)
     i <- i[order(d_order[i])]
@@ -396,19 +772,11 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
         fail(if (identical(a, b)) "day_duplicate" else "draw_order", "Draws", dr[[i[[k]]]], if (identical(a, b)) "day" else "draw_order")
     }
   }
-  draws <- data.frame(draw_id = d_id, draw_order = as.integer(d_order), patient = d_patient, group = d_group, day = day,
-    status = d_status, conditions_filmed = as.integer(d_filmed), conditions_exported = as.integer(d_exported),
-    row = dr, stringsAsFactors = FALSE)
-  draws$losses <- losses
-
-  # Samples.
-  sr <- rows_of("Samples")
-  if (!length(sr)) fail("empty", "Samples")
-  if (length(sr) > 1000L) fail("size", "Samples")
-  s_id <- X("Samples", "sample_id"); s_draw <- X("Samples", "draw_id"); s_condition <- X("Samples", "condition")
-  first_bad(!(!is.na(s_id) & grepl("^S[0-9]{3,}$", s_id)), sr, "sample_id", "Samples", "sample_id")
-  first_bad(duplicated(s_id), sr, "sample_id_duplicate", "Samples", "sample_id")
   di <- match(s_draw, d_id)
+  first_bad <- function(bad, rows, check, sheet, column = NA_character_) {
+    bad[is.na(bad)] <- TRUE
+    if (any(bad)) fail(check, sheet, rows[which(bad)[1L]], column)
+  }
   first_bad(is.na(di) | !(d_status[di] %in% "exported"), sr, "unknown_draw", "Samples", "draw_id")
   same <- function(n1, x1, n2, x2) (is.na(n1) & is.na(n2) & is.na(x1) & is.na(x2)) |
     (!is.na(n1) & !is.na(n2) & n1 == n2) | (!is.na(x1) & !is.na(x2) & x1 == x2)
@@ -416,24 +784,16 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
   for (column in c("draw_order", "patient", "group", "day"))
     inconsistent <- inconsistent | !same(N("Samples", column), X("Samples", column), N("Draws", column)[di], X("Draws", column)[di])
   first_bad(inconsistent, sr, "draw_inconsistent", "Samples", "draw_id")
-  grammar <- api_behaviour_condition_grammar(s_condition) & is.na(N("Samples", "condition"))
-  first_bad(!grammar, sr, "condition", "Samples", "condition")
-  first_bad(!api_behaviour_condition_guard(s_condition), sr, "condition_text", "Samples", "condition")
-  positions <- N("Samples", "positions"); movies <- N("Samples", "movies"); cells <- N("Samples", "cells")
-  minutes <- N("Samples", "minutes_since_first_recording"); tstatus <- X("Samples", "transitions_status")
-  first_bad(!ok_int(positions, 1), sr, "positions", "Samples", "positions")
-  first_bad(!ok_int(movies, 1) | (ok_int(positions, 1) & movies > positions), sr, "movies", "Samples", "movies")
-  first_bad(!ok_int(cells, 1), sr, "cells", "Samples", "cells")
-  first_bad(!(empty("Samples", "minutes_since_first_recording") | ok_int(minutes, 0)), sr, "minutes", "Samples", "minutes_since_first_recording")
-  first_bad(!tstatus %in% c("ok", "missing"), sr, "transitions_status", "Samples", "transitions_status")
-  first_bad(duplicated(paste(s_draw, s_condition, sep = "\r")), sr, "draw_condition_duplicate", "Samples", "condition")
-  samples <- data.frame(sample_id = s_id, draw_id = s_draw, draw_order = as.integer(N("Samples", "draw_order")),
-    patient = X("Samples", "patient"), group = X("Samples", "group"), day = draws$day[di], condition = s_condition,
-    positions = as.integer(positions), movies = as.integer(movies), cells = as.integer(cells),
-    minutes = as.integer(minutes), transitions_status = tstatus, row = sr, stringsAsFactors = FALSE)
-  # Draws against Samples: exported counts, then the identities of Atlas 1.6 (section 3.2).
-  per_draw <- table(factor(s_draw, levels = d_id))
-  first_bad(as.integer(per_draw) != draws$conditions_exported, dr, "conditions_exported", "Draws", "conditions_exported")
+  samples <- data.frame(sample_id = s_id, draw_id = s_draw, draw_order = N("Samples", "draw_order"),
+    patient = X("Samples", "patient"), group = X("Samples", "group"), day = day[di], condition = s_condition,
+    positions = positions, movies = movies, cells = cells, minutes = minutes, transitions_status = tstatus, row = sr,
+    stringsAsFactors = FALSE)
+  draws <- data.frame(draw_id = d_id, draw_order = d_order, patient = d_patient, group = d_group, day = day,
+    status = d_status, conditions_filmed = d_filmed, conditions_exported = d_exported, row = dr, stringsAsFactors = FALSE)
+  draws$losses <- losses
+  per_draw <- tabulate(match(s_draw, d_id), nbins = length(d_id))
+  first_bad(per_draw != d_exported, dr, "conditions_exported", "Draws", "conditions_exported")
+  window_codes <- c("window_settings_unknown", "window_settings_differ")
   for (i in seq_along(dr)) {
     loss <- losses[[i]]; codes <- names(loss); total <- function(set) sum(loss[intersect(codes, set)])
     mine <- samples[samples$draw_id == d_id[[i]], , drop = FALSE]
@@ -445,30 +805,18 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
         d_filmed[[i]] - d_exported[[i]] == total(api_behaviour_lost_codes) &&
         total(api_behaviour_transition_codes) == sum(mine$transitions_status == "missing") &&
         total(api_behaviour_minute_codes) == sum(is.na(mine$minutes)) &&
-        (total(api_behaviour_group_codes) == 0 || identical(d_group[[i]], "Diagnosis pending"))
+        (total(api_behaviour_group_codes) == 0 || identical(d_group[[i]], "Diagnosis pending")) &&
+        # Unknown or other window settings mark every exported condition of the draw missing (section 3.5, F5; P4SOL-4).
+        (!any(codes %in% window_codes) || (total(window_codes) == nrow(mine) && all(mine$transitions_status == "missing")))
     }
     if (!isTRUE(ok)) fail("losses_identity", "Draws", dr[[i]], "losses")
   }
-
-  # Behaviours.
-  br <- rows_of("Behaviours")
   if (length(br) != length(sr)) fail("behaviours_rows", "Behaviours")
-  b_id <- X("Behaviours", "sample_id"); bi <- match(b_id, s_id)
+  bi <- match(b_id, s_id)
   first_bad(is.na(bi), br, "unknown_sample", "Behaviours", "sample_id")
-  first_bad(duplicated(b_id), br, "behaviours_rows", "Behaviours", "sample_id")
-  counts <- sapply(api_behaviour_states, function(b) N("Behaviours", b))
-  if (!is.matrix(counts)) counts <- matrix(counts, nrow = length(br), dimnames = list(NULL, api_behaviour_states))
-  for (b in api_behaviour_states) first_bad(!ok_int(counts[, b], 0), br, "count", "Behaviours", b)
   first_bad(rowSums(counts) != samples$cells[bi], br, "behaviour_sum", "Behaviours", NA_character_)
-  samples[api_behaviour_states] <- lapply(api_behaviour_states, function(b) as.integer(counts[match(s_id, b_id), b]))
-
-  # Transitions.
-  tr <- rows_of("Transitions")
-  t_id <- X("Transitions", "sample_id"); t_from <- X("Transitions", "from"); t_to <- X("Transitions", "to")
-  t_count <- N("Transitions", "count")
+  samples[api_behaviour_states] <- lapply(api_behaviour_states, function(b) counts[match(s_id, b_id), b])
   first_bad(is.na(match(t_id, s_id)), tr, "unknown_sample", "Transitions", "sample_id")
-  first_bad(!t_from %in% api_behaviour_states | !t_to %in% api_behaviour_states, tr, "transitions_rows", "Transitions", NA_character_)
-  first_bad(!ok_int(t_count, 0), tr, "count", "Transitions", "count")
   by_sample <- split(seq_along(tr), factor(t_id, levels = s_id))
   expected_from <- rep(api_behaviour_states, each = 5L); expected_to <- rep(api_behaviour_states, times = 5L)
   transitions <- list()
@@ -478,73 +826,79 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
     if (length(i) == 25L) {
       if (!identical(unname(t_from[i]), expected_from) || !identical(unname(t_to[i]), expected_to))
         fail("transitions_rows", "Samples", sr[[k]], "sample_id")
-      transitions[[s_id[[k]]]] <- matrix(as.integer(t_count[i]), 5L, 5L, byrow = TRUE, dimnames = list(api_behaviour_states, api_behaviour_states))
+      # Counts stay doubles: a whole count above 2^31 - 1 is a count, never a missing value (P4SOL-5, P4ASTRA-20).
+      transitions[[s_id[[k]]]] <- matrix(t_count[i], 5L, 5L, byrow = TRUE, dimnames = list(api_behaviour_states, api_behaviour_states))
     }
   }
-
-  # Cells.
-  cr <- rows_of("Cells")
-  c_id <- X("Cells", "sample_id"); ci <- match(c_id, s_id)
-  first_bad(is.na(ci), cr, "unknown_sample", "Cells", "sample_id")
-  c_seq <- N("Cells", "cell_seq")
-  running <- stats::ave(seq_along(cr), factor(c_id, levels = s_id), FUN = seq_along)
-  first_bad(is.na(c_seq) | c_seq != running, cr, "cell_seq", "Cells", "cell_seq")
-  c_behaviour <- X("Cells", "behaviour")
-  first_bad(!c_behaviour %in% api_behaviour_states, cr, "behaviour", "Cells", "behaviour")
-  ux <- N("Cells", "umap_x"); uy <- N("Cells", "umap_y")
-  first_bad(!((empty("Cells", "umap_x") & empty("Cells", "umap_y")) | (!is.na(ux) & !is.na(uy))), cr, "umap", "Cells", "umap_x")
-  measures <- list()
-  for (m in api_behaviour_measures) {
-    first_bad(!(empty("Cells", m) | !is.na(N("Cells", m))), cr, "measure", "Cells", m)
-    measures[[m]] <- N("Cells", m)
+  if (!is.na(cells_check$unknown)) fail("unknown_sample", "Cells", cells_check$unknown, "sample_id")
+  if (!is.na(cells_check$seq)) fail("cell_seq", "Cells", cells_check$seq, "cell_seq")
+  first_bad(cells_check$seen != pmin(samples$cells, cap), sr, "cells_rows", "Samples", "cells")
+  for (b in seq_along(api_behaviour_states)) {
+    n <- cells_check$by[, b]; want <- samples[[api_behaviour_states[[b]]]]
+    first_bad(n > want | (samples$cells <= cap & n != want), sr, "cells_behaviour", "Samples", api_behaviour_states[[b]])
   }
-  for (m in intersect(missing_measures, api_behaviour_measures)) first_bad(!empty("Cells", m), cr, "missing_measure", "Cells", m)
-  per_sample <- table(factor(c_id, levels = s_id))
-  first_bad(as.integer(per_sample) != pmin(samples$cells, cap), sr, "cells_rows", "Samples", "cells")
-  for (b in api_behaviour_states) {
-    n <- as.integer(table(factor(c_id[c_behaviour == b], levels = s_id)))
-    first_bad(n > samples[[b]] | (samples$cells <= cap & n != samples[[b]]), sr, "cells_behaviour", "Samples", b)
-  }
-  if (length(cr) > 1000L * cap) fail("size", "Cells")
-  cell_frame <- data.frame(sample_id = c_id, seq = as.integer(c_seq), behaviour = c_behaviour, x = ux, y = uy, stringsAsFactors = FALSE)
-  cell_frame[api_behaviour_measures] <- measures
-
-  # Background.
-  gr <- rows_of("Background")
-  n_background <- length(gr)
-  if (if (identical(provenance$backgroundStatus, "ok")) n_background < 1L || n_background > 2000L else n_background != 0L)
+  n_background <- background_check$n
+  if (if (identical(provenance$backgroundStatus, "ok")) n_background < 1 || n_background > 2000 else n_background != 0)
     fail("background_rows", "Provenance", match("background_status", api_behaviour_keys) + 1L, "background_status")
-  g_seq <- N("Background", "seq")
-  first_bad(is.na(g_seq) | g_seq != seq_along(gr), gr, "seq", "Background", "seq")
-  g_behaviour <- X("Background", "behaviour")
-  first_bad(!g_behaviour %in% api_behaviour_states, gr, "behaviour", "Background", "behaviour")
-  gx <- N("Background", "umap_x"); gy <- N("Background", "umap_y")
-  first_bad(is.na(gx) | is.na(gy), gr, "umap", "Background", "umap_x")
-  background <- data.frame(behaviour = g_behaviour, x = gx, y = gy, stringsAsFactors = FALSE)
 
   samples$low <- samples$cells < provenance$minCells
-  list(name = name, sha256 = digest::digest(file = path, algo = "sha256"), provenance = provenance, draws = draws,
-    samples = samples, transitions = transitions, cells = cell_frame, background = background)
+  lazy <- new.env(parent = emptyenv())
+  lazy$path <- kept; lazy$sha256 <- sha; lazy$sst <- sst; lazy$pk <- pk
+  reg.finalizer(lazy, function(e) unlink(e$path), onexit = TRUE)
+  done <- TRUE
+  list(name = name, sha256 = sha, provenance = provenance, draws = draws, samples = samples, transitions = transitions,
+    lazy = lazy)
+})
+
+# Whether a workbook is a behaviour workbook by its format probe alone (first sheet Provenance with dataset_kind in A2
+# and behaviour in B2). For files no Admin lookup classified (a staff upload, a stored dataset); a lipid workbook answers
+# FALSE and keeps today's path. The package listing, kinds and part sizes are checked before any part is inflated, and
+# only the workbook part, the shared strings and the first sheet are ever read (P4ASTRA-4, P4ASTRA-5). Never raises.
+api_behaviour_probe <- function(path) tryCatch(api_behaviour_quiet({
+  o <- api_behaviour_open(path)
+  if (!identical(o$first_name, "Provenance") || is.na(o$first_part)) return(FALSE)
+  keep <- api_behaviour_collect()
+  api_behaviour_sheet(path, o$pk, o$first_part, 2L, api_behaviour_sst(path, o$pk), api_behaviour_row_caps[["Provenance"]], keep$consume)
+  x <- keep$table(2L)
+  i <- match(2, x$rows)
+  !is.na(i) && identical(x$txt[i, 1L], "dataset_kind") && identical(x$txt[i, 2L], "behaviour")
+}), error = function(e) FALSE)
+
+# ----------------------------------------------------------------------------------- Cells and Background, loaded lazily
+# Decision G3: the two large sheets are read only when a cell route first needs them, from the reader's own copy of the
+# workbook (its sha256 checked again), and kept as typed columns for the session's life.
+api_behaviour_lazy <- function(d, sheet) {
+  lazy <- d$lazy
+  if (is.null(lazy)) return(d[[tolower(sheet)]])   # data built without the reader (never in the API)
+  if (!is.null(lazy[[sheet]])) return(lazy[[sheet]])
+  api_behaviour_quiet({
+    if (!file.exists(lazy$path) || !identical(digest::digest(file = lazy$path, algo = "sha256"), lazy$sha256))
+      api_behaviour_fail("dataset_unavailable", "The behaviour dataset of this session can no longer be read.")
+    width <- length(api_behaviour_headers[[sheet]])
+    part <- sprintf("xl/worksheets/sheet%d.xml", match(sheet, api_behaviour_sheets))
+    e <- new.env(parent = emptyenv()); e$num <- list(); e$txt <- list()
+    text_columns <- which(api_behaviour_headers[[sheet]] %in% c("sample_id", "behaviour"))
+    consume <- function(N, X, rows) {
+      k <- length(e$num) + 1L
+      e$num[[k]] <- N[, -text_columns, drop = FALSE]; e$txt[[k]] <- X[, text_columns, drop = FALSE]
+    }
+    api_behaviour_sheet(lazy$path, lazy$pk, part, width, lazy$sst, api_behaviour_row_caps[[sheet]], consume)
+    num <- if (length(e$num)) do.call(rbind, e$num) else matrix(NA_real_, 0L, width - length(text_columns))
+    txt <- if (length(e$txt)) do.call(rbind, e$txt) else matrix(NA_character_, 0L, length(text_columns))
+    rm(list = c("num", "txt"), envir = e)
+    out <- if (identical(sheet, "Cells")) {
+      frame <- data.frame(sample_id = txt[, 1L], seq = num[, 1L], behaviour = txt[, 2L], x = num[, 2L], y = num[, 3L],
+        stringsAsFactors = FALSE)
+      frame[api_behaviour_measures] <- lapply(seq_along(api_behaviour_measures), function(j) num[, j + 3L])
+      frame
+    } else data.frame(behaviour = txt[, 1L], x = num[, 2L], y = num[, 3L], stringsAsFactors = FALSE)
+    lazy[[sheet]] <- out
+    out
+  })
 }
-
-# Whether a workbook is a behaviour workbook by its format probe alone (first sheet Provenance with dataset_kind in A2).
-# For files that no Admin lookup classified (a staff upload, a stored dataset); a lipid workbook (first sheet
-# Abundance) answers FALSE and keeps today's path. Never raises.
-api_behaviour_probe <- function(path) tryCatch({
-  entries <- zip::zip_list(path)$filename
-  if (!all(c("xl/workbook.xml", "xl/worksheets/sheet1.xml") %in% entries)) return(FALSE)
-  stage <- tempfile("behaviour-probe-"); dir.create(stage); on.exit(unlink(stage, recursive = TRUE))
-  zip::unzip(path, files = intersect(c("xl/workbook.xml", "xl/sharedStrings.xml", "xl/worksheets/sheet1.xml"), entries), exdir = stage)
-  book <- xml2::read_xml(file.path(stage, "xl/workbook.xml"))
-  first <- xml2::xml_attr(xml2::xml_find_first(book, "/d1:workbook/d1:sheets/d1:sheet", api_behaviour_ns), "name")
-  if (!identical(first, "Provenance")) return(FALSE)
-  sst <- if (file.exists(file.path(stage, "xl/sharedStrings.xml"))) xml2::xml_text(xml2::xml_find_first(
-    xml2::xml_find_all(xml2::read_xml(file.path(stage, "xl/sharedStrings.xml")), "/d1:sst/d1:si", api_behaviour_ns), "d1:t", api_behaviour_ns)) else character()
-  x <- api_behaviour_sheet_cells(file.path(stage, "xl/worksheets/sheet1.xml"), sst, integer(), 2L)
-  nrow(x$txt) >= 2L && identical(x$txt[2L, 1L], "dataset_kind") && identical(x$txt[2L, 2L], "behaviour")
-}, error = function(e) FALSE)
-
-
-# The Cells and Background sheets, loaded lazily (decision G3): the rows of one sample, and the background.
-api_behaviour_cells_of <- function(d, sample_id) d$cells[d$cells$sample_id == sample_id, , drop = FALSE]
-api_behaviour_background_of <- function(d) d$background
+# The Cells and Background sheets of a session's dataset: the rows of one sample, and the background.
+api_behaviour_cells_of <- function(d, sample_id) {
+  cells <- api_behaviour_lazy(d, "Cells")
+  cells[cells$sample_id == sample_id, , drop = FALSE]
+}
+api_behaviour_background_of <- function(d) api_behaviour_lazy(d, "Background")
