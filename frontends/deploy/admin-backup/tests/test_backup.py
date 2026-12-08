@@ -121,6 +121,31 @@ class Offsite(Folders):
         self.assertEqual(backup.unwrap(wrapped.read_bytes(), self.private_pem), key)
         self.assertFalse(any(p.name.endswith('.partial') for p in target.rglob('*')))
 
+    def test_a_rename_refused_for_a_moment_by_a_network_share_is_retried(self):
+        # The lab's NAS refused some folder renames right after the files were written (Permission denied), then took them.
+        name = daily(7, 1)[0]; self.make_backup(name)
+        target = Path(self.tmp.name)/'share'/'admin-backups'; target.parent.mkdir()
+        real, refused = Path.rename, []
+        def flaky(src, dst):
+            if src.name.endswith('.partial') and len(refused) < 2:
+                refused.append(src.name); raise PermissionError(13, 'Permission denied')
+            return real(src, dst)
+        with mock.patch.dict(os.environ, {'ADMIN_BACKUP_TARGETS': str(target)}), mock.patch.object(Path, 'rename', flaky), \
+             mock.patch.object(backup.time, 'sleep') as slept:
+            self.quiet(backup.offsite, self.root)
+        self.assertEqual(len(refused), 2)
+        self.assertEqual(slept.call_count, 2)
+        self.assertEqual(backup.complete(target/'nightly'), [name])
+
+    def test_a_rename_that_stays_refused_fails_the_target(self):
+        name = daily(7, 1)[0]; self.make_backup(name)
+        target = Path(self.tmp.name)/'share'/'admin-backups'; target.parent.mkdir()
+        def refuse(src, dst): raise PermissionError(13, 'Permission denied')
+        with mock.patch.dict(os.environ, {'ADMIN_BACKUP_TARGETS': str(target)}), mock.patch.object(Path, 'rename', refuse), \
+             mock.patch.object(backup.time, 'sleep'), self.assertRaises(SystemExit):
+            self.quiet(backup.offsite, self.root)
+        self.assertEqual(backup.complete(target/'nightly'), [])
+
     def test_a_copy_that_does_not_match_its_sha256_is_never_marked_complete(self):
         name = daily(7, 1)[0]; self.make_backup(name)
         (self.root/'backups'/name/'manifest.json').write_text(json.dumps({'encrypted_sha256': '0' * 64}))
