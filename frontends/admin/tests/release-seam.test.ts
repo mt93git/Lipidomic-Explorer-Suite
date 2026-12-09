@@ -347,7 +347,7 @@ describe("live seam: the release contract through rpc and storage", () => {
     expect(rpc.mock.calls.map(([name]) => name)).toEqual(["assign_client_pseudonyms", "build_dataset", "record_dataset_counts"]);
     const [full, analysis, companion] = uploads;
     // The server's record of the three files it built, stored and read back, made before build_dataset (which requires it).
-    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-admin", orderId: "order-uuid", version: 1, sha256: sha(full.bytes), analysisSha256: sha(analysis.bytes), companionSha256: sha(companion.bytes), pseudonyms: ["PX-07", "PX-04"] });
+    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-admin", orderId: "order-uuid", version: 1, sha256: sha(full.bytes), analysisSha256: sha(analysis.bytes), companionSha256: sha(companion.bytes), pseudonyms: ["PX-07", "PX-04"], resultFileId: "rf-uuid" });
     expect(vi.mocked(recordCheckedWorkbook).mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[1]);
     for (const file of [full, analysis]) {
       expect(await sheetRows(file.bytes, "Metadata")).toEqual([
@@ -376,6 +376,39 @@ describe("live seam: the release contract through rpc and storage", () => {
     // A refusal of the function (not lab staff) is worded like the others.
     rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => name === "assign_client_pseudonyms" ? { data: null, error: { code: "42501", message: "permission denied for function assign_client_pseudonyms" } } : databaseBuild(name, args));
     await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow("You do not have permission to do this.");
+  });
+  // Round 1 of the review of 0072 (0073), ASTR6: the server's check names the results file the files were built from.
+  it("records its check for the accepted results file it built from", async () => {
+    rpc.mockImplementation(databaseBuild);
+    expect(await buildDataset({ orderId: "order-uuid" })).toEqual({ datasetId: "ds-v1", version: 1 });
+    expect(recordCheckedWorkbook).toHaveBeenCalledWith(expect.objectContaining({ orderId: "order-uuid", resultFileId: "rf-uuid" }));
+  });
+  // ASTR14: the results files are read page by page, so many superseded files of one order (re-runs) never push another
+  // order's only accepted file past PostgREST's max-rows.
+  it("lists every order with an accepted file even when re-runs pass the row cap", async () => {
+    tables.order.push({ id: "order-2", code: "ORD049", title: "Second synthetic order", stage: "processed", client_id: "client-uuid", archived_at: null, order_number: 49 });
+    for (const n of [1, 2, 3]) tables.result_file.unshift({ ...tables.result_file[0], id: `rf-old-${n}`, status: "superseded", accepted_at: `2026-11-0${n}T15:00:00Z`, created_at: `2026-11-0${n}T15:00:00Z` });
+    tables.result_file.push({ ...tables.result_file[0], id: "rf-2", order_id: "order-2", status: "accepted", accepted_at: "2026-10-01T15:00:00Z", created_at: "2026-10-01T15:00:00Z" });
+    const capped = fakePostgrest(tables, {}, { maxRows: 2 });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: capped.from }), storage } as never);
+    const listed = await listReleaseOrders();
+    expect(listed.map(order => [order.code, order.resultFileId, order.acceptedFiles])).toEqual([["ORD048", "rf-uuid", 4], ["ORD049", "rf-2", 1]]);
+  });
+  // Round 2 (0074), ASTR14: the orders and their versions are read page by page too: with more orders and versions
+  // than the row cap (here 2), the last order and every version are still listed.
+  it("lists every order and every version when both pass the row cap", async () => {
+    rpc.mockImplementation(databaseBuild);
+    for (const n of [49, 50, 51]) {
+      tables.order.push({ id: `order-${n}`, code: `ORD0${n}`, title: "Synthetic order", stage: "processed", client_id: "client-uuid", archived_at: null, order_number: n });
+      tables.result_file.push({ ...tables.result_file[0], id: `rf-${n}`, order_id: `order-${n}`, status: "accepted", accepted_at: "2026-10-01T15:00:00Z", created_at: "2026-10-01T15:00:00Z" });
+    }
+    for (const version of [1, 2, 3]) tables.dataset.push({ id: `ds-${version}`, order_id: "order-uuid", client_id: "client-uuid", result_file_id: "rf-uuid", version, status: "built",
+      storage_path: `x${version}`, sha256: "a".repeat(64), analysis_sha256: "b".repeat(64), companion_sha256: "c".repeat(64), created_at: `2026-11-0${version}T12:00:00Z` });
+    const capped = fakePostgrest(tables, {}, { maxRows: 2 });
+    vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: capped.from }), storage } as never);
+    const listed = await listReleaseOrders();
+    expect(listed.map(order => [order.code, order.resultFileId])).toEqual([["ORD048", "rf-uuid"], ["ORD049", "rf-49"], ["ORD050", "rf-50"], ["ORD051", "rf-51"]]);
+    expect(listed[0].versions.map(version => version.version)).toEqual([1, 2, 3]);
   });
   // Review of 2026-12-05, finding 5: the order's samples and their visits are read page by page by a stable key, so an
   // order larger than PostgREST's max-rows (here 2) loses no sample.

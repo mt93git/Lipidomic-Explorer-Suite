@@ -72,6 +72,7 @@ function toOrder(row: OrderRow): QcOrder {
   return {
     id: row.id, code: row.code, clientId: row.client_id, clientName: client?.name ?? "Client", title: row.title ?? "", stage: stageFromDb(row.stage),
     resultFile: file ? { sha256: file.sha256, acceptedAt: file.accepted_at } : null,
+    acceptedFiles: liveRows(row.result_file).filter(item => item.status === "accepted" || item.status === "superseded").length,
     sampleCount: samples.length, exclusionCount: samples.filter(liveExclusion).length,
   };
 }
@@ -135,6 +136,7 @@ function demoOrder(order: Order, state: DemoState): QcOrder {
     id: order.code, code: order.code, clientId: order.clientId, clientName: clientName(order.clientId), title: order.description, stage: order.stage,
     // An example order at Processed stands for an accepted example file whose digest the demo does not keep.
     resultFile: result ? { sha256: result.sha256, acceptedAt: result.acceptedAt } : { sha256: "", acceptedAt: null },
+    acceptedFiles: (state.results ?? []).filter(item => item.orderCode === order.code).length,
     sampleCount: demoOrderSamples(order, state).length, exclusionCount: liveDemoExclusions(state, order.code).length,
   };
 }

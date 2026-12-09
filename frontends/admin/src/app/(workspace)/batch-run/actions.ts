@@ -2,7 +2,7 @@
 
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { BATCH_NAME } from "@/lib/batch-run";
-import { DataError, getBatch, markBatchAcquired, markBatchExported, recordInjectionStatuses } from "@/lib/data/batches";
+import { archiveBatch, DataError, getBatch, markBatchAcquired, markBatchExported, recordInjectionStatuses, requeueInjection } from "@/lib/data/batches";
 import { injectionStatuses, parseStatusPaste, type InjectionStatus } from "@/lib/visual-map";
 import { getAppSession } from "@/lib/session";
 
@@ -10,7 +10,7 @@ export type BatchActionState = { error?: string };
 
 // Mark exported / Mark acquired: the batch name comes from the page's hidden field and is checked again; the data
 // seam reads the saved sequence itself (the hash is never taken from the browser) and the database enforces the order.
-async function run(form: FormData, work: (name: string) => Promise<void>, done: string | (() => string)): Promise<BatchActionState> {
+async function run(form: FormData, work: (name: string) => Promise<void>, done: string | (() => string), to?: (name: string) => string): Promise<BatchActionState> {
   const session = await getAppSession();
   if (!session) return redirectAfterAction("/sign-in");
   if (session.view !== "staff") return redirectAfterAction("/client/home");
@@ -22,7 +22,7 @@ async function run(form: FormData, work: (name: string) => Promise<void>, done: 
     if (error instanceof DataError) return { error: error.message };
     throw error;
   }
-  return redirectAfterAction(`/batch-run/${name}?${typeof done === "string" ? `${done}=1` : done()}`);
+  return redirectAfterAction(to ? to(name) : `/batch-run/${name}?${typeof done === "string" ? `${done}=1` : done()}`);
 }
 
 export async function markExportedAction(_previous: BatchActionState, form: FormData): Promise<BatchActionState> {
@@ -54,4 +54,17 @@ export async function setInjectionStatusAction(_previous: BatchActionState, form
     if (!injectionStatuses.includes(status)) throw new DataError("Choose a status.");
     changed = await recordInjectionStatuses(name, [{ sample_name: sampleName, status }]);
   }, () => `status=${changed}#monitor`);
+}
+
+// Archive batch (0072, risk 19): a reason is required; the batch leaves the list and its samples can be batched again.
+export async function archiveBatchAction(_previous: BatchActionState, form: FormData): Promise<BatchActionState> {
+  return run(form, name => archiveBatch(name, String(form.get("reason") ?? "")), "archived", name => `/batch-run?archived=${name}`);
+}
+// Re-queue sample (0072, risk 19): a failed sample injection releases its sample to the batch builder.
+export async function requeueSampleAction(_previous: BatchActionState, form: FormData): Promise<BatchActionState> {
+  return run(form, async name => {
+    const sampleName = String(form.get("injection") ?? "");
+    if (!sampleName) throw new DataError("Choose a failed injection.");
+    await requeueInjection(name, sampleName);
+  }, "requeued");
 }

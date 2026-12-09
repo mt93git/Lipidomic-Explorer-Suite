@@ -293,3 +293,23 @@ describe("shared running batch", () => {
     expect(injections.find(row => row.sample_name === rows.find(r => r.status === "failed")!.sample_name)?.sample_type).toBe("Unknown");
   });
 });
+
+// Round 2 of the review of 0072 (0074). ASTR1: the six-argument accept_result_file is gone; the seed accepts a TXT as
+// the app does (upload, the server's review with the service key naming the person and the batch, then
+// accept_result_review with the person's token). ASTR19: the reset archives a batch only through admin.archive_batch
+// (the database refuses a direct PATCH) and keeps a batch with accepted results. The seed talks to a live stack only,
+// so its source is read here.
+describe("round 2 of the review of 0072 (0074)", () => {
+  const seed = readFileSync(join(root, "e2e/live/demo-seed.mjs"), "utf8");
+  const plan = readFileSync(join(root, "e2e/live/demo-plan.mjs"), "utf8");
+  it("ASTR1: results go through record_result_review (service key, person, batch) and accept_result_review", () => {
+    expect(seed).not.toMatch(/accept_result_file/);
+    expect(plan).not.toMatch(/accept_result_file/);
+    expect(seed).toMatch(/kit\.rest\("rpc\/record_result_review"[\s\S]{0,400}p_user: as\.staff\.userId[\s\S]{0,200}p_batch_id: batch\.id/);
+    expect(seed).toMatch(/rpc\(as\.staff, "accept_result_review", \{ p_review_id:/);
+  });
+  it("ASTR19: the reset archives batches through archive_batch only, never by PATCH", () => {
+    expect(seed).not.toMatch(/archive\(`(batch|batch_version|injection)\?/);
+    expect(seed).toMatch(/archiveRunBatches\(batchIds,[\s\S]{0,200}rpc\(as\.staff, "archive_batch", \{ p_batch_id: id, p_reason: RESET_REASON \}\)/);
+  });
+});

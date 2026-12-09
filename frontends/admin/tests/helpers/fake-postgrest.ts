@@ -46,7 +46,7 @@ class Query implements PromiseLike<Result> {
   contains(column: string, values: unknown[]) { return this.where(column, found => Array.isArray(found) && values.every(value => found.includes(value))); }
   gte(column: string, value: string | number) { return this.where(column, found => found !== null && found !== undefined && (found as string | number) >= value); }
   gt(column: string, value: string | number) { return this.where(column, found => found !== null && found !== undefined && (found as string | number) > value); }
-  // or("day.is.null,received_on.gte.2099-03-03"): one of the simple clauses (is.null, eq, gte) holds; any other clause
+  // or("day.is.null,received_on.gte.2099-03-03"): one of the simple clauses (is.null, not.is.null, eq, gte) holds; any other clause
   // (and(...), ->> paths) matches nothing here.
   or(expression: string) {
     const clauses: string[] = [];
@@ -57,11 +57,12 @@ class Query implements PromiseLike<Result> {
       else if (char === ")") depth--;
       else if ((char === "," && depth === 0) || i === expression.length) { clauses.push(expression.slice(start, i)); start = i + 1; }
     }
-    const tests = clauses.map(clause => /^(\w+)\.(is|eq|gte)\.(.*)$/.exec(clause)).map(match => (row: Row) => {
+    const tests = clauses.map(clause => /^(\w+)\.(not\.is|is|eq|gte)\.(.*)$/.exec(clause)).map(match => (row: Row) => {
       if (!match) return false;
       const [, column, operator, value] = match;
       const found = nil(row[column]);
       if (operator === "is") return value === "null" && found === null;
+      if (operator === "not.is") return value === "null" && found !== null;
       if (operator === "eq") return found !== null && String(found) === value;
       return found !== null && String(found) >= value;
     });

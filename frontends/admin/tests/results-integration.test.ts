@@ -41,7 +41,8 @@ describe("demo results boundary", () => {
     const review = await parseResultFile(form);
     await expect(acceptResultFile(review.id, " ")).rejects.toThrow("reason");
     expect(await acceptResultFile(review.id, "Reviewed synthetic blank")).toMatchObject({ code: "ORD041", stage: "Processed" });
-    expect((await listResultOrders()).some(order => order.id === "ORD041")).toBe(false);
+    // 0073 (review of 0072, ASTR4): a Processed order is still offered, for a second file before QC.
+    expect((await listResultOrders()).find(order => order.id === "ORD041")).toMatchObject({ stage: "processed" });
     expect(await stageOf("ORD041")).toBe(7); // the pipeline reads the same progress: Processed
     await expect(acceptResultFile(review.id, "Again")).rejects.toThrow("already accepted");
     expect((await getNameDictionary()).analytes.length).toBe(39); // 33 lipids and 6 internal standards
@@ -70,7 +71,7 @@ describe("demo results boundary", () => {
 
     const review = await parseResultFile(upload("ORD042", source));
     expect(await acceptResultFile(review.id, "")).toMatchObject({ code: "ORD042", stage: "Processed" });
-    expect((await listResultOrders()).map(order => order.code)).not.toContain("ORD042");
+    expect((await listResultOrders()).find(order => order.code === "ORD042")).toMatchObject({ stage: "processed" }); // 0073, ASTR4
     expect((await listRegistryOrders()).map(order => order.code)).not.toContain("ORD042");
     const pipeline = (await listOrders()).find(order => order.code === "ORD042");
     expect(pipeline?.stage).toBe(7);

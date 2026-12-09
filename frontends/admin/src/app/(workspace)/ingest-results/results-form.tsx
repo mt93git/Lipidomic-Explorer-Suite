@@ -3,10 +3,9 @@ import { useId, useState, useTransition } from "react";
 import Link from "@/components/app-link";
 import { FormAlert } from "@/components/error-summary";
 import { Waiting } from "@/components/waiting";
-import type { ResultOrder } from "@/lib/data/results";
 import type { ResultsSummary } from "@/lib/results";
 import { canAcceptResults } from "@/lib/results-gate";
-import { diffCounts, fileCheckRows, openStops, statTiles, type CheckStatus, type ResultCounts } from "@/lib/ingest-review";
+import { diffCounts, fileCheckRows, openStops, resultChoice, statTiles, type CheckStatus, type ResultCounts, type ResultOrder } from "@/lib/ingest-review";
 import { acceptUpload, compareUpload, parseUpload } from "./actions";
 import styles from "./results.module.css";
 
@@ -18,9 +17,9 @@ const Status = ({ status }: { status: CheckStatus }) => <span className={styles.
 // Upload, parse, review, accept (prototype a12). After Parse file the page shows the five tiles, the file check
 // and the detected lipids per sample; Accept stays disabled while a stop check is open (an override reason closes
 // it, as before). After acceptance the parse review stays as the record of what was accepted.
-export function ResultsForm({ orders }: { orders: ResultOrder[] }) {
+export function ResultsForm({ orders, initialReview }: { orders: ResultOrder[]; initialReview?: Review }) {
   const id = useId();
-  const [review, setReview] = useState<Review>();
+  const [review, setReview] = useState<Review | undefined>(initialReview);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [accepted, setAccepted] = useState("");
@@ -82,8 +81,8 @@ export function ResultsForm({ orders }: { orders: ResultOrder[] }) {
         <h2>Upload results TXT</h2>
         <div className="field">
           <label className="field-label" htmlFor={`${id}-order`}>Order</label>
-          <select id={`${id}-order`} name="orderId" required disabled={pending}><option value="">Choose an order</option>{orders.map(order => <option key={order.id} value={order.id}>{order.code} · {order.stage}</option>)}</select>
-          <small className="field-hint">{orders.length ? "Only acquired or registered orders are listed." : "No acquired or registered orders are available."}</small>
+          <select id={`${id}-order`} name="orderId" required disabled={pending}><option value="">Choose an order</option>{orders.map(order => <option key={resultChoice(order)} value={resultChoice(order)}>{order.code} · {order.stage}{order.batchName ? ` · ${order.batchName}` : ""}</option>)}</select>
+          <small className="field-hint">{orders.length ? "Registered, acquired and processed orders are listed (a processed order takes a second file until QC). An order in two batches is listed once per batch: choose the batch the file came from." : "No registered, acquired or processed orders are available."}</small>
         </div>
         <div className="field">
           <label className="field-label" htmlFor={`${id}-file`}>SCIEX OS results TXT</label>

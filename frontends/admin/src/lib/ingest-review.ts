@@ -144,3 +144,10 @@ function splitRow(line: string): string[] {
   // Export names are kept exactly as written (they must match the SCIEX export); only the clean name is trimmed.
   return cells;
 }
+
+// What the Ingest results form sends for an order (0073, review of 0072 ASTR5): the order id, or "<order id>:<batch id>"
+// when the order is in more than one batch and the TXT names its batch (data/results.ts listResultOrders sets value).
+// value: what the form sends (the order id, or "<order id>:<batch id>" when the order is in a batch: the TXT names its
+// batch, 0073/0074 ASTR5); batchName: the batch the TXT comes from, when the order has one.
+export type ResultOrder = { id: string; code: string; client_id: string; stage: string; value?: string; batchId?: string; batchName?: string };
+export const resultChoice = (order: { id: string; value?: string }) => order.value ?? order.id;

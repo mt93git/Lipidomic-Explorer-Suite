@@ -141,3 +141,16 @@ test("live: the Atlas marks could not be read: the list is still offered, unflag
   // The save action checks the plan against listBuilderSamples, which does not depend on the marks.
   expect((await listBuilderSamples()).map(item => item.code)).toEqual(OFFERED);
 });
+
+// Risk 19 (0072): a held sample is listed with the name of the batch holding it; a re-queued injection holds nothing.
+test("live: held samples come back with their batch's name; a re-queued failed injection frees its sample", async () => {
+  extraSamples = [sample("ORD705-S001", "acquired", "a705-1"), sample("ORD705-S002", "acquired", "a705-2")];
+  extraInjections = [
+    { aliquot_id: "a705-1", requeued_at: "2026-12-08T10:00:00Z", batch_version: { archived_at: null, batch: { name: "B2026-705", status: "acquired", archived_at: null } } },
+    { aliquot_id: "a705-2", requeued_at: null, batch_version: { archived_at: null, batch: { name: "B2026-705", status: "acquired", archived_at: null } } },
+  ];
+  const { samples: free, held } = await listBuilderChoices();
+  expect(free.map(item => item.code)).toContain("ORD705-S001");
+  expect(held.filter(item => item.orderCode === "ORD705").map(item => [item.code, item.heldBy])).toEqual([["ORD705-S002", "B2026-705"]]);
+  expect(held.map(item => item.code)).toEqual(expect.arrayContaining(["ORD696-S001", "ORD697-S001", "ORD701-S001"]));
+});

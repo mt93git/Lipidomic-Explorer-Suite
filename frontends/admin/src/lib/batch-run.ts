@@ -10,12 +10,22 @@ export const batchStatusLabel = (status: string) => batchStatusLabels[status as 
 
 // One row of the saved sequence, with the sample it belongs to (controls have none). sample_name is the sample code;
 // FullName is not stored on the injection, it is read from the registry sample for the bench sheet (null for controls).
-export type BatchInjection = Injection & { sampleCode: string | null; orderCode: string | null; status: string; clientName?: string | null };
+// requeued (0072): a failed injection whose sample was released to be batched again.
+export type BatchInjection = Injection & { sampleCode: string | null; orderCode: string | null; status: string; clientName?: string | null; requeued?: boolean };
 export type BatchDetail = {
   id: string; name: string; status: BatchStatus; panel: string; version: number; createdAt: string;
   exportedAt: string | null; exportedBy: string | null; sequenceSha256: string | null;
   rules: unknown; injections: BatchInjection[]; orderCodes: string[];
+  // A results file was accepted for the batch (0072's archive_batch then refuses): the page does not offer Archive.
+  acceptedResults?: boolean;
 };
+// The orders an acquisition is about: those with a sample injection in the batch that was not re-queued (an order whose
+// only sample was re-queued is not acquired by this batch; 0072's advance_batch_orders leaves it out too).
+export const acquiredOrderCodes = (batch: Pick<BatchDetail, "injections">): string[] =>
+  [...new Set(batch.injections.flatMap(row => row.orderCode && row.sample_type === "Unknown" && !row.requeued ? [row.orderCode] : []))].sort();
+// Archive batch is offered while the batch can still be archived: not processed or later, and no results file accepted.
+export const canArchiveBatch = (batch: Pick<BatchDetail, "status" | "acceptedResults">): boolean =>
+  (batch.status === "planned" || batch.status === "sequence_exported" || batch.status === "acquired") && !batch.acceptedResults;
 export type BatchSummary = { name: string; status: BatchStatus; panel: string; createdAt: string; injectionCount: number };
 
 export type BatchFile = "sequence" | "bench-sheet";

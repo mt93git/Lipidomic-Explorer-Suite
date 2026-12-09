@@ -39,7 +39,10 @@ function stack(overrides: Record<string, Answer> = {}) {
       ? [{ batch_version_id: "v1" }, { batch_version_id: "v1" }, { batch_version_id: "v1" }]
       : [{ aliquot_id: null }, { aliquot_id: "a2" }, { aliquot_id: "a3" }, { aliquot_id: "a1" }, { aliquot_id: null }]),
     "GET /rest/v1/batch_version": (url: URL) => json(url.searchParams.has("id") ? [{ batch_id: "batch-uuid" }] : [{ id: "v1" }]),
-    "PATCH /rest/v1/injection": [], "PATCH /rest/v1/batch_version": [], "PATCH /rest/v1/batch": [], "PATCH /rest/v1/aliquot": [],
+    // v1 was released: a results file was accepted for the batch, so 0074 keeps it (ASTR19).
+    "GET /rest/v1/result_file": [{ batch_id: "batch-uuid" }],
+    "POST /rest/v1/rpc/archive_batch": null,
+    "PATCH /rest/v1/aliquot": [],
     "PATCH /rest/v1/order": [{ id: "order-uuid", archived_at: "2026-11-10" }],
     ...overrides,
   };
@@ -59,7 +62,7 @@ const calls = (fetch: ReturnType<typeof stack>) => fetch.mock.calls.map(([url, i
 const marker = () => JSON.parse(readFileSync(file, "utf8")).orderTitle;
 
 describe("pilot teardown", () => {
-  it("withdraws the release, archives the batch, its versions and injections, the aliquots and last the order, with a persona token", async () => {
+  it("withdraws the release, keeps the batch whose results were accepted, archives the aliquots and last the order, with a persona token", async () => {
     const fetch = stack();
     await teardown();
     expect(calls(fetch)).toEqual([
@@ -73,9 +76,7 @@ describe("pilot teardown", () => {
       "GET /batch_version?select=batch_id&id=in.(v1)",
       "GET /batch_version?select=id,exported_at&batch_id=in.(batch-uuid)",
       "GET /injection?select=aliquot_id&batch_version_id=in.(v1)",
-      "PATCH /injection?batch_version_id=in.(v1)&archived_at=is.null",
-      "PATCH /batch_version?batch_id=in.(batch-uuid)&archived_at=is.null",
-      "PATCH /batch?id=in.(batch-uuid)&archived_at=is.null",
+      "GET /result_file?select=batch_id&batch_id=in.(batch-uuid)&or=(accepted_at.not.is.null,status.in.(accepted,superseded))",
       "PATCH /aliquot?id=in.(a1,a2,a3)&archived_at=is.null",
       "PATCH /order?id=in.(order-uuid)&archived_at=is.null",
     ]);
@@ -99,15 +100,18 @@ describe("pilot teardown", () => {
     expect(marker()).toBeUndefined();
   });
 
-  it("leaves the injections of an exported version to the version's archive (they are frozen)", async () => {
-    const fetch = stack({ "GET /rest/v1/batch_version": (url: URL) => json(url.searchParams.has("id") ? [{ batch_id: "batch-uuid" }] : [{ id: "v1", exported_at: "2026-11-10" }]) });
+  // Round 2 of the review of 0072 (0074, ASTR19): a batch is archived only through admin.archive_batch (one call, all or
+  // nothing; the database refuses a direct PATCH), never its versions or injections one by one.
+  it("archives a batch with no accepted results through archive_batch only", async () => {
+    const fetch = stack({ "GET /rest/v1/result_file": [], "GET /rest/v1/dataset": [] });
     await teardown();
-    expect(calls(fetch).filter(call => call.startsWith("PATCH"))).toEqual([
-      "PATCH /batch_version?batch_id=in.(batch-uuid)&archived_at=is.null",
-      "PATCH /batch?id=in.(batch-uuid)&archived_at=is.null",
+    expect(calls(fetch).filter(call => call.startsWith("PATCH") || call.startsWith("POST /rpc"))).toEqual([
+      "POST /rpc/archive_batch",
       "PATCH /aliquot?id=in.(a1,a2,a3)&archived_at=is.null",
       "PATCH /order?id=in.(order-uuid)&archived_at=is.null",
     ]);
+    const call = fetch.mock.calls.find(([url]) => String(url).endsWith("/rpc/archive_batch"))!;
+    expect(JSON.parse(String(call[1]!.body))).toEqual({ p_batch_id: "batch-uuid", p_reason: REASON });
   });
 
   it("finds a batch whose injections an earlier attempt archived (the lookups do not filter on archived_at)", async () => {
@@ -169,8 +173,8 @@ describe("pilot teardown", () => {
     expect(marker()).toBe(TITLE);
   });
 
-  it.each(["POST /rest/v1/rpc/withdraw_dataset", "PATCH /rest/v1/batch", "PATCH /rest/v1/aliquot"])("reports a refused %s, leaves the order live and keeps the marker", async step => {
-    const fetch = stack({ [step]: () => json({ message: "refused" }, 403) });
+  it.each(["POST /rest/v1/rpc/withdraw_dataset", "POST /rest/v1/rpc/archive_batch", "PATCH /rest/v1/aliquot"])("reports a refused %s, leaves the order live and keeps the marker", async step => {
+    const fetch = stack({ "GET /rest/v1/result_file": [], [step]: () => json({ message: "refused" }, 403) });
     await expect(teardown()).rejects.toThrow(/403/);
     expect(calls(fetch).some(call => call.startsWith("PATCH /order"))).toBe(false);
     expect(marker()).toBe(TITLE);

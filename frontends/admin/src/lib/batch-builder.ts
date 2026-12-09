@@ -9,6 +9,8 @@ import { buildBatch, type Injection, type ValidationMessage } from "./batch";
 // The engine names an Unknown injection by `code`; `fullName` (client-written) only travels along for the bench sheet.
 // atlas: also marked for the Behaviour Atlas (risk 30): shown as a warning only, it never changes the plan.
 export type BuilderSample = { id: string; code: string; fullName: string; orderCode: string; clientId: string; clientName: string; atlas?: boolean };
+// A sample of a batchable order that a live batch holds (risk 19): listed with the batch's name, never selectable.
+export type HeldSample = BuilderSample & { heldBy: string };
 export type PlateOrder = "column-major" | "row-major";
 
 export type BuilderValues = {

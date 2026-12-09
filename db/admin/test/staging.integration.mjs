@@ -82,11 +82,38 @@ async function recordChecked(user, args) {
     headers: { apikey: env.SERVICE_KEY, Authorization: `Bearer ${env.SERVICE_KEY}`, 'Content-Profile': 'admin', 'Accept-Profile': 'admin', 'Content-Type': 'application/json' },
     body: JSON.stringify({ p_user: user.id, p_order_id: args.p_order_id ?? null, p_study_id: null, p_version: args.p_expected_version,
       p_sha256: args.p_sha256, p_analysis_sha256: args.p_analysis_sha256, p_companion_sha256: args.p_companion_sha256,
-      p_pseudonyms: args.pseudonyms ?? [] }), // 0059: the pseudonyms the files carry (none in this run's synthetic files)
+      p_pseudonyms: args.pseudonyms ?? [], // 0059: the pseudonyms the files carry (none in this run's synthetic files)
+      p_result_file_id: args.p_result_file_id ?? null }), // 0073: the results file the files were built from (build_dataset's)
   });
   if (!res.ok) throw new Error(`record_checked_workbook: ${res.status} ${await res.text()}`);
 }
 const checkedBuild = async (token, user, args) => { await recordChecked(user, args); return rpc(token, 'build_dataset', args); };
+
+// 0074 (review of 0073, ASTR1): a results file is accepted only through the checked path, as the app does it
+// (frontends/admin data/results.ts): the person uploads the TXT to a reserved path of its order, the Admin server records
+// the review with the stack's service key (the SHA-256 and checks it computed from those bytes, the batch shown), and the
+// person accepts it with their own token. An order this run created but did not register is set to Registered first,
+// as the database owner (setup only).
+async function acceptChecked(token, user, order, summary = { analytes: 3, checks: [] }) {
+  if (!order?.id) return { ok: false, status: 0, body: 'no order' };
+  sql(`update admin."order" set stage = 'registered' where id = '${order.id}' and stage in ('request', 'received');`);
+  const bytes = Buffer.from(`Sample Name\tComponent Name\tArea\n${run}_${order.code}\tSynthetic lipid 1\t1000\n`);
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  const path = `${order.client_id}/${order.code}/${randomUUID()}/${randomUUID()}-${sha}.txt`;
+  const up = await fetch(`http://127.0.0.1:${env.STORAGE_PORT}/object/admin-files/${path}`, {
+    method: 'POST', body: bytes, headers: { apikey: env.ANON_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' },
+  });
+  if (!up.ok) return { ok: false, status: up.status, body: await up.text() };
+  const batches = sql(`select coalesce(array_to_string(admin.order_result_batches('${order.id}'), ','), '')`).split(',').filter(Boolean);
+  const recorded = await fetch(`${rest}/rpc/record_result_review`, {
+    method: 'POST',
+    headers: { apikey: env.SERVICE_KEY, Authorization: `Bearer ${env.SERVICE_KEY}`, 'Content-Profile': 'admin', 'Accept-Profile': 'admin', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_user: user.id, p_order_id: order.id, p_batch_id: batches.length === 1 ? batches[0] : null, p_storage_path: path, p_sha256: sha,
+      p_file_name: 'results.txt', p_sciex_os_version: '3.4.5', p_processing_method: 'synthetic', p_summary: summary }),
+  });
+  if (!recorded.ok) return { ok: false, status: recorded.status, body: await recorded.text() };
+  return rpc(token, 'accept_result_review', { p_review_id: await recorded.json(), p_override_reason: '' });
+}
 
 // The run's release signers (set below), whose tokens withdraw what the run released when it ends.
 const signers = [];
@@ -243,8 +270,8 @@ const dup = await rpc(operatorToken, 'register_samples', { p_order_id: w2Order?.
 const sampleRows = sql(`select count(*) from admin.sample where order_id = '${w2Order?.id}'`);
 check('a duplicate full_name is refused all-or-nothing', !dup.ok && sampleRows === '2' && JSON.stringify(dup.body).includes('duplicate full_name'), `status ${dup.status}, rows ${sampleRows}`);
 
-const rf = await rpc(operatorToken, 'accept_result_file', { p_order_id: w2Order?.id, p_storage_path: `${run}/results.txt`, p_sha256: hex('a'), p_sciex_os_version: '3.4.5', p_processing_method: 'synthetic', p_summary: { analytes: 3 } });
-check('accept_result_file accepts the file and moves the order to processed', rf.ok && stageOf() === 'processed', `status ${rf.status}`);
+const rf = await acceptChecked(operatorToken, operator, w2Order);
+check('the checked path (upload, server review, accept_result_review) accepts the file and moves the order to processed', rf.ok && stageOf() === 'processed', `status ${rf.status}`);
 
 // Built = the combined workbook plus the manifest of its analysis and companion files (0006), only through
 // build_dataset (0008: no direct INSERT, the version the files carry, the path bound to the order and digest).
@@ -302,7 +329,7 @@ sql(`insert into admin.lab_staff (user_id, role) values ('${leaver.id}', 'operat
 const leaverToken = await signIn(leaver);
 const fx = await (await api(operatorToken, 'order', { method: 'POST', body: JSON.stringify({ client_id: clientA, title: `${run} fixes` }) })).json();
 const fxOrder = Array.isArray(fx) ? fx[0] : null;
-const fxFile = await rpc(operatorToken, 'accept_result_file', { p_order_id: fxOrder?.id, p_storage_path: `${clientA}/${fxOrder?.code}/${run}/fixes.txt`, p_sha256: hex('a'), p_sciex_os_version: '3.4.5', p_processing_method: 'synthetic', p_summary: { analytes: 3 } });
+const fxFile = await acceptChecked(operatorToken, operator, fxOrder);
 const fxDs = await checkedBuild(operatorToken, operator, buildFor(fxOrder, fxFile.body, 1, hex('b')));
 const fxDataset = fxDs.ok ? { id: fxDs.body } : null;
 const fxState = () => sql(`select status || ',' || coalesce(project_id::text, '-') from admin.dataset where id = '${fxDataset?.id}'`);
@@ -364,7 +391,7 @@ check("admin-files refuses a client token (upload and read), an overwrite of an 
 const rb = await (await api(operatorToken, 'order', { method: 'POST', body: JSON.stringify({ client_id: clientA, title: `${run} release` }) })).json();
 const rbOrder = Array.isArray(rb) ? rb[0] : null;
 const rbStage = () => sql(`select stage from admin."order" where id = '${rbOrder?.id}'`);
-const rbFile = await rpc(operatorToken, 'accept_result_file', { p_order_id: rbOrder?.id, p_storage_path: `${clientA}/${rbOrder?.code}/${run}/release.txt`, p_sha256: hex('a'), p_sciex_os_version: '3.4.5', p_processing_method: 'synthetic', p_summary: { analytes: 3 } });
+const rbFile = await acceptChecked(operatorToken, operator, rbOrder);
 const buildArgs = (sha, analysis, version = 1) => ({ p_order_id: rbOrder?.id, p_result_file_id: rbFile.body, p_expected_version: version, p_storage_path: `${clientA}/${rbOrder?.code}/datasets/${sha}/dataset-v1.xlsx`, p_sha256: sha,
   p_analysis_sha256: analysis, p_analysis_size_bytes: 2048, p_companion_sha256: hex('2'), p_companion_size_bytes: 512 });
 const notBuilder = await rpc(requesterToken, 'build_dataset', buildArgs(hex('3'), hex('1')));
@@ -448,7 +475,7 @@ check('the stack .env has JWT_SECRET to mint the nexo_reader token', Boolean(nex
 
 const nx = await (await api(operatorToken, 'order', { method: 'POST', body: JSON.stringify({ client_id: clientA, title: `${run} nexo` }) })).json();
 const nxOrder = Array.isArray(nx) ? nx[0] : null;
-const nxFile = await rpc(operatorToken, 'accept_result_file', { p_order_id: nxOrder?.id, p_storage_path: `${clientA}/${nxOrder?.code}/${run}/nexo.txt`, p_sha256: hex('a'), p_sciex_os_version: '3.4.5', p_processing_method: 'synthetic', p_summary: { analytes: 3 } });
+const nxFile = await acceptChecked(operatorToken, operator, nxOrder);
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const workbook = (n) => Buffer.from(`${run} synthetic dataset workbook v${n}`);
 const nxPath = (n) => `${clientA}/${nxOrder?.code}/datasets/${digest(workbook(n))}/dataset-v1.xlsx`;
@@ -1435,7 +1462,7 @@ try {
   const qcShipment = await rpc(operatorToken, 'receive_shipment', { ...receiveArgs, p_order_id: qcOrder?.id, p_tracking_number: `${run}-qc` });
   const qcSamples = await rpc(operatorToken, 'register_samples', { p_order_id: qcOrder?.id, p_shipment_id: qcShipment.body, p_samples: [sample('QC_Ctrl', 'Ctrl'), sample('QC_Trt', 'Trt')] });
   const qcSample = Array.isArray(qcSamples.body) ? qcSamples.body.find(s => s.full_name === 'QC_Trt') : null;
-  const qcFile = await rpc(operatorToken, 'accept_result_file', { p_order_id: qcOrder?.id, p_storage_path: `${run}/qc-results.txt`, p_sha256: hex('a'), p_sciex_os_version: '3.4.5', p_processing_method: 'synthetic', p_summary: { analytes: 3 } });
+  const qcFile = await acceptChecked(operatorToken, operator, qcOrder);
   check('0027 setup: a client A order with two registered samples and an accepted results file is processed',
     qcCreated.ok && qcShipment.ok && qcSamples.ok && !!qcSample && qcFile.ok && qcStage() === 'processed',
     [qcCreated, qcShipment, qcSamples, qcFile].map(show).join(' | '));

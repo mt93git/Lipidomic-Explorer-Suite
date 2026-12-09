@@ -25,7 +25,7 @@ with its plan (names, samples, which order stops where, the synthetic files) in 
 | 5 | Serum statin follow-up (demo) | **Registered** (asked: Extracted) | as 4. No RPC moves an order to Extracted: `create_batch` records the extraction (it creates the aliquots) and moves the order straight to In batch |
 | 6 | Liver tissue time course (demo) | In batch | + `create_batch`, `place_aliquot` |
 | 7 | Plasma omega-3 supplementation (demo) | Acquired | + `mark_batch_exported`, `mark_batch_acquired` |
-| 8 | Serum lipoprotein fractions (demo) | Dataset built, 1 of 2 signatures | + upload, `accept_result_file`, uploads, `build_dataset`, `sign_dataset` (Demo Staff) |
+| 8 | Serum lipoprotein fractions (demo) | Dataset built, 1 of 2 signatures | + upload, `record_result_review` (service key) and `accept_result_review`, uploads, `build_dataset`, `sign_dataset` (Demo Staff) |
 | 9 | Liver tissue knockout comparison (demo) | Released, CSV deliverable visible to the client | + `sign_dataset` (Demo Approver), `release_dataset`, upload, `add_deliverable` |
 | 10 | Plasma oxylipin screen (demo) | Declined | `request_order`, `decline_order` |
 | 11 | Plasma sphingolipid profile (demo), Harbor | Running: shared batch, half acquired | up to `register_samples`, then the shared batch |

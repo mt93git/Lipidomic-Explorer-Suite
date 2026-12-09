@@ -3,7 +3,7 @@
 // writes admin.exclusion directly; the release path builds from processed and from qc_checked alike, and does not
 // read exclusions. Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, id, U, C, recordChecked } from './helpers.js';
+import { freshDb, as, id, U, C, recordChecked, acceptResults } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -187,7 +187,7 @@ describe('0027: the release path with and without the QC step', () => {
     await as(db, U.operator);
     const order = (await db.query("INSERT INTO admin.\"order\"(client_id, title) VALUES ($1, 'QC synthetic') RETURNING id, code", [C.A])).rows[0];
     await db.query("INSERT INTO admin.sample(client_id, order_id, full_name) VALUES ($1, $2, 'Ctrl_1'), ($1, $2, 'Trt_1')", [C.A, order.id]);
-    const rf = (await db.query("SELECT admin.accept_result_file($1, 'results/synthetic.txt', $2, '3.4.5', 'Global v1', '{\"analytes\": 42}'::jsonb) AS id", [order.id, sha('a')])).rows[0].id;
+    const { id: rf } = await acceptResults(db, order.id, { summary: { analytes: 42, checks: [] } }); // 0074: the checked path
     expect(await stageOf(order.id)).toBe('processed');
     await as(db, U.operator);
     return { order, rf };

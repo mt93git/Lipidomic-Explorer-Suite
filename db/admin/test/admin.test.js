@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY, UNAUDITED, LAB_ONLY_TABLES, recordChecked } from './helpers.js';
+import { freshDb, as, count, id, U, C, CLIENT_TABLES, ALL_TABLES, APPEND_ONLY, UNAUDITED, LAB_ONLY_TABLES, recordChecked, acceptResults } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -160,7 +160,7 @@ describe('frozen rows', () => {
   });
 
   test('an accepted result_file refuses updates except being superseded', async () => {
-    await as(db, U.operator);
+    await as(db, null); // 0073: no app role writes result_file directly (lipids_path_round1.test.js, ASTR2); the freeze holds for the owner too
     await db.query("UPDATE admin.result_file SET status = 'accepted', accepted_at = now(), accepted_by = $2 WHERE id = $1", [id(405), U.operator]);
     await expect(db.query("UPDATE admin.result_file SET storage_path = 'other.txt' WHERE id = $1", [id(405)])).rejects.toThrow(/frozen/);
     await expect(db.query("UPDATE admin.result_file SET status = 'parsed' WHERE id = $1", [id(405)])).rejects.toThrow(/frozen/);
@@ -191,7 +191,7 @@ describe('release paths under a three-signature policy', () => {
     // Built through the contract function (0008: the app role cannot insert a dataset).
     await as(db, U.operator);
     const order = (await db.query("INSERT INTO admin.\"order\"(client_id, title) VALUES ($1, 'Three signers') RETURNING id, code", [C.A])).rows[0];
-    const rf = (await db.query("SELECT admin.accept_result_file($1, 'results/three.txt', $2, '3.4.5', 'Global v1', '{}'::jsonb) AS id", [order.id, 'a'.repeat(64)])).rows[0].id;
+    const { id: rf } = await acceptResults(db, order.id); // 0074: the checked path
     await recordChecked(db, { order: order.id, version: 1, sha256: 'e'.repeat(64), analysis: MANIFEST.analysis_sha256, companion: MANIFEST.companion_sha256 }); // 0058
     return (await db.query('SELECT admin.build_dataset($1, $2, 1, $3, $4, $5, $6, $7, $8) AS id',
       [order.id, rf, `${C.A}/${order.code}/datasets/${'e'.repeat(64)}/dataset-v1.xlsx`, 'e'.repeat(64), MANIFEST.analysis_sha256, MANIFEST.analysis_size_bytes, MANIFEST.companion_sha256, MANIFEST.companion_size_bytes])).rows[0].id;
@@ -361,15 +361,17 @@ describe('role-based writes', () => {
     expect((await db.query('SELECT o.stage, o.title, sh.notes, s.group1_term FROM admin."order" o JOIN admin.shipment sh ON sh.order_id = o.id JOIN admin.sample s ON s.order_id = o.id WHERE s.id = $1', [id(103)])).rows[0]).toEqual(before);
   });
 
-  test('a lab operator still inserts and updates order, shipment and sample directly, stage included', async () => {
+  // 0072 (risk 28): the stage is no longer written directly; it moves only through the stage functions.
+  test('a lab operator still inserts and updates order, shipment and sample directly, but not the stage', async () => {
     await as(db, U.operator);
     const o = (await db.query('INSERT INTO admin."order"(client_id, title) VALUES ($1, \'Synthetic direct\') RETURNING id', [C.A])).rows[0].id;
     const sh = (await db.query('INSERT INTO admin.shipment(client_id, order_id) VALUES ($1, $2) RETURNING id', [C.A, o])).rows[0].id;
     const s = (await db.query('INSERT INTO admin.sample(client_id, order_id, shipment_id, full_name) VALUES ($1, $2, $3, \'Direct_1\') RETURNING id', [C.A, o, sh])).rows[0].id;
-    expect((await db.query('UPDATE admin."order" SET stage = \'received\' WHERE id = $1', [o])).affectedRows).toBe(1);
+    await expect(db.query('UPDATE admin."order" SET stage = \'received\' WHERE id = $1', [o])).rejects.toThrow(/moves only through the lab's steps/);
+    expect((await db.query('UPDATE admin."order" SET title = \'Synthetic renamed\' WHERE id = $1', [o])).affectedRows).toBe(1);
     expect((await db.query('UPDATE admin.shipment SET notes = \'checked\' WHERE id = $1', [sh])).affectedRows).toBe(1);
     expect((await db.query('UPDATE admin.sample SET group1_term = \'Ctrl\' WHERE id = $1', [s])).affectedRows).toBe(1);
-    expect((await db.query('SELECT stage FROM admin."order" WHERE id = $1', [o])).rows[0].stage).toBe('received');
+    expect((await db.query('SELECT stage FROM admin."order" WHERE id = $1', [o])).rows[0].stage).toBe('request');
   });
 
   test('create_order, receive_shipment and register_samples still write for a lab operator, and refuse client users', async () => {
@@ -410,7 +412,7 @@ describe('role-based writes', () => {
 // ---------------------------------------------------------------- wave 2: contract functions
 
 describe('wave 2 contract functions', () => {
-  const CONTRACT = ['receive_shipment', 'register_samples', 'accept_result_file', 'set_release_policy', 'sign_dataset', 'release_dataset'];
+  const CONTRACT = ['receive_shipment', 'register_samples', 'accept_result_review', 'set_release_policy', 'sign_dataset', 'release_dataset'];
   const sha = (c) => c.repeat(64);
   const SAMPLES = [
     { full_name: 'Ctrl_A', client_sample_id: 'tube-1', group1_term: 'Ctrl', group2_term: null, replicate_term: '1', patient_term: 'P1', time_point_term: 'T0', matrix: 'plasma', volume_ul: 50 },
@@ -419,7 +421,7 @@ describe('wave 2 contract functions', () => {
 
   const receive = (oid) => db.query("SELECT admin.receive_shipment($1, 'courier', 'TRK-1', 'ok', 1, 'synthetic') AS id", [oid]).then((r) => r.rows[0].id);
   const register = (oid, shipment, samples) => db.query('SELECT * FROM admin.register_samples($1, $2, $3::jsonb)', [oid, shipment, JSON.stringify(samples)]).then((r) => r.rows);
-  const accept = (oid) => db.query("SELECT admin.accept_result_file($1, 'results/synthetic.txt', $2, '3.4.5', 'Global v1', '{\"analytes\": 42}'::jsonb) AS id", [oid, sha('a')]).then((r) => r.rows[0].id);
+  const accept = (oid) => acceptResults(db, oid, { summary: { analytes: 42, checks: [] } }).then((r) => r.id); // 0074: the checked path
   const setPolicy = (signers, n) => db.query('SELECT admin.set_release_policy($1::uuid[], $2)', [`{${signers.join(',')}}`, n]);
   const sign = (ds, role = 'reviewed') => db.query("SELECT admin.sign_dataset($1, $2, 'synthetic note') AS id", [ds, role]).then((r) => r.rows[0].id);
   const release = (ds, path, s = sha('9')) => db.query("SELECT admin.release_dataset($1, $2, $3, 1234, 'ORD analysis.xlsx', 'ORD/companion.xlsx') AS id", [ds, path, s]).then((r) => r.rows[0].id);
@@ -472,7 +474,10 @@ describe('wave 2 contract functions', () => {
     expect(row.name).toMatch(/^B\d{4}-\d{3,}$/);
     expect(await stage(order.id)).toBe('processed');
 
-    // Order ORD001 already sits in batch B2026-001 (seed): its file is attached there, no new batch.
+    // Order ORD001 already sits in batch B2026-001 (seed): its file is attached there, no new batch (0074: the batch acquired first).
+    await as(db, null);
+    await db.query("UPDATE admin.batch SET status = 'acquired' WHERE id = $1", [id(400)]);
+    await db.query("UPDATE admin.\"order\" SET stage = 'acquired' WHERE id = $1", [id(101)]);
     const batches = await count(db, 'SELECT 1 FROM admin.batch');
     const rf1 = await accept(id(101));
     expect((await db.query('SELECT batch_id FROM admin.result_file WHERE id = $1', [rf1])).rows[0].batch_id).toBe(id(400));
@@ -509,7 +514,7 @@ describe('wave 2 contract functions', () => {
       await as(db, u);
       await expect(receive(id(101)), u).rejects.toThrow(/lab staff/);
       await expect(register(id(101), null, SAMPLES), u).rejects.toThrow(/lab staff/);
-      await expect(accept(id(101)), u).rejects.toThrow(/lab staff/);
+      await expect(acceptResults(db, id(101), { user: u }), u).rejects.toThrow(/lab staff/); // 0074: the server's review for u
       await expect(setPolicy([], 2), u).rejects.toThrow(/lab owner/);
       await expect(sign(ds), u).rejects.toThrow(/not an eligible/);
       await expect(release(ds, `${id(900)}/${sha('9')}`), u).rejects.toThrow(/not an eligible/);
@@ -713,14 +718,17 @@ describe('bucket admin-files', () => {
     await as(db, U.operator);
     await put(good);
     await expect(put(good)).rejects.toThrow(/duplicate key/);
-    await db.query("SELECT admin.accept_result_file($1, $2, $3, '3.4.5', 'Global v1', '{}'::jsonb)", [id(101), good, 'c'.repeat(64)]);
+    // 0074: a results file is accepted through the checked path, at its reserved path (the seeded batches set aside).
+    await as(db, null);
+    await db.query("UPDATE admin.batch SET archived_at = now(), archived_reason = 'synthetic' WHERE archived_at IS NULL");
+    const { path } = await acceptResults(db, id(101), { sha: 'c'.repeat(64) });
     for (const u of [U.operator, U.owner]) {
       await as(db, u);
       expect((await db.query("UPDATE storage.objects SET owner = NULL WHERE bucket_id = 'admin-files'")).affectedRows, u).toBe(0);
-      expect((await db.query("DELETE FROM storage.objects WHERE bucket_id = 'admin-files'")).affectedRows, u).toBe(0);
+      expect((await db.query("DELETE FROM storage.objects WHERE bucket_id = 'admin-files' AND name = $1", [path])).affectedRows, u).toBe(0);
     }
     await as(db, null);
-    expect(await count(db, "SELECT 1 FROM storage.objects WHERE bucket_id = 'admin-files' AND owner = $1", [U.operator])).toBe(1);
+    expect(await count(db, "SELECT 1 FROM storage.objects WHERE bucket_id = 'admin-files' AND owner = $1", [U.operator])).toBe(2);
   });
 });
 

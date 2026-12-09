@@ -169,9 +169,11 @@ describe("the server's record of a checked workbook (data/checked-workbook.ts)",
     const actual = await vi.importActual<typeof import("@/lib/data/checked-workbook")>("@/lib/data/checked-workbook");
     const serviceRpc = vi.fn(async () => ({ data: "chk", error: null }));
     vi.mocked(createServiceClient).mockReturnValue({ rpc: serviceRpc } as never);
-    await actual.recordCheckedWorkbook({ userId: "u-operator", orderId: "order-uuid", version: 2, sha256: "a".repeat(64), analysisSha256: "b".repeat(64), companionSha256: "c".repeat(64), pseudonyms: [] });
+    await actual.recordCheckedWorkbook({ userId: "u-operator", orderId: "order-uuid", version: 2, sha256: "a".repeat(64), analysisSha256: "b".repeat(64), companionSha256: "c".repeat(64), pseudonyms: [], resultFileId: "rf-uuid" });
+    // 0073 (review of 0072, ASTR6): an order's check names the results file it was built from.
     expect(serviceRpc).toHaveBeenCalledWith("record_checked_workbook", {
       p_user: "u-operator", p_order_id: "order-uuid", p_study_id: null, p_version: 2, p_sha256: "a".repeat(64), p_analysis_sha256: "b".repeat(64), p_companion_sha256: "c".repeat(64), p_pseudonyms: [],
+      p_result_file_id: "rf-uuid",
     });
     serviceRpc.mockResolvedValueOnce({ data: null, error: { message: "a checked workbook is recorded for a lab writer only" } } as never);
     await expect(actual.recordCheckedWorkbook({ userId: "u-x", studyId: "study-uuid", version: 1, sha256: "a".repeat(64), pseudonyms: [] })).rejects.toThrow(/lab writer only.*Nothing was published/);

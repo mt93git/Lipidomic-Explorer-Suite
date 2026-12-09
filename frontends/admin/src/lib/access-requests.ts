@@ -52,8 +52,9 @@ export function validateAccessForm(input: AccessForm): { values: CleanAccessForm
 
 // ---------------------------------------------------------------- the submission limit
 
-// A fixed-window counter per key, in this server process's memory (one Admin process serves the form). It is a
-// courtesy limit in front of the database's own caps (one pending request per email, 200 pending in total).
+// A fixed-window counter per key, in this server process's memory. Since 0072 the public forms count in the database
+// (data/public-limits.ts); this counter is only the fallback when the database cannot be asked. Both are a courtesy
+// limit in front of the database's own caps (one pending request per email, 200 pending in total).
 export type RateLimiter = { take: (key: string, now?: number) => boolean; reset: () => void };
 export function createRateLimiter({ max, windowMs, maxKeys = 5000 }: { max: number; windowMs: number; maxKeys?: number }): RateLimiter {
   const hits = new Map<string, { start: number; count: number }>();

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { listReleaseOrders, type ReleaseOrder, type VersionSummary } from "@/lib/data/release";
 import { formatLabInstant } from "@/lib/lab-time";
+import { acceptedFilesNote } from "@/lib/qc-review";
 import { stageNumber, stages } from "@/lib/models";
 import { datasetStatusLabels } from "@/lib/release";
 import { requireWorkspace } from "@/lib/session";
@@ -72,7 +73,7 @@ export default async function ReleasePage() {
               <td>{need === "rebuild"
                 ? <span className={styles.state} data-status="released">Released{releasedAt ? ` · ${formatLabInstant(releasedAt)}` : ""}</span>
                 : <span className={styles.state} data-status="stage">{stageIndex(order.stage)} · {stages[order.stage]}</span>}</td>
-              <td>{order.acceptedAt ? formatLabInstant(order.acceptedAt) : "Accepted"}</td>
+              <td>{order.acceptedAt ? formatLabInstant(order.acceptedAt) : "Accepted"}{acceptedFilesNote(order.acceptedFiles) && <small className="muted">{acceptedFilesNote(order.acceptedFiles)}</small>}</td>
               <td>{order.versions.length
                 ? <ul className={styles.versions}>{order.versions.map(version => <li key={version.id}><Link href={`/release/${version.id}`}>{describe(version)}</Link></li>)}</ul>
                 : <span className="muted">None yet</span>}</td>

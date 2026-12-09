@@ -122,7 +122,8 @@ test("live: mark exported sends the SHA-256 of the sequence file built from the 
   };
   const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
   const maybeSingle = vi.fn().mockResolvedValue({ data: row, error: null });
-  const chain: Record<string, unknown> = { eq: () => chain, is: () => chain, maybeSingle };
+  // limit: the accepted results file of the batch (0073, review of 0072 ASTR16): none here.
+  const chain: Record<string, unknown> = { eq: () => chain, is: () => chain, or: () => chain, limit: async () => ({ data: [], error: null }), maybeSingle };
   const select = vi.fn(() => chain);
   vi.mocked(createAdminClient).mockResolvedValue({ schema: vi.fn(() => ({ rpc, from: vi.fn(() => ({ select })) })) } as never);
 
@@ -130,7 +131,7 @@ test("live: mark exported sends the SHA-256 of the sequence file built from the 
   // supabase-js strips whitespace from select: every column and embed needs its comma, or "created_at panel:panel(name)"
   // becomes one column "created_atpanel" and the versions are dropped (found on staging: every live batch page was 404).
   expect(String((select.mock.calls[0] as unknown[])[0]).replace(/\s/g, "")).toMatch(/^id,name,status,created_at,panel:panel\(name\),batch_version\(id,version,archived_at,exported_at,exported_by,sequence_sha256,rules,injection\(/);
-  expect(detail).toMatchObject({ version: 1, orderCodes: ["ORD041"], status: "planned" });
+  expect(detail).toMatchObject({ version: 1, orderCodes: ["ORD041"], status: "planned", acceptedResults: false });
   expect(detail.injections.map(item => [item.seq, item.sampleCode, item.FullName])).toEqual([[1, null, null], [2, "ORD041-S001", "Synthetic_1"]]); // seq order, archived version ignored
   const text = "seq,sample_type,sample_name,client_id,aliquot_id,plate,vial\r\n1,Blank,Blank_001,,,Plate 1,A1\r\n2,Unknown,ORD041-S001,c1,a1,Plate 1,B1\r\n";
   await markBatchExported("B2026-044");
@@ -140,7 +141,7 @@ test("live: mark exported sends the SHA-256 of the sequence file built from the 
     { seq: 2, sample_type: "Unknown", sample_name: "ORD041-S001", client_id: "c1", aliquot_id: "a1", plate: "Plate 1", vial: "B1" },
   ] });
   await markBatchAcquired("B2026-044");
-  expect(rpc).toHaveBeenLastCalledWith("mark_batch_acquired", { p_batch_id: "batch-id" });
+  expect(rpc).toHaveBeenLastCalledWith("acquire_batch", { p_batch_id: "batch-id" });
   rpc.mockResolvedValue({ data: null, error: { message: "batch B2026-044 is planned; export its sequence first" } });
   await expect(markBatchAcquired("B2026-044")).rejects.toThrow("Batch B2026-044 is planned; export its sequence first.");
   maybeSingle.mockResolvedValue({ data: null, error: null });

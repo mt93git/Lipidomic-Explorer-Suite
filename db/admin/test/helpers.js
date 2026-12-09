@@ -33,7 +33,7 @@ export const CLIENT_TABLES = {
 // visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
 // and dataset_privacy, likewise; 0067 sample_link_refusal, why the lab's link of a sample was refused).
 export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
-  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal'];
+  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal', 'result_review'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -43,7 +43,7 @@ export const ALL_TABLES = [
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
   'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request', 'visit_condition', 'sample_link_refusal', 'lipidomics_request_move',
-  'clinical_field_hold',
+  'clinical_field_hold', 'result_review', 'public_rate_limit',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -54,8 +54,10 @@ export const APPEND_ONLY = ['audit_event', 'notification_log'];
 // lipidomics_request_move (0068): a merge's leave to move a Lipidomics request, read only inside that merge;
 // clinical_field_hold (0071, replacing 0070's clinical_correction_hold): the fields a correction held, each written
 // beside its correction's audit row; its DELETE guard is per statement, so it needs no seed row.
+// result_review (0072): the file under review (accepting it writes the audited result_file); public_rate_limit (0072):
+// counters of the public forms, keyed by hashes.
 export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition', 'lipidomics_request_move',
-  'clinical_field_hold'];
+  'clinical_field_hold', 'result_review', 'public_rate_limit'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 
@@ -165,6 +167,12 @@ export async function seedAll(db) {
   if ((await q("SELECT to_regclass('admin.reception_request') IS NOT NULL AS present")).rows[0].present) {
     await q("INSERT INTO admin.reception_request(request_key, actor, fingerprint, result) VALUES ($1, $2, md5('synthetic'), '{}')", [id(990), U.operator]);
   }
+  // 0072: a discarded results review of order 101 and one public form counter, so every table has a row.
+  if ((await q("SELECT to_regclass('admin.result_review') IS NOT NULL AS present")).rows[0].present) {
+    await q("INSERT INTO admin.result_review(created_by, order_id, storage_path, sha256, summary, status, decided_at, bytes_released_at) VALUES ($1, $2, $3, $4, '{}', 'discarded', now(), now())",
+      [U.operator, id(101), `${C.A}/ORD001/seed/review.txt`, 'd'.repeat(64)]);
+    await q("INSERT INTO admin.public_rate_limit(scope, key_hash, window_start, hits) VALUES ('access_request:ip', $1, now(), 1)", ['e'.repeat(64)]);
+  }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);
   // Same meaning as having no policy: any lab owner or admin may sign, two signatures.
@@ -261,15 +269,54 @@ export async function seedAll(db) {
 // user: the lab writer it is for (default: the current JWT subject). Restores the current role and subject. A refusal
 // is left to the build or publish that follows (the tests of those refusals).
 // pseudonyms: the ones the workbook carries (0059: rechecked against the client's codes and terms; none by default).
-export async function recordChecked(db, { user = null, order = null, study = null, version, sha256, analysis = null, companion = null, pseudonyms = [] }) {
+// resultFile (0073, ASTR6): the results file an order's workbook was built from; by default the order's live accepted one.
+// A database stopped before 0073 has the eight-argument form only.
+export async function recordChecked(db, { user = null, order = null, study = null, version, sha256, analysis = null, companion = null, pseudonyms = [], resultFile }) {
   const now = (await db.query("SELECT current_user AS role, current_setting('request.jwt.claim.sub', true) AS sub")).rows[0];
   await db.exec('RESET ROLE');
+  const withFile = (await db.query("SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'record_checked_workbook' AND pronamespace = 'admin'::regnamespace AND pronargs = 9) AS present")).rows[0].present;
+  const file = resultFile !== undefined || !order || !withFile ? resultFile ?? null
+    : (await db.query("SELECT id FROM admin.result_file WHERE order_id = $1 AND status = 'accepted' AND archived_at IS NULL", [order])).rows[0]?.id ?? null;
   await db.exec('SET ROLE service_role');
   try {
-    await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[])', [user ?? (now.sub || null), order, study, version, sha256, analysis, companion, pseudonyms]);
+    const args = [user ?? (now.sub || null), order, study, version, sha256, analysis, companion, pseudonyms];
+    if (withFile) await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9)', [...args, file]);
+    else await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[])', args);
   } catch { /* the build or publish refuses by itself */ }
   await db.exec('RESET ROLE');
   if (now.role === 'authenticated') await db.exec('SET ROLE authenticated');
+}
+// 0074 (round 2 of the review of 0072, ASTR1): a results file is accepted only through the checked path, as the app
+// does it: the author's object (Storage's size metadata) at a reserved path of the order naming its digest, the Admin
+// server's review (service role, record_result_review(p_user, ...)), then the author's accept. order: its id. batch:
+// the batch the TXT came from; by default the order's one batch (order_result_batches), else a manual import.
+// register: an order not yet registered (request, received) is first set to registered as the migration owner, so
+// tests of what follows the results start from a fresh order. Ends as `user`; returns { id, path, review }.
+export async function acceptResults(db, order, { user = U.operator, sha = 'a'.repeat(64), summary = { checks: [] }, batch, reason = '', size = 1200, register = true } = {}) {
+  await as(db, null);
+  const o = (await db.query('SELECT client_id, code, stage FROM admin."order" WHERE id = $1', [order])).rows[0];
+  if (register && o && ['request', 'received'].includes(o.stage)) await db.query("UPDATE admin.\"order\" SET stage = 'registered' WHERE id = $1", [order]);
+  const path = `${o?.client_id}/${o?.code}/${crypto.randomUUID()}/${crypto.randomUUID()}-${sha}.txt`;
+  await db.query("INSERT INTO storage.objects(bucket_id, name, owner, metadata) VALUES ('admin-files', $1, $2, jsonb_build_object('size', $3::bigint))", [path, user, size]);
+  const review = await recordReview(db, { user, order, batch, path, sha, summary });
+  await as(db, user);
+  const id = (await db.query('SELECT admin.accept_result_review($1, $2) AS id', [review, reason])).rows[0].id;
+  return { id, path, review };
+}
+// The Admin server's record of a review (0074: service role, the signed-in person as p_user). batch: by default the
+// order's one batch (order_result_batches), else null (a manual import). Ends as `user`; returns the review's id.
+export async function recordReview(db, { user = U.operator, order, batch, path, sha, summary = { checks: [] }, fileName = 'run.txt' }) {
+  await as(db, null);
+  let bid = batch;
+  if (bid === undefined) {
+    const seen = (await db.query('SELECT admin.order_result_batches($1) AS b', [order])).rows[0].b ?? [];
+    bid = seen.length === 1 ? seen[0] : null;
+  }
+  await db.exec('SET ROLE service_role');
+  try {
+    return (await db.query("SELECT admin.record_result_review($1, $2, $3, $4, $5, $6, '3.4.5', 'Global v1', $7::jsonb) AS id",
+      [user, order, bid, path, sha, fileName, JSON.stringify(summary)])).rows[0].id;
+  } finally { await as(db, user); }
 }
 // 0058: a dataset or study version written directly by a test (as the migration owner), marked as built with
 // pseudonyms (pseudonymised true) or not, as admin.build_dataset / publish_study_dataset or the 0058 backfill do.
@@ -288,8 +335,10 @@ export async function markPrivacy(db, { dataset = null, studyDataset = null, pse
     SELECT coalesce((SELECT client_id FROM admin.dataset WHERE id = $1), (SELECT client_id FROM admin.study_dataset WHERE id = $2)), $1, $2, $3`, [dataset, studyDataset, pseudonymised]);
   if (dataset && pseudonymised && current
       && (await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'identifier_scan') AS present")).rows[0].present) {
-    await db.query(`INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan)
-      SELECT d.client_id, d.order_id, d.version, d.sha256, d.analysis_sha256, d.companion_sha256, $2, 1 FROM admin.dataset d WHERE d.id = $1
+    // 0073/0074 (ASTR20): the attestation names the results file the version was built from, as a build records it.
+    const withFile = (await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'result_file_id') AS present")).rows[0].present;
+    await db.query(`INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan${withFile ? ', result_file_id' : ''})
+      SELECT d.client_id, d.order_id, d.version, d.sha256, d.analysis_sha256, d.companion_sha256, $2, 1${withFile ? ', d.result_file_id' : ''} FROM admin.dataset d WHERE d.id = $1
          AND d.analysis_sha256 IS NOT NULL AND d.companion_sha256 IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM admin.checked_workbook w WHERE w.order_id = d.order_id AND w.version = d.version AND w.sha256 = d.sha256 AND w.identifier_scan IS NOT NULL)`, [dataset, U.operator]);
   }

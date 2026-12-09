@@ -1,12 +1,13 @@
 // Global teardown also runs after failed pilot steps. Setup captures this run's marker: the title of the order the
 // pilot creates in New order (or, from an older seed, the order's code). Everything the run created through the
 // screens is found from that order and archived, never deleted: its released dataset is withdrawn (withdraw_dataset),
-// then the batch it planned (injections, versions, batch, as db/admin/test/staging.integration.mjs's 0016 block), the
+// then the batch it planned (through admin.archive_batch; kept once results were accepted for it, 0074), the
 // aliquots create_batch recorded, and last the order, which is the retry marker in the database: a failed attempt
 // leaves it live, and the lookups do not filter on archived_at, so a retry finds the rest again. The fixed
 // client/panel/personas and the evidence screenshots stay. Admin rows use a persona token, never a service key.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { RUN_CODE, RUN_TITLE } from "./pilot-setup.mjs";
+import { archiveRunBatches } from "./archive-run-batches.mjs";
 
 const REASON = "E2E pilot run finished";
 async function call(url, init) {
@@ -60,15 +61,13 @@ export default async function teardown() {
     if (batchIds.length) {
       const versions = await api(`batch_version?select=id,exported_at&batch_id=${list(batchIds)}`);
       const versionIds = unique(versions.map(row => row.id));
-      // An exported version's injections are frozen (0016 refuses archiving them); archiving the version covers them.
-      const openVersionIds = unique(versions.filter(row => !row.exported_at).map(row => row.id));
       // The pilot batch holds only this order's samples; a batch shared with another order is left for a person.
       const own = new Set(aliquotIds);
       const foreign = (await api(`injection?select=aliquot_id&batch_version_id=${list(versionIds)}`)).filter(row => row.aliquot_id && !own.has(row.aliquot_id));
       if (foreign.length) throw new Error(`pilot teardown: the run's batch also holds ${foreign.length} injection(s) of another order; nothing archived, retry marker kept`);
-      if (openVersionIds.length) await archive(`injection?batch_version_id=${list(openVersionIds)}`);
-      await archive(`batch_version?batch_id=${list(batchIds)}`);
-      await archive(`batch?id=${list(batchIds)}`);
+      // 0074 (ASTR19): through admin.archive_batch, all or nothing; a batch with accepted results is kept.
+      const { kept } = await archiveRunBatches(batchIds, api, id => api("rpc/archive_batch", { method: "POST", body: JSON.stringify({ p_batch_id: id, p_reason: REASON }) }));
+      if (kept.length) console.log(`pilot teardown: ${kept.length} batch(es) with accepted results kept`);
     }
     if (aliquotIds.length) await archive(`aliquot?id=${list(aliquotIds)}`);
     const archived = await archive(`order?id=${list(orderIds)}`);

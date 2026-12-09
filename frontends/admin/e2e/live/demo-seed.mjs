@@ -48,6 +48,7 @@ import {
   batchRules, sharedBatchInjections, sharedBatchRules, runningStatuses, clientOf, datasetPaths, deliverablePath, demoDeliverable, demoPseudonymTerms, demoSamples, formatPlan, isDemoName, matchSamples, matchesOrder,
   nextSteps, orderRequest, policyChange, sequenceCsv, sha256, slotName, slotOffsets, syntheticResults, withDemoPseudonyms,
 } from "./demo-plan.mjs";
+import { archiveRunBatches } from "./archive-run-batches.mjs";
 
 const PREFIX = "demo-seed";
 const flags = process.argv.slice(2);
@@ -252,7 +253,8 @@ async function resetDemo() {
         const aliquots = await orderAliquots(order.id);
         const placed = await placedAliquotIds(aliquots.map(a => a.id));
         for (const aliquot of aliquots) if (placed.has(aliquot.id)) await rpc(as.staff, "remove_aliquot", { p_aliquot_id: aliquot.id, p_reason: RESET_REASON });
-        // The batch, as e2e/live/pilot-teardown.mjs archives it: open versions' injections, versions, batch; then aliquots.
+        // The batch, as e2e/live/pilot-teardown.mjs archives it: through admin.archive_batch, kept once results were
+        // accepted for it (0074, ASTR19); then aliquots.
         const archive = path => db(as.staff, `${path}&archived_at=is.null`, { method: "PATCH", body: { archived_at: new Date().toISOString(), archived_reason: RESET_REASON } });
         const ids = aliquots.map(a => a.id);
         const versionIds = ids.length ? [...new Set((await db(as.staff, `injection?select=batch_version_id&aliquot_id=${list(ids)}`)).map(r => r.batch_version_id))] : [];
@@ -263,10 +265,8 @@ async function resetDemo() {
           const foreign = (await db(as.staff, `injection?select=aliquot_id&batch_version_id=${list(versions.map(v => v.id))}`)).filter(r => r.aliquot_id && !own.has(r.aliquot_id));
           if (foreign.length) log(`${order.code}: its batch also holds other orders' samples; batch left as it is`);
           else {
-            const open = versions.filter(v => !v.exported_at).map(v => v.id);
-            if (open.length) await archive(`injection?batch_version_id=${list(open)}`);
-            await archive(`batch_version?batch_id=${list(batchIds)}`);
-            await archive(`batch?id=${list(batchIds)}`);
+            const { kept } = await archiveRunBatches(batchIds, path => db(as.staff, path), id => rpc(as.staff, "archive_batch", { p_batch_id: id, p_reason: RESET_REASON }));
+            if (kept.length) log(`${order.code}: its batch has accepted results; batch kept`);
           }
         }
         if (ids.length) await archive(`aliquot?id=${list(ids)}`);
@@ -404,10 +404,13 @@ async function seedDemo() {
     async acquire(ctx) {
       await rpc(as.staff, "mark_batch_acquired", { p_batch_id: (await orderBatch(ctx.row.id)).id });
     },
-    // src/lib/data/results.ts: the TXT is parsed and summarised, uploaded, then accepted for the order.
+    // src/lib/data/results.ts: the TXT is parsed and summarised, uploaded by the person, its review recorded by the
+    // server (service key: the digest and checks computed here, the person and the batch named, 0074 ASTR1), then
+    // accepted by the person (accept_result_review).
     async results(ctx) {
       const { ingest: { parseSciexTxt, classify, checks } } = await tools();
-      const text = syntheticResults(fixture, (await orderBatch(ctx.row.id)).injections);
+      const batch = await orderBatch(ctx.row.id);
+      const text = syntheticResults(fixture, batch.injections);
       const bytes = Buffer.from(text, "utf8");
       const parsed = parseSciexTxt(text);
       const classified = classify(parsed);
@@ -419,9 +422,11 @@ async function seedDemo() {
       };
       const digest = sha256(bytes);
       const path = `${ctx.row.client_id}/${ctx.row.code}/${randomUUID()}/${randomUUID()}-${digest}.txt`;
-      await uploadThenRecord(as.staff, [{ path, bytes, contentType: "text/plain" }], () => rpc(as.staff, "accept_result_file", {
-        p_order_id: ctx.row.id, p_storage_path: path, p_sha256: digest, p_sciex_os_version: SCIEX_OS_VERSION, p_processing_method: PROCESSING_METHOD, p_summary: summary,
-      }));
+      const reviewId = await uploadThenRecord(as.staff, [{ path, bytes, contentType: "text/plain" }], () => kit.rest("rpc/record_result_review", { method: "POST", body: {
+        p_user: as.staff.userId, p_order_id: ctx.row.id, p_batch_id: batch.id, p_storage_path: path, p_sha256: digest, p_file_name: "results.txt",
+        p_sciex_os_version: SCIEX_OS_VERSION, p_processing_method: PROCESSING_METHOD, p_summary: summary,
+      } }));
+      await rpc(as.staff, "accept_result_review", { p_review_id: reviewId, p_override_reason: summary.overrideReason ?? "" });
     },
     // src/lib/data/release.ts buildDataset: the accepted TXT, matched to this order's registry, built, uploaded, recorded.
     async build(ctx) {
@@ -458,6 +463,8 @@ async function seedDemo() {
           p_sha256: built.full.sha256, p_analysis_sha256: built.analysis.sha256, p_companion_sha256: built.companion.sha256,
           // 0059: the pseudonyms the files carry, rechecked against the client's codes and terms.
           p_pseudonyms: [...new Set(Object.values(given ?? {}))],
+          // 0073: the results file the files were built from.
+          p_result_file_id: accepted.id,
         } });
         return rpc(as.staff, "build_dataset", {
           p_order_id: ctx.row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,

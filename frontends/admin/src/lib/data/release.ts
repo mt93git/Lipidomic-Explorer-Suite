@@ -45,7 +45,7 @@ const PROCESSED = 7;
 export type VersionSummary = { id: string; version: number; status: DatasetStatus; signatures: number; releasedAt: string | null; projectId: string | null };
 // releasedAt: when the order was released (a demo order may be released without a recorded version; live orders
 // through their latest released version), so the list can tell a released order from a build candidate.
-export type ReleaseOrder = { id: string; code: string; clientId: string; clientName: string; title: string; stage: number; resultFileId: string | null; acceptedAt: string | null; releasedAt: string | null; versions: VersionSummary[] };
+export type ReleaseOrder = { id: string; code: string; clientId: string; clientName: string; title: string; stage: number; resultFileId: string | null; acceptedAt: string | null; acceptedFiles?: number; releasedAt: string | null; versions: VersionSummary[] };
 export type DatasetFile = { label: string; sheets: string[]; sha256: string; sizeBytes: number; path: string | null };
 export type SignatureRecord = { id: string; userId: string; name: string; role: SignerRole; note: string | null; signedAt: string };
 export type DatasetRecord = {
@@ -128,7 +128,7 @@ async function demoWrite<T>(action: (state: DemoState, actor: LabPerson) => { st
 type DbError = { code?: string; message: string };
 type OrderRow = { id: string; code: string; title: string | null; stage: string; client_id: string };
 type ClientRow = { id: string; name: string };
-type ResultFileRow = { id: string; order_id: string; status: string; sha256: string; storage_path: string; sciex_os_version: string | null; processing_method: string | null; accepted_at: string | null };
+type ResultFileRow = { id: string; order_id: string; status: string; sha256: string; storage_path: string; sciex_os_version: string | null; processing_method: string | null; accepted_at: string | null; archived_at?: string | null };
 type SampleRow = { sample_code: string; full_name: string; group1_term: string | null; group2_term: string | null; replicate_term: string | null; patient_term: string | null; time_point_term: string | null; visit_id?: string | null };
 type DatasetRow = {
   id: string; order_id: string; client_id: string; result_file_id: string | null; version: number; status: DatasetStatus; storage_path: string; sha256: string;
@@ -180,20 +180,27 @@ async function livePolicy(db: ReturnType<Awaited<ReturnType<typeof client>>["sch
 const liveMe = (session: { userId: string }, people: LabPerson[]) => people.find(item => item.userId === session.userId) ?? null;
 
 // Dataset rows with what the screens show around them: order, client, results file, signatures, who built them.
+// Round 2 of the review of 0072 (0074, ASTR14): a read over many ids goes 100 ids at a time (a long in() list fails as
+// a URL) and page by page in a stable order (PostgREST's max-rows), so no order, version or signature is cut.
+const IN_CHUNK = 100;
+async function pagedIn<T>(ids: string[], query: (chunk: string[]) => Parameters<typeof readPaged>[0] extends () => infer R ? R : never): Promise<T[]> {
+  const out: T[] = [];
+  for (let start = 0; start < ids.length; start += IN_CHUNK) out.push(...await readPaged<T>(() => query(ids.slice(start, start + IN_CHUNK))));
+  return out;
+}
 async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["schema"]>, rows: DatasetRow[], people: LabPerson[]): Promise<DatasetRecord[]> {
   if (!rows.length) return [];
   const ids = rows.map(row => row.id);
   const unique = (values: (string | null)[]) => Array.from(new Set(values.filter((value): value is string => !!value)));
-  const [orders, clients, files, signatures, exclusions] = await Promise.all([
-    db.from("order").select(orderSelect).in("id", unique(rows.map(row => row.order_id))),
-    db.from("client").select("id, name").in("id", unique(rows.map(row => row.client_id))),
-    db.from("result_file").select("id, order_id, status, sha256, storage_path, sciex_os_version, processing_method, accepted_at").in("id", unique(rows.map(row => row.result_file_id))),
+  const [orderRows, clientRows, fileRows, signed, exclusionRows] = await Promise.all([
+    pagedIn<OrderRow>(unique(rows.map(row => row.order_id)), chunk => db.from("order").select(orderSelect).in("id", chunk).order("id")),
+    pagedIn<ClientRow>(unique(rows.map(row => row.client_id)), chunk => db.from("client").select("id, name").in("id", chunk).order("id")),
+    pagedIn<ResultFileRow>(unique(rows.map(row => row.result_file_id)), chunk => db.from("result_file").select("id, order_id, status, sha256, storage_path, sciex_os_version, processing_method, accepted_at").in("id", chunk).order("id")),
     // 0059 (Review 9): the note column is not readable with the API role; lab staff read notes below.
-    db.from("signature").select("id, dataset_id, user_id, role, signed_at").in("dataset_id", ids).is("archived_at", null).order("signed_at"),
+    pagedIn<SignatureRow>(ids, chunk => db.from("signature").select("id, dataset_id, user_id, role, signed_at").in("dataset_id", chunk).is("archived_at", null).order("signed_at").order("id")),
     // The QC review's decisions on these clients' samples (withdrawn ones too: what was in force at each build counts).
-    db.from("exclusion").select("id, sample_id, reason, decided_by, created_at, archived_at, archived_reason, sample:sample(order_id, sample_code)").in("client_id", unique(rows.map(row => row.client_id))),
+    pagedIn<ExclusionRow>(unique(rows.map(row => row.client_id)), chunk => db.from("exclusion").select("id, sample_id, reason, decided_by, created_at, archived_at, archived_reason, sample:sample(order_id, sample_code)").in("client_id", chunk).order("id")),
   ]);
-  for (const result of [orders, clients, files, signatures, exclusions]) if (result.error) throw refusal(result.error);
   const builders = new Map<string, string>();
   try {
     const audit = await db.from("audit_event").select("entity_id, actor").eq("entity", "dataset").eq("action", "INSERT").in("entity_id", ids);
@@ -202,12 +209,12 @@ async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["sc
       if (actor) builders.set(event.entity_id, actor.name);
     }
   } catch { /* the audit log is staff-only; a missing name is not a failure */ }
-  const orderById = new Map(((orders.data ?? []) as unknown as OrderRow[]).map(row => [row.id, row]));
-  const clientById = new Map(((clients.data ?? []) as unknown as ClientRow[]).map(row => [row.id, row]));
-  const fileById = new Map(((files.data ?? []) as unknown as ResultFileRow[]).map(row => [row.id, row]));
-  const signed = (signatures.data ?? []) as unknown as SignatureRow[];
+  const orderById = new Map(orderRows.map(row => [row.id, row]));
+  const clientById = new Map(clientRows.map(row => [row.id, row]));
+  const fileById = new Map(fileRows.map(row => [row.id, row]));
+  signed.sort((a, b) => String(a.signed_at).localeCompare(String(b.signed_at)));
   const notes = await signatureNotes(db, ids);
-  const decisions = ((exclusions.data ?? []) as unknown as ExclusionRow[]).flatMap(item => {
+  const decisions = exclusionRows.flatMap(item => {
     const sample = Array.isArray(item.sample) ? item.sample[0] : item.sample;
     if (!sample) return [];
     const decided: Exclusion & { orderId: string } = {
@@ -326,31 +333,32 @@ export async function listReleaseOrders(): Promise<ReleaseOrder[]> {
     return applyDemoState(demoOrders, state).filter(order => order.stage >= PROCESSED).map(order => ({
       id: order.code, code: order.code, clientId: order.clientId, clientName: clientName(order.clientId), title: order.description, stage: order.stage,
       resultFileId: order.code, acceptedAt: (state.results ?? []).filter(result => result.orderCode === order.code).at(-1)?.acceptedAt ?? null,
+      acceptedFiles: (state.results ?? []).filter(result => result.orderCode === order.code).length,
       releasedAt: order.releasedAt ?? null,
       versions: datasets.filter(dataset => dataset.orderCode === order.code).map(demoVersion),
     }));
   }
   const db = (await client()).schema("admin");
-  const orders = await db.from("order").select(orderSelect).in("stage", BUILD_STAGES).is("archived_at", null).order("order_number");
-  if (orders.error) throw refusal(orders.error);
-  const rows = (orders.data ?? []) as unknown as OrderRow[];
+  // Every order and version, page by page (0074, ASTR14): the 1,001st order or a long version history is not cut.
+  const rows = await readPaged<OrderRow>(() => db.from("order").select(orderSelect).in("stage", BUILD_STAGES).is("archived_at", null).order("order_number").order("id"));
   if (!rows.length) return [];
   const ids = rows.map(row => row.id);
-  const [clients, files, datasets, people] = await Promise.all([
-    db.from("client").select("id, name").in("id", Array.from(new Set(rows.map(row => row.client_id)))),
-    db.from("result_file").select("id, order_id, status, sha256, storage_path, sciex_os_version, processing_method, accepted_at").in("order_id", ids).eq("status", "accepted").is("archived_at", null).order("accepted_at", { ascending: false }),
-    db.from("dataset").select(datasetSelect).in("order_id", ids).order("version"),
+  const [clients, fileRows, datasets, people] = await Promise.all([
+    pagedIn<ClientRow>(Array.from(new Set(rows.map(row => row.client_id))), chunk => db.from("client").select("id, name").in("id", chunk).order("id")),
+    // Accepted and superseded (0072): the live accepted one is used; the count tells a re-run. Page by page in a stable
+    // order (review of 0072, ASTR14): many re-runs of one order must not push another order's file past max-rows.
+    pagedIn<ResultFileRow>(ids, chunk => db.from("result_file").select("id, order_id, status, sha256, storage_path, sciex_os_version, processing_method, accepted_at, archived_at")
+      .in("order_id", chunk).in("status", ["accepted", "superseded"]).order("order_id").order("accepted_at", { ascending: false }).order("id")),
+    pagedIn<DatasetRow>(ids, chunk => db.from("dataset").select(datasetSelect).in("order_id", chunk).order("order_id").order("version").order("id")),
     liveStaff(db),
   ]);
-  for (const result of [clients, files, datasets]) if (result.error) throw refusal(result.error);
-  const records = await liveRecords(db, (datasets.data ?? []) as unknown as DatasetRow[], people);
-  const clientById = new Map(((clients.data ?? []) as unknown as ClientRow[]).map(row => [row.id, row.name]));
-  const fileRows = (files.data ?? []) as unknown as ResultFileRow[];
+  const records = await liveRecords(db, datasets, people);
+  const clientById = new Map(clients.map(row => [row.id, row.name]));
   return rows.map(row => {
-    const file = fileRows.find(item => item.order_id === row.id) ?? null;
+    const file = fileRows.find(item => item.order_id === row.id && item.status === "accepted" && !item.archived_at) ?? null;
     return {
       id: row.id, code: row.code, clientId: row.client_id, clientName: clientById.get(row.client_id) ?? "Client", title: row.title ?? "", stage: stageFromDb(row.stage),
-      resultFileId: file?.id ?? null, acceptedAt: file?.accepted_at ?? null,
+      resultFileId: file?.id ?? null, acceptedAt: file?.accepted_at ?? null, acceptedFiles: fileRows.filter(item => item.order_id === row.id).length,
       releasedAt: records.filter(record => record.orderId === row.id && record.status === "released").at(-1)?.releasedAt ?? null,
       versions: records.filter(record => record.orderId === row.id).map(liveVersion),
     };
@@ -490,7 +498,7 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
       // 0058: the server's record of the three files it built with pseudonyms, once Storage holds exactly them at their
       // canonical paths; build_dataset refuses any others.
       await verifyStored("admin-files", files);
-      await recordCheckedWorkbook({ userId: session.userId, orderId: row.id, version, sha256: built.full.sha256, analysisSha256: built.analysis.sha256, companionSha256: built.companion.sha256, pseudonyms: pseudonymsOf(match) });
+      await recordCheckedWorkbook({ userId: session.userId, orderId: row.id, version, sha256: built.full.sha256, analysisSha256: built.analysis.sha256, companionSha256: built.companion.sha256, pseudonyms: pseudonymsOf(match), resultFileId: accepted.id });
       const { data, error } = await db.rpc("build_dataset", {
         p_order_id: row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,
         p_analysis_sha256: built.analysis.sha256, p_analysis_size_bytes: built.analysis.sizeBytes,
