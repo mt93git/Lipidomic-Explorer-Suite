@@ -44,6 +44,8 @@ describe("A1-09: the menu in three groups", () => {
     const homes: Record<string, string> = {
       "/new-order": "/pipeline", "/batch-builder": "/batch-run", "/name-dictionary": "/ingest-results",
       "/datasets": "/release", "/release-policy": "/release", "/roles-permissions": "/people",
+      // 0082 (risk 16): Partner shipments, one click inside Receive a tube.
+      "/partner-shipments": "/receive",
     };
     const shown = sidebarNavigation("staff", "Operator").groups.flatMap(group => group.items.map(item => item.href));
     const inside = navigation.flatMap(group => group.items).filter(item => item.inside);
@@ -51,7 +53,7 @@ describe("A1-09: the menu in three groups", () => {
     const pageOf: Record<string, string> = {
       "/pipeline": "src/components/pipeline.tsx", "/batch-run": "src/app/(workspace)/batch-run/page.tsx",
       "/ingest-results": "src/app/(workspace)/ingest-results/results-form.tsx", "/release": "src/app/(workspace)/release/page.tsx",
-      "/people": "src/app/(workspace)/people/page.tsx",
+      "/people": "src/app/(workspace)/people/page.tsx", "/receive": "src/app/(workspace)/receive/page.tsx",
     };
     for (const [href, home] of Object.entries(homes)) {
       expect(shown, href).not.toContain(href);

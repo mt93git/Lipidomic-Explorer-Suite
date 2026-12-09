@@ -59,6 +59,17 @@ export function setDemoVisitDay(visits: readonly Visit[], patientCode: string, v
   return visits.map(item => item.id === visitId ? { ...item, day } : item);
 }
 
+// 0084 (ASTR6), as admin.merge_visits (0083): the tube merged away keeps no place and left in no shipment (sentOn: the
+// date sent of a live shipment holding it). Checked before mergeDemoVisits.
+export function mergeAwayProblem(drop: Pick<Visit, "location">, sentOn: string | null): string | null {
+  if (drop.location) return `The tube merged away is in box ${drop.location.box} position ${drop.location.position}: clear its place (or merge the other way) before merging.`;
+  if (sentOn) return `The tube merged away left in the shipment to the partner centre sent on ${sentOn}: it cannot be merged away (merge the other way).`;
+  return null;
+}
+// 0084 (ASTR9): the trigger on visit.received_on.
+export const receptionAfterShipment = (sentOn: string) =>
+  `This tube (or an aliquot of it) left in the shipment to the partner centre sent on ${sentOn}: its reception date cannot be after that.`;
+
 // admin.merge_visits over the demo's visits: the kept visit takes what it lacks (day, reception date, label, time of
 // draw, order, comment, conditions, requests), the dropped one leaves the demo's list (the database archives it). The
 // samples' links are moved by the caller. A donor's kept tube takes no day (ASTR6).

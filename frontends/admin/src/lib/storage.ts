@@ -7,6 +7,17 @@ import { DataError } from "./samples";
 // One aliquot as the Storage screen lists it. location is its live placement; archivedReason is set when the aliquot
 // itself is archived (it may still sit in a box until someone removes it).
 export type StorageLocation = { box: string; position: string; placedAt: string };
+// 0084 (ASTR16): a box's other holders (admin.storage_box_occupants): a tube checked in at Receive shipment (by its sample
+// code) or a received tube (Receive a tube: never by its patient). They take a cell of the map as an aliquot does.
+export type BoxOccupant = { kind: "checked_in_tube" | "received_tube"; label: string | null; clientName: string; position: string; placedAt: string | null };
+export const occupantName = (item: BoxOccupant) =>
+  item.kind === "checked_in_tube" && item.label ? `Tube ${item.label} (Receive shipment)` : "A received tube (Receive a tube)";
+// One cell holder of the map: an aliquot of Storage or another holder.
+export type BoxHolder = { aliquot: StoredAliquot; other?: undefined } | { other: BoxOccupant; aliquot?: undefined };
+export const holderPosition = (item: BoxHolder) => item.aliquot ? item.aliquot.location?.position : item.other.position;
+export const boxHolders = (slots: readonly StoredAliquot[], others: readonly BoxOccupant[]): BoxHolder[] =>
+  [...slots.map(aliquot => ({ aliquot })), ...others.map(other => ({ other }))];
+
 export type StoredAliquot = {
   id: string; code: string; sampleCode: string; clientName: string; orderCode: string; archivedReason: string | null; location: StorageLocation | null;
 };

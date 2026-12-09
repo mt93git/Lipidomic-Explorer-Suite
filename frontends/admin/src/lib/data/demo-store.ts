@@ -17,6 +17,15 @@ export async function readDemoState(): Promise<DemoState> {
   return (id && ID.test(id) ? stores.get(id) : undefined) ?? emptyDemoState();
 }
 
+// 0084 (ASTR5, ASTR6, ASTR9): the demo's tubes that left in a shipment to the partner centre (data/partner-shipments.ts keeps
+// the shipments in the demo state), each with its first date sent.
+export async function demoShippedVisits(): Promise<Map<string, string>> {
+  const shipments = ((await readDemoState()) as { partnerShipments?: { sentOn: string; visitIds: string[] }[] }).partnerShipments ?? [];
+  const out = new Map<string, string>();
+  for (const item of shipments) for (const visit of item.visitIds) if (!out.has(visit) || item.sentOn < out.get(visit)!) out.set(visit, item.sentOn);
+  return out;
+}
+
 // Call from a server action only: a page render cannot set the cookie.
 export async function writeDemoState(state: DemoState): Promise<void> {
   const jar = await cookies();

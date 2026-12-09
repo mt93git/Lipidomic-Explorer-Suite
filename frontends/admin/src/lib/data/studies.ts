@@ -4,7 +4,7 @@ import { atlasSkips, goesToAtlasByMatrix, type AtlasSkip } from "../atlas-matrix
 import { clinicalComplete, correctionReasonProblem, readCorrection } from "../clinical-sheet";
 import type { AtlasRegistryLag } from "../atlas-status";
 import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, otherPatientCodes, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
-import { mergeDemoVisits, parseDay, reasonProblem, setDemoVisitDay, DAY_INVALID, MERGE_TRY_AGAIN } from "../visit-fix";
+import { mergeAwayProblem, mergeDemoVisits, parseDay, reasonProblem, receptionAfterShipment, setDemoVisitDay, DAY_INVALID, MERGE_TRY_AGAIN } from "../visit-fix";
 import { isCalendarDate, RECORD_NUMBER_HIDDEN, shownPatientTerm, shownTerm } from "../atlas-file-name";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
@@ -17,7 +17,9 @@ import { getClient } from "./clients";
 import { readPaged } from "./study-intake";
 import { demoOverview, demoPatientOverview, demoStudyPool, markDemoAtlas, withUnsplitTubes, type DerivedSample, type PatientOverview, type PoolSample, type StudyOverview } from "../study-view";
 import { createAdminClient } from "../supabase/server";
-import { readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
+import { demoShippedVisits, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
+import { demoFreezerList, readTubeLocations } from "./tube-location";
+import { LOCATION_NEEDED, placeDemoTube, readLocation, slotRefusal, type LocationInput } from "../tube-location";
 
 // Follow-up studies (0043) for the order page and the registry. Live mode reads admin.order, admin.study and
 // admin.sample through the signed-in user's client (RLS applies) and writes only through admin.create_study,
@@ -429,12 +431,16 @@ export async function getPatientOverview(client: { id: string; name: string }, p
     .in("visit_id", tubes.map(item => item.id)).order("visit_id").order("seq")) : [];
   const exclusions = new Map<string, AtlasExclusion[]>();
   for (const row of exclusionRows) exclusions.set(row.visit_id, [...exclusions.get(row.visit_id) ?? [], toExclusion(row)]);
+  // 0082 (risk 15): where each tube is (lab-only, as the comment); unreadable: the page shows no place.
+  const places = await readTubeLocations(db, tubes.map(item => item.id));
   const visits = tubes.map((item): Visit => {
     const note = comments.get(item.id);
     return {
       ...toVisit(item, orders),
       ...(note ? { comment: note.comment, commentBy: note.comment_by, commentAt: note.comment_at } : {}),
       ...(exclusions.has(item.id) ? { atlasExclusions: exclusions.get(item.id) } : {}),
+      // 0084 (ASTR21): a failed read is not "no place": the page shows it and offers no change until a read succeeds.
+      ...(places ? { location: places.get(item.id) ?? null } : { locationUnread: true }),
     };
   });
   const visitIds = new Set(visits.map(item => item.id));
@@ -556,6 +562,9 @@ export async function setVisitReceivedOn(clientId: string, patientCode: string, 
   }
   const state = await demoState();
   const { visit } = demoVisit(state, clientId, patientCode, visitId);
+  // 0084 (ASTR9), as the trigger on visit.received_on: never after the date the tube left.
+  const sentOn = (await demoShippedVisits()).get(visitId);
+  if (sentOn && receivedOn > sentOn) throw new DataError(receptionAfterShipment(sentOn));
   // visit_pending_reception (0051): one pending-day visit per patient and reception date (review A16).
   if (visit.day === null
     && state.visits.some(other => other.id !== visit.id && other.patientId === visit.patientId && other.day === null && other.receivedOn === receivedOn)) {
@@ -675,7 +684,10 @@ export async function mergeVisits(clientId: string, patientCode: string, dropId:
   }
   const state = await demoState();
   const { patient } = demoVisit(state, clientId, patientCode, keepId);
-  demoVisit(state, clientId, patientCode, dropId);
+  const { visit: drop } = demoVisit(state, clientId, patientCode, dropId);
+  // 0084 (ASTR6): as admin.merge_visits, the tube merged away has no place and left in no shipment.
+  const away = mergeAwayProblem(drop, (await demoShippedVisits()).get(dropId) ?? null);
+  if (away) throw new DataError(away);
   const visits = mergeDemoVisits(state.visits, keepId, dropId, patient.code);
   const sampleVisit = Object.fromEntries(Object.entries(state.sampleVisit).map(([sample, visit]) => [sample, visit === dropId ? keepId : visit]));
   await writeDemoStudies({ ...state, visits, sampleVisit });
@@ -716,6 +728,42 @@ export async function correctPatientClinical(clientId: string, patientCode: stri
   });
   next.status = complete ? "complete" : "pending_clinical";
   await writeDemoStudies({ ...state, patients: state.patients.map(item => item === patient ? next : item) });
+}
+
+// Where the tube is (0082, admin.set_visit_location; the roles that receive tubes): a freezer of the list, a box and a
+// position, set or changed (the old place is kept in the history). Only a visit of THAT patient of THAT client, as above.
+export async function setVisitLocation(clientId: string, patientCode: string, visitId: string, input: Partial<LocationInput>): Promise<void> {
+  const read = readLocation(input);
+  if (!read.ok) throw new DataError(read.error);
+  if (!read.location) throw new DataError(LOCATION_NEEDED);
+  const place = read.location;
+  if (live()) {
+    if (!isUuid(place.freezerId)) throw new DataError("Choose a freezer from the list.");
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { error } = await db.rpc("set_visit_location", { p_visit_id: visitId, p_freezer_id: place.freezerId, p_box: place.box, p_position: place.position });
+    if (error) throw new DataError(slotRefusal(error) ?? refusalMessage(error));
+    return;
+  }
+  const state = await demoState();
+  demoVisit(state, clientId, patientCode, visitId);
+  await writeDemoStudies({ ...state, visits: placeDemoTube(state.visits, visitId, place, await demoFreezerList(), (await demoShippedVisits()).get(visitId) ?? null) });
+}
+
+// The tube leaves its box (admin.clear_visit_location), with a reason as a tube's fix (10 to 280 characters, no record
+// number). Only a visit of THAT patient of THAT client.
+export async function clearVisitLocation(clientId: string, patientCode: string, visitId: string, reason: string): Promise<void> {
+  const problem = reasonProblem(reason);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { error } = await db.rpc("clear_visit_location", { p_visit_id: visitId, p_reason: reason });
+    if (error) throw atlasRefusal(error);
+    return;
+  }
+  const state = await demoState();
+  const { visit } = demoVisit(state, clientId, patientCode, visitId);
+  if (!visit.location) throw new DataError("This tube is not in a box.");
+  await writeDemoStudies({ ...state, visits: state.visits.map(item => item.id === visitId ? { ...visit, location: null } : item) });
 }
 
 // A day taken by another tube is said with its pointer to the merge (0066 raises it as a unique violation with a hint).

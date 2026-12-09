@@ -3,6 +3,7 @@
 // the visit is requested for the Atlas. Pure functions: the checks "Receive a tube" makes before the store, the labels
 // the pages show, and the demo's stand-ins for admin.guard_atlas_visit with the same refusals.
 import { atlasLabel, atlasLabelCollision, isCalendarDate, looksLikeRecordNumber } from "./atlas-file-name";
+import { partnerRecipientRefused, shownRecipient } from "./partner-shipments";
 import { DataError } from "./samples";
 import type { Patient, Visit } from "./study";
 
@@ -22,6 +23,8 @@ export type Requester = { userId: string; name: string; kind: "lab_staff" | "cli
 
 export const RECIPIENT_REQUIRED = "A partner recipient is required for a partner centre request";
 export const RECIPIENT_RECORD_NUMBER = "The partner recipient must not contain a medical record number";
+// 0084 (ASTR19): the rule of a shipment's partner centre (admin.partner_recipient_refused), never repeating the text.
+export const RECIPIENT_REFUSED = "The partner recipient must not contain a medical record number, a patient record or an email address";
 const MAX_RECIPIENT = 200;
 
 // What "Receive a tube" refuses before reaching the store (the database checks it all again).
@@ -32,6 +35,7 @@ export function receptionProblem(input: RequestInput): string | null {
   const recipient = input.partnerRecipient?.trim() ?? "";
   if (input.requestedFor.includes(PARTNER) && !recipient) return RECIPIENT_REQUIRED;
   if (looksLikeRecordNumber(recipient)) return RECIPIENT_RECORD_NUMBER;
+  if (partnerRecipientRefused(recipient)) return RECIPIENT_REFUSED;
   if (recipient.length > MAX_RECIPIENT) return `The partner recipient must be ${MAX_RECIPIENT} characters at most.`;
   return null;
 }
@@ -39,7 +43,7 @@ export function receptionProblem(input: RequestInput): string | null {
 // "Behaviour Atlas · Partner centre (Synthetic centre)", or "Nothing requested".
 export function requestedForLabel(requestedFor: readonly string[] | undefined, recipient: string | null | undefined): string {
   // A recipient stored before a check could catch it (typographic dashes, full-width digits) is never shown.
-  const shown = recipient && looksLikeRecordNumber(recipient) ? "recipient hidden: it looks like a record number" : recipient;
+  const shown = recipient && looksLikeRecordNumber(recipient) ? "recipient hidden: it looks like a record number" : shownRecipient(recipient);
   const labels = REQUEST_DESTINATIONS.filter(item => requestedFor?.includes(item))
     .map(item => item === PARTNER && shown ? `${destinationLabels[item]} (${shown})` : destinationLabels[item]);
   return labels.length ? labels.join(" · ") : "Nothing requested";
@@ -154,6 +158,8 @@ export function mergeDemoRequests(visit: Visit, patientCode: string, input: Omit
   };
   if (merged.requestedFor?.includes(PARTNER) && !merged.partnerRecipient) throw new DataError(RECIPIENT_REQUIRED);
   if (looksLikeRecordNumber(merged.partnerRecipient)) throw new DataError(RECIPIENT_RECORD_NUMBER);
+  // 0084 (ASTR19): checked when it changes (an older recipient stays readable until it is corrected).
+  if (merged.partnerRecipient !== visit.partnerRecipient && partnerRecipientRefused(merged.partnerRecipient)) throw new DataError(RECIPIENT_REFUSED);
   const stamped = stampDemoLipidomics(visit, merged, issuance.author ?? null, issuance.now);
   return input.requestedFor.includes(ATLAS) ? requestDemoAtlas(stamped, patientCode, issuance) : stamped;
 }

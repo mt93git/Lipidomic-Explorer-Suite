@@ -462,6 +462,11 @@ test('ASTR12: a tube excluded from the Atlas is not merged away', async () => {
   expect(await visit(id(117))).toMatchObject({ archived: false, day: 0 });
   await as(db, U.operator);
   await db.query("SELECT admin.set_visit_atlas_exclusion($1, false, NULL, 'Synthetic include again note')", [id(117)]);
+  // 0083 (ASTR6): k17 also left in the seeded shipment 960 (line 961), which refuses the merge on its own; that line is
+  // withdrawn here so the merge shows the exclusion rule alone.
+  await as(db, null);
+  await db.query("UPDATE admin.partner_shipment_item SET archived_at = now(), archived_reason = 'Synthetic line withdrawn' WHERE id = $1", [id(961)]);
+  await as(db, U.operator);
   expect((await merge(pending.visit_id, id(117))).rows[0].merged).toMatchObject({ day: 0, samples_moved: 1 });
 });
 

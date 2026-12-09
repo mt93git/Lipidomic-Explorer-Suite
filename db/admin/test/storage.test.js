@@ -219,13 +219,17 @@ describe('the Storage screen\'s reads', () => {
     const fresh = (await newAliquot()).id;
     await as(db, U.operator);
     await place(fresh, 'BOX-1', 'A2');
-    expect(await boxes()).toEqual([{ box: 'BOX-1', occupied: 2 }, { box: 'BOX-2', occupied: 1 }]);
+    // 0084 (ASTR16): every box holding something in any inventory (the seed's checked-in tubes in RCV-k and client B's
+    // received tube in TUBE-2), each cell counted once.
+    expect(await boxes()).toEqual([{ box: 'BOX-1', occupied: 2 }, { box: 'BOX-2', occupied: 1 }, { box: 'RCV-1', occupied: 1 },
+      { box: 'RCV-2', occupied: 1 }, { box: 'TUBE-2', occupied: 1 }]);
     expect(await rows(' BOX-1 ', null)).toEqual([
       { aliquot_code: 'ORD001-S001-A1', sample_code: 'ORD001-S001', client_name: 'Synthetic Lab Alpha', order_code: 'ORD001', archived_reason: null, box: 'BOX-1', position: 'A1', placed: true },
       { aliquot_code: 'ORD001-S002-A1', sample_code: 'ORD001-S002', client_name: 'Synthetic Lab Alpha', order_code: 'ORD001', archived_reason: null, box: 'BOX-1', position: 'A2', placed: true },
     ]);
     await remove(ALQ_B, 'shipped back');
-    expect(await boxes()).toEqual([{ box: 'BOX-1', occupied: 2 }]);
+    expect(await boxes()).toEqual([{ box: 'BOX-1', occupied: 2 }, { box: 'RCV-1', occupied: 1 }, { box: 'RCV-2', occupied: 1 },
+      { box: 'TUBE-2', occupied: 1 }]);
     expect(await rows('BOX-2', null)).toEqual([]);
   });
 

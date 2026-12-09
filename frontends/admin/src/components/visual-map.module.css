@@ -41,6 +41,8 @@
 .cell > a[aria-current="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--blue); font-weight: 700; }
 .cell > span { background: var(--surface); border: 1px solid var(--line); color: transparent; }
 .cell > a.empty { background: var(--surface); border: 1px dashed var(--line); color: transparent; }
+/* 0084 (ASTR16): a cell held by a tube of Receive shipment or Receive a tube (not an aliquot): taken, never free. */
+.other { --fill: #e6e3dc; --ring: #8a8170; --text: #4a4334; background: repeating-linear-gradient(45deg, var(--fill) 0 6px, #f3f1ec 6px 12px); }
 .cell > a.empty[aria-current="true"] { color: var(--muted); }
 .selected { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .selected h3 { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--subtle); font-size: 15px; border-radius: var(--radius) var(--radius) 0 0; }

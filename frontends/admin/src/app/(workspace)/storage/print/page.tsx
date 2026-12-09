@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import map from "@/components/visual-map.module.css";
 import { freezerCatalog } from "@/lib/data/freezers";
-import { listBox } from "@/lib/data/storage";
+import { listBox, listBoxOccupants } from "@/lib/data/storage";
+import { boxHolders, holderPosition, occupantName } from "@/lib/storage";
 import { placeLabel, placeOf } from "@/lib/freezers";
 import { formatLabInstant } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
@@ -31,12 +32,14 @@ export default async function PrintBoxPage({ searchParams }: { searchParams: Pro
   // A1-22 (auditoría 2026-12-04): sin caja, la página conserva su encabezado principal.
   if (!box) return <div className={`${styles.sheet} paper`}>{toolbar}<h1 className={styles.title}>Print box map</h1><p className="empty-state">Choose a box in Storage first.</p></div>;
 
-  const [slots, catalog] = await Promise.all([listBox(box), freezerCatalog()]);
+  // 0084 (ASTR16): the box's tubes of Receive shipment and Receive a tube take their cells too (never counted free).
+  const [slots, others, catalog] = await Promise.all([listBox(box), listBoxOccupants(box), freezerCatalog()]);
   const place = placeOf(catalog, box);
   const printed = formatLabInstant(new Date().toISOString());
-  if (!slots.length) return <div className={`${styles.sheet} paper`}>{toolbar}<h1 className={styles.title}>Box <span className="mono">{box}</span></h1><p className="empty-state">Box {box} holds no aliquot.</p></div>;
+  if (!slots.length && !others.length) return <div className={`${styles.sheet} paper`}>{toolbar}<h1 className={styles.title}>Box <span className="mono">{box}</span></h1><p className="empty-state">Box {box} holds no aliquot.</p></div>;
 
-  const grid = boxGrid(slots, item => item.location?.position);
+  const holders = boxHolders(slots, others);
+  const grid = boxGrid(holders, holderPosition);
   const clients = colourSlots(slots.map(item => item.clientName));
   const selected = slot ? normalPosition(slot) : undefined;
   return <div className={`${styles.sheet} paper`}>
@@ -46,7 +49,7 @@ export default async function PrintBoxPage({ searchParams }: { searchParams: Pro
         <div className={styles.eyebrow}>Lipidomic Explorer Admin · Storage</div>
         <h1 className={styles.title}>Box <span className="mono">{box}</span></h1>
         {place && <p className={styles.meta}><strong>{placeLabel(place)}</strong>{place.temperature ? ` · ${place.temperature}` : ""}</p>}
-        <p className={styles.meta}>{grid.rows.length} × {grid.columns.length} · {slots.length - grid.offGrid.length} taken · {grid.free} free</p>
+        <p className={styles.meta}>{grid.rows.length} × {grid.columns.length} · {holders.length - grid.offGrid.length} taken · {grid.free} free</p>
       </div>
       <p className={styles.printed}>Printed {printed}</p>
     </header>
@@ -55,14 +58,16 @@ export default async function PrintBoxPage({ searchParams }: { searchParams: Pro
       <tbody>{grid.cells.map((row, index) => <tr key={grid.rows[index]}>
         <th scope="row">{grid.rows[index]}</th>
         {row.map(cell => <td key={cell.position} aria-current={cell.position === selected ? "true" : undefined}
-          className={`${styles.cell} ${cell.item ? map[`c${clients.get(cell.item.clientName) ?? 0}`] : styles.free}`}>
+          className={`${styles.cell} ${cell.item?.aliquot ? map[`c${clients.get(cell.item.aliquot.clientName) ?? 0}`] : cell.item?.other ? map.other : styles.free}`}>
           <span className={styles.position}>{cell.position}</span>
-          {cell.item && <span className={styles.code}> {cell.item.code}</span>}
+          {cell.item?.aliquot && <span className={styles.code}> {cell.item.aliquot.code}</span>}
+          {cell.item?.other && <span className={styles.code}> {cell.item.other.label ?? "Received tube"}</span>}
         </td>)}
       </tr>)}</tbody>
     </table>
     <ul className={`${map.legend} ${styles.legend}`} aria-label="Box map legend">
       {[...clients].map(([client, colour]) => <li key={client}><span className={`${map.swatch} ${map[`c${colour}`]}`} aria-hidden="true" />{client} · {slots.filter(item => item.clientName === client).length}</li>)}
+      {others.length > 0 && <li><span className={`${map.swatch} ${map.other}`} aria-hidden="true" />Tubes of Receive shipment and Receive a tube · {others.length}</li>}
       <li className={map.muted}>{plural(grid.free, "position")} free</li>
     </ul>
     <table className={styles.list} aria-label={`Positions in box ${box}`}>
@@ -70,6 +75,9 @@ export default async function PrintBoxPage({ searchParams }: { searchParams: Pro
       <tbody>{slots.map(item => <tr key={item.id}>
         <td className="mono">{item.location?.position}</td><td className="mono">{item.code}</td><td>{item.clientName}</td>
         <td className="mono">{item.orderCode}</td><td>{item.location ? formatLabInstant(item.location.placedAt) : ""}</td>
+      </tr>)}
+      {others.map(item => <tr key={`${item.kind}-${item.position}`}>
+        <td className="mono">{item.position}</td><td>{occupantName(item)}</td><td>{item.clientName}</td><td /><td>{item.placedAt ? formatLabInstant(item.placedAt) : ""}</td>
       </tr>)}</tbody>
     </table>
   </div>;

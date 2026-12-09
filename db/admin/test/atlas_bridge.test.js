@@ -872,7 +872,8 @@ test('R11 and R12: the partner recipient is normalised, all blank text is missin
 });
 
 test('R13: the default reception date comes from the wall clock, not the start of the transaction', async () => {
-  const source = (await one("SELECT prosrc FROM pg_proc WHERE oid = 'admin.receive_tube(uuid, text, int, uuid, uuid, text[], text, date, uuid, boolean, uuid, boolean, boolean)'::regprocedure")).prosrc;
+  // 0082 added the tube's optional place (p_freezer_id, p_box, p_position) to the signature.
+  const source = (await one("SELECT prosrc FROM pg_proc WHERE oid = 'admin.receive_tube(uuid, text, int, uuid, uuid, text[], text, date, uuid, boolean, uuid, boolean, boolean, uuid, text, text)'::regprocedure")).prosrc;
   const reception = source.match(/reception_date date := ([^;]+);/)[1];
   expect(reception).toMatch(/clock_timestamp\(\)/);
   expect(reception).not.toMatch(/\bnow\(\)|current_(date|timestamp)|transaction_timestamp|statement_timestamp|localtimestamp/i);

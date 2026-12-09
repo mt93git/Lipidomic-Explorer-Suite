@@ -15,7 +15,9 @@ const rows = async (sample) => (await db.query(
 // (Atlas code SYN-001-D0).
 async function linkSeededSample() {
   await as(db, null);
-  await db.query("UPDATE admin.visit SET received_on = '2099-03-01' WHERE id = $1", [id(117)]);
+  // A reception date (the Atlas needs one), on or before the seed's shipment of this tube (2026-01-02): 0084 (ASTR9)
+  // refuses a tube received after it left.
+  await db.query("UPDATE admin.visit SET received_on = '2026-01-01' WHERE id = $1", [id(117)]);
   await db.query('UPDATE admin.sample SET visit_id = $1 WHERE id = $2', [id(117), id(104)]);
 }
 

@@ -10,7 +10,9 @@ import { getAppSession } from "../session";
 import { seedDemoStudies, type DemoStudyState } from "../study";
 import { CodeTakenError, intakeDraws, LABEL_TWIN_CHANGED, intakePatients, NewPersonConfirmError, patientKind, PersonChoiceError, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, ZERO_VARIANT_UNNAMED, ZeroVariantError, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
-import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
+import { demoShippedVisits, readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
+import { demoFreezerList, readTubeLocations } from "./tube-location";
+import { slotRefusal } from "../tube-location";
 
 // "Receive a tube" (0045, 0047) for /receive: a client's tube, no study. Live mode reads admin.order, patient and visit
 // through the signed-in user's client (RLS applies) and writes only through admin.receive_tube; demo mode keeps this
@@ -235,6 +237,8 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
         p_received_on: input.receivedOn ?? null, p_patient_id: patientId, p_create_only: input.createOnly === true,
         p_request_key: input.requestKey && isUuid(input.requestKey) ? input.requestKey : null,
         p_patient_chosen: patientId !== null, p_confirm_new: input.confirmNew === true,
+        // 0082 (risk 15): the tube's place only when one was chosen, so a reception without one sends what it sent before.
+        ...(input.location ? { p_freezer_id: input.location.freezerId, p_box: input.location.box, p_position: input.location.position } : {}),
       });
     } catch {
       throw new DataError(SAVE_NOT_CONFIRMED); // the answer was lost: the tube may be saved (review round 2, A28)
@@ -262,6 +266,8 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     // ASTR29, ASTR34 (0071): the database's fixed words (a hidden code is never named).
     if (answer.error?.hint === "person_label_twin") throw new DataError(answer.error.details ? answer.error.message : LABEL_TWIN_CHANGED);
     if (answer.error?.hint === "person_bare_number_hidden") throw new DataError(answer.error.message);
+    // 0082 (risk 15): the position chosen is taken: the database's sentence (nothing was recorded).
+    if (slotRefusal(answer.error)) throw new DataError(slotRefusal(answer.error)!);
     if (answer.error) throw new DataError(refusalMessage(answer.error));
     const row = answer.data as { patient_id: string; visit_id: string; patient_created: boolean; visit_created: boolean; received_on?: string | null; tube_token?: string | null; tube_issue?: string | null; archived?: boolean };
     // ASTR2 (0067): the first answer of a retried reception whose tube was merged or archived since, or a tube no longer
@@ -294,6 +300,8 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
       visitId: row.visit_id, ...source, requestedFor: readBack ? requestedFor : null, readBack, storedCode: readBack ? storedCode : null,
       comment: readBack && note ? tubeComment({ comment: text(note.comment), commentBy: text(note.comment_by), commentAt: text(note.comment_at) }) : null,
       ...(input.conditions ? { conditions: await saveConditions(db, row.visit_id, input.conditions) } : {}),
+      // 0082: where the tube is now, read back (a repeated reception shows the first one's place); unreadable: null.
+      ...(input.location ? { location: (await readTubeLocations(db, [row.visit_id]))?.get(row.visit_id) ?? null } : {}),
     };
   }
   const state = await demoStudyState();
@@ -302,7 +310,7 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
   }
   // The receiver is stamped as who asked for Lipidomics, as the database does with auth.uid() (0055).
   const author = await (async () => (await getAppSession())?.userId ?? null)().catch(() => null);
-  const { state: next, result } = receiveTubeInDemo(state, clientId, input, () => crypto.randomUUID(), { author });
+  const { state: next, result } = receiveTubeInDemo(state, clientId, input, () => crypto.randomUUID(), { author, ...(input.location ? { freezers: await demoFreezerList(), shipped: await demoShippedVisits() } : {}) });
   // ASTR29 (0071): as admin.receive_tube_label, another stored patient that is the whole label undoes the reception.
   if (input.label) {
     const received = (result.storedCode ?? result.patient ?? "").toLowerCase();

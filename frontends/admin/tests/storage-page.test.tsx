@@ -18,6 +18,8 @@ vi.mock("@/app/(workspace)/storage/freezer-actions", () => ({
   createFreezerAction: vi.fn(), createRackAction: vi.fn(), archiveFreezerAction: vi.fn(), archiveRackAction: vi.fn(), setBoxLocationAction: vi.fn(),
 }));
 vi.mock("@/lib/data/storage", () => ({
+  // 0084 (ASTR16): the box's tubes of Receive shipment and Receive a tube; none here.
+  listBoxOccupants: vi.fn(async () => []),
   storageAccess: vi.fn(), listBoxes: vi.fn(), listBox: vi.fn(), listUnplaced: vi.fn(), searchAliquots: vi.fn(),
 }));
 

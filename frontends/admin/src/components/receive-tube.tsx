@@ -16,6 +16,7 @@ import { donorWithoutDay, kindLabel, lastKind, NO_DAY_DONOR, patientKind, type P
 import { findStoredPerson, parseSampleLabel, storedSpellings, wholeStoredCode, wholeStoredVariant } from "@/lib/sample-label";
 import { dayHeading, patientHref } from "@/lib/study-view";
 import { conditionsText } from "@/lib/tube-conditions";
+import { locationText, readLocation } from "@/lib/tube-location";
 import styles from "./study.module.css";
 
 // "5 Dec 2026" for a reception date (an ISO day, read as that calendar day), as the patient page writes it.
@@ -43,6 +44,8 @@ export type ReceiveInput = {
   client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind; chosen?: string;
   requestedBy: string | null; requestedFor: string[]; partnerRecipient: string | null; receivedOn: string | null; createOnly?: boolean;
   requestKey?: string; confirmNew?: true; conditions?: string[];
+  // 0082 (risk 15): where the tube is put, only when a freezer, a box and a position were chosen.
+  location?: { freezerId: string; box: string; position: string };
 };
 type Props = {
   client: { id: string; name: string };
@@ -63,6 +66,8 @@ type Props = {
   archived?: readonly string[];
   // Receive a tube for one patient (the patient page's button): its stored code, read as the first label.
   preset?: string;
+  // 0082 (risk 15): the live freezers (Storage's catalog); none: no "Where it is stored".
+  freezers?: readonly { id: string; name: string }[];
 };
 
 // "Receive a tube" (0047): read the tube's patient ID (scan, type, or photo read by a vision model), pick the day at
@@ -80,7 +85,7 @@ type Props = {
 // Step 3 of the prototype plan (2026-12-05): numbered steps, the day as buttons, "Ready to save" beside the form with
 // Confirm (a bar at the bottom on a phone), a green receipt with the next tube, and the client's tubes received today
 // in place of the whole patients list (See all patients stays).
-export function ReceiveTube({ client, orders, patients: initial, receive, readPhoto, requesters = [], today, draws: initialDraws = [], saveComment, archived = [], preset }: Props) {
+export function ReceiveTube({ client, orders, patients: initial, receive, readPhoto, requesters = [], today, draws: initialDraws = [], saveComment, archived = [], preset, freezers = [] }: Props) {
   const [patients, setPatients] = useState(initial);
   // Codes found taken on this screen (a suggestion used meanwhile), counted as taken with the archived ones.
   const [taken, setTaken] = useState<readonly string[]>([]);
@@ -94,6 +99,10 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
   const [requestedBy, setRequestedBy] = useState("");
   const [requestedFor, setRequestedFor] = useState<RequestDestination[]>([]);
   const [recipient, setRecipient] = useState("");
+  // 0082 (risk 15): where the tube goes (optional). The freezer and the box stay for the next tube; the position empties.
+  const [freezer, setFreezer] = useState("");
+  const [box, setBox] = useState("");
+  const [position, setPosition] = useState("");
   // The reception date typed by hand; empty: the default, today in New York decided when the tube is SAVED (the store
   // gets null and the database takes its own today), never the day the screen opened (review A2). The field shows that
   // default, refreshed when it is focused and after every save.
@@ -153,6 +162,8 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     if (inFlight.current) return;
     const problem = receptionProblem(requests);
     if (problem) { fixField.current = requestField(problem); setResult({ ok: false, error: problem }); setRequestOpen(true); return; }
+    const place = readLocation({ freezerId: freezer, box, position });
+    if (!place.ok) { fixField.current = !freezer ? "receive-tube-freezer" : !box.trim() ? "receive-tube-box" : "receive-tube-position"; setResult({ ok: false, error: place.error }); setRequestOpen(true); return; }
     inFlight.current = true;
     lastLabel.current = label;
     const ticket = ++current.current;
@@ -163,12 +174,13 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       // ASTR29 (0071): a label read as a person and a day, with nobody choosing between readings (no person picked, no
       // stored twin offered), goes with the reception: the database checks it again inside the write.
       const split = !label.checked && !label.chosen && !label.suggested && label.raw && parseSampleLabel(label.raw)?.day !== undefined ? label.raw : null;
-      const input = { client: client.id, order: order || null, patient: label.patient, day: label.day, ...(split ? { label: split } : {}), ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...(label.conditions ? { conditions: label.conditions } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}), ...(confirmNew ? { confirmNew: true as const } : {}) };
+      const input = { client: client.id, order: order || null, patient: label.patient, day: label.day, ...(split ? { label: split } : {}), ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...(label.conditions ? { conditions: label.conditions } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}), ...(confirmNew ? { confirmNew: true as const } : {}), ...(place.location ? { location: place.location } : {}) };
       // The same confirmation as the last unanswered or refused one keeps its key; any other gets a new one.
       const payload = JSON.stringify(input);
       if (pendingKey.current?.payload !== payload) pendingKey.current = typeof crypto?.randomUUID === "function" ? { payload, key: crypto.randomUUID() } : null;
       const outcome = await receive({ ...input, ...(pendingKey.current ? { requestKey: pendingKey.current.key } : {}) });
       if (outcome.ok) pendingKey.current = null;
+      if (outcome.ok && place.location) setPosition("");
       // A1-15 (revisión u20): un guardado incierto devuelto (no solo uno que rechaza) también ofrece "Find patient".
       const unconfirmed = !outcome.ok && outcome.error === SAVE_NOT_CONFIRMED;
       if (unconfirmed) setUnsure(label.patient);
@@ -233,7 +245,7 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
   const requestLine = <details ref={requestBox} className={styles.request} open={requestOpen} onToggle={event => setRequestOpen(event.currentTarget.open)}>
     <summary>
       <span className={styles.requestTitle}>Order and request</span>
-      <span className={styles.requestLine}>{`${order || "No order"} · For ${requestedFor.length ? requestedForLabel(requestedFor, requests.partnerRecipient) : "nothing yet"} · Received ${receivedOn || "today"}`}</span>
+      <span className={styles.requestLine}>{`${order || "No order"} · For ${requestedFor.length ? requestedForLabel(requestedFor, requests.partnerRecipient) : "nothing yet"} · Received ${receivedOn || "today"}${box.trim() && position.trim() ? ` · Box ${box.trim()} ${position.trim()}` : ""}`}</span>
       <span className={styles.requestChange} aria-hidden="true">Change</span>
     </summary>
     {orders.length > 0 && <div className="field">
@@ -278,6 +290,25 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
         <small id="receive-tube-request-hint">Today in New York unless you change it. A second tube of the same draw keeps the date of the first.</small>
       </div>
     </fieldset>
+    {freezers.length > 0 && <fieldset className="field" aria-describedby="receive-tube-place-hint">
+      <legend className="field-label">Where it is stored</legend>
+      <div className="field">
+        <label className="field-label" htmlFor="receive-tube-freezer">Freezer</label>
+        <select id="receive-tube-freezer" value={freezer} onChange={event => setFreezer(event.target.value)}>
+          <option value="">Not recorded</option>
+          {freezers.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="receive-tube-box">Box</label>
+        <input id="receive-tube-box" value={box} maxLength={120} onChange={event => setBox(event.target.value)} />
+      </div>
+      <div className="field">
+        <label className="field-label" htmlFor="receive-tube-position">Position</label>
+        <input id="receive-tube-position" className="mono" value={position} maxLength={40} onChange={event => setPosition(event.target.value)} />
+        <small id="receive-tube-place-hint">Optional: the freezer, the box and the position, or none. One tube per position. The freezer and the box stay for the next tube.</small>
+      </div>
+    </fieldset>}
   </details>;
   return <div className={styles.receiveGrid}>
     <section className={done ? styles.receiveDone : `panel ${styles.receiveForm}`} aria-labelledby="receive-tube-title">
@@ -360,6 +391,8 @@ function TubeDone({ client, result, names, saveComment, onAnother, ref, request 
           <div><dt>Requested for</dt><dd>{tube.requestedFor ? requestedForLabel(tube.requestedFor, null) : "Could not be read back"}</dd></div>
           {/* Step 4 (0065): what was stored; a second reception shows the first ones. */}
           {tube.conditions !== undefined && <div><dt>Conditions</dt><dd className="mono">{tube.conditions ? conditionsText(tube.conditions) : "Could not be saved"}</dd></div>}
+          {/* 0082: where the tube is, as stored (a second reception of a repeated confirmation shows the first one's place). */}
+          {tube.location !== undefined && <div><dt>Stored in</dt><dd>{tube.location ? locationText(tube.location) : "Could not be read back"}</dd></div>}
         </dl> : <p>{result.message}</p>}
       </div>
       <Spot name="saved" className={styles.receiptSpot} />
