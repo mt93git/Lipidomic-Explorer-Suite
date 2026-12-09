@@ -1,0 +1,89 @@
+diff --git a/db/admin/migrations/0069_behaviour_dataset.sql b/db/admin/migrations/0069_behaviour_dataset.sql
+index 499dcc15..4feb61cd 100644
+--- a/db/admin/migrations/0069_behaviour_dataset.sql
++++ b/db/admin/migrations/0069_behaviour_dataset.sql
+@@ -14,7 +14,8 @@
+ --    previous behaviour version, by opaque draw id) and admin.behaviour_signature (the one signature of a version).
+ -- 2. admin.behaviour_build_snapshot: the Admin inputs of a build in one statement (lab writers).
+ --    admin.behaviour_recheck: the one re-check over a frozen manifest (F9) used by the attestation, publish and sign,
+---    with the full identifier scan of the conditions (G5.5). It never reads admin.atlas_registry_revision.
++--    with the full identifier scan of the conditions (G5.5), identifiers embedded in a condition included
++--    (admin.behaviour_condition_embeds, G8.5). It never reads admin.atlas_registry_revision.
+ --    admin.record_checked_behaviour_workbook and admin.record_checked_behaviour_bytes (service role),
+ --    admin.publish_behaviour_dataset (lab writers), admin.sign_behaviour_dataset (release signers, after the server's
+ --    read-back of the stored bytes; the builder may sign: F11 default, pending Gerardo), admin.withdraw_behaviour_dataset
+@@ -352,6 +353,44 @@ CREATE OR REPLACE FUNCTION admin.behaviour_unit_keys(p_unit text) RETURNS text[]
+                       '^([A-Za-z]+)[ ._-]*([0-9]+)(?:[ ._-]*(?:day|d)[ ._-]*[0-9]{1,5})?(?:[ ._-]*(?:tube|t|#)[ ._-]*[0-9]{1,3})?$', 'i') AS m) x
+              WHERE m IS NOT NULL)], NULL) $$;
+ 
++-- G8.5 (CANDASTRA-4): whether a condition embeds one of these identifiers (the client's patient codes and terms) inside
++-- it, read as the Atlas export check reads a known code (P0-ANSWERS G4.1: after case folding the condition contains the
++-- code as a literal substring, or its zero-normalised form contains the zero-normalised code; no minimum length). Both
++-- sides folded the same way: NFKC, ASCII letters and digits only, lower case; the condition also without its '+' signs,
++-- so it covers every unit. An identifier's forms: its folded text and, for a patient or a donor (admin.person_key
++-- patient:n / donor:n), its Atlas spellings p<n>, patient<n> and donor<n>; each form and the condition compared literally
++-- and zero-normalised (every run of digits without its leading zeros), any against any (fail-closed). A number alone,
++-- empty or NA is no person (as the server's keysOf); Control, the fixed control word, is never read. The server's
++-- conditionEmbedsIdentifier (frontends/admin src/lib/behaviour-dataset-build.ts) is the same rule; the parity cases are
++-- pinned in both test suites.
++CREATE OR REPLACE FUNCTION admin.behaviour_condition_embeds(p_condition text, p_texts text[]) RETURNS boolean
++  LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, admin, pg_temp AS $$
++  WITH cond AS (
++    SELECT lower(regexp_replace(normalize(p_condition, NFKC) COLLATE "C", '[^A-Za-z0-9]', '', 'g')) AS folded
++     WHERE p_condition IS DISTINCT FROM 'Control'
++  ),
++  mine AS (
++    SELECT folded AS text FROM cond
++    UNION SELECT regexp_replace(folded COLLATE "C", '(^|[^0-9])0+([0-9])', '\1\2', 'g') FROM cond
++  ),
++  ids AS (
++    SELECT lower(regexp_replace(normalize(t, NFKC) COLLATE "C", '[^A-Za-z0-9]', '', 'g')) AS bare,
++           regexp_match(admin.person_key(normalize(t, NFKC)) COLLATE "C", '^(patient|donor):([0-9]+)$') AS person
++      FROM unnest(p_texts) AS x(t)
++     WHERE btrim(coalesce(t, '')) <> '' AND btrim(t) !~* '^n/?a$'
++  ),
++  own AS (
++    SELECT bare AS form FROM ids WHERE bare ~ '[a-z]'
++    UNION SELECT 'p' || person[2] FROM ids WHERE bare ~ '[a-z]' AND person[1] = 'patient'
++    UNION SELECT 'patient' || person[2] FROM ids WHERE bare ~ '[a-z]' AND person[1] = 'patient'
++    UNION SELECT 'donor' || person[2] FROM ids WHERE bare ~ '[a-z]' AND person[1] = 'donor'
++  ),
++  forms AS (
++    SELECT form FROM own
++    UNION SELECT regexp_replace(form COLLATE "C", '(^|[^0-9])0+([0-9])', '\1\2', 'g') FROM own
++  )
++  SELECT EXISTS (SELECT 1 FROM mine, forms WHERE forms.form <> '' AND strpos(mine.text, forms.form) > 0) $$;
++
+ -- The re-check over a frozen manifest (F9; behaviour-admin.md section 3): problems as [{code, draw_id}], codes only,
+ -- never a text of the client; [] when none. Read now, from the current rows; never reads admin.atlas_registry_revision.
+ CREATE OR REPLACE FUNCTION admin.behaviour_recheck(p_manifest jsonb, p_study_id uuid) RETURNS jsonb
+@@ -386,6 +425,11 @@ CREATE OR REPLACE FUNCTION admin.behaviour_recheck(p_manifest jsonb, p_study_id
+   keys AS (
+     SELECT DISTINCT admin.person_key(t.text) AS person, regexp_replace(lower(t.text), '[^a-z0-9]', '', 'g') AS bare FROM texts t
+   ),
++  -- G8.5 (CANDASTRA-4): each distinct condition of the manifest once, against every code and term of the client.
++  embedded AS (
++    SELECT l.label FROM (SELECT DISTINCT c.label FROM per, unnest(per.conditions) AS c(label)) l
++     WHERE admin.behaviour_condition_embeds(l.label, ARRAY(SELECT t.text FROM texts t))
++  ),
+   units AS (
+     SELECT DISTINCT per.draw_id, u.unit
+       FROM per, unnest(per.conditions) AS c(label),
+@@ -409,6 +453,7 @@ CREATE OR REPLACE FUNCTION admin.behaviour_recheck(p_manifest jsonb, p_study_id
+     UNION ALL SELECT u.draw_id, 'condition_code' FROM units u
+      WHERE EXISTS (SELECT 1 FROM keys k WHERE (k.person IS NOT NULL AND k.person = ANY (admin.behaviour_unit_keys(u.unit)))
+                                            OR (k.bare <> '' AND k.bare = lower(u.unit)))
++    UNION ALL SELECT per.draw_id, 'condition_code' FROM per WHERE per.conditions && ARRAY(SELECT e.label FROM embedded e)
+   )
+   SELECT coalesce(jsonb_agg(jsonb_build_object('code', q.code, 'draw_id', q.draw_id) ORDER BY length(q.draw_id), q.draw_id, q.code), '[]'::jsonb)
+     FROM (SELECT DISTINCT draw_id, code FROM problems) q $$;
+@@ -933,7 +978,8 @@ END $$;
+ REVOKE EXECUTE ON FUNCTION admin.freeze_behaviour_dataset(), admin.behaviour_dataset_path(uuid, text, text, int),
+   admin.behaviour_manifest_entry(text, uuid, uuid, uuid, text, int, date, int, text, text, text[], text),
+   admin.behaviour_manifest_sha256(jsonb), admin.behaviour_version_manifest(uuid), admin.behaviour_study_visits(uuid),
+-  admin.behaviour_build_snapshot(uuid), admin.behaviour_unit_keys(text), admin.behaviour_recheck(jsonb, uuid),
++  admin.behaviour_build_snapshot(uuid), admin.behaviour_unit_keys(text), admin.behaviour_condition_embeds(text, text[]),
++  admin.behaviour_recheck(jsonb, uuid),
+   admin.lock_behaviour_tables(), admin.lock_behaviour_manifest(uuid, uuid, jsonb), admin.lock_behaviour_object(text, uuid),
+   admin.raise_behaviour_problems(jsonb),
+   admin.record_checked_behaviour_workbook(uuid, uuid, int, text, int, jsonb, jsonb), admin.record_checked_behaviour_bytes(uuid, uuid, text),

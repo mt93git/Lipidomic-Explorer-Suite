@@ -159,9 +159,13 @@ counted (Atlas R6).
 numeric patient order; `Control` first). **Blockers:** workbook contract section 6 (conditions: registered spelling,
 grammar, guards, the client's codes and terms; pseudonym collisions; package and metadata; every invariant; size under
 80 MiB) and section 3.2 (the identities), plus: any rule of `admin-atlas-bridge.md` A2 to A10 fails, including the
-registry gate of section 5; any included visit's draw would break "one draw per patient and numbered day". The build
-never stores or publishes while a blocker stands, and its messages name sheets, rows and visits for the lab, never
-condition texts.
+registry gate of section 5; any included visit's draw would break "one draw per patient and numbered day"; a draw's
+window-settings losses (`window_settings_unknown`, `window_settings_differ`) do not account for every exported condition
+of the draw, exactly as the Nexo reader refuses it (`losses_identity`, G8.6); the dataset's total of cells exceeds
+9,007,199,254,740,991 (2^53 - 1, summed exactly; the reader refuses it at Samples `cells`, G8.6). The build never
+stores or publishes while a blocker stands, and its messages name sheets, rows and draws for the lab by pseudonym and
+day only (a visit without a pseudonym is counted), never a condition text, a patient code or term, a reception date, a
+token, a path or a file name (G5.8, G8.5).
 
 **The frozen manifest.** While it builds, the server writes the manifest: one entry per Draws row with exactly the
 fields of `admin.behaviour_draw` (section 2), in Draws order, as canonical JSON, and its sha256 (`manifest_sha256`). It
@@ -195,8 +199,14 @@ p_study_id uuid)` returns the list of problems (codes and draw ids, never a text
    of one of the client's patient codes or sample patient terms, or equals one of them lower-cased with every character
    outside `[a-z0-9]` removed, or is the person of a tube label read in the unit (`P31D7` is patient 31:
    `admin.behaviour_unit_keys`), which makes it the server's full `carriesCode` scan for a condition unit (G5.5; the
-   parity cases are pinned in both test suites). The server runs `carriesCode` again on codes and terms read fresh right
-   before the attestation and before it calls the signature.
+   parity cases are pinned in both test suites). And (G8.5) no condition other than `Control` embeds one of those codes
+   or terms, read as the Atlas export check reads a known code (P0-ANSWERS G4.1): after folding both sides (NFKC, ASCII
+   letters and digits only, lower case; the condition without its `+` signs), the condition contains the identifier, or
+   one of a patient's or donor's Atlas spellings (`p<n>`, `patient<n>`, `donor<n>`), literally or with every run of
+   digits zero-normalised; no minimum length; a number alone, empty or NA is no person
+   (`admin.behaviour_condition_embeds`; the server's `conditionEmbedsIdentifier`; parity cases pinned in both test
+   suites). The server runs the same scan again on codes and terms read fresh right before the attestation and before
+   it calls the signature, so a code or term assigned after the build and embedded in a condition blocks the signature.
 Nothing in it reads or compares `admin.atlas_registry_revision`: these checks hold whether or not the revision advanced,
 because exclusions, sample and order archiving and pseudonym changes do not advance it (`0055:130-131` locks the visit
 and never updates it). The registry revision is a **build-time freshness gate only** (section 5). A visit that became

@@ -787,3 +787,50 @@ test('0069 outside one transaction installs nothing: the session turns read-only
   expect((await db.query("SELECT to_regclass('admin.behaviour_dataset') IS NULL AS absent, to_regprocedure('admin.record_checked_behaviour_workbook(uuid,uuid,int,text,int,jsonb,jsonb)') IS NULL AS fn")).rows[0])
     .toEqual({ absent: true, fn: true });
 });
+
+// G8.5 (CANDASTRA-4): a patient code or patient term the client acquires after the build, embedded inside a longer
+// registered condition, blocks the signature (and any later attestation): the re-check reads every manifest condition
+// other than Control against the client's codes and terms as the Atlas export check reads known codes (P0-ANSWERS G4.1),
+// substring after case folding, literal or zero-normalised. The same cases are pinned against the server's
+// conditionEmbedsIdentifier in frontends/admin/tests/behaviour-dataset-build.test.ts (EMBED_CASES).
+// [condition, the client's code or term, embedded]
+export const EMBED_CASES = [
+  ['TL0259X', 'TL-0259', true], ['IL6P31x', 'P-31', true], ['SerumP01', 'P0', true], ['LPSp007', 'P-7', true], ['TL0259', 'tl 259', true],
+  ['XDonor031', 'Donor-31', true], ['fMLPpatient31', 'Patient-031', true], ['mousealphabet', 'mouse alpha', true], ['P31', 'P-3', true],
+  ['LPS+P31', 'P-31', true], ['LTB4', 'Patient-4', false], ['IL31', '31', false], ['Nacl', 'n/a', false], ['Control', 'ON', false],
+  ['TL0259', 'Patient-31', false], ['TL0259', '', false],
+];
+describe('G8.5: an identifier embedded in a registered condition blocks signing (CANDASTRA-4)', () => {
+  beforeEach(setup);
+
+  test('a patient code assigned after the publish and embedded in TL0259 refuses the signature', async () => {
+    await attest();
+    const bid = await publish();
+    // L-025 is neither a whole unit nor a person read in one: only a substring of TL0259.
+    await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'L-025')", [C.A]);
+    await expect(sign(bid)).rejects.toMatchObject({ code: 'BH409', detail: 'DR001:condition_code' });
+    expect(await version(bid)).toEqual({ status: 'built', released: false, signatures: 0 });
+    await expect(attest(MANIFEST, { version: 2, sha: SHA.v2 })).rejects.toMatchObject({ code: 'BH409', detail: 'DR001:condition_code' });
+  });
+
+  test('a sample patient term embedded in its zero-normalised form (tl 259 in TL0259) refuses the signature', async () => {
+    await attest();
+    const bid = await publish();
+    await db.query("INSERT INTO admin.sample(client_id, order_id, shipment_id, full_name, patient_term) VALUES ($1, $2, $3, 'Other_3', 'tl 259')", [C.A, ORDER, SHIPMENT]);
+    await expect(sign(bid)).rejects.toMatchObject({ code: 'BH409', detail: 'DR001:condition_code' });
+    expect(await version(bid)).toEqual({ status: 'built', released: false, signatures: 0 });
+  });
+
+  test('Control and codes that are not embedded still sign', async () => {
+    await attest();
+    const bid = await publish();
+    await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'NTRO'), ($1, 'P-259')", [C.A]);
+    await sign(bid);
+    expect(await version(bid)).toEqual({ status: 'released', released: true, signatures: 1 });
+  });
+
+  test.each(EMBED_CASES)('admin.behaviour_condition_embeds reads %s against %s as the server does (%s)', async (condition, text, embedded) => {
+    const row = (await db.query('SELECT admin.behaviour_condition_embeds($1, ARRAY[$2]::text[]) AS hit', [condition, text])).rows[0];
+    expect(row.hit).toBe(embedded);
+  });
+});

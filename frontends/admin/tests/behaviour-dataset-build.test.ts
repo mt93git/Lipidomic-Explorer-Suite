@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
-import { buildBehaviourWorkbook, canonicalJson, conditionCodeProblems, packageProblem, type BehaviourBridge, type BehaviourBuildInput, type BehaviourSnapshot } from "@/lib/behaviour-dataset-build";
+import { keysOf } from "@/lib/identifier-check";
+import { buildBehaviourWorkbook, canonicalJson, conditionCarriesKey, conditionCodeProblems, conditionEmbedsIdentifier, identifierForms, packageProblem, type BehaviourBridge, type BehaviourBuildInput, type BehaviourSnapshot } from "@/lib/behaviour-dataset-build";
 
 // The behaviour workbook build (docs/integration/behaviour-dataset.md sections 3-8; behaviour-admin.md section 9) on the
 // synthetic fixture tests/fixtures/behaviour-dataset-v1: the same bytes as the fixture (same sha256), accepted by its
@@ -265,12 +266,168 @@ describe("the P3 fix blockers (G5.8)", () => {
 
 // The full identifier scan of a condition unit, pinned on both sides (G5.5): the same cases as db/admin/test/
 // behaviour_dataset.test.js UNIT_SCAN_CASES against admin.behaviour_unit_keys. [unit, the client's code or term, carries]
+// Since G8.5 the scan also reads identifiers embedded in a condition (EMBED_CASES below, admin.behaviour_condition_embeds),
+// so these person-rule cases are pinned on conditionCarriesKey, the part admin.behaviour_unit_keys mirrors.
 const UNIT_SCAN_CASES: [string, string, boolean][] = [
   ["P31D7", "P-31", true], ["P31D7", "P-3", false], ["P031", "Patient-31", true], ["P31T2", "P-31", true], ["D31D2", "Donor-31", true],
   ["TL0259", "TL-0259", true], ["SerumP01", "P-1", false], ["P31X", "P-31", false], ["fMLP", "fmlp", true], ["LTB4", "Patient-4", false],
 ];
 describe("the full identifier scan of the conditions (G5.5)", () => {
   it.each(UNIT_SCAN_CASES)("%s against %s carries it: %s", (unit, code, carries) => {
-    expect(conditionCodeProblems([{ name: "SYN-001 D0", conditions: [unit] }], [code]).length).toBe(carries ? 1 : 0);
+    expect(conditionCarriesKey(unit, keysOf([code]))).toBe(carries);
+  });
+});
+
+// ---------------------------------------------------------------- integration review of the candidate (G8)
+
+// G8.5 (CANDASTRA-4): a client's patient code or patient term embedded inside a longer registered condition is caught
+// as the Atlas export check catches a known code (P0-ANSWERS G4.1): after case folding, the condition (without its `+`
+// signs, letters and digits only) contains the identifier (letters and digits only; a patient or donor also in its
+// Atlas spelling), or the zero-normalised condition contains the zero-normalised identifier; no minimum length. A number
+// alone, empty or NA is no person (as keysOf); the fixed word Control is never read. The same cases are pinned against
+// admin.behaviour_condition_embeds in db/admin/test/behaviour_dataset.test.js (EMBED_CASES).
+// [condition, the client's code or term, embedded]
+const EMBED_CASES: [string, string, boolean][] = [
+  ["TL0259X", "TL-0259", true], ["IL6P31x", "P-31", true], ["SerumP01", "P0", true], ["LPSp007", "P-7", true], ["TL0259", "tl 259", true],
+  ["XDonor031", "Donor-31", true], ["fMLPpatient31", "Patient-031", true], ["mousealphabet", "mouse alpha", true], ["P31", "P-3", true],
+  ["LPS+P31", "P-31", true], ["LTB4", "Patient-4", false], ["IL31", "31", false], ["Nacl", "n/a", false], ["Control", "ON", false],
+  ["TL0259", "Patient-31", false], ["TL0259", "", false],
+];
+describe("an identifier embedded in a condition (G8.5, CANDASTRA-4)", () => {
+  it.each(EMBED_CASES)("%s embeds %s: %s", (condition, text, embedded) => {
+    expect(conditionEmbedsIdentifier(condition, identifierForms([text]))).toBe(embedded);
+  });
+
+  it("the full scan (build, attestation and signature) refuses a newly assigned code or term embedded in a condition", () => {
+    for (const [condition, text, embedded] of EMBED_CASES.filter(([condition]) => condition !== "Control")) {
+      if (embedded) expect(conditionCodeProblems([{ name: "PX-01 D0", conditions: ["Control", condition] }], [text]), `${condition} ${text}`).toHaveLength(1);
+    }
+  });
+
+  it("the build refuses a condition that embeds one of the client's terms", async () => {
+    const f = fresh();
+    f.admin.client_terms = ["L025"];
+    const built = await buildBehaviourWorkbook(input(f));
+    expect(built.bytes).toBeNull();
+    expect(built.blockers.join(" | ")).toMatch(/carries one of the client's patient codes or terms \(check: condition_text\)/);
+    for (const message of built.blockers) for (const text of [...CONDITION_TEXTS, "L025"]) expect(message).not.toContain(text);
+  });
+});
+
+// G8.5 (CANDASTRA-6): no patient code, reception date, token, issue or internal id in any message of the build (blockers
+// and notes): visits are named by pseudonym and day only, and a visit without a pseudonym is counted.
+describe("build messages name no patient identifier (G8.5, CANDASTRA-6)", () => {
+  const coded = (f: Fixture) => { f.admin.patients = f.admin.patients.map((p, i) => ({ ...p, code: `SYN-${String(i + 101)}` })); };
+  const privateTexts = (f: Fixture) => [
+    ...f.admin.patients.flatMap(p => [p.code ?? "", p.patient_id]),
+    ...f.admin.visits.flatMap(v => [v.received_on ?? "", v.tube_token, v.tube_issue, v.visit_id]),
+  ].filter(Boolean);
+  const messagesOf = async (mutate: (f: Fixture) => void) => {
+    const f = fresh();
+    coded(f);
+    mutate(f);
+    const built = await buildBehaviourWorkbook(input(f));
+    for (const message of [...built.blockers, ...built.notes]) for (const text of privateTexts(f)) expect(message, message).not.toContain(text);
+    return built;
+  };
+  const t = (f: Fixture) => f.bridge.registry_status;
+  const token = "T-GB767"; // an exported draw of the fixture with two conditions and no losses
+
+  it("an undated visit without a pseudonym is counted, never named by its code or reception date", async () => {
+    const built = await messagesOf(f => {
+      const undated = f.admin.visits.find(v => v.day === null && (v.relation === "order" || v.relation === "sample") && v.state === "expected" && !v.excluded)!;
+      f.admin.patients = f.admin.patients.map(p => (p.patient_id === undated.patient_id ? { ...p, pseudonym: null } : p));
+    });
+    expect(built.bytes).toBeNull();
+    expect(built.blockers.join(" | ")).toMatch(/Draws: a visit of the study has no client pseudonym yet \(\d+ such visits?; check: pseudonym\)/);
+  });
+
+  it("every per-draw blocker and note names the draw by pseudonym and day only", async () => {
+    const mutations: [string, (f: Fixture) => void][] = [
+      ["losses_identity", f => { const bt = t(f).behaviour_token!; const r = bt.rows.find(row => row[col(bt, "token")] === token)!; r[col(bt, "conditions_filmed")] = Number(r[col(bt, "conditions_filmed")]) + 1; }],
+      ["is not registered for the visit", f => { for (const v of f.admin.visits) v.conditions = []; }],
+      ["cells_rows", f => { const c = f.bridge.behaviour_export.cells; c.rows = c.rows.filter((r, i) => !(r[col(c, "token")] === token && i % 2 === 0)); }],
+      ["check: condition_text", f => { f.admin.client_terms = ["TL-0259"]; }],
+      ["check: group", f => { const bt = t(f).behaviour_token!; bt.rows.find(row => row[col(bt, "token")] === token)![col(bt, "group_label")] = "Sepsis"; }],
+    ];
+    for (const [expected, mutate] of mutations) {
+      const built = await messagesOf(mutate);
+      expect(built.blockers.join(" | "), expected).toContain(expected);
+      expect(built.blockers.join(" | "), expected).toMatch(/PX-\d{2,}/);
+    }
+    // The notes of a clean build (another issuance, not seen by the Atlas, undated) carry none of them either.
+    const clean = await messagesOf(() => undefined);
+    expect(clean.blockers).toEqual([]);
+    expect(clean.notes.length).toBeGreaterThan(0);
+  }, 120_000);
+});
+
+// G8.6 (CANDASTRA-11): every count is at most 2^53 - 1 and so is the dataset's total of cells (behaviour-dataset.md
+// section 2; the Nexo reader refuses a cumulative total above it, behaviour_reader.R "cells" at Samples), in exact
+// integer arithmetic.
+describe("the dataset-wide total of cells (G8.6, CANDASTRA-11)", () => {
+  const MAX = BigInt("9007199254740991");
+  // The three samples over the cap: their cells (and B1, so the Behaviours sum holds) raised so that the dataset total is
+  // MAX + over; each count stays a safe integer and the Cells rows stay at the cap.
+  const raised = (over: bigint) => (f: Fixture) => {
+    const tb = f.bridge.registry_status.tube_behaviour!;
+    const [cells, b1] = [col(tb, "cells"), col(tb, "b1")];
+    const big = tb.rows.filter(r => Number(r[cells]) > 400);
+    expect(big.length).toBeGreaterThanOrEqual(2);
+    const exported = new Set(f.bridge.registry_status.behaviour_token!.rows.filter(r => r[col(f.bridge.registry_status.behaviour_token!, "status")] === "exported").map(r => r[0]));
+    const study = new Set(f.admin.visits.filter(v => (v.relation === "order" || v.relation === "sample") && v.state === "expected" && !v.excluded)
+      .map(v => `${v.tube_token} ${v.tube_issue.toLowerCase()}`));
+    const counted = tb.rows.filter(r => exported.has(r[0]) && study.has(`${String(r[0])} ${String(r[col(tb, "issue")]).toLowerCase()}`));
+    expect(big.every(r => counted.includes(r))).toBe(true);
+    const rest = counted.filter(r => !big.includes(r)).reduce((n, r) => n + BigInt(Number(r[cells])), BigInt(0));
+    const target = MAX + over - rest; // shared by the big samples
+    const share = target / BigInt(big.length);
+    big.forEach((r, i) => {
+      const value = i === 0 ? target - share * BigInt(big.length - 1) : share;
+      expect(value <= BigInt(Number.MAX_SAFE_INTEGER)).toBe(true);
+      r[b1] = Number(BigInt(Number(r[b1])) + value - BigInt(Number(r[cells])));
+      r[cells] = Number(value);
+    });
+  };
+
+  it("a total of exactly 2^53 - 1 builds; one more cell is refused (check: cells)", async () => {
+    const at = fresh();
+    raised(BigInt(0))(at);
+    expect((await buildBehaviourWorkbook(input(at))).blockers).toEqual([]);
+    const over = fresh();
+    raised(BigInt(1))(over);
+    const built = await buildBehaviourWorkbook(input(over));
+    expect(built.bytes).toBeNull();
+    expect(built.blockers.join(" | ")).toMatch(/total of cells is over 9,007,199,254,740,991 \(check: cells\)/);
+  }, 120_000);
+});
+
+// G8.6 (CANDASTRA-12): the Admin build refuses exactly what the Nexo reader refuses for a draw-wide window-settings loss
+// (behaviour_reader.R, losses_identity): with a window_settings_unknown or window_settings_differ loss, every exported
+// condition of the draw is missing AND those window losses account for every exported condition of the draw.
+describe("draw-wide window-settings losses (G8.6, CANDASTRA-12)", () => {
+  const token = "T-GB767"; // an exported draw of the fixture with two conditions, both with a matrix, and no losses
+  const allMissing = (losses: [string, number][]) => (f: Fixture) => {
+    const rs = f.bridge.registry_status, tb = rs.tube_behaviour!, tr = f.bridge.behaviour_export.transitions, loss = rs.behaviour_loss!;
+    const mine = tb.rows.filter(r => r[col(tb, "token")] === token);
+    expect(mine).toHaveLength(2);
+    for (const r of mine) r[col(tb, "transitions_status")] = "missing";
+    tr.rows = tr.rows.filter(r => r[col(tr, "token")] !== token);
+    const issue = mine[0][col(tb, "issue")];
+    for (const [reason, n] of losses) loss.rows.push([token, issue, reason, n]);
+  };
+
+  it("two missing matrices with window_settings_unknown 2 build, as the reader accepts them", async () => {
+    const f = fresh();
+    allMissing([["window_settings_unknown", 2]])(f);
+    expect((await buildBehaviourWorkbook(input(f))).blockers).toEqual([]);
+  });
+
+  it("two missing matrices with their losses split between window_settings_unknown 1 and transitions_bad_state 1 are refused", async () => {
+    const f = fresh();
+    allMissing([["window_settings_unknown", 1], ["transitions_bad_state", 1]])(f);
+    const built = await buildBehaviourWorkbook(input(f));
+    expect(built.bytes).toBeNull();
+    expect(built.blockers.join(" | ")).toMatch(/window-settings losses do not cover every exported condition of the draw \(check: losses_identity\)/);
   });
 });

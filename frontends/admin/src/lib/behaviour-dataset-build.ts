@@ -7,6 +7,7 @@ import { ATLAS_STATUS_MAX_AGE_MS, parseZonedInstant } from "./atlas-status";
 import { looksLikeRecordNumber } from "./atlas-file-name";
 import { carriesCode, keysOf } from "./identifier-check";
 import { pseudonymCollisions } from "./pseudonym";
+import { personKey } from "./sample-label";
 
 // The behaviour dataset build (phase P3; docs/integration/behaviour-dataset.md is the workbook, behaviour-admin.md
 // section 3 the build, admin-atlas-bridge.md "v1.7 behaviour" rules A1-A12 the reading of the bridge pair). From the
@@ -15,7 +16,8 @@ import { pseudonymCollisions } from "./pseudonym";
 // nothing else, never the clock (the caller passes "now" for the freshness rule) and never a random source, so the
 // same inputs give the same bytes (tests/fixtures/behaviour-dataset-v1: same sha256 as the fixture).
 // Values are copied, never repaired: a value outside its Atlas 2.0 format blocks the build. Blocker messages name the
-// sheet, the row, the visit (for the lab) and a check, never a condition text, a token, a path or an Atlas message.
+// sheet, the row, the draw (by pseudonym and day) and a check, never a condition text, a patient code or term, a
+// reception date, a token or issue, a path or an Atlas message (G5.8, G8.5).
 // Memory (G5.9): the large tables (cells, transitions) are indexed once by sample, never scanned per sample and never
 // copied into row objects; the Cells sheet is written as a stream straight into its zip entry, row by row, with exactly
 // the XML exceljs writes, so the workbook of 1,000 samples at the cap never exists as a cell model or a single string.
@@ -347,8 +349,9 @@ export async function buildBehaviourWorkbook(input: BehaviourBuildInput): Promis
 
   const notes: string[] = [];
   const pseudonym = new Map(admin.patients.map(p => [p.patient_id, p.pseudonym]));
-  const codeOf = new Map(admin.patients.map(p => [p.patient_id, p.code ?? null]));
-  const visitName = (v: SnapshotVisit) => `${codeOf.get(v.patient_id) ?? pseudonym.get(v.patient_id) ?? "a patient"} ${v.day === null ? `(undated, received ${v.received_on ?? "?"})` : `D${v.day}`}`;
+  // G8.5 (CANDASTRA-6): a draw is named by its pseudonym and day only, never by the patient code or the reception date
+  // (the message reaches the study page verbatim); a visit without a pseudonym is counted, not named.
+  const visitName = (v: SnapshotVisit) => `${pseudonym.get(v.patient_id) ?? "a patient without a pseudonym"} ${v.day === null ? "undated" : `D${v.day}`}`;
   const inStudy = admin.visits.filter(v => v.relation === "order" || v.relation === "sample");
   for (const v of inStudy) {
     if (v.state !== "expected") notes.push(`${visitName(v)} left out: ${v.reason === "archived" ? "patient or client archived" : "Atlas request withdrawn"}.`);
@@ -371,10 +374,11 @@ export async function buildBehaviourWorkbook(input: BehaviourBuildInput): Promis
 
   type Draw = { visit: SnapshotVisit; patient: string; token: Row | null; rows: Row[]; losses: Row[]; status: "exported" | "withheld" | "nothing"; filmed: number; exported: number; draw_order: number; draw_id: string };
   const draws: Draw[] = [];
+  let unnamed = 0;
   for (const v of included) {
     const name = visitName(v);
     const patient = pseudonym.get(v.patient_id);
-    if (!patient || !/^PX-(0[1-9]|[1-9][0-9]+)$/.test(patient)) { blockers.push(`Draws: ${name} has no client pseudonym yet.`); continue; }
+    if (!patient || !/^PX-(0[1-9]|[1-9][0-9]+)$/.test(patient)) { unnamed++; continue; }
     const candidate = tokenOf.get(v.tube_token) ?? null;
     const t = candidate && sameIssue(candidate.issue, v.tube_issue) ? candidate : null;
     if (!t && candidate) notes.push(`${name}: the Atlas rows are for another issuance of the tube; the draw has nothing exported.`);
@@ -407,6 +411,11 @@ export async function buildBehaviourWorkbook(input: BehaviourBuildInput): Promis
       if (losses.some(l => WINDOW_CODES.includes(String(l.reason))) && rows.some(r => r.transitions_status !== "missing")) {
         blockers.push(`Transitions: ${name}: a matrix was computed with window settings the Atlas flagged (check: window_settings).`); continue;
       }
+      // G8.6 (CANDASTRA-12), as the Nexo reader (behaviour_reader.R, losses_identity): the window-settings losses of a
+      // draw account for every exported condition of the draw (they mark the whole token missing).
+      if (losses.some(l => WINDOW_CODES.includes(String(l.reason))) && sum(WINDOW_CODES) !== rows.length) {
+        blockers.push(`Draws: ${name}: the window-settings losses do not cover every exported condition of the draw (check: losses_identity).`); continue;
+      }
       for (const r of rows) {
         const condition = r.condition as string; // a text (checked with the draw records)
         const where = `Samples: ${name}, one condition`;
@@ -435,6 +444,7 @@ export async function buildBehaviourWorkbook(input: BehaviourBuildInput): Promis
     }
     draws.push({ visit: v, patient, token: t, rows, losses, status, filmed: t ? asNumber(t.conditions_filmed)! : 0, exported: t ? asNumber(t.conditions_exported)! : 0, draw_order: 0, draw_id: "" });
   }
+  if (unnamed) blockers.push(`Draws: a visit of the study has no client pseudonym yet (${unnamed} such visit${unnamed === 1 ? "" : "s"}; check: pseudonym).`);
   // Pseudonym collisions with the client's own codes and terms (named by pseudonym only).
   const clientTexts = [...admin.patients.map(p => p.code ?? null), ...(admin.client_terms ?? [])];
   const collisions = pseudonymCollisions(draws.map(d => d.patient), clientTexts);
@@ -459,6 +469,10 @@ export async function buildBehaviourWorkbook(input: BehaviourBuildInput): Promis
   if (!draws.length) blockers.push("Draws: the study has no eligible visit with an Atlas tube.");
   if (!samples.length && draws.length) blockers.push("Samples: no draw of the study has behaviour exported yet.");
   if (draws.length > MAX_DRAWS || samples.length > MAX_SAMPLES) blockers.push("The dataset is over its size bounds (check: size).");
+  // G8.6 (CANDASTRA-11): every count is at most 2^53 - 1, the dataset's total of cells too (workbook section 2; the Nexo
+  // reader refuses a larger running total at Samples "cells"). Summed exactly: each count is a checked safe integer.
+  const totalCells = samples.reduce((total, { r }) => total + BigInt(r.cells as number | bigint), BigInt(0));
+  if (totalCells > BigInt(Number.MAX_SAFE_INTEGER)) blockers.push("Samples: the dataset's total of cells is over 9,007,199,254,740,991 (check: cells).");
   if (blockers.length) return { ...empty(blockers, notes) };
 
   // ------------------------------------------------ the workbook
@@ -548,12 +562,52 @@ export async function buildBehaviourWorkbook(input: BehaviourBuildInput): Promis
   };
 }
 
-// The full identifier scan of the conditions (workbook section 6; G5.5): every unit of every condition against the
-// client's patient codes and terms as carriesCode reads them. Run by the build on its snapshot and again by the server on
-// fresh codes and terms right before the attestation and before a signature; admin.behaviour_recheck runs the same scan
-// in SQL inside those transactions. Messages name the visit (for the lab), never the condition or the code.
+// The full identifier scan of the conditions (workbook section 6; G5.5, G8.5): every condition against the client's
+// patient codes and terms, (1) every unit as carriesCode reads it (conditionCarriesKey; admin.behaviour_unit_keys) and
+// (2) the condition as the Atlas export check reads a known code (conditionEmbedsIdentifier;
+// admin.behaviour_condition_embeds). Run by the build on its snapshot and again by the server on fresh codes and terms
+// right before the attestation and before a signature; admin.behaviour_recheck runs the same scan in SQL inside those
+// transactions. Messages name the draw (for the lab), never the condition or the code.
 export function conditionCodeProblems(draws: readonly { name: string; conditions: readonly string[] }[], clientTexts: readonly (string | null | undefined)[]): string[] {
-  const keys = keysOf(clientTexts);
-  return draws.filter(d => d.conditions.some(condition => conditionUnits(condition).some(unit => carriesCode(unit, keys, null))))
+  const keys = keysOf(clientTexts), forms = identifierForms(clientTexts);
+  const seen = new Map<string, boolean>();
+  const carries = (condition: string) => {
+    if (!seen.has(condition)) seen.set(condition, conditionCarriesKey(condition, keys) || conditionEmbedsIdentifier(condition, forms));
+    return seen.get(condition)!;
+  };
+  return draws.filter(d => d.conditions.some(carries))
     .map(d => `Samples: ${d.name}, one condition carries one of the client's patient codes or terms (check: condition_text).`);
+}
+// (1) A unit of the condition is one of the people of keys (carriesCode, the lab's person rule; G5.5).
+export const conditionCarriesKey = (condition: string, keys: Set<string>) => conditionUnits(condition).some(unit => carriesCode(unit, keys, null));
+
+// (2) G8.5 (CANDASTRA-4): an identifier embedded inside a longer condition, read as the Atlas export check reads a known
+// code (P0-ANSWERS G4.1: after case folding the condition contains the code as a literal substring, or its zero-normalised
+// form contains the zero-normalised code; no minimum length). Both sides are folded the same way: NFKC, letters and
+// digits only (ASCII), lower case; the condition also without its `+` signs, so it covers every unit. An identifier's
+// forms are its folded text and, for a patient or a donor (personKey patient:n / donor:n), its Atlas spellings p<n>,
+// patient<n> and donor<n>; each form and the condition are compared literally and zero-normalised (every run of digits
+// without its leading zeros), any against any (fail-closed). A number alone, empty or NA is no person (as keysOf: the
+// condition grammar requires a letter in every part); Control, the fixed control word, is never read.
+// admin.behaviour_condition_embeds is the same rule in SQL (parity cases pinned in both test suites).
+const asciiFolded = (text: string) => text.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+const zeroFolded = (text: string) => text.replace(/(^|[^0-9])0+([0-9])/g, "$1$2");
+export function identifierForms(texts: Iterable<string | null | undefined>): Set<string> {
+  const forms = new Set<string>();
+  for (const text of texts) {
+    if (!text?.trim() || /^n\/?a$/i.test(text.trim())) continue;
+    const bare = asciiFolded(text);
+    if (!/[a-z]/.test(bare)) continue;
+    const person = /^(patient|donor):([0-9]+)$/.exec(personKey(text.normalize("NFKC")));
+    const own = [bare, ...(person?.[1] === "patient" ? [`p${person[2]}`, `patient${person[2]}`] : person ? [`donor${person[2]}`] : [])];
+    for (const form of own) { forms.add(form); forms.add(zeroFolded(form)); }
+  }
+  return forms;
+}
+export function conditionEmbedsIdentifier(condition: string, forms: ReadonlySet<string>): boolean {
+  if (condition === "Control" || !forms.size) return false;
+  const folded = asciiFolded(condition);
+  const mine = [folded, zeroFolded(folded)];
+  for (const form of forms) if (form && mine.some(text => text.includes(form))) return true;
+  return false;
 }

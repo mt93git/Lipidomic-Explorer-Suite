@@ -108,6 +108,17 @@ describe("signing reads the stored bytes back first (G5.4, P3ASTRA-3)", () => {
     await expect(signBehaviourDataset("STD001", 1)).rejects.toThrow(/check: condition_text/);
     expect(calls).not.toContain("db:sign_behaviour_dataset");
   });
+
+  it("a code assigned after the build and embedded inside a longer condition signs nothing (G8.5, CANDASTRA-4)", async () => {
+    vi.mocked(download).mockResolvedValue(BYTES);
+    tables.behaviour_draw = [{ id: "d1", pseudonym: "PX-03", conditions: ["Control", "LPSXP31"] }];
+    rpc.mockImplementationOnce(async () => ({ data: { ...SNAPSHOT, patients: [...SNAPSHOT.patients, { patient_id: "p9", code: "P-31", pseudonym: null }] }, error: null }));
+    const error = await signBehaviourDataset("STD001", 1).then(() => new Error("no refusal"), (e: unknown) => e as Error);
+    expect(error.message).toMatch(/^Not signed: a condition of this version now carries one of the client's patient codes or terms \(check: condition_text\)/);
+    expect(error.message).not.toContain("P-31");
+    expect(error.message).not.toContain("LPSXP31");
+    expect(calls).not.toContain("db:sign_behaviour_dataset");
+  });
 });
 
 describe("the build (G5.5, G5.8)", () => {
