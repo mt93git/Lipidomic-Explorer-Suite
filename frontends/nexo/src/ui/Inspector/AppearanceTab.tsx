@@ -15,6 +15,11 @@ import ColourBlindCheck, {colourBlindSummary} from '../PlotEditor/ColourBlindChe
 import {StyleSection,useOpenSections} from '../PlotEditor/StyleSection';
 import '../PlotEditor/plotEditor.css';
 import {clearAppearanceSection,pendingAppearanceSection,revealSection} from './appearanceFocus';
+import {behaviourKind} from '../../behaviour/catalog';
+/** A behaviour card's Style tab (decision G7.3): no preset, palette, grey-healthy, series colour or group outline, which
+ *  would recolour B1..B5 away from the Atlas colours or draw lipid ellipses; its background, size and the colour-blind
+ *  preview stay. */
+export const BEHAVIOUR_STYLE_NOTE='B1 to B5 keep the Atlas colours on every behaviour plot, so this card has no colour or preset controls.';
 export function legendGroupsOf(figure:Figure):string[]{return [...new Set(figure.data.map(t=>t.legendgroup||t.name).filter((v):v is string=>typeof v==='string'&&!!v))];}
 export function visualPatchFor(kind:string,field:string,value:string):AppearancePatch{
  if(field==='label')return {label:value.slice(0,512)};
@@ -48,6 +53,11 @@ export function AppearanceTab({node,handle}:{node:import('../../api').Node;handl
  const size=<SizeSection geometry={{width:current.width,height:current.height,x:current.x,y:current.y}} onSize={size=>handle.setCardSize(node.id,size)} onPosition={pos=>handle.setCardPosition(node.id,pos)}/>;
  const sizeSummary=`${Math.round(current.width)} × ${Math.round(current.height)} px`;
  const styleBar=<StyleBar id={node.id} handle={handle} hasFigure={!!figure} flush={flush}/>;
+ if(behaviourKind(current.instance?.source))return <div className="plot-editor"><p className="style-note">{BEHAVIOUR_STYLE_NOTE}</p>
+  {section('colours',undefined,<fieldset className="style-subgroup"><legend>{is.backgrounds}</legend>{background}</fieldset>)}
+  {section('size',sizeSummary,size)}
+  {section('colourblind',colourBlindSummary(),<ColourBlindCheck id={node.id}/>)}
+ </div>;
  if(figure)return <PlotEditor canConnectVisits={hasVisitScores(figure,scoreFollowUp(current.instance?.source ?? current.id,handle.savedDesign?.()))} styleHost={{handle,id:node.id,flush}} nexoStyle={handle.nexoStyle(node.id)} onNexoStyle={style=>handle.setNexoStyle(node.id,style)} teamView={handle.isTeamView(node.id)} onTeamView={show=>handle.showAsTeam(node.id,show)} figure={figure} traces={figure.data} legendGroups={legendGroupsOf(figure)} editor={editor} onChange={change} onUndo={()=>change({type:'undo'})} onRedo={()=>change({type:'redo'})} onReset={()=>change({type:'reset'})} onMatchFonts={matchFonts} onPreset={(preset:Preset)=>change({type:'replace',editor:presetEditor(preset,figure,editor)})}
   cardBackground={background} sizeFields={size} sizeSummary={sizeSummary} styleBar={styleBar}/>;
  // An image card (a PNG from Team): what can still change.

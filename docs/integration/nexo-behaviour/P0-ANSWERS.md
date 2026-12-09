@@ -414,3 +414,36 @@ rule: at most two Astra rounds per branch; only serious findings block, the rest
 8. **Tests.** The repository's static dependency check must pass: every optional package used by a test is guarded
    (`requireNamespace` with SKIP and `quit(status = 0)`), including plumber in the new behaviour tests. Every fixed
    failure gets a test that fails before the fix.
+
+# G7: P5b decisions after the Sol and Neon reviews (coordinator, 2026-12-08)
+
+P5b review (`reviews/p5b/`): Sol 18 findings (5 alta), Neon 21 (8 alta). One fix round for P5b (interface phase;
+Gerardo's campaign rule: only serious findings block, the rest goes to a list he decides on). Scope: frontends/nexo
+only. Items in frontends/nexo-api (behaviour lookups off by default, client checkpoint authorisation, referenceGroup
+in the summary) are handled by P4 fix 3 and at integration; leave them and list them in the report.
+
+1. **Scope.** Fix every "alta" finding and every "media" finding that misleads a reader, shows a wrong number, mixes
+   the two dataset kinds, exposes a lipid or Team workflow on a behaviour board, or loses work. List every other
+   finding in `docs/integration/nexo-behaviour/FOLLOWUPS-P5.md`, one line each (id, what, why it can wait, effort
+   S/M/L).
+2. **Which draw a group uses (the agent's question 1).** As `behaviour-dataset.md` section 11 says (lines 264 to 275):
+   every group plot takes, for each patient, the first exported draw with the selected condition; that draw's group
+   is the patient's group in that plot. Prepare shows unique patient counts per group for a named condition with the
+   same selection, so a patient is counted once; a whole-dataset inventory across draws may show labels per draw only
+   if it says plainly that those counts overlap. Diagnosis pending is counted and shown (as "n pending, not in groups")
+   in every group plot and in Prepare.
+3. **A behaviour board shows no lipid or Team workflow.** No Style controls that recolour B1 to B5 or add ellipses; no
+   lipid Export menu entries, Export dialog modes, Figure page, Report or publication export; copying or duplicating
+   cards never calls Team's catalogue; tips and branding say nothing about lipids or statistical tests.
+4. **Honest statistics.** A null median or range stays empty with "not enough data", never 0 %. No pooled "All
+   patients" median across groups. The Stats tab shows n, low samples, Diagnosis pending and the "units not
+   confirmed" note where the API gives it. Change from D0 leaves out Diagnosis pending pairs from groups and its n
+   matches what is drawn.
+5. **Kinds never mix.** Checkpoint save and reopen refuse cards of the other dataset kind. The unsupported shared-board
+   status unmounts the canvas (nothing interactive behind the message). An evicted behaviour session recovers
+   without lipid settings.
+6. **Start screen.** Behaviour versions are marked as behaviour; an unsigned version is never labelled released.
+7. **Small screens and keyboard.** At 390 px the canvas opens at a readable zoom (text at least 11 px); the quality
+   check is keyboard-reachable and lists the flagged samples (low cells, missing minutes).
+8. **Screenshots.** Do not commit PNGs (the hook refuses them). The coordinator regenerates the six screens at six
+   widths with `tests/dual-ui/capture_nexo_behaviour.cjs` after the fix; keep that script working.

@@ -2,10 +2,12 @@ import type { DatasetSettings } from '../api/types';
 import type { Release, SavedDataset } from '../state/savedDataset';
 import { initialFollowUp, PATIENT_FIELD, settingsFollowUp, TIME_FIELD, type SampleFields } from './followUp';
 
-export function newerRelease<T extends Release & { clientId: string }>(saved: Release, rows: T[], target?: string | null): T | undefined {
+// Versions count apart by dataset kind (P0-ANSWERS round 2): a row without datasetKind (an API before phase 1) is lipidomics.
+const kindOf = (row: { datasetKind?: string }) => row.datasetKind ?? 'lipidomics';
+export function newerRelease<T extends Release & { clientId: string; datasetKind?: string }>(saved: Release, rows: T[], target?: string | null): T | undefined {
   const original = rows.find(r => r.adminDatasetId === saved.adminDatasetId);
   if (!original) return undefined;
-  return rows.filter(r => r.clientId === original.clientId && r.orderCode === saved.orderCode && r.version > saved.version &&
+  return rows.filter(r => r.clientId === original.clientId && kindOf(r) === kindOf(original) && r.orderCode === saved.orderCode && r.version > saved.version &&
     (!target || target === saved.adminDatasetId || r.adminDatasetId === target)).sort((a, b) => b.version - a.version)[0];
 }
 

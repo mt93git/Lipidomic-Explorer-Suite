@@ -1,0 +1,39 @@
+/* Behaviour Prepare and quality check (BehaviourScreens.tsx): the lipid screens' layout, plus read-only lists. */
+.behaviour-entry .behaviour-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;width:100%}
+.behaviour-entry .behaviour-list li{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);font-size:var(--font-chrome);min-width:0}
+.behaviour-entry .behaviour-list b{overflow-wrap:anywhere}
+.behaviour-entry .behaviour-list span{color:var(--muted);white-space:nowrap}
+.behaviour-entry .behaviour-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.behaviour-entry .behaviour-chips li{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--tint);font-size:var(--font-chrome)}
+.behaviour-entry .behaviour-rules{margin:0;padding-left:18px;display:grid;gap:6px;font-size:var(--font-chrome)}
+.behaviour-entry .help{margin:8px 0 0;color:var(--muted);font-size:var(--font-chrome)}
+.behaviour-check .check-crumb svg{width:16px;height:16px}
+.behaviour-check .behaviour-plot{width:100%;min-height:280px;margin-top:8px}
+.behaviour-check .behaviour-positions{color:var(--muted)}
+/* The board of a shared project R cannot open (App.tsx): a plain message where the canvas would be. */
+.board-unsupported{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--canvas);z-index:5}
+.board-unsupported-page{position:fixed;min-height:100dvh}
+.board-unsupported a{color:var(--accent,inherit)}
+.board-unsupported section{max-width:520px;background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:24px}
+.board-unsupported h2{margin:0 0 8px;font-size:var(--h2,18px)}
+.board-unsupported p{margin:0;color:var(--muted)}
+.board-unsupported p + p{margin-top:12px}
+/* The Stats tab of a behaviour card (Inspector/BehaviourTabs.tsx): group names and ranges wrap inside the inspector
+   instead of the lipid tables' one-line ellipsis (#inspector table, shell.css), so nothing is cut off (P5BNEON-4). */
+#inspector .behaviour-stats-scroll{overflow-x:auto}
+#inspector .behaviour-stats-table{table-layout:auto;width:100%}
+#inspector .behaviour-stats-table th,#inspector .behaviour-stats-table td{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;vertical-align:top}
+#inspector .behaviour-stats-table td:nth-child(2){white-space:nowrap}
+#inspector .behaviour-stats-table .behaviour-low{color:var(--muted);font-weight:normal}
+/* Prepare: the condition the group counts use, and the draws without behaviour. */
+.behaviour-entry .behaviour-condition{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:var(--font-chrome)}
+.behaviour-entry .behaviour-condition select{min-height:32px}
+.behaviour-lost li{overflow-wrap:anywhere}
+/* Quality check: the flagged samples, a table the keyboard reaches (P5BNEON-8). */
+.behaviour-check .behaviour-table{max-height:320px;overflow:auto;margin-top:8px;border:1px solid var(--line);border-radius:8px}
+.behaviour-check .behaviour-table:focus-visible{outline:2px solid var(--focus,#1d4ed8);outline-offset:2px}
+.behaviour-check .behaviour-table table{width:100%;border-collapse:collapse;font-size:var(--font-chrome)}
+.behaviour-check .behaviour-table :is(th,td){padding:6px 10px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.behaviour-check .behaviour-table thead th{position:sticky;top:0;background:var(--paper)}
+.behaviour-check .behaviour-lost{margin-top:8px}
+.behaviour-check section h2{font-size:var(--h3,16px);margin:0}

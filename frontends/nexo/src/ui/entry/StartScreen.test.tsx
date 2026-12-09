@@ -152,3 +152,22 @@ it('checkpoint projects are named after their checkpoint, an unknown one keeps t
   expect(startLists('staff', data, 'all').projects.map(p => p.name)).toEqual(['Synthetic study alpha', 'Synthetic study beta', 'Team checkpoint']);
   expect(text(html(data))).toMatch(/Continue where you left off Synthetic study alpha /);
 });
+
+// P5b review fix (P5BSOL-12, P5BNEON-16, decision G7.6): a behaviour version is marked as behaviour, and a version the
+// lab has not signed yet (released_at null, staff only: behaviour-admin.md section 6) says "Not signed", never "Released".
+it('marks behaviour versions and never calls an unsigned one released', () => {
+  const behaviour = (id: string, releasedAt: string | null): ReleasedDataset => ({ ...ds(id, 'STD900', 'a'), datasetKind: 'behaviour', releasedAt: releasedAt as string });
+  const data: StartData = { projects: [], checkpoints: null, datasets: [ds('d-1', 'ORD901', 'a'), behaviour('b-1', '2026-11-10T08:00:00Z'), { ...behaviour('b-2', null), version: 2 }] };
+  const rows = startLists('staff', data, 'all').released;
+  expect(rows.map(r => [r.adminDatasetId, r.behaviour, r.signed])).toEqual([['d-1', false, true], ['b-1', true, true], ['b-2', true, false]]);
+  const items = html(data).split('<li').map(text);
+  const row = (name: string) => items.find(item => item.includes(name + ' '))!;
+  expect(row('STD900 · v2')).toContain('Behaviour');
+  expect(row('STD900 · v2')).toContain('Not signed');
+  expect(row('STD900 · v2')).not.toContain('Released');
+  expect(row('STD900 · v1')).toContain('Behaviour');
+  expect(row('STD900 · v1')).toContain('Released today');
+  // A lipid row reads exactly as before.
+  expect(row('ORD901 · v1')).not.toContain('Behaviour');
+  expect(row('ORD901 · v1')).toContain('Released today · opens after one preparation step');
+});

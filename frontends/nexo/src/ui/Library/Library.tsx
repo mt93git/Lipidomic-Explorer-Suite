@@ -1,4 +1,5 @@
 import { sessionCatalog } from '../../api/followUp';
+import { isBehaviourCatalog } from '../../behaviour/catalog';
 import { onAnalysisChange } from '../../analysisGeneration';
 import { strings as s, phrases as p } from '../strings';
 import {list as illustrations,hiddenIds,dataUrl} from '../../illustrations/assets';
@@ -79,7 +80,7 @@ export function Library() {
     <section className="library-results" id="library-panel-plots" role="tabpanel" aria-labelledby="library-tab-plots" hidden={tab !== 'plots'}>
       <div hidden dangerouslySetInnerHTML={{ __html: sprite }}/>
       {loading && <p role="status">{s.loadingPlots}</p>}
-      {groupCatalog(filtered).filter(group => group.count).map(group => <details className="library-group" key={group.label} open={!!query.trim() || family !== 'All' || !!groups[group.label]} onToggle={e => {
+      {groupCatalog(filtered).filter(group => group.count).map(group => <details className="library-group" key={group.label} open={!!query.trim() || family !== 'All' || (groups[group.label] ?? isBehaviourCatalog(outputs))} onToggle={e => {
         if (!query.trim() && family === 'All') { const open = e.currentTarget.open; setGroups(g => g[group.label] === open ? g : { ...g, [group.label]: open }); }
       }}><summary>{group.label}<span>{group.count}</span></summary>
         <div className="tile-grid">{group.entries.map(entry => {

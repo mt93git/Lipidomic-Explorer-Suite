@@ -103,6 +103,19 @@ it('openSharedBoard waits past a session that cannot be joined for the sidecar\'
   write(board.providers[0].document, { session: { id: 'r-new', generation: 'g1' } });
   expect((await opening).sessionId).toBe('r-new');
 });
+// P5b review fix (P5BSOL-6): a board R refuses (meta engineStatus 'unsupported') never gets a session; the open stops at
+// once with the plain kind_not_supported sentence instead of waiting for one.
+it('openSharedBoard stops with kind_not_supported when the sidecar says the board is unsupported', async () => {
+  vi.resetModules(); board.providers.length = 0;
+  const { openSharedBoard } = await import('./session');
+  const { datasetStrings } = await import('../ui/strings');
+  const opening = openSharedBoard(collabBoard, undefined, 60_000);
+  await vi.waitFor(() => expect(board.providers).toHaveLength(1));
+  write(board.providers[0].document, { engineStatus: 'unsupported', engineReason: 'kind_not_supported' });
+  await expect(opening).rejects.toMatchObject({ code: 'kind_not_supported', message: datasetStrings.kindNotSupported });
+  expect(board.providers[0].destroyed).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+});
 it('openSharedBoard rejects when the sidecar refuses the person', async () => {
   vi.resetModules(); board.providers.length = 0;
   const { openSharedBoard } = await import('./session');

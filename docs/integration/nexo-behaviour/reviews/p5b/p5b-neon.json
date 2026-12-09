@@ -1,0 +1,173 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "frontends/nexo/src/behaviourCharts/transitions.ts",
+   "line": 131,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "switchesByGroup turns n = 1 null medians and ranges into 0.0 %",
+   "evidence": "For a group with n = 1 patient (e.g. LTB4+fMLP in STD900, where frontends/nexo-api/behaviour.R:797 and src/mock/behaviourFixture.json return cell objects {n: 1, median: null, min: null, max: null}), transitions.ts:130 checks c === null (false for objects), transitions.ts:131 computes pc = (v) => v === undefined ? null : v * 100 (null * 100 === 0), and transitions.ts:133 computes cell.min * 100 and cell.max * 100 (both 0). The heatmap therefore renders a solid 5x5 grid of 0.0 % medians and 0.0 to 0.0 % ranges instead of leaving n = 1 without a median/range, violating behaviour-dataset.md section 11."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 163,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "changeFromD0 plots Diagnosis pending pairs while its subtitle reports n without them",
+   "evidence": "frontends/nexo-api/behaviour.R:758-763 keeps Diagnosis pending patients in answer.pairs (e.g. PX-19 at D2 in behaviourFixture.json B1|visit|D0|D2|TL0259, 8 pairs) while excluding them from answer.summary (n = 7). visits.ts:162-166 passes answer.pairs unfiltered to pairsFigure and prints medianLine(answer.summary, 'change') in the subtitle without filtering or noting Diagnosis pending, so the plot draws 8 rows while the subtitle claims n = 7 and mixes Diagnosis pending into the paired plot."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/cards.ts",
+   "line": 153,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Response to a condition Stats tab reintroduces a pooled All patients median across groups (P5a regression)",
+   "evidence": "P5a findings P5NEON-1 and P5SOL-1 forbade pooling distinct clinical groups on conditionResponse (enforced in src/behaviourCharts/groups.ts:50-51). However, src/behaviour/cards.ts:148-156 shares one stats builder for both response and change and sets overall: {key: 'All patients (Diagnosis pending left out)', ...answer.summary} at line 153, so the Stats tab on Response to a condition displays a pooled cross-group median and range that the chart refuses to show."
+  },
+  {
+   "file": "frontends/nexo/src/ui/Inspector/BehaviourTabs.tsx",
+   "line": 55,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Inspector Stats table truncates group names and cuts off Range bounds",
+   "evidence": "BehaviourTabs.tsx:55 renders <div className=\"behaviour-stats-scroll\"><table className=\"mini\"> with 4 columns (Group/Day/Behaviour, n, Median, Range), but neither BehaviourScreens.css nor shell.css defines .behaviour-stats or .behaviour-stats-scroll. The table therefore inherits shell.css:273-276 (#inspector table { width: 100%; table-layout: fixed } and #inspector tbody th, #inspector td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }), giving each column ~72 px inside the 320 px inspector and clipping names like 'Hospitalized control' or 'B1 · Hospitalized control' and Range values like '-12.3 pp to +14.5 pp' with ellipses."
+  },
+  {
+   "file": "frontends/nexo/src/ui/Inspector/AppearanceTab.tsx",
+   "line": 51,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Style tab on behaviour cards exposes Team/lipid controls that overwrite Max's B1..B5 colours and add 95 % ellipses",
+   "evidence": "AppearanceTab.tsx:51 mounts the full lipid PlotEditor for behaviour cards without checking behaviourKind or isBehaviourSession. PlotEditor/Toolbar.tsx:14,21 shows the 'Team' and 'Nexo' presets and 'Show as Team draws it' checkbox; choosing 'Nexo' applies palette: 'Okabe–Ito' and greyHealthy: true (editor/applyEditor.ts:152,198-205), overwriting Max's B1..B5 colours. PlotEditor/PaletteSection.tsx:21 exposes lipid colour palettes and 'Healthy in grey', and PlotEditor/Series.tsx:11 exposes 'Group outlines' (dotted 95 % ellipses around scatter groups via applyEditor.ts:225). This violates the Atlas colour rule, P5a P5NEON-20, and the requirement to leave no lipid-only controls visible."
+  },
+  {
+   "file": "frontends/nexo/src/ui/Toolbar.tsx",
+   "line": 63,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Export menu, Export dialog, Figure page and Report export expose lipid/Team workflows and print 0 lipids",
+   "evidence": "Toolbar.tsx:63 keeps 'Publication export…' visible on behaviour boards, opening ExportDialog.tsx:127-175 on the 'Publication figure' scope ('One of Team's Export studio figures') which calls getExportPresets()/exportBundle() with lipid figures such as volcano. App.tsx:445 passes lipids: session.lipids (0 in mock/behaviour.ts:34) into exportCanvasReport (reportExport.ts:19-21), which calls Team's getPalette(sessionId), formats '84 samples · 0 lipids' (figure/report.ts:22-24), and defaults untitled reports to 'Lipidomics report' / 'lipidomics_report_....pdf' (figure/report.ts:10,30). FigurePage.tsx:39 also exposes the Team lipidomics 'Figure 1' layout and 'Figure 1 on page 1 of the PDF (A4)' option."
+  },
+  {
+   "file": "frontends/nexo/src/canvas/overview.ts",
+   "line": 16,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Fit zooms to ~29 % at 390 px, freezing cards and shrinking text to ~3 px because boardCamera anchors at (0, 0)",
+   "evidence": "canvas.ts:742 places newly added cards near the desktop viewport centre (around x = 520, y = 200, width = 440). When fit() runs (canvas.ts:576), overview.ts:15-18 computes x0 = Math.min(0, b.x) = 0 and w = b.x + b.width - x0 (~960), including the empty space from x = 0 to b.x. At 390 px (334 px viewport beside the 56 px rail), scale drops to ~0.29-0.31, shrinking a 440 px card to ~128 px wide (10 px note/axis labels to ~3 px, unreadable) and falling below LIVE_FROM = 0.5 (tiers.ts:6), which freezes Plotly tooltips while leaving the top-left of the screen blank."
+  },
+  {
+   "file": "frontends/nexo/src/ui/entry/BehaviourScreens.tsx",
+   "line": 85,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Quality check offers no keyboard reach or sample table to identify flagged low samples or missing-minutes samples",
+   "evidence": "BehaviourScreens.tsx:85-98,116-120 renders Cells per sample and Minutes by condition only as Plotly canvases inside <div role=\"img\" aria-label=.../> with showticklabels: false on Cells per sample (behaviour/quality.ts:35). Unlike lipid CheckScreen.tsx (which provides keyboard-focusable points and a 'Show as table' disclosure), BehaviourCheckScreen shows only the counts ('4 low samples') with no keyboard navigation and no list/table of which samples are low or lack minutes, making them unreachable by keyboard or touch. In addition, heading levels jump from <h1> (line 114) directly to <h3> (lines 116-120)."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/shell.ts",
+   "line": 62,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Prepare and Quality check hide unexported draws (withheld / nothing) and their reasons while counting them in Draws",
+   "evidence": "shell.ts:62-73 reports counts.draws: summary.draws (46 in STD900, including 4 draws whose status is 'withheld' or 'nothing': DR017, DR019, DR034, DR040), whereas days (line 67) and undated (line 71) filter exported(d) (42 draws). Neither BehaviourPrepareScreen (BehaviourScreens.tsx:55-73) nor BehaviourCheckScreen counts or lists draws not exported and their reasons (required by behaviour-dataset.md section 11), nor discloses missingMeasures (2 of 27 missing in STD900), unconfirmed measure units, or window settings."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/cards.ts",
+   "line": 65,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Measures by behaviour defaults to PX-01 and immediately errors in the mock; response and Day-lens defaults are uninformative",
+   "evidence": "behaviour/cards.ts:65 defaults level-1 cards to the first patient with an exported draw (PX-01, DR001, an undated healthy donor). In the mock (src/mock/behaviour.ts:70), cell measures are kept only for PX-06, PX-07 and PX-08, so opening 'Measures by behaviour' fails immediately with 'The mock keeps cell measures for PX-06, PX-07, PX-08 only.' In addition, cards.ts:49-50 defaults 'response' to others[0] (LTB4+fMLP in STD900: only 2 patients, 1 per group, no medians) rather than a populated condition like TL0259, and cards.ts:65,71 defaults level-1 cards to undated PX-01 even when a canvas Day lens (e.g. D2) is active, immediately showing 'PX-01 has no draw at D2 (Day lens not applied)'."
+  },
+  {
+   "file": "frontends/nexo/src/ui/Inspector/BehaviourTabs.tsx",
+   "line": 47,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Inspector Stats tab omits low-sample markings, Diagnosis pending counts, and unconfirmed-units notes (P5a carry-over gap)",
+   "evidence": "BehaviourTabs.tsx:47-59 and behaviour/cards.ts:144,153,162,192 never mark which groups/days include low samples (cells < minCells) in the Stats table, omit the apart count of Diagnosis pending patients (donors explicitly strips PENDING at cards.ts:162 without reporting how many patients were excluded), and on measures (cards.ts:192) omit answer.unitsNote ('Units not confirmed...', P5a P5NEON-11) and the up-to-400-cells cap. On donors (cards.ts:162, BehaviourTabs.tsx:55), column 1 is labelled 'Group' while listing 'B1 · Healthy donor' raw group medians rather than the differences from healthy donors shown on the heatmap."
+  },
+  {
+   "file": "frontends/nexo/src/companion/tips.ts",
+   "line": 10,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "App branding stays 'Lipidomic Explorer' and Companion tips give lipidomics/statistical-test instructions on behaviour screens",
+   "evidence": "TopBar.tsx:18 (and EntryBar.tsx:15) always displays s.app ('Lipidomic Explorer'). main.tsx:326 passes companion='data' on behaviour-prepare and companion='review' on behaviour-check, and TopBar.tsx:30 renders <Companion screen=\"canvas\"/>. companion/tips.ts:10-13 therefore tells behaviour users on Prepare to check sample groups and record repeated participants because 'repeated participants change which tests are valid', on Quality check to 'Move the detection slider to keep lipids measured in enough samples; the PCA updates. Click a point to inspect a sample before excluding it', and on Inspector to 'Choose PC1, the groups and the test, then Plot on canvas to add the PCA score figure with its group table.'"
+  },
+  {
+   "file": "frontends/nexo/src/ui/sessionRecovery.ts",
+   "line": 32,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Evicted behaviour dataset sessions cannot recover because reopenSession requires dataset.settings",
+   "evidence": "Behaviour sessions opened from ?dataset=... have no preparation settings on session.dataset (main.tsx:224-230, mock/behaviour.ts:35-36). When such a session expires or is evicted before a checkpoint is saved, App.tsx:370 calls reopenSession(lost, {checkpoint: null, dataset: session.dataset, ...}) and sessionRecovery.ts:31-36 throws SessionLostError because ctx.checkpoint is null and ctx.dataset?.settings is undefined, making Reopen fail permanently."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/cards.ts",
+   "line": 126,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Cells per sample CSV ignores the active condition filter, and donors CSV omits donor differences",
+   "evidence": "While all behaviour CSV exports carry pseudonyms/IDs only, cards.ts:124-126 filters the cellsPerSample plot by o.condition but exports all q.cellsPerSample unfiltered (and only sampleId, cells, low without patient/day/condition). Similarly, cards.ts:163 for donors exports raw byBehaviour group summaries without the group-minus-donor differences displayed in the heatmap."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/cards.ts",
+   "line": 95,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "mix-sample title omits what it shows, and card headers/CSV names stay generic catalog labels",
+   "evidence": "cards.ts:95 returns only 'PX-01 · undated draw 1' for mix-sample without saying 'Mix' or 'Behaviour mix by condition'. In addition, canvas.ts:749 sets node.label to the static catalog label ('Share by group', 'Change from D0') and never syncs it with the resolved title, so multiple cards of the same kind share identical card titles, Figure page labels, and CSV filenames (BehaviourTabs.tsx:64)."
+  },
+  {
+   "file": "frontends/nexo/src/ui/entry/StartScreen.tsx",
+   "line": 108,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Start screen does not distinguish behaviour datasets and blocks opening them on phone/read-only view",
+   "evidence": "StartScreen.tsx:52-53,105-109 ignores datasetKind, displaying behaviour datasets identically to lipid datasets with 'opens after one preparation step'. On narrow/read-only devices (readOnly === true), line 108 replaces the button with non-interactive 'Prepare on a computer', even though behaviour Prepare and Quality check are read-only."
+  },
+  {
+   "file": "frontends/nexo/src/ui/App.tsx",
+   "line": 396,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Copying cards to a tab or duplicating a tab on a behaviour board calls Team's getCatalog()",
+   "evidence": "App.tsx:396 executes const catalog = (await getCatalog()).outputs before checking !isLocalChart(node.instance?.source) at line 400. On behaviour boards, duplicating a tab or copying a card to another tab therefore queries Team's /catalog route instead of sessionCatalog(session)."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/shell.ts",
+   "line": 65,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Prepare group counts and Diagnosis pending can sum above Subjects without explanation",
+   "evidence": "shell.ts:65 counts distinct patients per draw group, so a patient whose draws span both a named group and Diagnosis pending (e.g. PX-19 in STD900: D0 Septic shock, D2 Diagnosis pending) is counted in both (5+5+5+4 named + 2 pending = 21 vs Subjects: 20 in BehaviourScreens.tsx:57-58,71). A brief note that diagnosis is assigned per draw would prevent confusion next to 'Each patient counts once between groups'."
+  },
+  {
+   "file": "frontends/nexo/src/canvas.ts",
+   "line": 816,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Automatic nexo-card-min-height resizing adds an extra Undo step and dirties clean boards",
+   "evidence": "When note rows push card.minHeight above node.height - CARD_CHROME (cards.ts:728-729), canvas.ts:813-817 calls history.dispatch(resizeNode(...)) as a standalone user command. Pressing Undo after adding a card only shrinks it instead of removing it, and changing the Day/Patient lens can mark a clean board unsaved."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 132,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Dense B1 light-yellow dots drop to 55 % opacity on white in Measures by behaviour",
+   "evidence": "Hover contrast on B1 yellow (#E8E654) is strong (dark #141b24 ink on #E8E654 via hoverOn at style.ts:21), and bars/low marks use ink outlines. However, style.ts:128-132 sets opacity: 0.55 with a 0.5 px ink line for non-low dots whenever a strip has > 60 points (measures up to 400 cells), making B1 yellow points faint against the white background compared with B2..B5."
+  },
+  {
+   "file": "frontends/nexo/src/ui/Library/icons-map.json",
+   "line": 18,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Behaviour cards and groups are absent from icons-map.json",
+   "evidence": "icons-map.json:1-81 contains only lipid/Team entries and none of the 15 nexo_behaviour-* outputs or the 4 behaviour-only groups (Groups, Over visits, Transitions, Cell measures), so 13 of 15 behaviour Library tiles fall back to the generic nx-bar icon."
+  }
+ ]
+}

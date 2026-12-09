@@ -39,6 +39,7 @@
 .start-rows .start-btn{width:100%}
 .start-waiting{font-size:var(--font-chrome,13px);color:var(--muted);font-weight:600;text-align:center}
 .start-tag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font-size:var(--font-small,12px);font-weight:600;background:var(--amber-bg);color:var(--amber-fg);vertical-align:1px}
+.start-tag-behaviour{background:var(--blue-bg);color:var(--ink)}
 .start-tert{margin-top:24px!important;padding-top:16px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:var(--font-chrome,13px)}
 .start-empty{display:grid;justify-items:center;text-align:center;gap:8px;padding:32px 16px 16px}
 .start-empty img{width:96px;height:96px}
