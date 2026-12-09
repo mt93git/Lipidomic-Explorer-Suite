@@ -237,10 +237,10 @@ test('pending receptions on the same date share one visit and token (sequential;
   await as(db, null);
   await expect(db.query('INSERT INTO admin.visit(client_id, patient_id, received_on) VALUES ($1, $2, $3)',
     [C.A, next.patient_id, date])).rejects.toMatchObject({ code: '23505', constraint: 'visit_pending_reception' });
-  // R18: both draws of the patient, each with its own token and date, and nothing else.
+  // R18: both draws of the patient, each with its own token and date, and nothing else (admin_exclusion: contract v1.8, 0075).
   expect((await registry()).rows).toEqual([
-    { token: first.tube_token, issue: first.tube_issue, label: 'P-101', received_on: date, state: 'expected', reason: null },
-    { token: next.tube_token, issue: next.tube_issue, label: 'P-101', received_on: later, state: 'expected', reason: null },
+    { token: first.tube_token, issue: first.tube_issue, label: 'P-101', received_on: date, state: 'expected', reason: null, admin_exclusion: null },
+    { token: next.tube_token, issue: next.tube_issue, label: 'P-101', received_on: later, state: 'expected', reason: null, admin_exclusion: null },
   ].sort((a, b) => (a.token < b.token ? -1 : 1)));
 });
 
@@ -380,10 +380,10 @@ test('returns every token with only the specified fields and the correct state a
           revision: expect.any(Number), count: 2, rows: [{
             token: draw.tube_token, issue: draw.tube_issue, label: 'P-106-D0', received_on: date,
             state: requested && !archived ? 'expected' : 'withdrawn',
-            reason: archived ? 'archived' : requested ? null : 'request_removed',
+            reason: archived ? 'archived' : requested ? null : 'request_removed', admin_exclusion: null,
           }, {
             token: other.tube_token, issue: other.tube_issue, label: 'P-106-D7', received_on: '2099-02-01',
-            state: archived ? 'withdrawn' : 'expected', reason: archived ? 'archived' : null,
+            state: archived ? 'withdrawn' : 'expected', reason: archived ? 'archived' : null, admin_exclusion: null,
           }].sort((a, b) => (a.token < b.token ? -1 : 1)),
         });
       }
@@ -403,7 +403,7 @@ test('an issued legacy row with a non-bridge code has a null label and never lea
     VALUES ($1, $2, 0, $3, $4, 'T-BBBBB', gen_random_uuid(), now()) RETURNING tube_token, tube_issue`, [C.A, patient.id, date, [atlas]]);
   await db.exec('ALTER TABLE admin.visit ENABLE TRIGGER guard_atlas_visit; SET ROLE atlas_reader');
   const answer = await registry();
-  expect(answer.rows).toEqual([{ token: tube_token, issue: tube_issue, label: null, received_on: date, state: 'expected', reason: null }]);
+  expect(answer.rows).toEqual([{ token: tube_token, issue: tube_issue, label: null, received_on: date, state: 'expected', reason: null, admin_exclusion: null }]);
   expect(JSON.stringify(answer)).not.toContain(patient.code);
 });
 
@@ -623,7 +623,8 @@ test('R5: every new SECURITY DEFINER function pins pg_temp last, and temporary t
 test('R6: the registry revision row is locked only at commit, by deferred triggers', async () => {
   const triggers = (await db.query(`SELECT tgrelid::regclass::text AS relation, tgdeferrable, tginitdeferred FROM pg_trigger
     WHERE tgname = 'bump_atlas_registry_revision' ORDER BY 1`)).rows;
-  expect(triggers).toEqual(['admin.client', 'admin.patient', 'admin.visit']
+  // 0075: a new mark of the Atlas exclusion (admin_exclusion, contract v1.8) bumps it too.
+  expect(triggers).toEqual(['admin.client', 'admin.patient', 'admin.visit', 'admin.visit_atlas_exclusion']
     .map((relation) => ({ relation, tgdeferrable: true, tginitdeferred: true })));
   const state = () => one('SELECT revision, xmin::text AS xmin FROM admin.atlas_registry_revision');
   const before = await state();

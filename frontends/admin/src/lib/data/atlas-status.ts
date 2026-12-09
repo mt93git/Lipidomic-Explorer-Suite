@@ -21,6 +21,20 @@ const count = (value: unknown): number | null => {
   return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : null;
 };
 const text = (value: unknown) => typeof value === "string" && value ? value : null;
+const revision = (value: unknown): number | null => {
+  const n = typeof value === "bigint" ? Number(value) : value;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+};
+
+// v1.8: the registry revision the Atlas last applied, read on its own so that a file without that column is still read
+// as before (the revision is then unknown).
+function readRegistryRevision(db: DatabaseSync): number | null {
+  try {
+    return revision((db.prepare("SELECT registry_revision FROM meta LIMIT 1").get() as { registry_revision?: unknown } | undefined)?.registry_revision);
+  } catch {
+    return null;
+  }
+}
 
 function toStatus(row: Row): TubeStatusRow | "invalid" {
   const values = [row.movies, row.positions, row.ready, row.pending, row.excluded, row.sent_back, row.to_review].map(count);
@@ -48,7 +62,7 @@ export function readAtlasStatus(draws: readonly AtlasDraw[]): AtlasStatusFile {
     for (const row of rows) {
       if (typeof row.token === "string" && typeof row.issue === "string" && issues.get(row.token) === row.issue.toLowerCase()) found[row.token] = toStatus(row);
     }
-    return { readable: true, writtenAt: text(meta.written_at), registryReadAt: text(meta.registry_read_at), rows: found };
+    return { readable: true, writtenAt: text(meta.written_at), registryReadAt: text(meta.registry_read_at), registryRevision: readRegistryRevision(db), rows: found };
   } catch {
     // Missing, unreadable or not the expected tables: the pages say "Atlas status unavailable".
     return { readable: false };

@@ -59,8 +59,11 @@ describe('0056: patients and visits are read by lab staff only', () => {
     // A lab "member" is not lab staff (admin.is_lab_staff: owner, admin, operator): none, before and after.
     expect(before[U.member]).toEqual({ patient: [], visit: [] });
     expect(after[U.member]).toEqual({ patient: [], visit: [] });
-    // The Atlas reader reads through a SECURITY DEFINER function, not under the caller's RLS: the same registry.
-    expect(await registry()).toEqual(registryBefore);
+    // The Atlas reader reads through a SECURITY DEFINER function, not under the caller's RLS: the same registry (0075
+    // adds admin_exclusion to every row, null here: no tube with a token is excluded).
+    const registryAfter = await registry();
+    expect(registryAfter.rows.map(row => row.admin_exclusion)).toEqual(registryBefore.rows.map(() => null));
+    expect({ ...registryAfter, rows: registryAfter.rows.map(({ admin_exclusion: _, ...row }) => row) }).toEqual(registryBefore);
   });
 
   test('a client member of the owning client reads no patient and no visit, even filtered by its own client', async () => {

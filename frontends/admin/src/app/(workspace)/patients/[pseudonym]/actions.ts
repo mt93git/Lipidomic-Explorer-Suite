@@ -94,9 +94,11 @@ export async function saveTubeCommentAction(input: CommentInput): Promise<Commen
 }
 
 // Exclude a tube from the Atlas or include it again (0055, admin.set_visit_atlas_exclusion): a reason from the list when
-// excluding and a note either way, checked here and again by the database. A mark in the Admin only. Called directly
+// excluding and a note either way, checked here and again by the database. The Atlas reads it as a warning (0075, contract
+// v1.8: admin_exclusion), never as an exclusion. Called directly
 // (not a form): the panel keeps what was typed when it is refused; a refusal never repeats the note.
-export type ExclusionActionInput = { client: string; patient: string; visit: string; excluded: boolean; reason: string | null; note: string };
+// noteForAtlas (0077, round 2, ASTR1): the person chose to show the exclusion's note in the Atlas (false when absent).
+export type ExclusionActionInput = { client: string; patient: string; visit: string; excluded: boolean; reason: string | null; note: string; noteForAtlas?: boolean };
 // history: with "already excluded" or "not excluded" only (someone wrote first): the stored marks, read again, for the
 // panel to show with its editor closed.
 export type ExclusionState = ({ ok: true } & AtlasExclusion) | { ok: false; error: string; history?: AtlasExclusion[] };
@@ -109,7 +111,8 @@ export async function saveAtlasExclusionAction(input: ExclusionActionInput): Pro
   const visit = String(input.visit ?? "");
   if (!VISIT.test(visit) || !session.clients.some(item => item.id === client) || !patient) return { ok: false, error: "That visit is not valid." };
   if (typeof input.excluded !== "boolean") return { ok: false, error: "Say whether the tube is excluded from the Atlas." };
-  const request = { excluded: input.excluded, reason: typeof input.reason === "string" ? input.reason : null, note: typeof input.note === "string" ? input.note : "" };
+  const request = { excluded: input.excluded, reason: typeof input.reason === "string" ? input.reason : null, note: typeof input.note === "string" ? input.note : "",
+    noteForAtlas: input.noteForAtlas === true };
   const problem = exclusionProblem(request);
   if (problem) return { ok: false, error: problem };
   try {

@@ -48,7 +48,8 @@ describe('0028: definitions and grants', () => {
       'notification_log authenticated SELECT', 'notification_log service_role INSERT', 'notification_pref authenticated SELECT',
     ]);
     const triggers = (await db.query("SELECT tgname FROM pg_trigger WHERE tgrelid = 'admin.notification_log'::regclass AND NOT tgisinternal ORDER BY 1")).rows.map((r) => r.tgname);
-    expect(triggers).toEqual(['refuse_change', 'refuse_truncate']);
+    // 0077 (ASTR2, ASTR13): clean_text takes every address out of a new row's subject and error.
+    expect(triggers).toEqual(['clean_text', 'refuse_change', 'refuse_truncate']);
   });
 });
 

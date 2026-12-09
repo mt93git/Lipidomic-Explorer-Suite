@@ -6,7 +6,7 @@ import styles from "@/components/study.module.css";
 import { atlasStatuses } from "@/lib/atlas-status";
 import { readAtlasStatus } from "@/lib/data/atlas-status";
 import { getRequesters } from "@/lib/data/study-intake";
-import { getPatientOverview } from "@/lib/data/studies";
+import { getAtlasRegistryLag, getPatientOverview } from "@/lib/data/studies";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
 import { kindLabel, patientKind } from "@/lib/study-intake";
@@ -27,9 +27,13 @@ export default async function PatientPage({ params, searchParams }: Props) {
   const client = session.clients.find(item => item.id === one(query.client));
   const overview = client ? await getPatientOverview({ id: client.id, name: client.name }, decodeURIComponent(pseudonym)) : null;
   if (!client || !overview) notFound();
-  // 0051: the Atlas's status of each visit's token, read from its status file for this request only.
+  // 0051: the Atlas's status of each visit's token, read from its status file for this request only. 0075, 0076 (ASTR7):
+  // with the Admin's current registry revision and the first change after the revision the file says the Atlas read, to
+  // warn when that change has waited for more than 2 hours (or that the revision read is unknown).
   const draws = overview.visits.flatMap(visit => visit.tubeToken && visit.tubeIssue ? [{ key: visit.id, token: visit.tubeToken, issue: visit.tubeIssue }] : []);
-  const atlas = atlasStatuses(draws, readAtlasStatus(draws), new Date());
+  const file = readAtlasStatus(draws);
+  const registry = draws.length ? await getAtlasRegistryLag(file.readable ? file.registryRevision ?? null : null) : null;
+  const atlas = atlasStatuses(draws, file, new Date(), registry);
   const requesters = await getRequesters(client.id);
   return <>
     <div className="page-heading">

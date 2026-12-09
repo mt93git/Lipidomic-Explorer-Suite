@@ -31,9 +31,10 @@ export const CLIENT_TABLES = {
 // Lab-only tables: no client member reads a row of them, not even of its own client (0004 instrument, 0054
 // visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's; 0056 patient and
 // visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
-// and dataset_privacy, likewise; 0067 sample_link_refusal, why the lab's link of a sample was refused).
+// and dataset_privacy, likewise; 0067 sample_link_refusal, why the lab's link of a sample was refused; 0075
+// audit_redaction, the columns whose values the audit trail leaves out).
 export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
-  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal', 'result_review'];
+  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal', 'result_review', 'audit_redaction'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -44,6 +45,7 @@ export const ALL_TABLES = [
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
   'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request', 'visit_condition', 'sample_link_refusal', 'lipidomics_request_move',
   'clinical_field_hold', 'result_review', 'public_rate_limit',
+  'audit_redaction', 'notification_pseudonym_key', 'atlas_registry_revision_log',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -56,8 +58,10 @@ export const APPEND_ONLY = ['audit_event', 'notification_log'];
 // beside its correction's audit row; its DELETE guard is per statement, so it needs no seed row.
 // result_review (0072): the file under review (accepting it writes the audited result_file); public_rate_limit (0072):
 // counters of the public forms, keyed by hashes.
+// notification_pseudonym_key (0075): the salt of the notification pseudonyms, never copied into the audit trail;
+// atlas_registry_revision_log (0076): the first revision of each transaction that moved it, written by the bump trigger.
 export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition', 'lipidomics_request_move',
-  'clinical_field_hold', 'result_review', 'public_rate_limit'];
+  'clinical_field_hold', 'result_review', 'public_rate_limit', 'notification_pseudonym_key', 'atlas_registry_revision_log'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 

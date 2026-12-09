@@ -32,8 +32,8 @@ export type TimelineAtlas = { statuses: Readonly<Record<string, string>>; notice
 // to correct the reception date, and the samples derived from it, grouped by study and order (matrix, sample, the
 // Atlas toggle). A tube not split yet says so. A pending day is "Day pending", never a day.
 // U2: each tube's comment (0054) under its line. saveComment: for tests only (the field calls the server action).
-// U3 (0055): who asked for Lipidomics and when; a tube with an Atlas request is excluded from it with a reason (a mark in
-// the Admin only) and included again. saveExclusion: for tests only.
+// U3 (0055): who asked for Lipidomics and when; a tube with an Atlas request is excluded from it with a reason (since
+// 0075 the Atlas reads it as a warning) and included again. saveExclusion: for tests only.
 // canCorrect (0069, risk 12): a lab Owner or Admin gets "Correct" next to each clinical field.
 export function PatientTimeline({ overview, atlas, requesters = [], saveComment, saveExclusion, canCorrect = false }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[]; saveComment?: SaveComment; saveExclusion?: SaveExclusion; canCorrect?: boolean }) {
   const { patient } = overview;

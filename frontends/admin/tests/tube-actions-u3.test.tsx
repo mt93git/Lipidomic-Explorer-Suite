@@ -1,5 +1,5 @@
 // Admin UX sweep 2026-12-04, brief U3: on the patient page a tube with an Atlas request can be excluded from the Atlas
-// with a reason and a note (a lab-only mark, 0055: the token and what the Atlas reads stay), and included again; under
+// with a reason and a note (0055; since 0075 the Atlas reads it as a warning and the token stays), and included again; under
 // it, "Remove the Atlas request" stays as a quiet text button (a request made by mistake), doing what it always did. A
 // tube can be requested for Lipidomics, on the patient page and at reception (a third choice under For).
 // Demo store and live path behave the same. Synthetic data only.
@@ -13,10 +13,10 @@ import { receiveTubeAction } from "@/app/(workspace)/receive/actions";
 import { PatientTimeline } from "@/components/patient-timeline";
 import { ReceiveTube } from "@/components/receive-tube";
 import styles from "@/components/study.module.css";
-import { ALREADY_EXCLUDED, cleanNote, currentExclusion, exclusionNoteProblem, EXCLUSION_REASONS, exclusionReasonLabels, INVISIBLE_CHARACTERS, NOT_EXCLUDED, WHITESPACE_CHARACTERS } from "@/lib/atlas-exclusion";
+import { ALREADY_EXCLUDED, cleanNote, currentExclusion, exclusionNoteProblem, exclusionProblem, EXCLUSION_REASONS, exclusionReasonLabels, INVISIBLE_CHARACTERS, NOT_EXCLUDED, WHITESPACE_CHARACTERS } from "@/lib/atlas-exclusion";
 import { requestedForLabel } from "@/lib/atlas-request";
 import { getClientIntake } from "@/lib/data/study-intake";
-import { getAtlasExclusionHistory, getPatientOverview, requestLipidomics, setAtlasExclusion } from "@/lib/data/studies";
+import { getAtlasExclusionHistory, getAtlasRegistryLag, getPatientOverview, requestLipidomics, setAtlasExclusion } from "@/lib/data/studies";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { getAppSession, requireWorkspace } from "@/lib/session";
@@ -128,7 +128,9 @@ describe("A. Exclude from the Atlas, on the patient page", () => {
     expect(within(reasons).getAllByRole("radio").map(radio => radio.closest("label")!.textContent))
       .toEqual(["Sample not usable", "Wrong tube or label", "Protocol not followed", "Withdrawn", "Other"]);
     const note = within(day7).getByLabelText("Note");
-    expect(note).toHaveAccessibleDescription("At least 10 characters. No names or record numbers.");
+    expect(note).toHaveAccessibleDescription("At least 10 characters. No names, record numbers or email addresses.");
+    // Round 2 (ASTR1): showing the note in the Atlas is a choice, off until ticked.
+    expect(within(day7).getByLabelText("Show this note in the Atlas")).not.toBeChecked();
     // Nothing chosen: the reason first.
     fireEvent.click(within(day7).getByRole("button", { name: "Continue" }));
     expect(within(day7).getByRole("alert")).toHaveTextContent("Choose a reason from the list");
@@ -146,7 +148,7 @@ describe("A. Exclude from the Atlas, on the patient page", () => {
     fireEvent.click(within(day7).getByRole("button", { name: "Continue" }));
     // Step 2: what will happen, one filled button; Back keeps what was typed.
     const confirm = within(day7).getByRole("group", { name: "Confirm the exclusion of D7" });
-    expect(confirm).toHaveTextContent("Exclude D7 from the Atlas? Reason: Sample not usable. The token stays and the Atlas is not told.");
+    expect(confirm).toHaveTextContent("Exclude D7 from the Atlas? Reason: Sample not usable. The token stays; the Atlas shows the reason (the note stays in the Admin) as a warning on this tube and does not exclude it by itself.");
     expect(within(confirm).getByRole("button", { name: "Exclude" })).not.toHaveClass("secondary");
     fireEvent.click(within(confirm).getByRole("button", { name: "Back" }));
     expect(within(day7).getByLabelText("Note")).toHaveValue("  Clotted on arrival  ");
@@ -154,7 +156,7 @@ describe("A. Exclude from the Atlas, on the patient page", () => {
     expect(save).not.toHaveBeenCalled();
     fireEvent.click(within(day7).getByRole("button", { name: "Exclude" }));
     const visit = (await page()).visits.find(item => item.day === 7)!.id;
-    expect(save).toHaveBeenCalledWith({ client: CEDAR.id, patient: "SYN-002", visit, excluded: true, reason: "sample_not_usable", note: "  Clotted on arrival  " });
+    expect(save).toHaveBeenCalledWith({ client: CEDAR.id, patient: "SYN-002", visit, excluded: true, reason: "sample_not_usable", note: "  Clotted on arrival  ", noteForAtlas: false });
     // The result, with focus on it: the reason, the note, who and when, and Include again.
     const shown = await within(day7).findByText("Excluded from the Atlas: Sample not usable");
     await waitFor(() => expect(shown).toHaveFocus());
@@ -242,7 +244,7 @@ describe("A. Exclude from the Atlas, on the patient page", () => {
     expect(await saveAtlasExclusionAction({ ...input, client: "not-a-client" })).toEqual({ ok: false, error: "That visit is not valid." });
     expect(await saveAtlasExclusionAction(input)).toMatchObject({ ok: true, excluded: true, reason: "other", note: "A synthetic note", by: "example-staff" });
     expect(await saveAtlasExclusionAction(input)).toEqual({ ok: false, error: "This tube is already excluded from the Atlas",
-      history: [{ seq: 1, excluded: true, reason: "other", note: "A synthetic note", by: "example-staff", at: expect.any(String) }] });
+      history: [{ seq: 1, excluded: true, reason: "other", note: "A synthetic note", by: "example-staff", at: expect.any(String), noteForAtlas: false }] });
   });
 
   it("the reasons and the note rule are the database's, word for word", () => {
@@ -509,7 +511,7 @@ describe("B. Request for Lipidomics", () => {
 
 describe("live path", () => {
   const V1 = "10000000-0000-4000-8000-000000000001", V2 = "10000000-0000-4000-8000-000000000002";
-  type Mark = { id: string; visit_id: string; seq: number; excluded: boolean; reason: string | null; note: string; created_by: string; created_at: string };
+  type Mark = { id: string; visit_id: string; seq: number; excluded: boolean; reason: string | null; note: string; created_by: string; created_at: string; note_for_atlas?: boolean };
   const live = (extra: Mark[] = [], maxRows?: number) => {
     vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "synthetic" });
     const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
@@ -537,6 +539,30 @@ describe("live path", () => {
         { seq: 1, excluded: true, reason: "withdrawn", note: "Synthetic first note", by: "u-1", at: "2099-03-02T15:00:00Z" },
         { seq: 2, excluded: false, reason: null, note: "Synthetic second note", by: "u-2", at: "2099-03-03T15:00:00Z" },
       ] });
+  });
+
+  it("ASTR1: reads whether each mark's note is sent to the Atlas (note_for_atlas)", async () => {
+    live([{ id: "x-3", visit_id: V1, seq: 3, excluded: true, reason: "other", note: "Synthetic third note", created_by: "u-1", created_at: "2099-03-04T15:00:00Z", note_for_atlas: false },
+      { id: "x-4", visit_id: V1, seq: 4, excluded: false, reason: null, note: "Synthetic fourth note", created_by: "u-1", created_at: "2099-03-05T15:00:00Z", note_for_atlas: false },
+      { id: "x-5", visit_id: V1, seq: 5, excluded: true, reason: "other", note: "Synthetic fifth note", created_by: "u-1", created_at: "2099-03-06T15:00:00Z", note_for_atlas: true }]);
+    const history = (await getPatientOverview({ id: "c-1", name: "Synthetic client" }, "SYN-001"))!.visits[0].atlasExclusions!;
+    expect(history.slice(2).map(item => [item.seq, item.noteForAtlas])).toEqual([[3, false], [4, false], [5, true]]);
+  });
+
+  it("ASTR7: reads the current revision and the first one the Atlas has not read (admin.atlas_registry_lag)", async () => {
+    const { rpc } = live();
+    rpc.mockResolvedValueOnce({ data: { revision: 4102444800500, first_pending: 4102444800100 }, error: null });
+    expect(await getAtlasRegistryLag(4102444800000)).toEqual({ revision: 4102444800500, firstPending: 4102444800100 });
+    expect(rpc).toHaveBeenLastCalledWith("atlas_registry_lag", { p_read: 4102444800000 });
+    rpc.mockResolvedValueOnce({ data: { revision: "4102444800500", first_pending: null }, error: null });
+    expect(await getAtlasRegistryLag(null)).toEqual({ revision: 4102444800500, firstPending: null });
+    expect(rpc).toHaveBeenLastCalledWith("atlas_registry_lag", { p_read: null });
+    rpc.mockResolvedValueOnce({ data: { revision: 4102444800500, first_pending: "soon" }, error: null });
+    expect(await getAtlasRegistryLag(4102444800000)).toEqual({ revision: 4102444800500, firstPending: null });
+    rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "Only lab staff read the Atlas registry revision" } });
+    expect(await getAtlasRegistryLag(4102444800000)).toBeNull();
+    rpc.mockResolvedValueOnce({ data: { revision: -1, first_pending: null }, error: null });
+    expect(await getAtlasRegistryLag(4102444800000)).toBeNull();
   });
 
   it("5. reads the history page by page in seq order: more rows than one answer holds cannot hide the latest mark", async () => {
@@ -572,8 +598,13 @@ describe("live path", () => {
     const { rpc } = live();
     rpc.mockResolvedValueOnce({ data: { seq: 3, excluded: true, reason: "other", note: "A synthetic note", created_by: "u-1", created_at: "2099-03-04T15:00:00Z" }, error: null });
     expect(await setAtlasExclusion("c-1", "syn-001", V1, { excluded: true, reason: "other", note: " A synthetic note " }, "ignored-live"))
-      .toEqual({ seq: 3, excluded: true, reason: "other", note: "A synthetic note", by: "u-1", at: "2099-03-04T15:00:00Z" });
-    expect(rpc).toHaveBeenCalledWith("set_visit_atlas_exclusion", { p_visit_id: V1, p_excluded: true, p_reason: "other", p_note: " A synthetic note " });
+      .toEqual({ seq: 3, excluded: true, reason: "other", note: "A synthetic note", by: "u-1", at: "2099-03-04T15:00:00Z", noteForAtlas: false });
+    expect(rpc).toHaveBeenCalledWith("set_visit_atlas_exclusion", { p_visit_id: V1, p_excluded: true, p_reason: "other", p_note: " A synthetic note ", p_note_for_atlas: false });
+    // Round 2 (ASTR1): only the person's explicit choice asks the database to show the note.
+    rpc.mockResolvedValueOnce({ data: { seq: 4, excluded: true, reason: "other", note: "A synthetic note", created_by: "u-1", created_at: "2099-03-05T15:00:00Z", note_for_atlas: true }, error: null });
+    expect(await setAtlasExclusion("c-1", "SYN-001", V1, { excluded: true, reason: "other", note: "A synthetic note", noteForAtlas: true }, "u-1"))
+      .toMatchObject({ seq: 4, noteForAtlas: true });
+    expect(rpc).toHaveBeenLastCalledWith("set_visit_atlas_exclusion", { p_visit_id: V1, p_excluded: true, p_reason: "other", p_note: "A synthetic note", p_note_for_atlas: true });
     rpc.mockResolvedValueOnce({ data: null, error: { code: "55000", message: "This tube is already excluded from the Atlas" } });
     await expect(setAtlasExclusion("c-1", "SYN-001", V1, { excluded: true, reason: "other", note: "A synthetic note" }, "u-1")).rejects.toThrow("This tube is already excluded from the Atlas");
     await requestLipidomics("c-1", "SYN-001", V1, "ignored-live");
@@ -583,5 +614,69 @@ describe("live path", () => {
     await expect(requestLipidomics("c-1", "SYN-001", V2, "u-1")).rejects.toThrow("That visit is not a visit of this patient.");
     await expect(setAtlasExclusion("c-1", "SYN-001", V1, { excluded: true, reason: "other", note: "short" }, "u-1")).rejects.toThrow("Write a note of at least 10 characters");
     expect(rpc).not.toHaveBeenCalled();
+  });
+});
+
+// Review of 0075, ASTR1 (0076): an exclusion's note is now shown to the Atlas, so a note with an email address is refused
+// here as the database refuses it (admin.looks_like_email_address), word for word, without repeating the note.
+describe("ASTR1: a note never carries an email address", () => {
+  it("refuses an address (also with a full-width @) and keeps an @ that is not one", () => {
+    for (const note of ["Ask someone@example.test about it", "Ask someone＠example.test about it", "mail:a.b@lab.example.test"]) {
+      expect(exclusionNoteProblem(note), note).toBe("A note must not contain an email address");
+    }
+    for (const note of ["Stored @ 4C for two days", "Two tubes @4C overnight", "Ratio 2@3 is fine here"]) expect(exclusionNoteProblem(note), note).toBeNull();
+  });
+});
+
+// ASTR1 (0076): a mark written before 0076 keeps its note in the Admin (note_for_atlas false): the Atlas gets the reason
+// and the time only, and the page says so under that mark; a mark written for the Atlas says nothing more.
+describe("ASTR1: the page says when the Atlas does not get the note", () => {
+  const INTERNAL = "The Atlas gets the reason and the time, not this note: it stays in the Admin.";
+  it("under an old exclusion, and not under one written for the Atlas", async () => {
+    const base = await page();
+    const withMarks = (noteForAtlas: boolean) => ({ ...base, visits: base.visits.map(visit => visit.day !== 7 ? visit : { ...visit, atlasExclusions: [
+      { seq: 1, excluded: true, reason: "other" as const, note: "Synthetic lab-only note", by: "example-staff", at: "2099-03-09T15:00:00Z", noteForAtlas },
+    ] }) });
+    const view = render(<PatientTimeline overview={withMarks(false)} requesters={STAFF} />);
+    expect(within(tubeOf("D7")).getByRole("group", { name: "Atlas exclusion of D7" })).toHaveTextContent(INTERNAL);
+    view.unmount();
+    render(<PatientTimeline overview={withMarks(true)} requesters={STAFF} />);
+    expect(within(tubeOf("D7")).getByRole("group", { name: "Atlas exclusion of D7" })).not.toHaveTextContent(INTERNAL);
+  });
+});
+
+// Round 2 (0077, ASTR1): the note reaches the Atlas only when the person ticks "Show this note in the Atlas"; an older
+// Admin's call never publishes it, and an inclusion's note is never for the Atlas.
+describe("ASTR1 round 2: showing the note in the Atlas is an explicit choice", () => {
+  it("ticked: the confirmation says the Atlas shows the note and the call asks for it; the saved mark says nothing more", async () => {
+    const save = vi.fn().mockResolvedValue({ ok: true, seq: 1, excluded: true, reason: "other", note: "Synthetic public note", by: "example-staff", at: "2099-03-09T15:00:00Z", noteForAtlas: true });
+    render(<PatientTimeline overview={await page()} requesters={STAFF} saveExclusion={save} />);
+    const day7 = openEdit(tubeOf("D7"));
+    fireEvent.click(within(day7).getByRole("button", { name: "Exclude from the Atlas" }));
+    fireEvent.click(within(day7).getByLabelText("Other"));
+    fireEvent.change(within(day7).getByLabelText("Note"), { target: { value: "Synthetic public note" } });
+    fireEvent.click(within(day7).getByLabelText("Show this note in the Atlas"));
+    fireEvent.click(within(day7).getByRole("button", { name: "Continue" }));
+    expect(within(day7).getByRole("group", { name: "Confirm the exclusion of D7" })).toHaveTextContent("the Atlas shows the reason and the note as a warning on this tube");
+    fireEvent.click(within(day7).getByRole("button", { name: "Exclude" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ excluded: true, noteForAtlas: true }));
+    const mark = await within(day7).findByRole("group", { name: "Atlas exclusion of D7" });
+    await within(mark).findByText("Excluded from the Atlas: Other");
+    expect(mark).not.toHaveTextContent("The Atlas gets the reason and the time, not this note");
+  });
+
+  it("not ticked: the saved mark says its note stays in the Admin; the demo keeps the choice; an inclusion never publishes", async () => {
+    const save = vi.fn().mockResolvedValue({ ok: true, seq: 1, excluded: true, reason: "other", note: "Synthetic lab note", by: "example-staff", at: "2099-03-09T15:00:00Z", noteForAtlas: false });
+    render(<PatientTimeline overview={await page()} requesters={STAFF} saveExclusion={save} />);
+    const day7 = openEdit(tubeOf("D7"));
+    fireEvent.click(within(day7).getByRole("button", { name: "Exclude from the Atlas" }));
+    fireEvent.click(within(day7).getByLabelText("Other"));
+    fireEvent.change(within(day7).getByLabelText("Note"), { target: { value: "Synthetic lab note" } });
+    fireEvent.click(within(day7).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(day7).getByRole("button", { name: "Exclude" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ excluded: true, noteForAtlas: false }));
+    const mark = await within(day7).findByRole("group", { name: "Atlas exclusion of D7" });
+    await waitFor(() => expect(mark).toHaveTextContent("The Atlas gets the reason and the time, not this note: it stays in the Admin."));
+    expect(exclusionProblem({ excluded: false, reason: null, note: "Synthetic inclusion note", noteForAtlas: true })).toBe("The note of an inclusion stays in the Admin");
   });
 });

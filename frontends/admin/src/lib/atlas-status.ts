@@ -1,7 +1,9 @@
 // What the Admin shows from the Behaviour Atlas's status file (point 5 of docs/integration/admin-atlas-bridge.md).
 // Pure functions over what data/atlas-status.ts read: the rows of the visits' tokens whose issue matched, and the
 // file's meta times (ISO 8601 with a zone; anything else, or a time in the future, is unreadable). The movies shown are
-// the column movies; a file to review is never shown as a movie.
+// the column movies; a file to review is never shown as a movie. Since contract v1.8 (0075) the Atlas's own counts of
+// excluded and sent-back movies are shown too, and the page warns when the Atlas has not read the latest registry
+// revision for more than 2 hours.
 import { formatLabInstant } from "./lab-time";
 import { plural } from "./samples";
 
@@ -10,9 +12,11 @@ export const STATUS_UNAVAILABLE = "Atlas status unavailable";
 
 export type TubeStatusRow = { movies: number; positions: number; ready: number; pending: number; excluded: number; sentBack: number; toReview: number };
 // rows: by token, only those whose issue matched the visit's; "invalid": a row whose counts could not be read.
+// registryRevision: the revision of admin.atlas_expectations() the Atlas last applied (meta.registry_revision; null when
+// missing or not a whole number; absent from a file read before 0075).
 export type AtlasStatusFile =
   | { readable: false }
-  | { readable: true; writtenAt: string | null; registryReadAt: string | null; rows: Readonly<Record<string, TubeStatusRow | "invalid">> };
+  | { readable: true; writtenAt: string | null; registryReadAt: string | null; registryRevision?: number | null; rows: Readonly<Record<string, TubeStatusRow | "invalid">> };
 
 // An instant in ISO 8601 with its zone ("2099-03-01T12:00:00Z", "2099-03-01T07:00:00.5-05:00"), as milliseconds; null
 // for anything else: a time without a zone would be read in the server's zone, and a date that is not on the calendar
@@ -64,6 +68,9 @@ export function atlasTubeStatus(file: AtlasStatusFile, token: string, now: Date)
   else if (row.movies > 0 || row.toReview === 0) {
     parts.push(`${plural(row.movies, "movie")}${row.pending > 0 ? ` (${row.pending} pending)` : ""}`, plural(row.positions, "position"));
   }
+  // v1.8: what the Atlas itself left out or sent back, as it counts them (never subtracted from the movies above).
+  if (row.excluded > 0) parts.push(`${row.excluded} excluded in the Atlas`);
+  if (row.sentBack > 0) parts.push(`${row.sentBack} sent back by the Atlas`);
   return parts.join(" · ");
 }
 
@@ -76,7 +83,37 @@ export function atlasRegistryNotice(file: AtlasStatusFile, now: Date): string | 
   return `The Atlas has not read the registry since ${since || "an unknown time"}`;
 }
 
-// The statuses of several draws by their key (a visit id, an Atlas code), and the page's notice.
-export function atlasStatuses(draws: readonly { key: string; token: string }[], file: AtlasStatusFile, now: Date): { statuses: Record<string, string>; notice: string | null } {
-  return { statuses: Object.fromEntries(draws.map(draw => [draw.key, atlasTubeStatus(file, draw.token, now)])), notice: draws.length ? atlasRegistryNotice(file, now) : null };
+// v1.8: the page's notice when the revision the Atlas last applied (the file's registry_revision) is older than the
+// Admin's current one and the first change the Atlas has not read is more than 2 hours old. A revision is at least the
+// Unix time in milliseconds of the change that made it (0051, 0052). registry: admin.atlas_registry_lag (0076, review
+// ASTR7): the current revision and the first revision after the one the Atlas read, so the delay runs from the first
+// change it missed and a newer change never restarts it; a bare number is the current revision alone (the delay then
+// runs from it). When the file does not say which revision the Atlas read, the notice says that (REVISION_UNKNOWN) at
+// once, never that it is behind (round 2, ASTR7: a fresh file without it may never prove a delay). Null when the
+// file is unavailable (each token says so), when the Atlas has not read the registry lately (atlasRegistryNotice says
+// that), when the current revision is unknown, or when the Atlas is up to date.
+export type AtlasRegistryLag = { revision: number; firstPending: number | null };
+export const REVISION_UNKNOWN = "The Atlas did not say which registry revision it read, so whether it has the latest changes is unknown";
+const isRevision = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+export function atlasRevisionNotice(file: AtlasStatusFile, registry: AtlasRegistryLag | number | null | undefined, now: Date): string | null {
+  if (!fresh(file, now) || atlasRegistryNotice(file, now) !== null) return null;
+  const lag = typeof registry === "number" ? { revision: registry, firstPending: null } : registry;
+  if (!lag || !isRevision(lag.revision)) return null;
+  const read = file.registryRevision;
+  // Round 2 (ASTR7): unknown as soon as the file does not say which revision it read; the 2 hours are for a proven delay.
+  if (!isRevision(read)) return REVISION_UNKNOWN;
+  if (read >= lag.revision) return null;
+  const since = isRevision(lag.firstPending) && lag.firstPending > read && lag.firstPending <= lag.revision ? lag.firstPending : lag.revision;
+  if (now.getTime() - since <= ATLAS_STATUS_MAX_AGE_MS) return null;
+  return `The Atlas has not read the latest registry since ${formatLabInstant(new Date(since).toISOString())}`;
+}
+
+// The statuses of several draws by their key (a visit id, an Atlas code), and the page's notice. currentRevision: the
+// Admin's registry revision and first pending change, when the page read them (the patient page); without it only the
+// registry-read notice.
+export function atlasStatuses(draws: readonly { key: string; token: string }[], file: AtlasStatusFile, now: Date, currentRevision?: AtlasRegistryLag | number | null): { statuses: Record<string, string>; notice: string | null } {
+  return {
+    statuses: Object.fromEntries(draws.map(draw => [draw.key, atlasTubeStatus(file, draw.token, now)])),
+    notice: draws.length ? atlasRegistryNotice(file, now) ?? atlasRevisionNotice(file, currentRevision, now) : null,
+  };
 }

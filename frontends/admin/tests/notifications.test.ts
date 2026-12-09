@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   OFF_REASON, allowedDomains, buildMessage, defaultRules, eventLabel, labCell, matrixRows, normalizeRule, deliver, kindsFor, notifyConfig, publicOrigin, resendTransport, runNotification, selectRecipients,
-  senderFrom, switchesFor, type AudiencePerson, type Mail, type NotificationEvent, type NotifyConfig,
+  loggedError, loggedSubject, senderFrom, switchesFor, withoutAddresses, type AudiencePerson, type Mail, type NotificationEvent, type NotifyConfig,
 } from "@/lib/notifications";
 
 const lab = (userId: string, labRole: string, off: string[] = []): AudiencePerson => ({ userId, email: `${userId}@lab.example.test`, labRole, clientRole: null, off });
@@ -148,7 +148,7 @@ describe("delivery and the log", () => {
     const people = selectRecipients(requested, audience);
     const entries = await deliver(requested, people, { config: on, transport, pause: noPause });
     expect(entries.map(e => [e.userId, e.status, e.error])).toEqual([
-      ["owner", "failed", "Resend answered 422: Invalid `from` field"], ["admin", "failed", "No answer from Resend within 5 s"], ["operator", "sent", null],
+      ["owner", "failed", "Resend answered 422"], ["admin", "failed", "No answer from Resend within 5 s"], ["operator", "sent", null],
     ]);
     const unset = await deliver(requested, people, { config: { ...on, apiKey: null }, transport, pause: noPause });
     expect(unset.every(e => e.status === "failed" && e.error === "RESEND_API_KEY or ADMIN_MAIL_FROM is not set")).toBe(true);
@@ -200,7 +200,7 @@ describe("the Resend transport (fake fetch)", () => {
 
   it("a refusal throws Resend's status and message, without the key", async () => {
     const fetchImpl = async () => new Response(JSON.stringify({ statusCode: 403, message: "The example.test domain is not verified", name: "validation_error" }), { status: 403 });
-    await expect(resendTransport("re_secret", fetchImpl as unknown as typeof fetch)(mail)).rejects.toThrow(/^Resend answered 403: The example.test domain is not verified$/);
+    await expect(resendTransport("re_secret", fetchImpl as unknown as typeof fetch)(mail)).rejects.toThrow(/^Resend answered 403$/);
     const bare = async () => new Response("oops", { status: 500 });
     await expect(resendTransport("re_secret", bare as unknown as typeof fetch)(mail)).rejects.toThrow(/^Resend answered 500$/);
   });
@@ -287,5 +287,40 @@ describe("the event x audience matrix (0036)", () => {
     expect(clientCopy.text).not.toContain("ORD061");
     expect(buildMessage(late, origin, "/admin").subject).toBe("No results TXT for ORD059 after 3 days");
     expect(buildMessage(late, null).text).toContain("Ingest the results in Lipidomics Admin.");
+  });
+});
+
+// Review of 0075, ASTR2: a delivery error is kept in admin.notification_log.error for 12 months and more; an address in
+// it (Resend's message often repeats the recipient) would outlive the address's pseudonym. It is never written.
+describe("ASTR2: a delivery error names no address", () => {
+  it("Resend's refusal and any other failure are logged with every address replaced", async () => {
+    const mail: Mail = { from: on.from as string, to: "rowan@cedar.example.test", subject: "S", text: "T", html: "<p>T</p>" };
+    const fetchImpl = async () => new Response(JSON.stringify({ message: "Invalid `to` field: rowan@cedar.example.test (cc <other@example.test>)" }), { status: 422 });
+    // Round 2 (0077): the status only, never Resend's own words.
+    await expect(resendTransport("re_secret", fetchImpl as unknown as typeof fetch)(mail)).rejects.toThrow(/^Resend answered 422$/);
+    const entries = await deliver(access, [{ userId: "owner", email: "owner@lab.example.test", enabled: true }], {
+      config: on, transport: async () => { throw new Error("Mailbox owner@lab.example.test is full"); }, pause: noPause,
+    });
+    expect(entries[0]).toMatchObject({ status: "failed", error: "Sending failed", email: "owner@lab.example.test" });
+  });
+});
+
+// Review round 2 (0077), ASTR2 and ASTR13: the log keeps controlled error texts only, and no address in a subject (the
+// subject of order_requested carries the client's free name); every form of an address is caught.
+describe("ASTR2, ASTR13 round 2: controlled errors, subjects without addresses", () => {
+  const FORMS = ['"x"@example.test', '"two words"@example.test', "first+tag@example.test", "josé.núñez@exämple.test", "ana＠example.test", "ana﹫example.test"];
+  it("withoutAddresses removes a quoted, plus, non-ASCII, full-width or small-at address; keeps an @ that is not one", () => {
+    for (const form of FORMS) expect(withoutAddresses(`New order request ORD001 from Synthetic client ${form} (cedar)`), form).toBe("New order request ORD001 from Synthetic client [address removed] (cedar)");
+    for (const text of ["Stored @ 4C", "Two tubes @4C overnight"]) expect(withoutAddresses(text)).toBe(text);
+  });
+  it("loggedError keeps a controlled text and Resend's status only; anything else is \"Sending failed\"", () => {
+    for (const kept of ["Turned off by the recipient", "Not on ADMIN_NOTIFY_ALLOW", "No answer from Resend within 5 s", "Resend answered 422", "Sending is off (ADMIN_NOTIFY_ENABLED is not true)"]) expect(loggedError(kept)).toBe(kept);
+    expect(loggedError('Resend answered 422: Invalid `to` field: "x"@example.test')).toBe("Resend answered 422");
+    expect(loggedError("The activation link could not be created: User first+tag@example.test not found")).toBe("The activation link could not be created");
+    for (const other of ['Mailbox "x"@example.test is full', "fetch failed", ""]) expect(loggedError(other)).toBe("Sending failed");
+  });
+  it("loggedSubject removes addresses and keeps 300 characters at most", () => {
+    expect(loggedSubject('New order request ORD001 from "x"@example.test')).toBe("New order request ORD001 from [address removed]");
+    expect(loggedSubject("S".repeat(400))).toHaveLength(300);
   });
 });

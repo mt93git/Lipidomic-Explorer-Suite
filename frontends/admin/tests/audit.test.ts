@@ -126,6 +126,22 @@ describe("auditSummary: one human line per event", () => {
 });
 
 describe("auditChanges: the changed fields only, never whole JSON", () => {
+  // 0075 (risk 31): a patient's clinical values are not in the audit; the after row names the private fields that changed.
+  it("names the private fields that changed, without values, and says nothing when none did", () => {
+    const patient = { id: "p1", client_id: "c1", code: "SYN-001", status: "pending_clinical", archived_at: null };
+    const filled = event({ entity: "patient", action: "UPDATE", before: patient, after: { ...patient, status: "complete", redacted_fields_changed: ["age", "diagnosis"] } });
+    expect(auditChanges(filled, ctx)).toEqual([
+      { field: "Status", before: "pending_clinical", after: "complete" },
+      { field: "Private fields changed (values not kept)", before: null, after: "age, diagnosis" },
+    ]);
+    const renamed = event({ entity: "patient", action: "UPDATE", before: patient, after: { ...patient, code: "SYN-002", redacted_fields_changed: [] } });
+    expect(auditChanges(renamed, ctx)).toEqual([{ field: "Code", before: "SYN-001", after: "SYN-002" }]);
+    const created = event({ entity: "patient", action: "INSERT", after: { ...patient, redacted_fields_changed: [] } });
+    expect(auditChanges(created, ctx).map(change => change.field)).not.toContain("Private fields changed (values not kept)");
+    const createdWithValues = event({ entity: "patient", action: "INSERT", after: { ...patient, redacted_fields_changed: ["sex"] } });
+    expect(auditChanges(createdWithValues, ctx)).toContainEqual({ field: "Private fields changed (values not kept)", before: null, after: "sex" });
+  });
+
   it("lists an update's changed fields before → after, people and orders by name, instants in lab time", () => {
     expect(auditChanges(release, ctx)).toEqual([
       { field: "Status", before: "built", after: "released" },

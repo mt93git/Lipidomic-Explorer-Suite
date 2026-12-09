@@ -1,0 +1,15 @@
+[Unit]
+Description=Admin email log privacy: pseudonymise addresses older than 12 months (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The same env file as the results check: ADMIN_URL and ADMIN_CRON_SECRET of that environment.
+EnvironmentFile=%h/.config/admin-results-check/%i.env
+# The secret goes to curl on stdin (--config -), so it never shows in the process list. $$ and %% reach sh as $ and %.
+# Up to 200 batches of 500 rows per run (0076): --max-time leaves them room; a later run goes on where this one stopped.
+# Success is HTTP 200 with the route's own answer and nothing else (0077, review round 2, ASTR4): the body
+# {"pseudonymised":<n>,"more":true|false} followed by curl's status code 200, matched as one whole line. curl --fail alone
+# passed a redirect (302, 308), after which the POST never reached the cron; no redirect is followed (--max-redirs 0,
+# no -L). The answer (counts only) goes to the journal; a failure prints the HTTP status only.
+ExecStart=/bin/sh -c 'out=$$(printf "header = \\"Authorization: Bearer %%s\\"\\n" "$$ADMIN_CRON_SECRET" | curl --silent --show-error --max-time 900 --max-redirs 0 --config - --write-out "%%{http_code}" -X POST "$$ADMIN_URL/api/cron/pseudonymise-notifications") && printf "%%s\\n" "$$out" | grep -Eqx "[{]\\"pseudonymised\\":[0-9]+,\\"more\\":(true|false)[}]200" && { printf "%%s\\n" "$$out"; exit 0; }; echo "pseudonymise-notifications failed (HTTP status $$(printf "%%s" "$$out" | tail -c 3))" >&2; exit 1'

@@ -97,12 +97,27 @@ describe("notify (live)", () => {
     await notify({ kind: "dataset_released", datasetId: "d-1", orderId: "o-59", code: "ORD059", version: 1, clientId: "c-1", clientName: "Example Cedar", requestedBy: "u-rowan" });
     await runScheduled();
     expect(logged[0].map(row => [row.user_id, row.status, row.error])).toEqual([
-      ["u-operator", "failed", "Resend answered 403: domain not verified"],
+      ["u-operator", "failed", "Resend answered 403"],
       ["u-rowan", "skipped", "Not on ADMIN_NOTIFY_ALLOW"],
-      ["u-sky", "failed", "Resend answered 403: domain not verified"],
+      ["u-sky", "failed", "Resend answered 403"],
     ]);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(fetchSpy.mock.calls[0][0]).toBe("https://api.resend.com/emails");
+  });
+
+  // Round 2 (0077), ASTR13 and ASTR2: the subject of order_requested carries the client's free name, and a transport's
+  // own error may name an address: the log row keeps neither (the email itself is sent as written).
+  it("logs the subject without an address from the client's name, and a controlled error, never the transport's words", async () => {
+    vi.stubEnv("ADMIN_NOTIFY_ENABLED", "true");
+    vi.stubEnv("ADMIN_NOTIFY_ALLOW", "lab.example.test");
+    vi.stubEnv("RESEND_API_KEY", "re_test_key");
+    vi.stubEnv("ADMIN_MAIL_FROM", "lab@lab.example.test");
+    fetchSpy.mockImplementation(async () => { throw new Error('connect refused for "x"@lab.example.test'); });
+    await notify({ kind: "order_requested", orderId: "o-61", code: "ORD061", title: "Plasma", clientId: "c-1", clientName: 'Cedar "x"@example.test' });
+    await runScheduled();
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1].body)).subject).toBe('New order request ORD061 from Cedar "x"@example.test');
+    for (const row of logged[0]) expect(row.subject).toBe("New order request ORD061 from Cedar [address removed]");
+    expect(logged[0].filter(row => row.status === "failed").map(row => row.error)).toEqual(["Sending failed"]);
   });
 
   it("without a service client or with a failing audience call nothing is thrown and nothing is logged", async () => {

@@ -149,7 +149,12 @@ export function auditSummary(event: AuditEvent, ctx: AuditContext): string {
 const fieldLabels: Record<string, string> = {
   volume_ul: "Volume (µL)", order_id: "Order", dataset_id: "Dataset", user_id: "User", sha256: "SHA-256",
   nexo_access: "Nexo access", members_prepare: "Members may prepare in Nexo",
+  redacted_fields_changed: "Private fields changed (values not kept)",
 };
+// 0075 (risk 31): the audit trail keeps no value of a private column (admin.audit_redaction: a patient's clinical
+// fields); the after row lists the names of those that changed. Shown as one line, and only when some did.
+const REDACTED = "redacted_fields_changed";
+const noPrivateChange = (key: string, value: unknown) => key === REDACTED && Array.isArray(value) && value.length === 0;
 // The client's Nexo switches (0021, 0024) read on/off, not true/false.
 const switches = new Set(["nexo_access", "members_prepare"]);
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
@@ -182,13 +187,15 @@ export function auditChanges(event: AuditEvent, ctx: AuditContext): AuditChange[
   const field = (key: string) => fieldLabels[key] ?? humanize(key);
   if (event.action === "INSERT") {
     return Object.entries(after)
-      .filter(([key, value]) => !skippedOnInsert.has(key) && value !== null && value !== undefined)
+      .filter(([key, value]) => !skippedOnInsert.has(key) && value !== null && value !== undefined && !noPrivateChange(key, value))
       .map(([key, value]) => ({ field: field(key), before: null, after: shown(key, value, ctx) }));
   }
   const before = event.before ?? {};
-  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
-  return keys.filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => key !== REDACTED);
+  const changes: AuditChange[] = keys.filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
     .map(key => ({ field: field(key), before: shown(key, before[key], ctx), after: shown(key, after[key], ctx) }));
+  if (Object.hasOwn(after, REDACTED) && !noPrivateChange(REDACTED, after[REDACTED])) changes.push({ field: field(REDACTED), before: null, after: shown(REDACTED, after[REDACTED], ctx) });
+  return changes;
 }
 
 // ---------------------------------------------------------------- who

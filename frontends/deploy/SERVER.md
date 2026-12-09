@@ -17,6 +17,7 @@ timer or service. Every timer's service also gets the failure-alert drop-in (`la
 | Admin database stacks | `~/lipidomic-admin-prod` and `~/lipidomic-admin-staging` (docker compose) | `admin-stack/` |
 | Auto-deploy, both environments | `lab-autodeploy@.service`, `.timer`, `autodeploy.sh`, `github_checks.py`, `restore-db-dump.sh` | `lab-autodeploy/` |
 | Results check, hourly | `admin-results-check@.service`, `.timer` | `results-check/` |
+| Old notification addresses, daily | `admin-notification-privacy@.service`, `.timer` (same env files as the results check) | `notification-privacy/` |
 | Clinical workbook sync, hourly at :17 | `admin-clinical-sync@.service`, `.timer` (same env files as the results check) | `clinical-sync/` |
 | Gateway watch, every 5 minutes | `admin-gateway-watch.service`, `.timer`, `admin-gateway-watch.sh` (in `~/lab-deploy/bin/`) | `gateway-watch/` |
 | Admin production backup, copies on other disks, monthly restore test | `lipidomic-admin-prod-backup`, `admin-backup-offsite`, `admin-backup-restore-test` | `admin-backup/` |
@@ -25,6 +26,23 @@ timer or service. Every timer's service also gets the failure-alert drop-in (`la
 
 The clinical sync runs through Admin's `POST /api/cron/clinical-workbook`, which reads the workbook through the
 signed-in Chrome of the server (`rtx-browser-session/README.md` says how to sign it in again).
+
+**Old notification addresses, daily.** Since migrations 0075 and 0076, Admin's
+`POST /api/cron/pseudonymise-notifications` replaces the recipient address of every email-log row
+(`admin.notification_log`) older than 12 months by a stable pseudonym (`pseudonym:` + 16 hex digits), and every address
+in that row's delivery error by `[address removed]`, through the database function
+`admin.pseudonymise_notification_addresses(p_limit)` and the service key, by batches of 500 rows (each its own short
+transaction, at most 200 a run). It is protected like the results check: `Authorization: Bearer <ADMIN_CRON_SECRET>`;
+404 while `ADMIN_CRON_SECRET` is not set in that Admin's environment, 401 with a wrong secret, 503 without a service key
+or with incomplete Supabase settings, 500 when the database refuses or answers something that is not a count (see the
+server log), and otherwise 200 with `{"pseudonymised": n, "more": false|true}`. Running it again, or twice at once,
+changes nothing that is not due. The timer is `admin-notification-privacy@.timer` (`OnCalendar=daily`,
+`RandomizedDelaySec=30min`, `Persistent=true`), one instance per environment, which starts
+`admin-notification-privacy@<env>.service` (a POST that must answer HTTP 200 and the route's JSON, env file `~/.config/admin-results-check/<env>.env`)
+with the failure-alert drop-in. Installed by the coordinator after the merge, per environment
+(`notification-privacy/README.md`): `systemctl --user enable --now admin-notification-privacy@staging.timer`, then,
+once 0076 is applied to production, `systemctl --user enable --now admin-notification-privacy@production.timer`;
+`systemctl --user list-timers 'admin-notification-privacy@*'` shows both.
 
 ## Only on the server, on purpose
 

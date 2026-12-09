@@ -4,7 +4,7 @@ import { demoClients, demoClientSession, demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import type { AppSession } from "../models";
 import {
-  DEMO_OFF_REASON, defaultRules, matrixRows, normalizeRule, notifyConfig, notificationKinds, resendTransport, runNotification, runNotificationOutcome, storedRule, switchesFor,
+  DEMO_OFF_REASON, defaultRules, loggedError, loggedSubject, matrixRows, normalizeRule, notifyConfig, notificationKinds, resendTransport, runNotification, runNotificationOutcome, storedRule, switchesFor,
   type AudiencePerson, type Checkin, type LogEntry, type LogKind, type NotificationEvent, type NotificationKind, type NotificationRule, type NotifyConfig, type NotifyDeps, type Transport,
 } from "../notifications";
 import { demoPeopleSeed } from "../people";
@@ -42,7 +42,7 @@ export async function notifyNow(event: NotificationEvent): Promise<void> {
 
 type AudienceRow = { user_id: string; email: string | null; lab_role: string | null; client_role: string | null; off: string[] | null };
 const logRow = (entry: LogEntry) => ({
-  kind: entry.kind, user_id: entry.userId, email: entry.email, subject: entry.subject, status: entry.status, error: entry.error,
+  kind: entry.kind, user_id: entry.userId, email: entry.email, subject: loggedSubject(entry.subject), status: entry.status, error: entry.error === null ? null : loggedError(entry.error),
   client_id: entry.clientId, order_id: entry.orderId, dataset_id: entry.datasetId, reference: entry.reference,
 });
 
@@ -287,6 +287,43 @@ export async function runResultsMissingCheck(): Promise<ResultsCheck> {
     else sent++;
   }
   return { claimed: rows.length, sent, retry: rows.length - sent };
+}
+
+// 0075 (risk 32): the email log keeps no address older than 12 months. admin.pseudonymise_notification_addresses
+// (service role only) replaces each by a stable pseudonym, and each address in an old delivery error by "[address
+// removed]"; the server's daily timer calls it through POST /api/cron/pseudonymise-notifications. 0076 (review ASTR5):
+// by batches of PSEUDONYMISE_BATCH rows, each call its own short transaction (oldest first, SKIP LOCKED, so two runs at
+// once never wait for each other), again while a batch was full, at most PSEUDONYMISE_MAX_BATCHES per run; more: rows
+// are still due (the next run goes on). ASTR8: a server missing its Supabase settings is "incomplete_configuration",
+// one without a service key "no_service_key", and an answer that is not a count of at most one batch is an error, never
+// zero. Round 2 (0077): the demo (ADMIN_MOCK=1) is "demo", never a success, since it reads no database; and a batch
+// that was not full ends the run only when admin.notification_addresses_due says no old row is left, also none locked
+// by another run (which may still fail and leave them): otherwise more is true.
+export const PSEUDONYMISE_BATCH = 500;
+export const PSEUDONYMISE_MAX_BATCHES = 200;
+export type PseudonymiseOutcome = { pseudonymised: number; more: boolean } | "no_service_key" | "incomplete_configuration" | "demo";
+export async function pseudonymiseOldNotificationAddresses(): Promise<PseudonymiseOutcome> {
+  const environment = getEnvironment();
+  if (environment.adminMock === true) return "demo";
+  if (environment.mock) return "incomplete_configuration";
+  const service = createServiceClient();
+  if (!service) return "no_service_key";
+  let pseudonymised = 0;
+  for (let batch = 0; batch < PSEUDONYMISE_MAX_BATCHES; batch++) {
+    const { data, error } = await service.rpc("pseudonymise_notification_addresses", { p_limit: PSEUDONYMISE_BATCH });
+    if (error) throw new Error(`pseudonymise_notification_addresses failed (${error.code ?? "no code"})`);
+    if (typeof data !== "number" || !Number.isSafeInteger(data) || data < 0 || data > PSEUDONYMISE_BATCH) {
+      throw new Error("pseudonymise_notification_addresses answered an invalid count");
+    }
+    pseudonymised += data;
+    if (data < PSEUDONYMISE_BATCH) {
+      const due = await service.rpc("notification_addresses_due");
+      if (due.error) throw new Error(`notification_addresses_due failed (${due.error.code ?? "no code"})`);
+      if (typeof due.data !== "boolean") throw new Error("notification_addresses_due answered an invalid value");
+      return { pseudonymised, more: due.data };
+    }
+  }
+  return { pseudonymised, more: true };
 }
 
 export function checkResultsMissing(now = Date.now()): boolean {

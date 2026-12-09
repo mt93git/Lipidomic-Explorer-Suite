@@ -170,6 +170,100 @@ verdict "R9 concurrent sample moves to one visit both complete and issue one tok
       AND (SELECT count(*) FROM admin.audit_event WHERE entity = 'visit' AND entity_id = '$target'
             AND before->>'tube_token' IS NULL AND after->>'tube_token' IS NOT NULL) = 1" a b
 
+# W3 (0075, risk 5; ASTR10, 0076 and 0077): every write the Atlas reads moves the registry revision at its own commit.
+# Paced by barriers, never by fixed waits. Session a excludes the patient's first tube and stops before its COMMIT
+# (barrier a_commit); session c receives a second tube of the same patient and stops before its COMMIT (c_commit);
+# session b then includes the first tube again, which must WAIT for a (the script sees b blocked by a's pid,
+# pg_blocking_pids), reads a's mark once a commits, and stops before its own COMMIT (b_commit). The commits go a, b, c.
+# The script reads the Atlas's answer before them and after each, each read one snapshot of revision, exclusion and
+# rows: the revision must move at EACH commit, together with what that commit made visible, so a lost increment of any
+# transaction fails, and so does a serial run (b never waiting for a).
+sql >/dev/null <<'SQL'
+CREATE TABLE public.w3_release (name text PRIMARY KEY);
+GRANT SELECT ON public.w3_release TO PUBLIC;
+-- A session's barrier: it waits here, inside its open transaction, until the script releases NAME.
+CREATE FUNCTION public.w3_wait(p_name text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  WHILE NOT EXISTS (SELECT FROM public.w3_release WHERE name = p_name) LOOP PERFORM pg_sleep(0.02); END LOOP;
+END $$;
+SQL
+release() { sql -c "INSERT INTO public.w3_release VALUES ('$1')" >/dev/null; }
+# until SQL: poll (every 0.05 s, 20 s at most) until SQL returns t.
+until_true() {
+  local i
+  for i in $(seq 1 400); do [ "$(sql -c "$1")" = t ] && return 0; sleep 0.05; done
+  echo "  timed out waiting for: $1"; return 1
+}
+# at_barrier APP NAME: session APP is waiting at barrier NAME.
+at_barrier() { until_true "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = '$1' AND query LIKE '%w3_wait(''$2'')%')"; }
+excluded=$(visit_of P-210 2 '{behaviour_atlas}' 2099-03-01)
+rev_before=$(sql -c "SELECT revision FROM admin.atlas_registry_revision")
+count_before=$(sql -c "SELECT admin.atlas_expectations() ->> 'count'")
+sql -c "CREATE TABLE public.w3_seen (step int PRIMARY KEY, revision bigint, reason text, rows int)" >/dev/null
+observe() {
+  sql >/dev/null <<SQL
+INSERT INTO public.w3_seen
+  SELECT $1, (x ->> 'revision')::bigint,
+         (SELECT r -> 'admin_exclusion' ->> 'reason' FROM jsonb_array_elements(x -> 'rows') r
+           WHERE r ->> 'token' = (SELECT tube_token FROM admin.visit WHERE id = '$excluded')),
+         (x ->> 'count')::int
+    FROM (SELECT admin.atlas_expectations() AS x) s;
+SQL
+}
+session a 0 "SET application_name = 'w3a'; $AS_OP BEGIN; SELECT admin.set_visit_atlas_exclusion('$excluded', true, 'other', 'Synthetic concurrent note'); SELECT public.w3_wait('a_commit'); COMMIT;"
+at_barrier w3a a_commit
+session c 0 "SET application_name = 'w3c'; $AS_OP BEGIN; SELECT admin.receive_tube('$CL', 'P-210', 4, NULL, NULL, '{behaviour_atlas}', NULL, '2099-03-02'); SELECT public.w3_wait('c_commit'); COMMIT;"
+at_barrier w3c c_commit
+session b 0 "SET application_name = 'w3b'; $AS_OP BEGIN; SELECT admin.set_visit_atlas_exclusion('$excluded', false, NULL, 'Synthetic concurrent inclusion'); SELECT public.w3_wait('b_commit'); COMMIT;"
+b_waited=f
+until_true "SELECT EXISTS (SELECT FROM pg_stat_activity b, pg_stat_activity a WHERE b.application_name = 'w3b' AND a.application_name = 'w3a'
+              AND a.pid = ANY(pg_blocking_pids(b.pid)))" && b_waited=t
+observe 1
+release a_commit
+at_barrier w3b b_commit
+observe 2
+release b_commit
+until_true "SELECT NOT EXISTS (SELECT FROM pg_stat_activity WHERE application_name = 'w3b')"
+observe 3
+release c_commit
+wait
+observe 4
+verdict "W3 an exclusion, an inclusion that waited for it (b waited for a: $b_waited) and a reception each move the revision at their own commit" \
+  "SELECT '$b_waited' = 't'
+      AND (SELECT revision = $rev_before AND reason IS NULL AND rows = $count_before FROM public.w3_seen WHERE step = 1)
+      AND (SELECT s2.revision > s1.revision AND s2.reason = 'other' AND s2.rows = $count_before
+             FROM public.w3_seen s1, public.w3_seen s2 WHERE s1.step = 1 AND s2.step = 2)
+      AND (SELECT s3.revision > s2.revision AND s3.reason IS NULL AND s3.rows = $count_before
+             FROM public.w3_seen s2, public.w3_seen s3 WHERE s2.step = 2 AND s3.step = 3)
+      AND (SELECT s4.revision > s3.revision AND s4.reason IS NULL AND s4.rows = $count_before + 1
+             FROM public.w3_seen s3, public.w3_seen s4 WHERE s3.step = 3 AND s4.step = 4)
+      AND (SELECT revision FROM admin.atlas_registry_revision) = (SELECT revision FROM public.w3_seen WHERE step = 4)
+      AND (SELECT count(*) FROM admin.atlas_registry_revision_log WHERE revision > $rev_before) = 3
+      AND (SELECT array_agg(excluded ORDER BY seq) FROM admin.visit_atlas_exclusion WHERE visit_id = '$excluded') = '{t,f}'
+      AND (SELECT count(*) FROM admin.visit v JOIN admin.patient p ON p.id = v.patient_id WHERE p.code = 'P-210' AND v.day = 4) = 1" a b c
+
+# W3 (0077, ASTR8): a run of the pseudonymisation never says "done" while another run holds the due rows. Session l
+# locks every old row of the email log and stops at barrier l_end; meanwhile a service-role call changes nothing (SKIP
+# LOCKED) but admin.notification_addresses_due() still answers true; l then ends WITHOUT committing (as a run that
+# failed), and the next call does the rows, after which nothing is due.
+sql >/dev/null <<SQL
+INSERT INTO admin.notification_log (created_at, kind, user_id, email, subject, status, reference)
+  SELECT now() - interval '13 months', 'request_answered', '$OP', 'person' || g || '@example.test', 'Synthetic subject', 'sent', 'ORD001'
+    FROM generate_series(1, 3) g;
+SQL
+session l 0 "SET application_name = 'w3l'; BEGIN; SELECT id FROM admin.notification_log WHERE created_at < now() - interval '12 months' FOR UPDATE; SELECT public.w3_wait('l_end'); ROLLBACK;"
+at_barrier w3l l_end
+svc() { sql -c "SET ROLE service_role" -c "$1" | tail -n 1; }
+locked_n=$(svc "SELECT admin.pseudonymise_notification_addresses(500)")
+locked_due=$(svc "SELECT admin.notification_addresses_due()")
+release l_end
+wait
+after_n=$(svc "SELECT admin.pseudonymise_notification_addresses(500)")
+after_due=$(svc "SELECT admin.notification_addresses_due()")
+verdict "W3 ASTR8 rows another run holds are still due (locked: $locked_n changed, due $locked_due; then $after_n changed, due $after_due)" \
+  "SELECT '$locked_n' = '0' AND '$locked_due' = 't' AND '$after_n' = '3' AND '$after_due' = 'f'
+      AND (SELECT count(*) FROM admin.notification_log WHERE created_at < now() - interval '12 months' AND email !~ '^pseudonym:') = 0" l
+
 # R14: two writers draw the same token candidate; the second, a direct table write, retries. Last: it replaces the
 # generator with a fixed sequence of candidates.
 v1=$(visit_of P-206 0 '{}' 2099-03-01)
