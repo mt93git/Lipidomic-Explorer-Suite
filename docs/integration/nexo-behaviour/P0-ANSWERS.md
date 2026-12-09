@@ -447,3 +447,37 @@ in the summary) are handled by P4 fix 3 and at integration; leave them and list 
    check is keyboard-reachable and lists the flagged samples (low cells, missing minutes).
 8. **Screenshots.** Do not commit PNGs (the hook refuses them). The coordinator regenerates the six screens at six
    widths with `tests/dual-ui/capture_nexo_behaviour.cjs` after the fix; keep that script working.
+
+# G8: integration decisions after the Astra review of the whole candidate (coordinator, 2026-12-08)
+
+Candidate `nexo-behaviour/candidate` (60dd8ff2d = lab/main 8082b4352 + P1 + P3 final + P4 + P5b). Its one Astra
+review of the whole (`reviews/candidate/`) found 19 seam findings, 17 BLOCKING (4 alta). The full suite of the
+candidate is green apart from the known environment failure `test_api_dataset_http`. This is the one integration fix;
+after it the coordinator re-runs the full suite once and there is no further review round (Gerardo's campaign rule).
+
+1. **Scope.** Fix every BLOCKING finding (each is alta, or media with risk to data, privacy, access control, a correct
+   number or a lipid user). List the two IMPLEMENTATION findings in `docs/integration/nexo-behaviour/FOLLOWUPS-CANDIDATE.md`
+   unless the fix of a BLOCKING one closes them anyway.
+2. **One switch.** The API and the sidecar read the same setting to decide whether behaviour is enabled
+   (`LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS`), with the same default (off). With it off, nothing behaviour-related is
+   reachable and every lipid path is exactly as on lab/main. Turning it on is only valid once 0069 is applied; say so in
+   the deploy notes.
+3. **Signed, published and not withdrawn, at every open.** Listing, opening, reopening a checkpoint (shared mode and
+   staff included) and the end of an in-flight background open all re-check the Admin lookup: a withdrawn, unsigned or
+   unpublished version is refused to clients at that moment, whatever a cache or a stored checkpoint says. Staff-only
+   checkpoints are never offered in shared mode.
+4. **Lab preparation.** A client whose datasets the lab prepares (`members_prepare`) gets the same handoff as on the
+   lipid side: the client opens the board the lab prepared; there is no dead end. Follow the lipid behaviour exactly.
+5. **Privacy at the seams.** No patient code, sample code, reception or draw date, upload file name or token reaches
+   an Admin build error, an API response, a checkpoint export or a log. Registered conditions are re-checked against
+   the current patient identifiers at signing (a newly assigned identifier embedded in a condition blocks signing).
+6. **Numbers end to end.** Change from D0 never counts a Diagnosis pending patient in a named group; transition
+   exports carry the right patient count and keep singleton observations; missing measurements stay missing from the
+   workbook to the canvas (never zero, never dropped); the Admin refuses a workbook whose dataset-wide cell count
+   exceeds 2^53 - 1; the Admin build and the Nexo reader apply the same draw-wide window-settings loss rule.
+7. **Lipid users never pay for behaviour.** A failing, slow or missing behaviour lookup or download never hides lipid
+   checkpoints, never blocks a staff lipid reopen, never evicts a lipid session and never stalls a lipid request.
+8. **0069.** It is committed in the candidate and the migration hook refuses changes to committed migrations. Do not
+   use LAB_ALLOW_MIGRATION or --no-verify: commit any 0069 change as the patch file
+   `docs/integration/nexo-behaviour/patches/0069-fix-2.patch` (git diff of that file against HEAD), restore 0069 to
+   HEAD before your last commit; the coordinator folds it in.
