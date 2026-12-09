@@ -3,6 +3,7 @@ import { adminHeaders } from '../api/adminToken';
 import { liveSession, reopenLostSession, setSessionRecovery } from '../api/session';
 import type { DatasetSession, DatasetSettings, Session } from '../api/types';
 import type { Collab } from './mode';
+import { datasetStrings } from '../ui/strings';
 
 // Phase 2 (W2): with collaboration on, the project's R session is the one the sidecar opens and writes into the shared
 // document (map 'meta': session {id, generation}, engineRevision, engineStatus 'waiting' | 'ready'). The page keeps the
@@ -95,6 +96,9 @@ export async function openSharedBoard({ url, project }: Collab, signal?: AbortSi
     onAuthenticationFailed: ({ reason }) => fail(Object.assign(new Error(reason), { code: reason })),
     onClose: ({ event }) => { if (event.code === 4403) fail(Object.assign(new Error(event.reason || 'dataset_not_found'), { code: 'dataset_not_found' })); } });
   const board = provider.document.getMap('meta');
+  // R refuses this board's dataset kind in a shared project (P5b): no session will come, so stop with the plain sentence.
+  const refused = () => { if (board.get('engineStatus') === 'unsupported') fail(Object.assign(new Error(datasetStrings.kindNotSupported), { code: 'kind_not_supported' })); };
+  board.observe(refused); refused();
   const next = (lost?: string) => new Promise<string>(resolve => {
     const check = () => { const id = (board.get('session') as { id?: string } | undefined)?.id; if (id && id !== lost) { board.unobserve(check); resolve(id); } };
     board.observe(check); check();
@@ -110,5 +114,5 @@ export async function openSharedBoard({ url, project }: Collab, signal?: AbortSi
       if (!joined) { lost = id; continue; }
       return { inputs: {}, ...joined, sessionId: id, workspace: board.get('workspace') as string | undefined } as DatasetSession;
     }
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); provider.destroy(); }
+  } finally { clearTimeout(timer); board.unobserve(refused); signal?.removeEventListener('abort', abort); provider.destroy(); }
 }

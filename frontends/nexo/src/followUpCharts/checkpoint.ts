@@ -2,13 +2,30 @@ import type { CanvasState, DocumentItem, Node } from '../state/document';
 import type { Nexo } from '../state/nexo';
 import { validateState } from '../state/validate';
 import { isLocalChart } from '../localCharts';
+import { behaviourKind } from '../behaviour/catalog';
+
+/** The dataset kind of the board being saved or reopened (decision G7.5: kinds never mix in a checkpoint). */
+export type BoardKind = 'behaviour' | 'lipidomics';
+const ofKind = (node: Node, kind: BoardKind) => node.kind !== 'plot' || !!behaviourKind(node.instance?.source) === (kind === 'behaviour');
+/** The board without the plot cards of the other kind: a behaviour board keeps only its behaviour cards (and its
+ *  illustrations), a lipid board never keeps a behaviour card. Tabs, figure order and page items follow. */
+export function onlyKind(canvas: CanvasState, kind?: BoardKind): CanvasState {
+  if (!kind || canvas.nodes.every(n => ofKind(n, kind))) return canvas;
+  const state = structuredClone(canvas), keep = new Set(state.nodes.filter(n => ofKind(n, kind)).map(n => n.id)), kept = (id: string) => keep.has(id);
+  state.nodes = state.nodes.filter(n => kept(n.id));
+  for (const tab of state.tabs?.tabs ?? []) tab.nodes = tab.nodes.filter(kept);
+  if (state.tabs?.figure) for (const key of ['deselected','order'] as const) state.tabs.figure[key] = state.tabs.figure[key].filter(kept);
+  if (state.document) state.document.items = state.document.items.filter(item => item.type !== 'figure' || kept(item.nodeId));
+  return state;
+}
 
 interface Placed<T> { at: number; value: T }
 export interface SavedChart {
   node: Node; at: number; tab?: string; tabAt: number; order: number; deselected: number; items: Placed<DocumentItem>[];
 }
 /** The ledger's placement convention. Keep the node and its figure references in Nexo's member. */
-export function packCharts(canvas: CanvasState, member?: Nexo) {
+export function packCharts(whole: CanvasState, member?: Nexo, kind?: BoardKind) {
+  const canvas = onlyKind(whole, kind);
   if (!canvas.nodes.some(n => isLocalChart(n.instance?.source))) return {state:canvas,nexo:member};
   const state = structuredClone(canvas);
   const nexo: Nexo = {...member,version:1,nodes:{...member?.nodes}};
@@ -34,11 +51,12 @@ function insert<T>(list: T[], positions: Placed<T>[]) {
   for (const {at,value} of positions.filter(p=>p.at >= 0).sort((a,b)=>a.at-b.at)) list.splice(at,0,value);
 }
 /** A malformed optional member must never prevent opening the Team board. */
-export function unpackCharts(state: CanvasState, nexo?: Nexo | null): CanvasState {
+export function unpackCharts(saved: CanvasState, nexo?: Nexo | null, kind?: BoardKind): CanvasState {
+  const state = onlyKind(saved, kind);
   try {
     const cards = Object.entries(nexo?.nodes ?? {}).flatMap(([id,entry]) => {
       const card = entry.followUpCard;
-      return card?.node.id === id && isLocalChart(card.node.instance?.source) ? [card] : [];
+      return card?.node.id === id && isLocalChart(card.node.instance?.source) && (!kind || ofKind(card.node, kind)) ? [card] : [];
     });
     if (!cards.length) return state;
     const canvas = structuredClone(state);

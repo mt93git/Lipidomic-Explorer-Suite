@@ -86,7 +86,8 @@ function Boot() {
     opened.canvas ??= { version: '1', libraryHidden: false, nodes: [] };
     // Follow-up cards come back from Nexo's member onto the canvas; the live member then holds no saved copy.
     if (opened.canvas.version === '1') {
-      opened.canvas = fromCanvasV1(unpackCharts(opened.canvas as import('./state/document').CanvasState,opened.nexo));
+      // A behaviour board reopens with behaviour cards only, a lipid board without any (G7.5: kinds never mix).
+      opened.canvas = fromCanvasV1(unpackCharts(opened.canvas as import('./state/document').CanvasState,opened.nexo,isBehaviourSession(opened) ? 'behaviour' : 'lipidomics'));
       opened.nexo = liveMember(opened.nexo);
     }
     setSession(opened);
@@ -162,6 +163,9 @@ function Boot() {
     const url = new URL(location.href); url.searchParams.set(origin.kind, origin.id); url.searchParams.set('project', value.projectId);
     history.replaceState(null, '', url); initCollab(); return true;
   }
+  // A behaviour board always opens alone (G7.5): R refuses it in a shared project, so a link that still names one drops
+  // it before the canvas mounts; the board then never joins that project and keeps its own autosave.
+  function alone(url: URL) { url.searchParams.delete('project'); history.replaceState(null, '', url); initCollab(); }
   async function open(id: string) {
     const attempt = begin({ kind: 'checkpoint', id }, s.opening);
     try {
@@ -170,9 +174,9 @@ function Boot() {
       // A behaviour checkpoint (phase P5b) opens its board alone: R refuses it in a shared project (kind_not_supported),
       // it has no lipid preparation or dataset update to look up, and its lenses come from the API's summary.
       if (isBehaviourSession(opened)) {
+        const url = new URL(location.href); url.searchParams.set('checkpoint', id); alone(url);
         setFollowUp(behaviourFollowUp(opened)); setPrepared(undefined); setStarter('none'); show(opened);
         const name = datasetTitle(opened); if (name) document.title = name; setTitle(name);
-        const url = new URL(location.href); url.searchParams.set('checkpoint', id); history.replaceState(null, '', url);
         return;
       }
       const url = new URL(location.href), saved = savedDataset(opened.dataset ?? opened.nexo?.dataset);
@@ -224,7 +228,7 @@ function Boot() {
       const route = datasetRoute(result.session, !!opened);
       if (route === 'behaviour-prepare') { setJoining(undefined); setScreen({ name: 'behaviour-prepare', id, session: result.session }); return; }
       if (route === 'canvas') {
-        setStarter('none'); setFollowUp(behaviourFollowUp(result.session));
+        alone(new URL(location.href)); setStarter('none'); setFollowUp(behaviourFollowUp(result.session));
         const name = datasetTitle(result.session); if (name) document.title = name; setTitle(name); setPrepared(undefined);
         setJoining(undefined); setBoard(undefined); show(result.session);
         return;

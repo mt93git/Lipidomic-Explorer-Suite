@@ -109,3 +109,4 @@ export function prepareModel(summary: BehaviourSummary, condition?: string): Pre
  *  'kind_not_supported', followed by collab/session.ts followEngineStatus): App shows this plain message instead. */
 export const UNSUPPORTED_TITLE = 'This board cannot open in a shared project yet';
 export const UNSUPPORTED_MESSAGE = 'Its dataset opens in Nexo on its own, outside a shared project. Open it again from Start or from the Admin to work on it.';
+export const UNSUPPORTED_START = 'Go to Start';

@@ -689,3 +689,32 @@ for (const search of ['?dataset=synthetic-dataset', '?project=0a000000-0000-4000
     expect(posts()).toEqual([]);
   });
 }
+
+// P5b review fix (P5BSOL-6, decision G7.5): a behaviour board always opens alone. A checkpoint or dataset link that
+// still names a shared project drops it before the canvas mounts, so the board never joins a project R refuses and
+// keeps its own autosave.
+for (const search of ['?checkpoint=synthetic-behaviour-cp&project=0a000000-0000-4000-8000-000000000031',
+  '?dataset=synthetic-behaviour&project=0a000000-0000-4000-8000-000000000031']) {
+  test(`a behaviour board opens alone, without the link's shared project (${search.split('=')[0]})`, async () => {
+    page(search);
+    edge.fetch.mockImplementation(async () => new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000031', workspace: 'nexo-client-synthetic',
+      origin: { kind: 'dataset', id: 'synthetic-behaviour' } }), { status: 200 }));
+    const behaviour = { sessionId: 'synthetic-behaviour-session', datasetKind: 'behaviour', canvas: { version: '2', nodes: [] },
+      dataset: { adminDatasetId: 'synthetic-behaviour', orderCode: 'STD900', version: 1, datasetKind: 'behaviour' } };
+    edge.openSession.mockResolvedValue(structuredClone(behaviour));
+    edge.openDatasetSession.mockResolvedValue({ status: 'ready', session: structuredClone(behaviour) });
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    const { collab } = await import('./collab/mode');
+    if (search.startsWith('?dataset')) {
+      // The dataset opens on its own Prepare and check first; going on from the check shows the board.
+      await vi.waitFor(() => expect(view().some(e => typeof e.props?.onContinue === 'function')).toBe(true));
+      view().find(e => typeof e.props?.onContinue === 'function')!.props.onContinue();
+      view().find(e => typeof e.props?.onOpenCanvas === 'function')!.props.onOpenCanvas();
+    }
+    await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe(behaviour.sessionId));
+    expect(new URL(location.href).searchParams.has('project')).toBe(false);
+    expect(collab()).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+}
