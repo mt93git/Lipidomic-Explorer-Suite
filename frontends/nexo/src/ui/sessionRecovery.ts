@@ -12,6 +12,8 @@ export interface RecoveryContext {
   /** The checkpoint this page opened (or last saved). */
   checkpoint: string | null;
   dataset?: {adminDatasetId: string; settings?: DatasetSettings};
+  /** A behaviour session (phase P5b): it has no lipid preparation settings and reopens from its dataset alone. */
+  behaviour?: boolean;
   design: Design | undefined;
   /** Plot cards on the canvas now (every tab). */
   nodes: Node[];
@@ -29,7 +31,7 @@ export interface RecoveryContext {
 export async function reopenSession(lost: string, ctx: RecoveryContext): Promise<string> {
   let opened;
   if (ctx.checkpoint) opened = await openSession(ctx.checkpoint);
-  else if (ctx.dataset?.settings) {
+  else if (ctx.dataset && (ctx.dataset.settings || ctx.behaviour)) {
     const result = await openDatasetSession(ctx.dataset.adminDatasetId, ctx.dataset.settings);
     if (result.status !== 'ready') throw new SessionLostError();
     opened = result.session;

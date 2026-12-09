@@ -372,7 +372,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
       const a=saver.current;a?.pause();notify(s.reconnecting);
       const nodes=tabsBridges.get(handle)!.document().nodes as import('../api').Node[];
       try{
-        const next=await reopenSession(lost,{checkpoint:new URL(location.href).searchParams.get('checkpoint'),dataset:(session as import('../api').DatasetSession).dataset,design:session.design,nodes,nexoInputs:id=>handle.nexoInputs(id),nexoActions:id=>handle.nexoActions?.(id)??[]});
+        const next=await reopenSession(lost,{checkpoint:new URL(location.href).searchParams.get('checkpoint'),dataset:(session as import('../api').DatasetSession).dataset,behaviour,design:session.design,nodes,nexoInputs:id=>handle.nexoInputs(id),nexoActions:id=>handle.nexoActions?.(id)??[]});
         if(!readOnly)a?.resume();notify(s.reconnected);
         // Redraw once the alias points at the reopened session (api.ts sets it when this resolves).
         setTimeout(()=>nodes.forEach(n=>handle.refreshCard(n.id)),0);

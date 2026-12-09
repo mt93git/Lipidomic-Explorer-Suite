@@ -58,6 +58,19 @@ describe('reopenSession', () => {
     expect(api.replayHeldEdits).toHaveBeenCalledWith('s1','s2');
     expect(api.createCard).toHaveBeenCalledWith('s2','source',{},'i1');
   });
+  // P5b review fix (P5BNEON-13, decision G7.5): a behaviour session has no lipid preparation settings; an evicted one
+  // reopens from its dataset alone, and its cards (local behaviour cards) are never sent to Team.
+  it('reopens an evicted behaviour dataset session without preparation settings', async () => {
+    api.openDatasetSession.mockResolvedValue({status:'ready', session:{sessionId:'b2', datasetKind:'behaviour', canvas:{nodes:[]}}});
+    const card = plot('tcinstance_ab-group-dots', {instanceId:'tcinstance_ab', source:'nexo_behaviour-group-dots', inputs:{behaviour:'B2'}});
+    expect(await reopenSession('b1', {checkpoint:null, behaviour:true, dataset:{adminDatasetId:'synthetic-behaviour'}, design:undefined, nodes:[card], nexoInputs:() => undefined})).toBe('b2');
+    expect(api.openDatasetSession).toHaveBeenCalledWith('synthetic-behaviour', undefined);
+    expect(api.replayHeldEdits).toHaveBeenCalledWith('b1', 'b2');
+    expect(api.createCard).not.toHaveBeenCalled();
+    expect(api.updateCard).not.toHaveBeenCalled();
+    // A lipid dataset without its settings still cannot reopen (unchanged).
+    await expect(reopenSession('s1', {checkpoint:null, dataset:{adminDatasetId:'dataset'}, design:undefined, nodes:[], nexoInputs:() => undefined})).rejects.toBeInstanceOf(SessionLostError);
+  });
   it('fails without a checkpoint to reopen', async () => {
     await expect(reopenSession('s1', {checkpoint:null, design:undefined, nodes:[], nexoInputs:() => undefined})).rejects.toBeInstanceOf(SessionLostError);
     expect(changedInputs({a:1, b:[1]}, {a:1, b:[2]})).toEqual({b:[1]});
