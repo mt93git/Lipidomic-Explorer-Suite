@@ -315,7 +315,13 @@ async function batchAndIngest(page: Page, origin: string, code: string, plasma: 
   }
 
   await page.goto(`${origin}${admin}/ingest-results`);
-  await page.getByRole("combobox", { name: "Order", exact: true }).selectOption({ label: `${code} · acquired` });
+  // Since 0072-0074 (W4b) each option also names its batch ("ORD765 · acquired · B2026-383"): pick the order's
+  // acquired option whatever batch follows.
+  {
+    const order = page.getByRole("combobox", { name: "Order", exact: true });
+    const value = await order.locator("option", { hasText: `${code} · acquired` }).first().getAttribute("value");
+    await order.selectOption(value ?? "");
+  }
   await page.getByLabel("SCIEX OS results TXT").setInputFiles({
     name: `${code}-synthetic-followup.txt`, mimeType: "text/plain", buffer: Buffer.from(results.text),
   });

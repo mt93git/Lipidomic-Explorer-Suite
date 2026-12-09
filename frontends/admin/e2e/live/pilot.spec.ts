@@ -235,7 +235,13 @@ test("2 · Paula (Admin) creates the order, receives and registers it, plans and
     mkdirSync(evidence, { recursive: true });
     writeFileSync(results, text);
     await expect(page.getByRole("heading", { level: 1, name: "Ingest results" })).toBeVisible(slow);
-    await page.getByRole("combobox", { name: "Order", exact: true }).selectOption({ label: `${orderCode} · acquired` });
+    // Since 0072-0074 (W4b) each option also names its batch ("ORD765 · acquired · B2026-383"): pick the order's
+    // acquired option whatever batch follows.
+    {
+      const order = page.getByRole("combobox", { name: "Order", exact: true });
+      const value = await order.locator("option", { hasText: `${orderCode} · acquired` }).first().getAttribute("value");
+      await order.selectOption(value ?? "");
+    }
     await page.getByLabel("SCIEX OS results TXT").setInputFiles(results);
     await page.getByLabel("SCIEX OS version").fill("3.4.5 (synthetic)");
     await page.getByLabel("Processing method").fill("Synthetic pilot processing method");

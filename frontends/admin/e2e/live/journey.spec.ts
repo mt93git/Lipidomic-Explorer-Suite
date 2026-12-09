@@ -436,7 +436,13 @@ test("9 · Paula receives the shipment, registers the samples, plans and runs th
     const results = join(evidenceDir, "files", `${code}-results.txt`);
     writeFileSync(results, text);
     await expect(page.getByRole("heading", { level: 1, name: "Ingest results" })).toBeVisible(slow);
-    await page.getByRole("combobox", { name: "Order", exact: true }).selectOption({ label: `${code} · acquired` });
+    // Since 0072-0074 (W4b) each option also names its batch ("ORD765 · acquired · B2026-383"): pick the order's
+    // acquired option whatever batch follows.
+    {
+      const order = page.getByRole("combobox", { name: "Order", exact: true });
+      const value = await order.locator("option", { hasText: `${code} · acquired` }).first().getAttribute("value");
+      await order.selectOption(value ?? "");
+    }
     await page.getByLabel("SCIEX OS results TXT").setInputFiles(results);
     await page.getByLabel("SCIEX OS version").fill("3.4.5 (synthetic)");
     await page.getByLabel("Processing method").fill("Synthetic journey processing method");
