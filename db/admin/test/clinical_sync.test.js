@@ -104,7 +104,8 @@ describe('0046: the automatic sync', () => {
 
     await as(db, null);
     const columns = (await db.query("SELECT column_name FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'client_clinical_sync' ORDER BY ordinal_position")).rows.map((r) => r.column_name);
-    expect(columns).toEqual(['id', 'created_at', 'client_id', 'checked_at', 'refused_since']);
+    // 0069 (risk 23): plus whether the last read stopped at the row limit, a flag (no workbook value).
+    expect(columns).toEqual(['id', 'created_at', 'client_id', 'checked_at', 'refused_since', 'rows_truncated']);
     await as(db, U.operator);
     expect((await db.query('SELECT count(*)::int AS n FROM admin.client_clinical_sync')).rows[0].n).toBe(2);
     await as(db, U.aAdmin);

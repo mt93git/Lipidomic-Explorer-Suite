@@ -1,5 +1,5 @@
 import "server-only";
-import { sendActivationEmail, sendInvitationEmail, type ActivationDeps, type EmailOutcome } from "../activation";
+import { sendActivationEmail, sendDeclineEmail, sendInvitationEmail, type ActivationDeps, type DeclineMail, type EmailOutcome } from "../activation";
 import { getEnvironment } from "../environment";
 import { DEMO_OFF_REASON } from "../notifications";
 import { targetLabel, type PersonKind } from "../people";
@@ -39,6 +39,18 @@ export async function emailInvitation(token: string, labStaff: boolean, actorId?
     return { ...outcome, email: invitation.email };
   } catch (error) {
     console.error(`[account email] invitation: not sent (${error instanceof Error ? error.message : error})`);
+    return null;
+  }
+}
+
+// Right after decline_access_request (0069, risk 34): the short answer to the requester. Never throws; null when the
+// request has no email any more (erased).
+export async function emailDecline(request: DeclineMail & { email: string | null }): Promise<Outcome | null> {
+  if (!request.email) return null;
+  try {
+    return { ...await sendDeclineEmail({ ...request, email: request.email }, mailDeps()), email: request.email };
+  } catch (error) {
+    console.error(`[account email] access declined: not sent (${error instanceof Error ? error.message : error})`);
     return null;
   }
 }

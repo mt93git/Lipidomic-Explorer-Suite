@@ -5,10 +5,13 @@ import { createClient } from "@supabase/supabase-js";
 import { getEnvironment } from "@/lib/environment";
 import { createAdminClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { acceptInvitation, acceptMyInvitation, archiveMember, createInvitation, listPeople, previewInvitation, revokeInvitation, setRole, signedInEmail } from "@/lib/data/people";
+import { acceptInvitation as acceptWithName, acceptMyInvitation, archiveMember, createInvitation, listPeople, previewInvitation, revokeInvitation, setRole, signedInEmail } from "@/lib/data/people";
 import { readDemoState } from "@/lib/data/demo-store";
 import { fakePostgrest } from "./helpers/fake-postgrest";
 
+// F10 (0069): the invited person gives a name; these calls give a synthetic one.
+const acceptInvitation = (input: Omit<Parameters<typeof acceptWithName>[0], "name">) => acceptWithName({ name: "Synthetic Person", ...input });
+const PASS = "a synthetic passphrase";
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
@@ -37,6 +40,8 @@ test("demo: invite, preview, accept with a password, then the person is listed; 
 
   expect(await previewInvitation(token)).toEqual({ email: "new.member@example.test", target: "Requester at Example Atlas", expiresAt: expect.any(String), hasAccount: false });
   expect(await previewInvitation("0".repeat(64))).toBeNull();
+  await expect(acceptWithName({ token, name: "  ", password: PASS })).rejects.toThrow("Write your name.");
+  await expect(acceptWithName({ token, name: "x".repeat(121), password: PASS })).rejects.toThrow("Your name is 120 characters at most.");
   await expect(acceptInvitation({ token, password: "short" })).rejects.toThrow(/at least 12/);
   expect(await acceptInvitation({ token, password: "a synthetic passphrase" })).toEqual({ email: "new.member@example.test" });
   await expect(acceptInvitation({ token, password: "a synthetic passphrase" })).rejects.toThrow(/not valid any more/);
@@ -44,7 +49,8 @@ test("demo: invite, preview, accept with a password, then the person is listed; 
 
   const view = await listPeople();
   expect(view.invitations).toEqual([]);
-  expect(view.people).toContainEqual(expect.objectContaining({ kind: "client_member", name: "new.member@example.test", role: "requester", clientName: "Example Atlas" }));
+  // F10 (0069): the member is named by the name they gave, not by their email.
+  expect(view.people).toContainEqual(expect.objectContaining({ kind: "client_member", name: "Synthetic Person", email: "new.member@example.test", role: "requester", clientName: "Example Atlas" }));
   expect(createServiceClient).not.toHaveBeenCalled();
   expect(createAdminClient).not.toHaveBeenCalled();
 });
@@ -107,7 +113,7 @@ test("live: exact RPC arguments with the user's token; preview with anon; accept
   expect(createClient).toHaveBeenCalledWith("https://example.test", "anon-example", expect.anything());
   expect(anonRpc).toHaveBeenCalledWith("invitation_preview", { p_token: token });
   expect(createUser).toHaveBeenCalledWith({ email: "a@example.test", password: "a synthetic passphrase", email_confirm: true });
-  expect(serviceRpc).toHaveBeenCalledWith("accept_invitation", { p_token: token, p_user_id: "new-user" });
+  expect(serviceRpc).toHaveBeenCalledWith("accept_invitation", { p_token: token, p_user_id: "new-user", p_name: "Synthetic Person" });
   expect(deleteUser).not.toHaveBeenCalled();
 
   // A refused accept removes the account it just created; an existing account is reported, not overwritten.
@@ -178,22 +184,23 @@ test("live: preview says whether the email has an account; the signed-in person 
   const getUser = vi.fn().mockResolvedValue({ data: { user: { id: "u-known", email: "Known@Example.test" } }, error: null });
   vi.mocked(createAdminClient).mockResolvedValue({ auth: { getUser }, schema: vi.fn(() => ({ rpc })) } as never);
   expect(await signedInEmail()).toBe("known@example.test");
-  expect(await acceptMyInvitation(token)).toEqual({ email: "known@example.test" });
-  expect(rpc).toHaveBeenCalledWith("accept_my_invitation", { p_token: token });
+  // ASTR38 (0070): the existing account gives its name too.
+  expect(await acceptMyInvitation(token, "Known Example")).toEqual({ email: "known@example.test" });
+  expect(rpc).toHaveBeenCalledWith("accept_my_invitation", { p_token: token, p_name: "Known Example" });
   expect(createServiceClient).not.toHaveBeenCalled();
 
   rpc.mockResolvedValueOnce({ data: null, error: { message: "This invitation is for a different email address" } });
-  await expect(acceptMyInvitation(token)).rejects.toThrow(/different email/);
-  await expect(acceptMyInvitation("not-a-token")).rejects.toThrow(/not valid/);
+  await expect(acceptMyInvitation(token, "Known Example")).rejects.toThrow(/different email/);
+  await expect(acceptMyInvitation("not-a-token", "Known Example")).rejects.toThrow(/not valid/);
   getUser.mockResolvedValue({ data: { user: null }, error: null });
   expect(await signedInEmail()).toBeNull();
-  await expect(acceptMyInvitation(token)).rejects.toThrow(/Sign in/);
+  await expect(acceptMyInvitation(token, "Known Example")).rejects.toThrow(/Sign in/);
   expect(rpc).toHaveBeenCalledTimes(2);
 });
 
 test("demo: no accounts exist, so signed-in accept is not offered", async () => {
   expect(await signedInEmail()).toBeNull();
-  await expect(acceptMyInvitation("c".repeat(64))).rejects.toThrow(/demo/);
+  await expect(acceptMyInvitation("c".repeat(64), "Known Example")).rejects.toThrow(/demo/);
 });
 
 test("live: when accepting fails and the new account cannot be removed, the person is told to contact the lab and the server logs it", async () => {

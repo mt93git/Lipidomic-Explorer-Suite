@@ -7,7 +7,7 @@ import { getEnvironment } from "@/lib/environment";
 import { labelVisionEnabled, MAX_PHOTO_BYTES, readLabelPhoto } from "@/lib/label-vision";
 import { DataError } from "@/lib/samples";
 import type { PatientKind } from "@/lib/sample-label";
-import { CodeTakenError, NewPersonConfirmError, NOT_A_PATIENT_ID, PATIENT_RECORD_NUMBER, tubeMessage, type TubeResult } from "@/lib/study-intake";
+import { CodeTakenError, NewPersonConfirmError, NOT_A_PATIENT_ID, PATIENT_RECORD_NUMBER, tubeMessage, ZeroVariantError, type TubeResult } from "@/lib/study-intake";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { readConditions } from "@/lib/tube-conditions";
 import { getAppSession } from "@/lib/session";
@@ -15,8 +15,9 @@ import { getAppSession } from "@/lib/session";
 // tube: what the page shows after saving (the token and its file name, or a second reception's notice). suggested: a
 // suggested code was used meanwhile (create-only), and this is the next free one, offered on the page.
 // confirmNew (refusal): a live patient of the client is stored only as the bare number; the page offers Confirm a new
-// person (review_u16 item 4).
-export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string; confirmNew?: true };
+// person (review_u16 item 4). existing (refusal, 0069 risk 6): a live patient has this code up to leading zeros; the page
+// offers "Use <existing>".
+export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string; confirmNew?: true; existing?: string };
 // 0051: who asked for the tube, what it is for (behaviour_atlas, partner_centre and its recipient), its reception date.
 // createOnly: the code is the page's suggestion, so it must still be new for the client when saved (U2's review).
 // kind: Patient or Donor as chosen on the page, for a patient ID that is a bare number (2026-12-04). chosen: the stored
@@ -26,7 +27,7 @@ export type ReceiveTubeState = { ok: true; message: string; tube?: TubeResult } 
 export type ReceiveTubeInput = {
   client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind | null; chosen?: string | null;
   requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null; createOnly?: boolean;
-  requestKey?: string | null; confirmNew?: boolean; conditions?: string[];
+  requestKey?: string | null; confirmNew?: boolean; conditions?: string[]; label?: string | null;
 };
 const ORDER = /^ORD\d{3,}$/;
 
@@ -79,12 +80,15 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
       return { ok: false, error: "Choose who asked for the tube from the list." };
     }
     const requestKey = isUuid(input.requestKey) ? input.requestKey : null;
-    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}), ...(conditions ? { conditions } : {}) });
+    // ASTR29 (0071): the label split into this person and day, checked again inside the write; never a record number.
+    const label = typeof input.label === "string" && input.label.trim() && input.label.length <= 200 && !looksLikeRecordNumber(input.label) ? input.label.trim() : null;
+    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}), ...(conditions ? { conditions } : {}), ...(label ? { label } : {}) });
     // ASTR2: a reception whose tube was merged or archived since is said in words only: no token, label or tube to use.
     return { ok: true, message: tubeMessage(tube), ...(tube.archived ? {} : { tube }) };
   } catch (error) {
     if (error instanceof CodeTakenError) return { ok: false, error: error.message, ...(error.next ? { suggested: error.next } : {}) };
     if (error instanceof NewPersonConfirmError) return { ok: false, error: error.message, confirmNew: true };
+    if (error instanceof ZeroVariantError) return { ok: false, error: error.message, existing: error.existing };
     if (error instanceof DataError) return { ok: false, error: error.message };
     throw error;
   }

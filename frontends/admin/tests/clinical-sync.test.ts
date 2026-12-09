@@ -62,6 +62,8 @@ function fakeDb(options: { changed?: boolean; refusedFirst?: boolean; sources?: 
     if (fn === "clinical_sync_snapshot") return { data: args.p_client_id === A ? options.snapshot ?? snapshot : null, error: null };
     if (fn === "note_clinical_sync") return { data: options.changed ?? true, error: null };
     if (fn === "note_clinical_sync_refused") return { data: options.refusedFirst ?? true, error: null };
+    // 0069: the row-limit flag after each read (risk 23) and the good read that needed no apply (risk 14).
+    if (fn === "note_clinical_sync_rows" || fn === "note_clinical_sync_ok") return { data: null, error: null };
     if (fn === "sync_clinical_workbook") return { data: { unchanged: false, completed: [], patients_updated: 2, visits_dated: 0, times_set: 0, conflicts: 1, complete: 0, unknown: 0 }, error: null };
     return { data: null, error: { code: "42883", message: "unknown function" } };
   });
@@ -121,7 +123,10 @@ describe("clinical workbook sync, one pass", () => {
     expect(result).toEqual({ status: "unchanged", clients: [{ clientId: A, status: "unchanged", sha: expect.stringMatching(/^[0-9a-f]{12}$/) }] });
     expect(getBytes).toHaveBeenCalledTimes(1);
     expect(getBytes).toHaveBeenCalledWith({ site: SOURCES[0].site, fileId: SOURCES[0].file_id }); // B's workbook is never read
-    expect(calls.map(call => call.fn)).toEqual(["clinical_sync_sources", "note_clinical_sync", "clinical_sync_snapshot"]);
+    // 0069: the read's row-limit flag (risk 23), and the good read stamped only now, nothing being left to apply (risk 14).
+    expect(calls.map(call => call.fn)).toEqual(["clinical_sync_sources", "note_clinical_sync", "clinical_sync_snapshot", "note_clinical_sync_rows", "note_clinical_sync_ok"]);
+    expect(calls[3].args).toEqual({ p_client_id: A, p_truncated: false });
+    expect(calls[4].args).toEqual({ p_client_id: A });
     expect(calls[1].args).toEqual({ p_client_id: A, p_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(notify).not.toHaveBeenCalled();
     expect(log).toHaveBeenLastCalledWith({ event: "clinical-workbook-sync", clientId: A, status: "unchanged", sha: result.clients[0].sha });

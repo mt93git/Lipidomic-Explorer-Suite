@@ -12,7 +12,9 @@
 // clinical workbook reads its numbered cohort (clinical-sheet.ts, NUMBER_ONLY_PREFIX).
 
 import { looksLikeRecordNumber } from "./atlas-file-name";
-export type SampleLabel = { patient: string; day?: number; tube?: number; raw: string };
+// checked (ASTR29, 0071): the person and day were picked after the page offered a stored code that is the whole label,
+// so the label is not checked again inside the write (admin.receive_tube_label).
+export type SampleLabel = { patient: string; day?: number; tube?: number; raw: string; checked?: true };
 export type LabelNearMiss = { message: string; suggestion?: SampleLabel };
 export type LabelReading = { label: SampleLabel | null; nearMisses: LabelNearMiss[] };
 
@@ -82,6 +84,21 @@ export function personKey(code: string): string {
   return read?.kind ? `${read.kind}:${read.code.split("-")[1]}` : (read?.code ?? code.trim()).toLowerCase();
 }
 
+// One live patient per code up to the leading zeros of its number (0069, risk 6; admin.patient_code_key as 0071 reads
+// it, ASTR28): a study's code (letters then a number, with an optional space, ".", "_" or "-" between, read as
+// normalise() reads it) is "<letters>-<number>" in lower case without the number's leading zeros (Yale99, yale 099 and
+// Yale–099 are one key, as the receiver writes Yale-099). A P/Patient/D/Donor code and anything else keeps 0069's key:
+// the code as stored (only its spaces trimmed), lower case, the leading zeros of its trailing number removed (P31D05
+// "p31d5", P31 "p31", P-031 "p-31", P–31 "p–31"): personKey makes those kinds one person, and 0061 keeps legacy pairs
+// such as P31 beside P-31. Only A-Z are lowered (asciiLower), as the database does under any locale (Éx-01 is "Éx-1").
+// The database refuses a second live patient of a client with the same key.
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
+export function patientCodeKey(code: string): string {
+  const parts = normalise(code).match(/^([A-Za-z]+)[ ._-]*([0-9]+)$/);
+  return parts && !prefixKind(parts[1]) ? `${asciiLower(parts[1])}-${unpadded(parts[2])}`
+    : asciiLower(code.replace(/^ +| +$/g, "")).replace(/(^|[^0-9])0+([0-9]+)$/, "$1$2");
+}
+
 // Every person a free text may name, as personKey keys (review of 2026-12-05: a published workbook must not carry a
 // patient's code in any spelling the lab treats as the same person). The text is read as the label reader reads it
 // (any dash, any case, -, _, . or spaces between parts): each run of letters and a number not inside a longer run of
@@ -122,6 +139,14 @@ export function findStoredPerson(text: string, stored: readonly string[], chosen
 export function wholeStoredCode(text: string, stored: readonly string[]): string | null {
   const clean = normalise(text).toLowerCase();
   return clean ? stored.find(code => normalise(code).toLowerCase() === clean) ?? null : null;
+}
+// ASTR29 (0070): the client's stored code that is the whole label up to separators, case and leading zeros, when no
+// stored code is the whole label exactly (P31D05 beside a stored P31D5). The page then asks before reading a day off it.
+export function wholeStoredVariant(text: string, stored: readonly string[]): string | null {
+  const clean = normalise(text);
+  if (!clean || wholeStoredCode(text, stored)) return null;
+  const key = patientCodeKey(clean);
+  return stored.find(code => patientCodeKey(code) === key) ?? null;
 }
 // The stored people a person's text names, in any spelling under personKey (a study's code ignoring case and the
 // separator, as admin.person_key resolves it in the database, 0061). The confirm step asks which one whenever there are
@@ -178,10 +203,16 @@ export function parseSampleLabel(text: string): SampleLabel | null {
 }
 
 // A Patient ID cell from a clinical sheet: "Yale-003" (patient row) or "Yale-003-D5" (sample row). Strict like the label.
-// keepCase: as patientPseudonym (a tube's patient ID as typed).
-export function parsePatientId(text: string, options: { keepCase?: boolean } = {}): { patient: string; day?: number } | null {
-  const label = normalise(text).match(fullLabel);
-  return label ? { patient: patientPseudonym(label[1], label[2], options.keepCase), ...(label[3] === undefined ? {} : { day: Number(label[3]) }) } : null;
+// keepCase: as patientPseudonym (a tube's patient ID as typed). asWritten (ASTR45, 0071): the patient part exactly as
+// written (dashes and spaces as normalise() reads them): P31 stays P31, never P-31, so a legacy P31 beside P-31 is told
+// apart; the clinical import matches it to the stored code afterwards.
+const patientAtStart = new RegExp(`^${PATIENT}`, "i");
+export function parsePatientId(text: string, options: { keepCase?: boolean; asWritten?: boolean } = {}): { patient: string; day?: number } | null {
+  const clean = normalise(text);
+  const label = clean.match(fullLabel);
+  if (!label) return null;
+  const patient = options.asWritten ? (clean.match(patientAtStart) as RegExpMatchArray)[0] : patientPseudonym(label[1], label[2], options.keepCase);
+  return { patient, ...(label[3] === undefined ? {} : { day: Number(label[3]) }) };
 }
 
 export function formatSampleLabel(label: { patient: string; day?: number | null; tube?: number; raw?: string }): string {

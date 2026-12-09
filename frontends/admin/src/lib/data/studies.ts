@@ -1,6 +1,7 @@
 import "server-only";
 import { cleanNote, excludeDemoVisit, exclusionProblem, isExclusionReason, type AtlasExclusion, type ExclusionInput } from "../atlas-exclusion";
 import { atlasSkips, goesToAtlasByMatrix, type AtlasSkip } from "../atlas-matrix";
+import { clinicalComplete, correctionReasonProblem, readCorrection } from "../clinical-sheet";
 import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, otherPatientCodes, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
 import { mergeDemoVisits, parseDay, reasonProblem, setDemoVisitDay, DAY_INVALID, MERGE_TRY_AGAIN } from "../visit-fix";
 import { isCalendarDate, RECORD_NUMBER_HIDDEN, shownPatientTerm, shownTerm } from "../atlas-file-name";
@@ -652,6 +653,44 @@ export async function mergeVisits(clientId: string, patientCode: string, dropId:
   const sampleVisit = Object.fromEntries(Object.entries(state.sampleVisit).map(([sample, visit]) => [sample, visit === dropId ? keepId : visit]));
   await writeDemoStudies({ ...state, visits, sampleVisit });
 }
+// "Correct" on the patient page (0069, admin.correct_patient_clinical; lab Owner and Admin): one stored clinical field
+// of THAT patient of THAT client takes the value typed (read as the workbook parser reads a cell; empty clears it), with
+// a reason the audit log keeps beside the old and the new value. The patient's status is recomputed (a cleared required
+// field sends it back to pending). The database checks the role, the field, the value and the reason again.
+export const CLINICAL_DEMO_KEYS = {
+  disease_category: "diseaseCategory", diagnosis: "diagnosis", age: "age", sex: "sex", hospitalized: "hospitalized",
+  care_level: "careLevel", died_in_hospital: "diedInHospital", days_to_discharge: "daysToDischarge",
+} as const;
+export async function correctPatientClinical(clientId: string, patientCode: string, field: string, value: string, reason: string): Promise<void> {
+  const read = readCorrection(field, value);
+  if (!read.ok) throw new DataError(read.error);
+  const problem = correctionReasonProblem(reason);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const db = await admin();
+    // The page sends the patient's stored code (its spelling, as the timeline shows it).
+    const found = await db.from("patient").select("id").eq("client_id", clientId).eq("code", patientCode.trim()).is("archived_at", null).maybeSingle();
+    if (found.error) throw refusal(found.error);
+    const id = (found.data as { id: string } | null)?.id;
+    if (!id) throw new DataError("This patient was not found for this client.");
+    const { error } = await db.rpc("correct_patient_clinical", { p_patient: id, p_field: field, p_value: value, p_reason: reason });
+    if (error?.code === "42501") throw new DataError("Only a lab Owner or Admin can correct clinical data.");
+    if (error) throw atlasRefusal(error);
+    return;
+  }
+  const state = await demoState();
+  const patient = state.patients.find(item => item.clientId === clientId && item.code.toLowerCase() === patientCode.trim().toLowerCase());
+  if (!patient) throw new DataError("This patient was not found for this client.");
+  const key = CLINICAL_DEMO_KEYS[field as keyof typeof CLINICAL_DEMO_KEYS];
+  const next = { ...patient, [key]: read.value } as Patient;
+  const complete = clinicalComplete({
+    disease_category: next.diseaseCategory ?? null, diagnosis: next.diagnosis ?? null, age: next.age ?? null, sex: next.sex ?? null,
+    hospitalized: next.hospitalized ?? null, care_level: next.careLevel ?? null, died_in_hospital: next.diedInHospital ?? null, days_to_discharge: next.daysToDischarge ?? null,
+  });
+  next.status = complete ? "complete" : "pending_clinical";
+  await writeDemoStudies({ ...state, patients: state.patients.map(item => item === patient ? next : item) });
+}
+
 // A day taken by another tube is said with its pointer to the merge (0066 raises it as a unique violation with a hint).
 const fixRefusal = (error: DbError) => error.code === "23505" && error.hint === "visit_day_taken" && /^This patient already has a tube of day -?\d{1,5}: merge the two tubes instead \(Merge into\.\.\.\)$/.test(error.message)
   ? new DataError(error.message) : atlasRefusal(error);

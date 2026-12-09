@@ -184,7 +184,8 @@ describe('0058: client pseudonyms', () => {
     expect(await assign(U.operator, C.A, [id(116)], [], ['syn-001'])).toEqual({ [id(116)]: 'PX-01' });
     expect(await assign(U.operator, C.A, [], ['syn-001'])).toEqual({ 'term:syn-001': 'PX-01' });
     // Two patients of one client with the same key (a legacy duplicate): the first keeps the key, the second its own number.
-    const [dup] = await patients(C.A, ['P-031']);
+    // (0069: a live P-031 beside P-31 is refused, so the legacy duplicate is spelled Patient-31.)
+    const [dup] = await patients(C.A, ['Patient-31']);
     expect(await assign(U.operator, C.A, [dup], [], ['patient:31'])).toEqual({ [dup]: 'PX-06' });
     expect(await assign(U.operator, C.A, [], ['patient:31'])).toEqual({ 'term:patient:31': 'PX-03' });
     // Another client: the same key is another person.
@@ -205,11 +206,14 @@ describe('0058: client pseudonyms', () => {
     // Client A has PX-01 and PX-02 (seed). Receiving a tube (admin.patient), registering shipment samples and the
     // clinical sync (admin.sample's PatientTerm) accept these spellings as any other code or term.
     for (const [i, code] of ['PX-01', 'px-2', 'PX 001', 'P.X.02', 'S-1'].entries()) {
-      await expect(db.query('INSERT INTO admin.patient(client_id, code) VALUES ($1, $2)', [C.A, code]), code).resolves.toBeTruthy();
+      // (0070: PX 001 is the PX-01 inserted above up to separator and leading zeros, refused for that reason: its term only.)
+      if (code !== 'PX 001') await expect(db.query('INSERT INTO admin.patient(client_id, code) VALUES ($1, $2)', [C.A, code]), code).resolves.toBeTruthy();
       await expect(db.query('INSERT INTO admin.sample(client_id, order_id, shipment_id, full_name, patient_term) VALUES ($1, $2, $3, $4, $5)', [C.A, id(101), id(102), `Syn_t${i}`, code]), code).resolves.toBeTruthy();
     }
     await expect(db.query("UPDATE admin.sample SET patient_term = 'PX-02' WHERE id = $1", [id(103)])).resolves.toBeTruthy();
-    await expect(db.query("UPDATE admin.patient SET code = 'PX-1' WHERE id = $1", [id(116)])).resolves.toBeTruthy();
+    // (0069: PX-1 would be the PX-01 inserted above up to leading zeros, refused for that reason; 0070: so would PX.1,
+    // up to the separator, so P.X.1.)
+    await expect(db.query("UPDATE admin.patient SET code = 'P.X.1' WHERE id = $1", [id(116)])).resolves.toBeTruthy();
     expect((await db.query("SELECT count(*)::int AS n FROM pg_trigger WHERE tgname = 'refuse_pseudonym_spelling'")).rows[0].n).toBe(0);
     expect((await db.query("SELECT to_regproc('admin.refuse_pseudonym_spelling') AS f")).rows[0].f).toBe(null);
     // The allocator still never hands out a number a code or term of the client spells (PX-03 here): the next is PX-04.

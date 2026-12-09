@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { ALREADY_EXCLUDED, exclusionProblem, NOT_EXCLUDED, type AtlasExclusion } from "@/lib/atlas-exclusion";
 import { CORRECTION_NEEDS_DATE } from "@/lib/atlas-request";
-import { getAtlasExclusionHistory, requestLipidomics, setAtlasExclusion, setAtlasMark, setTubeComment, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
+import { correctPatientClinical, getAtlasExclusionHistory, requestLipidomics, setAtlasExclusion, setAtlasMark, setTubeComment, setVisitAtlasRequest, setVisitReceivedOn } from "@/lib/data/studies";
 import { DataError } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
 import { commentProblem, type TubeComment } from "@/lib/study-intake";
@@ -123,4 +123,27 @@ export async function saveAtlasExclusionAction(input: ExclusionActionInput): Pro
     const history = await getAtlasExclusionHistory(client, patient, visit).catch(() => null);
     return history ? { ok: false, error: error.message, history } : { ok: false, error: error.message };
   }
+}
+
+// "Correct" next to a clinical field (0069, admin.correct_patient_clinical): lab Owner and Admin only (the database checks
+// the role again); the value typed (empty clears it) and a required reason, kept in the audit log with the old and the
+// new value. Back to the patient's clinical data.
+export type ClinicalCorrectionState = { error?: string };
+export async function correctClinicalAction(_previous: ClinicalCorrectionState, form: FormData): Promise<ClinicalCorrectionState> {
+  const session = await getAppSession();
+  if (!session) return redirectAfterAction("/sign-in");
+  if (session.view !== "staff") return redirectAfterAction("/client/home");
+  if (session.role !== "Owner" && session.role !== "Admin") return { error: "Only a lab Owner or Admin can correct clinical data." };
+  const client = String(form.get("client") ?? "");
+  const patient = String(form.get("patient") ?? "").trim();
+  if (!session.clients.some(item => item.id === client) || !patient) return { error: "That patient is not valid." };
+  try {
+    await correctPatientClinical(client, patient, String(form.get("field") ?? ""), String(form.get("value") ?? "").slice(0, 500), String(form.get("reason") ?? "").slice(0, 2000));
+  } catch (error) {
+    if (error instanceof DataError) return { error: error.message };
+    throw error;
+  }
+  revalidatePath(`/patients/${encodeURIComponent(patient)}`);
+  revalidatePath("/patients");
+  return redirectAfterAction(`${patientHref(client, patient)}#patient-facts`);
 }

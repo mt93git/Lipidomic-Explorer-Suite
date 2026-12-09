@@ -6,7 +6,7 @@ import { demoClients } from "../demo";
 import { getEnvironment } from "../environment";
 import { DEMO_OFF_REASON } from "../notifications";
 import {
-  acceptDemoInvitation, archiveDemoMember, createDemoInvitation, demoAccountFacts, demoPeopleSeed, MIN_PASSWORD, normaliseEmail, pendingInvitations,
+  acceptDemoInvitation, archiveDemoMember, cleanDisplayName, createDemoInvitation, demoAccountFacts, displayNameProblem, demoPeopleSeed, MIN_PASSWORD, normaliseEmail, pendingInvitations,
   previewDemoInvitation, requireInviter, revokeDemoInvitation, setDemoRole, targetLabel, TOKEN, validateTarget,
   type Invitation, type PeopleState, type Person, type PersonKind,
 } from "../people";
@@ -216,14 +216,17 @@ export async function signedInEmail(): Promise<string | null> {
 }
 
 // accept_my_invitation with the signed-in person's own token: the role is added to their existing account and the
-// password is not touched. The database checks that their auth email is the invited one.
-export async function acceptMyInvitation(token: string): Promise<{ email: string }> {
+// password is not touched. The database checks that their auth email is the invited one. name (ASTR38, 0070): required
+// as on the new-account form, written by the database only on the membership this acceptance adds.
+export async function acceptMyInvitation(token: string, name: string): Promise<{ email: string }> {
+  const nameProblem = displayNameProblem(name);
+  if (nameProblem) throw new DataError(nameProblem);
   if (!live()) throw new DataError("Accepting with an existing account is not available in the demo.");
   if (!TOKEN.test(token)) throw new DataError("This invitation link is not valid.");
   const client = await createAdminClient();
   const { data } = client ? await client.auth.getUser() : { data: { user: null } };
   if (!client || !data.user?.email) throw new DataError("Sign in with the invited email address first.");
-  const { error } = await client.schema("admin").rpc("accept_my_invitation", { p_token: token });
+  const { error } = await client.schema("admin").rpc("accept_my_invitation", { p_token: token, p_name: cleanDisplayName(name) });
   if (error) throw new DataError(error.message);
   return { email: data.user.email.toLowerCase() };
 }
@@ -233,14 +236,18 @@ export async function acceptMyInvitation(token: string): Promise<{ email: string
 // the person can retry; if that removal fails too, the server logs it and the person is told to contact the lab (they
 // can then sign in with the password they chose and accept with acceptMyInvitation). A person who already has an
 // account signs in and uses acceptMyInvitation instead.
-export async function acceptInvitation(input: { token: string; password: string }): Promise<{ email: string }> {
+// name (F10, 0069): the name the person gives, required, written on their new membership by accept_invitation.
+export async function acceptInvitation(input: { token: string; password: string; name: string }): Promise<{ email: string }> {
+  const nameProblem = displayNameProblem(input.name);
+  if (nameProblem) throw new DataError(nameProblem);
+  const name = cleanDisplayName(input.name);
   if (input.password.length < MIN_PASSWORD) throw new DataError(`Choose a password of at least ${MIN_PASSWORD} characters.`);
   const invitation = await previewInvitation(input.token);
   if (!invitation) throw new DataError("This invitation link is not valid any more. Ask the lab for a new one.");
   if (!live()) {
     const requests = (await readDemoAccess())?.requests ?? [];
     const nameFor = (invitationId: string) => requests.find(request => request.invitationId === invitationId)?.fullName;
-    await writeDemoPeople(acceptDemoInvitation(await demoState(), { token: input.token, userId: `example-${randomUUID()}`, now: new Date(), nameFor }));
+    await writeDemoPeople(acceptDemoInvitation(await demoState(), { token: input.token, userId: `example-${randomUUID()}`, now: new Date(), nameFor, name }));
     return { email: invitation.email };
   }
   const service = createServiceClient();
@@ -253,7 +260,7 @@ export async function acceptInvitation(input: { token: string; password: string 
     throw new DataError("Your account could not be created. Please try again.");
   }
   const userId = created.data.user.id;
-  const accepted = await service.schema("admin").rpc("accept_invitation", { p_token: input.token, p_user_id: userId });
+  const accepted = await service.schema("admin").rpc("accept_invitation", { p_token: input.token, p_user_id: userId, p_name: name });
   if (accepted.error) {
     const cleanup = await service.auth.admin.deleteUser(userId).then(result => result.error?.message ?? null, (error: unknown) => error instanceof Error ? error.message : String(error));
     if (cleanup) {

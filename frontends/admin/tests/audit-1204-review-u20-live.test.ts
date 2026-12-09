@@ -61,7 +61,7 @@ describe("A3-14: the Release count reads page by page and in bounded batches", (
     const db = fakePostgrest(tables, {}, { embeds: true });
     const sizes: number[] = [];
     const from = db.from;
-    useDb({ from: (table: string) => {
+    useDb({ rpc: db.rpc, from: (table: string) => {
       const query = from(table);
       const inFilter = query.in.bind(query);
       query.in = (column: string, values: unknown[]) => { sizes.push(values.length); return inFilter(column, values); };

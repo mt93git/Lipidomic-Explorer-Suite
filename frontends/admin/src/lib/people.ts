@@ -170,10 +170,20 @@ export function previewDemoInvitation(state: PeopleState, token: string, now: Da
   return { email: item.email, target: targetLabel({ ...item, clientName: invitationClient(item) }), expiresAt: item.expiresAt, hasAccount: false };
 }
 
+// F10 (0069): the name an invited person gives when accepting, as admin.accept_invitation reads it (spaces collapsed,
+// trimmed, 1 to 120 characters): it names them in orders and Nexo instead of their email.
+export const DISPLAY_NAME_MAX = 120;
+export const cleanDisplayName = (name: string) => name.replace(/\s+/g, " ").trim();
+export function displayNameProblem(name: string): string | null {
+  const clean = cleanDisplayName(name);
+  return !clean ? "Write your name." : clean.length > DISPLAY_NAME_MAX ? `Your name is ${DISPLAY_NAME_MAX} characters at most.` : null;
+}
+
 // accept_invitation for a person who has just set a password (the demo creates no account and keeps no password).
 // nameFor: the full name of the access request an invitation came from (0023: the member is named after it, else the
 // invited email).
-export function acceptDemoInvitation(state: PeopleState, input: { token: string; userId: string; now: Date; nameFor?: (invitationId: string) => string | null | undefined }): PeopleState {
+// name (F10): the name they gave, which wins.
+export function acceptDemoInvitation(state: PeopleState, input: { token: string; userId: string; now: Date; nameFor?: (invitationId: string) => string | null | undefined; name?: string | null }): PeopleState {
   const item = TOKEN.test(input.token) ? state.invitations.find(invitation => invitation.tokenSha256 === tokenDigest(input.token)) : undefined;
   if (!item) throw new DataError("This invitation link is not valid.");
   if (item.revokedAt) throw new DataError("This invitation was revoked.");
@@ -181,7 +191,7 @@ export function acceptDemoInvitation(state: PeopleState, input: { token: string;
   if (new Date(item.expiresAt) <= input.now) throw new DataError("This invitation has expired.");
   const person: DemoPerson = {
     kind: item.labRole ? "lab_staff" : "client_member", id: `${item.labRole ? "lab" : "member"}-${input.userId}`, userId: input.userId,
-    name: (!item.labRole && input.nameFor?.(item.id)) || item.email, email: item.email, role: (item.labRole ?? item.clientRole) as string, clientId: item.clientId, clientName: invitationClient(item),
+    name: (input.name ? cleanDisplayName(input.name) : "") || (!item.labRole && input.nameFor?.(item.id)) || item.email, email: item.email, role: (item.labRole ?? item.clientRole) as string, clientId: item.clientId, clientName: invitationClient(item),
     twoStep: false, archivedAt: null, archivedReason: null, signedInAt: null, hasPassword: true,
   };
   const at = input.now.toISOString();

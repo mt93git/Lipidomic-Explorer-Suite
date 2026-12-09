@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyClinicalAction, previewClinicalAction } from "@/app/(workspace)/clients/[id]/clinical/actions";
 import { receiveTube } from "@/lib/data/study-intake";
 import { readDemoStudies } from "@/lib/data/demo-store";
+import { seedDemoStudies } from "@/lib/study";
 import { demoSession } from "@/lib/demo";
 import { getEnvironment } from "@/lib/environment";
 import { getAppSession } from "@/lib/session";
@@ -67,9 +68,10 @@ describe("clinical workbook import (demo)", () => {
     expect(preview.dateColumns).toEqual(["ED arrival date", "Collection date", "Discharge date"]);
     expect(preview).toMatchObject({ patientsUpdated: 2, visitsDated: 1, timesSet: 3, complete: 2, unknownPatients: ["Yale-099"], conflicts: [] });
     expect(preview.rows).toEqual([
-      { patient: "SYN-001", disease_category: "Type A", diagnosis: "Synthetic diagnosis", age: 90, sex: "female", hospitalized: true, care_level: "Ward",
+      // ASTR45 (0071): each row names its stored patient's id too.
+      { patient: "SYN-001", patient_id: expect.any(String), disease_category: "Type A", diagnosis: "Synthetic diagnosis", age: 90, sex: "female", hospitalized: true, care_level: "Ward",
         died_in_hospital: false, days_to_discharge: 8, draws: [{ day: 0, collection_time: "08:30" }, { day: 7, collection_time: "14:05" }], visit_days: [] },
-      { patient: "SYN-002", disease_category: "Type B", diagnosis: "Synthetic diagnosis B", age: 44, sex: "male", hospitalized: false, care_level: "ED only",
+      { patient: "SYN-002", patient_id: expect.any(String), disease_category: "Type B", diagnosis: "Synthetic diagnosis B", age: 44, sex: "male", hospitalized: false, care_level: "ED only",
         died_in_hospital: null, days_to_discharge: null, draws: [{ day: 12, collection_time: "09:15" }], visit_days: [{ visit_id: expect.any(String), day: 12 }] },
     ]);
     // The preview sent to the browser carries no PHI and no date, in any form (ISO text or day numbers).
@@ -103,8 +105,9 @@ describe("clinical workbook import (demo)", () => {
   });
 
   it("Apply re-reads the rows: smuggled keys and date-shaped values are dropped before they are stored", async () => {
+    const syn003 = seedDemoStudies().patients.find(patient => patient.code === "SYN-003")!.id;
     const result = await applyClinicalAction({ client: "example-cedar", sha256: null, rows: [
-      { patient: "SYN-003", mrn: "MRN-SYN-40003", ed_date: "2026-10-01", diagnosis: "seen 10/01/2026", care_level: "ICU", draws: [{ day: 0, collection_time: "07:00", collection_date: "2026-10-01" }], visit_days: [] },
+      { patient: "SYN-003", patient_id: syn003, mrn: "MRN-SYN-40003", ed_date: "2026-10-01", diagnosis: "seen 10/01/2026", care_level: "ICU", draws: [{ day: 0, collection_time: "07:00", collection_date: "2026-10-01" }], visit_days: [] },
     ] });
     expect(result).toMatchObject({ ok: true });
     const kept = JSON.stringify(await readDemoStudies());

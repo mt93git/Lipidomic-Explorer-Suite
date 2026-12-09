@@ -1,6 +1,6 @@
 import "server-only";
-import { applyRowsFrom, parseClinicalSheet, planClinicalImport, type ApplyRow, type ClinicalPreview, type PendingVisit, type StoredPatient } from "../clinical-sheet";
-import { MAX_WORKBOOK_BYTES, readWorkbookTable, sha256 } from "../clinical-workbook";
+import { applyRowsFrom, parseClinicalSheet, planClinicalImport, readTsvRecords, type ApplyRow, type ClinicalPreview, type PendingVisit, type StoredPatient } from "../clinical-sheet";
+import { MAX_ROWS, MAX_WORKBOOK_BYTES, readWorkbook, sha256, type WorkbookTable } from "../clinical-workbook";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { LAB_TIME_ZONE } from "../lab-time";
@@ -9,7 +9,7 @@ import { applyDemoState } from "../samples-demo";
 import type { DemoStudyState, Patient } from "../study";
 import { readDemoState, writeDemoStudies } from "./demo-store";
 import { dayPending, patientKind } from "../study-intake";
-import { adminDb, demoStudyState, refusal } from "./study-intake";
+import { adminDb, demoStudyState, readPaged, refusal } from "./study-intake";
 
 // The clinical workbook import (0045, per client since 0047) for /clients/[id]/clinical and the hourly sync
 // (data/clinical-sync.ts): it applies to all the client's patients, whichever studies their samples went to. The
@@ -29,8 +29,9 @@ export const labDate = (iso: string | null | undefined) => iso ? new Intl.DateTi
 
 // ---------------------------------------------------------------- snapshots
 
+// held (ASTR47, 0071): the fields a lab Owner or Admin corrected (admin.clinical_holds, or the sync snapshot's "held").
 type PatientRow = { id: string; code: string; status: string; disease_category: string | null; diagnosis: string | null; age: number | null; sex: StoredPatient["sex"];
-  hospitalized: boolean | null; care_level: string | null; died_in_hospital: boolean | null; days_to_discharge: number | null };
+  hospitalized: boolean | null; care_level: string | null; died_in_hospital: boolean | null; days_to_discharge: number | null; held?: string[] | null };
 type VisitRow = { id: string; patient_id: string; day: number | null; collection_time: string | null; order_id: string | null; received_on?: string | null };
 type Db = Awaited<ReturnType<typeof adminDb>>;
 
@@ -38,8 +39,8 @@ type Db = Awaited<ReturnType<typeof adminDb>>;
 // date (receivedOn here): the date of the order's shipment is not the date of every tube of it (database review R25).
 type SnapshotVisit = VisitRow & { receivedOn: string | null; received_on?: string | null };
 export function snapshotOf(patients: (Omit<PatientRow, "id"> & { id: string })[], visits: SnapshotVisit[]): Pick<ClinicalSnapshot, "stored" | "pending"> {
-  const stored = patients.map(({ id, code, status, ...fields }) => ({
-    code, complete: status === "complete", ...fields,
+  const stored = patients.map(({ id, code, status, held, ...fields }) => ({
+    id, code, complete: status === "complete", held: held ?? [], ...fields,
     visits: visits.filter(visit => visit.patient_id === id).map(visit => ({ id: visit.id, day: visit.day, collection_time: visit.collection_time })),
   }));
   // A3-18: el tubo sin día de un donante no está pendiente: el libro clínico no lo cuenta ni le da un día.
@@ -60,24 +61,31 @@ export function snapshotFromSync(row: SyncSnapshotRow): ClinicalSnapshot {
 
 // Live: the client's patients and visits with their reception dates, and for each pending visit its order's received
 // date (the newest shipment), used only when the visit has no reception date.
-// Through the signed-in user's client (RLS).
+// Through the signed-in user's client (RLS). 0069 (risk 23): every read goes page by page (readPaged, in a stable
+// order), and the in() reads 100 ids at a time, so PostgREST's row cap never cuts the client's patients short.
+const IN_CHUNK = 100;
+async function readChunks<T>(ids: string[], query: (chunk: string[]) => ReturnType<Parameters<typeof readPaged>[0]>): Promise<T[]> {
+  const out: T[] = [];
+  for (let start = 0; start < ids.length; start += IN_CHUNK) out.push(...await readPaged<T>(() => query(ids.slice(start, start + IN_CHUNK)), { byId: true }));
+  return out;
+}
+// ASTR49 (0071): ordered by id and read after the last id (byId), so an archive between two pages skips nothing.
+// ASTR47 (0071): the held fields come from admin.clinical_holds, as the database applies them.
 export async function liveSnapshot(db: Db, client: ClinicalClient): Promise<ClinicalSnapshot> {
-  const patients = await db.from("patient").select("id, code, status, disease_category, diagnosis, age, sex, hospitalized, care_level, died_in_hospital, days_to_discharge")
-    .eq("client_id", client.id).is("archived_at", null);
-  if (patients.error) throw refusal(patients.error);
-  const patientRows = (patients.data ?? []) as PatientRow[];
-  const visits = patientRows.length
-    ? await db.from("visit").select("id, patient_id, day, collection_time, order_id, received_on").in("patient_id", patientRows.map(row => row.id)).is("archived_at", null)
-    : { data: [], error: null };
-  if (visits.error) throw refusal(visits.error);
-  const visitRows = (visits.data ?? []) as VisitRow[];
+  const rows = await readPaged<PatientRow>(() => db.from("patient").select("id, code, status, disease_category, diagnosis, age, sex, hospitalized, care_level, died_in_hospital, days_to_discharge")
+    .eq("client_id", client.id).is("archived_at", null).order("id"), { byId: true });
+  const holds = await db.rpc("clinical_holds", { p_client_id: client.id });
+  if (holds.error) throw refusal(holds.error);
+  const held = new Map<string, string[]>();
+  for (const hold of (holds.data ?? []) as { patient_id: string; field: string }[]) held.set(hold.patient_id, [...(held.get(hold.patient_id) ?? []), hold.field]);
+  const patientRows = rows.map(row => ({ ...row, held: held.get(row.id) ?? [] }));
+  const visitRows = await readChunks<VisitRow>(patientRows.map(row => row.id), chunk =>
+    db.from("visit").select("id, patient_id, day, collection_time, order_id, received_on").in("patient_id", chunk).is("archived_at", null).order("id"));
   const orderIds = [...new Set(visitRows.filter(row => row.day === null && !row.received_on && row.order_id).map(row => row.order_id!))];
-  const shipments = orderIds.length
-    ? await db.from("shipment").select("order_id, received_at").in("order_id", orderIds).is("archived_at", null).not("received_at", "is", null)
-    : { data: [], error: null };
-  if (shipments.error) throw refusal(shipments.error);
+  const shipments = await readChunks<{ order_id: string; received_at: string }>(orderIds, chunk =>
+    db.from("shipment").select("id, order_id, received_at").in("order_id", chunk).is("archived_at", null).not("received_at", "is", null).order("id"));
   const received = new Map<string, string>();
-  for (const row of (shipments.data ?? []) as { order_id: string; received_at: string }[]) {
+  for (const row of shipments) {
     if (!received.has(row.order_id) || received.get(row.order_id)! < row.received_at) received.set(row.order_id, row.received_at);
   }
   return { client, ...snapshotOf(patientRows, visitRows.map(row => ({ ...row, receivedOn: row.order_id ? labDate(received.get(row.order_id)) : null }))) };
@@ -107,28 +115,36 @@ export async function clinicalSnapshot(client: ClinicalClient): Promise<Clinical
 
 // ---------------------------------------------------------------- preview and apply
 
-// The workbook's cells, in memory, and the SHA-256 of what was read (the file's bytes, or the pasted text).
-export async function readSource(source: WorkbookSource): Promise<{ table: string | Awaited<ReturnType<typeof readWorkbookTable>>; sha256: string }> {
-  if (source.kind === "paste") return { table: source.text, sha256: sha256(source.text) };
+// The workbook's cells, in memory, and the SHA-256 of what was read (the file's bytes, or the pasted text); truncated:
+// the sheet had more than MAX_ROWS rows (0069, risk 23). ASTR37 (0071): a paste is read as TSV records, MAX_ROWS at
+// most (the header included, as a sheet's rows), cut only after a row has closed: a diagnosis quoted across lines is
+// read whole or not at all, never as a fragment.
+export async function readSource(source: WorkbookSource): Promise<{ table: string | WorkbookTable["rows"]; sha256: string; truncated: boolean }> {
+  if (source.kind === "paste") {
+    const read = readTsvRecords(source.text, MAX_ROWS);
+    return { table: read.rows, sha256: sha256(source.text), truncated: read.truncated };
+  }
   const bytes = source.bytes;
   if (bytes.byteLength > MAX_WORKBOOK_BYTES) throw new DataError("The workbook must be 5 MB at most.");
   try {
-    return { table: await readWorkbookTable(bytes), sha256: sha256(bytes) };
+    const read = await readWorkbook(bytes);
+    return { table: read.rows, sha256: sha256(bytes), truncated: read.truncated };
   } catch (error) {
     throw new DataError(error instanceof Error ? error.message : "The workbook could not be read.");
   }
 }
 
-export function previewFor(table: Awaited<ReturnType<typeof readSource>>["table"], snapshot: ClinicalSnapshot): ClinicalPreview | { error: string } {
-  const sheet = parseClinicalSheet(table, { pending: snapshot.pending });
+export function previewFor(table: Awaited<ReturnType<typeof readSource>>["table"], snapshot: ClinicalSnapshot, truncated = false): ClinicalPreview | { error: string } {
+  const sheet = parseClinicalSheet(table, { pending: snapshot.pending, codes: snapshot.stored.map(patient => patient.code) });
   if (sheet.error) return { error: sheet.error };
-  return planClinicalImport(sheet, snapshot.stored);
+  const preview = planClinicalImport(sheet, snapshot.stored);
+  return truncated ? { ...preview, rowLimit: MAX_ROWS } : preview;
 }
 
 export async function previewClinical(client: ClinicalClient, source: WorkbookSource): Promise<{ preview: ClinicalPreview; sha256: string } | { error: string }> {
   const snapshot = await clinicalSnapshot(client);
   const read = await readSource(source);
-  const preview = previewFor(read.table, snapshot);
+  const preview = previewFor(read.table, snapshot, read.truncated);
   return "error" in preview ? preview : { preview, sha256: read.sha256 };
 }
 
@@ -138,7 +154,8 @@ function applyInDemo(state: DemoStudyState, clientId: string, rows: ApplyRow[]):
   const patients = state.patients.map(patient => ({ ...patient }));
   const visits = state.visits.map(visit => ({ ...visit }));
   for (const row of rows) {
-    const patient = patients.find(item => item.clientId === clientId && item.code.toLowerCase() === row.patient.toLowerCase());
+    // As admin.apply_clinical_rows (0071, ASTR45): the patient the preview matched, by its id, in this client.
+    const patient = patients.find(item => item.id === row.patient_id && item.clientId === clientId && item.code.toLowerCase() === row.patient.toLowerCase());
     if (!patient) { result.unknown++; continue; }
     const pairs: [keyof Patient, unknown][] = [["diseaseCategory", row.disease_category], ["diagnosis", row.diagnosis], ["age", row.age], ["sex", row.sex],
       ["hospitalized", row.hospitalized], ["careLevel", row.care_level], ["diedInHospital", row.died_in_hospital], ["daysToDischarge", row.days_to_discharge]];

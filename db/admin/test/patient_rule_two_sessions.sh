@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Two-session checks of 0061 (the patient naming rule inside the database; review of 2026-12-04, finding 1 and the
-# reception idempotency key) against a temporary local PostgreSQL. PGlite has one session, so these cannot run in the
+# reception idempotency key) and of 0071's label check at reception (ASTR29) against a temporary local PostgreSQL.
+# PGlite has one session, so these cannot run in the
 # vitest suite (patient_rule_in_database.test.js covers the same rules one session at a time). Run by hand:
 #
 #   bash db/admin/test/patient_rule_two_sessions.sh [migrations-folder]
@@ -106,6 +107,17 @@ verdict "idempotency: two concurrent receptions with one key record one tube and
              JOIN admin.patient p ON p.id = v.patient_id WHERE e.entity = 'visit' AND p.code = 'P-52') = 1" \
   a:ok b:ok
 grep -q "visit_id" "$work/b.out" || { echo "FAIL idempotency: the second session got no answer"; failures=$((failures + 1)); }
+
+# ASTR29 (0071): the page read P53D05 as P-53 on day 5 while no P53D5 existed; another writer records P53D5 (holding the
+# client's people lock) before the reception commits. admin.receive_tube_label waits on that lock, then sees P53D5 as
+# the whole label and records nothing.
+session a 0 "BEGIN; SELECT pg_advisory_xact_lock(hashtext('admin.patient:$CL'));
+  INSERT INTO admin.patient(client_id, code) VALUES ('$CL', 'P53D5'); SELECT pg_sleep(1.5); COMMIT;"
+session b 0.5 "$AS_OP SELECT admin.receive_tube_label(p_label => 'P53D05', p_client_id => '$CL', p_code => 'P-53', p_day => 5);"
+verdict "ASTR29: a reception of a label split into P-53 day 5 is refused when P53D5 is recorded meanwhile" \
+  "SELECT (SELECT count(*) FROM admin.patient WHERE client_id = '$CL' AND code = 'P53D5') = 1
+      AND (SELECT count(*) FROM admin.patient WHERE client_id = '$CL' AND admin.person_key(code) = 'patient:53') = 0" \
+  a:ok b:"recorded as this whole label"
 
 echo "$((scenarios - failures)) of $scenarios two-session scenarios passed on $(postgres --version)"
 [ $failures = 0 ]

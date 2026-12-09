@@ -1,6 +1,6 @@
 import "server-only";
 import { PATIENT_FIELD_NAMES, type ClinicalConflict, type PatientField } from "../clinical-sheet";
-import { readWorkbookTable, sha256 } from "../clinical-workbook";
+import { MAX_ROWS, readWorkbook, sha256 } from "../clinical-workbook";
 import { getEnvironment } from "../environment";
 import type { NotificationEvent } from "../notifications";
 import { createServiceClient } from "../supabase/service";
@@ -25,6 +25,8 @@ export type SyncStatus = "off" | "unchanged" | "applied" | "session_refused" | "
 export type ClientSyncResult = {
   clientId: string; status: Exclude<SyncStatus, "off">; sha?: string; patientsUpdated?: number; visitsDated?: number; timesSet?: number;
   conflicts?: number; complete?: number; unknown?: number; notified?: boolean; error?: string;
+  // 0069 (risk 23): the workbook's sheet had more than this many rows; only these were read.
+  rowLimit?: number;
 };
 // status: the run's, the most urgent of its clients' (error, session refused, Chrome unreachable, applied, unchanged), or
 // "off" when no client has a source turned on.
@@ -89,22 +91,31 @@ async function syncClient(source: SyncSource, rpc: Rpc, deps: SyncDeps, env: Env
   }
 
   const sha = sha256(bytes);
+  // 0069 (risk 14): this only ends a refused session; the last good read is stamped once the run succeeded (by
+  // sync_clinical_workbook when it applies, else by note_clinical_sync_ok), so a failed apply never reads "no change".
   const changed = await call<boolean>(rpc, "note_clinical_sync", { p_client_id: clientId, p_sha256: sha });
-  const unchanged: ClientSyncResult = { clientId, status: "unchanged", sha: short(sha) };
 
   const row = await call<SyncSnapshotRow | null>(rpc, "clinical_sync_snapshot", { p_client_id: clientId });
   if (!row) throw new Error("the client was not found");
   const snapshot = snapshotFromSync(row);
-  const preview = previewFor(await readWorkbookTable(bytes, MAX_SYNC_BYTES), snapshot);
+  const table = await readWorkbook(bytes, MAX_SYNC_BYTES);
   bytes = new Uint8Array(0); // the workbook is not needed any more
+  // 0069 (risk 23): a sheet longer than MAX_ROWS is read up to there, and the status line says so until a full read.
+  await call<null>(rpc, "note_clinical_sync_rows", { p_client_id: clientId, p_truncated: table.truncated });
+  const limit = table.truncated ? { rowLimit: MAX_ROWS } : {};
+  const unchanged: ClientSyncResult = { clientId, status: "unchanged", sha: short(sha), ...limit };
+  const preview = previewFor(table.rows, snapshot, table.truncated);
   if ("error" in preview) {
-    if (!changed) return unchanged; // the same unreadable workbook: said once, when it changed
+    if (!changed) return unchanged; // the same unreadable workbook: said once, when it changed (no good read stamped)
     throw new Error(`the workbook could not be read: ${preview.error}`); // parser messages quote no cell
   }
   // The same workbook is applied again only when that fills something: a patient or a tube registered after the
   // workbook last changed, or a field the reader did not understand before (0053). Otherwise nothing is written.
   const fills = preview.patientsUpdated + preview.visitsDated + preview.timesSet + preview.complete > 0;
-  if (!changed && !fills) return unchanged;
+  if (!changed && !fills) {
+    await call<null>(rpc, "note_clinical_sync_ok", { p_client_id: clientId });
+    return unchanged;
+  }
   const applied = await call<{ unchanged: boolean; completed?: string[]; patients_updated?: number; visits_dated?: number; times_set?: number; conflicts?: number; complete?: number; unknown?: number }>(
     rpc, "sync_clinical_workbook", { p_client_id: clientId, p_rows: preview.rows, p_sha256: sha, p_force: !changed });
   if (applied.unchanged) return unchanged;
@@ -117,7 +128,7 @@ async function syncClient(source: SyncSource, rpc: Rpc, deps: SyncDeps, env: Env
   if (notified) await notify({ kind: "clinical_workbook_changed", ...facts, sync: "applied", ...counts, completed, conflicts });
   return {
     clientId, status: "applied", sha: short(sha), patientsUpdated: counts.patients, visitsDated: counts.visits, timesSet: counts.times,
-    conflicts: conflicts.reduce((sum, item) => sum + item.fields.length, 0), complete: completed.length, unknown: applied.unknown ?? 0, notified,
+    conflicts: conflicts.reduce((sum, item) => sum + item.fields.length, 0), complete: completed.length, unknown: applied.unknown ?? 0, notified, ...limit,
   };
 }
 

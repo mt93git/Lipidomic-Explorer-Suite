@@ -1,7 +1,7 @@
 import Link from "@/components/app-link";
 import { setClinicalSourceAction } from "@/app/(workspace)/clients/actions";
 import { ActionForm } from "@/app/(workspace)/release/action-form";
-import { syncStatusLine, type SyncState } from "@/lib/clinical-source";
+import { syncStatusLine, syncWarnings, type SyncState } from "@/lib/clinical-source";
 import { formatLabInstant } from "@/lib/lab-time";
 
 // "Clinical metadata source" on the client page (0047): where this client's patients' clinical fields come from. The
@@ -15,7 +15,7 @@ export function ClinicalSourceCard({ clientId, clientName, state, canEdit, class
   return <section className={className} aria-labelledby="clinical-source"><h2 id="clinical-source">Clinical metadata source</h2>
     <div>
       <p>Hospital workbook read through the lab browser. When the clinicians fill a patient of {clientName} in it, the hourly sync brings the approved fields here; no other column, name or date is ever stored.</p>
-      <p className="notice" role="status" data-testid="clinical-source-status">{syncStatusLine(state, formatLabInstant)}</p>
+      <SyncStatusLine state={state} testId="clinical-source-status" />
       {source && <dl className="facts">
         <div className="fact-row"><dt>Site</dt><dd className="mono">{source.site}</dd></div>
         <div className="fact-row"><dt>File ID</dt><dd className="mono">{source.fileId}</dd></div>
@@ -34,4 +34,11 @@ export function ClinicalSourceCard({ clientId, clientName, state, canEdit, class
       <p><Link href={`/clients/${encodeURIComponent(clientId)}/clinical`}>Clinical workbook: status and manual upload →</Link></p>
     </div>
   </section>;
+}
+
+// The sync's status line, with its amber notes (0069, risks 14 and 23): the last good read is more than 2 hours old, the
+// last read stopped at the row limit. now: for tests.
+export function SyncStatusLine({ state, testId, now }: { state: SyncState; testId?: string; now?: number }) {
+  return <p className="notice" role="status" data-testid={testId}>{syncStatusLine(state, formatLabInstant)}
+    {syncWarnings(state, now).map(warning => <span key={warning}> <span className="status-pill" data-tone="wait">{warning}</span></span>)}</p>;
 }

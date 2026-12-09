@@ -208,6 +208,8 @@ export function approvalMessage(input: { fullName?: string | null; reference?: s
     "The link works once and is valid for 7 days. If it expires before you use it, reply to this message and the lab will send you a new one.",
   ].join("\n");
 }
+// ASTR39 (0071): People's Copy message no longer uses this text: it copies the decline email's own (activation.ts
+// declineEmailMessage, with the lab's note and a fixed greeting), returned by the decline action.
 export function declineMessage(input: { fullName?: string | null; reference?: string | null }): string {
   return [
     greeting(input.fullName), "",

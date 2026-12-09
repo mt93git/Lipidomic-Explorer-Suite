@@ -2,11 +2,10 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
 import { ClinicalImport } from "@/components/clinical-import";
+import { SyncStatusLine } from "@/components/clinical-source-card";
 import { PATIENT_FIELD_NAMES } from "@/lib/clinical-sheet";
-import { syncStatusLine } from "@/lib/clinical-source";
 import { clinicalSnapshot } from "@/lib/data/clinical-import";
 import { getClinicalSyncState } from "@/lib/data/clinical-source";
-import { formatLabInstant } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
 import { applyClinicalAction, previewClinicalAction } from "./actions";
@@ -33,7 +32,7 @@ export default async function ClientClinicalPage({ params }: { params: Promise<{
       </div>
       <Link className="button secondary" href={`/clients/${encodeURIComponent(client.id)}#clinical-source`}>Clinical metadata source</Link>
     </div>
-    <p className="notice" role="status">{syncStatusLine(state, formatLabInstant)}</p>
+    <SyncStatusLine state={state} />
     <section className="panel" aria-labelledby="clinical-title">
       <div className="eyebrow">{complete} of {plural(snapshot.stored.length, "patient")} complete · {plural(snapshot.pending.length, "tube")} with day pending</div>
       <h2 id="clinical-title">Manual upload (only if the sync fails)</h2>

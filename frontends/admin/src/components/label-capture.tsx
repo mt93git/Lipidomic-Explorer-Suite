@@ -3,7 +3,7 @@
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
-import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type SampleLabel } from "@/lib/sample-label";
+import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type LabelReading, type SampleLabel } from "@/lib/sample-label";
 import { kindLabel, NO_DAY_DONOR, patientKind, type PatientKind } from "@/lib/study-intake";
 import { conditionsText, readConditions } from "@/lib/tube-conditions";
 import styles from "./study.module.css";
@@ -33,6 +33,7 @@ import styles from "./study.module.css";
 // "Which person is this tube?", set only by that step (second review: the server takes a stored spelling as a choice
 // only with it).
 // conditions: the tube's conditions as read by step 4 (only when the caller asks for them).
+export const LABEL_TWIN_HIDDEN = "This label may be another stored patient whose ID looks like a medical record number, so it is not shown. Ask a lab Owner or Admin which patient this is.";
 export type ConfirmedLabel = Omit<SampleLabel, "day"> & { day: number | null; suggested?: true; kind?: PatientKind; chosen?: string; conditions?: string[] };
 export type DaySuggestion = { day: number | null; note: string };
 type Props = {
@@ -46,6 +47,9 @@ type Props = {
   choices?: (patient: string) => readonly string[];
   // The caller's stored code that is the whole label (P31D5), looked up before a day is read off it (second review).
   whole?: (text: string) => string | null;
+  // ASTR29 (0070): the caller's stored code that is the whole label up to separators and leading zeros (P31D5 for
+  // P31D05). When the label also reads as a person and a day, nothing is reviewed until the operator picks one of the two.
+  variant?: (text: string) => string | null;
   readPhoto?: (photo: File) => Promise<{ text: string } | { error: string }>;
   // onRead: the next label was read (the caller drops what it shows of the previous tube).
   onRead?: () => void;
@@ -63,6 +67,9 @@ type Props = {
   saving?: boolean;
   // A code offered by the caller in place of the one under review (its suggested code was used meanwhile).
   offer?: string | null;
+  // ASTR30 (0070): the stored code a refusal named (Yale-99 for Yale-099): "Use <existing>" confirms it with the day and
+  // the conditions on screen now, never those of the refused Confirm.
+  existing?: string | null;
   // Step 3 of the prototype plan (2026-12-05, the project owner's yes to "Day buttons, Receive for this patient, Tubes
   // received today"): the days offered as buttons for this person (the suggested one is marked), a line under the code
   // read ("Known patient · 2 tubes so far"), the patient to start with (Receive a tube for SYN-001), what sits between
@@ -94,15 +101,29 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
   return (globalThis as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector;
 }
 
-export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null,
+export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, variant, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null, existing = null,
   dayChoices, describe, initial, footer, readySlot = null, ready, conditions: askConditions = false }: Props) {
   const [conditionText, setConditionText] = useState("");
   const conditionReading = askConditions ? readConditions(conditionText) : null;
   // What a text reads as for this client: a stored code that is the whole label first (P31D5 is not P-31 on day 5), else
   // the label reader with the kind chosen; and a label named by its stored spelling.
-  const lookUp = (value: string, as: PatientKind | null) => {
+  // ASTR29 (0070): a stored code that is the label up to leading zeros (P31D5 for P31D05) while the label also reads as
+  // a person and a day (P-31 on day 5): both are offered, neither is guessed.
+  const lookUp = (value: string, as: PatientKind | null): LabelReading => {
     const stored = looksLikeRecordNumber(value) ? null : whole?.(value) ?? null;
-    return stored ? { label: { patient: stored, raw: value }, nearMisses: [] } : readSampleLabel(value, { kind: as });
+    if (stored) return { label: { patient: stored, raw: value }, nearMisses: [] };
+    const reading = readSampleLabel(value, { kind: as });
+    const twin = reading.label?.day !== undefined && !looksLikeRecordNumber(value) ? variant?.(value) ?? null : null;
+    if (!twin || !reading.label) return reading;
+    // ASTR34 (0071): the stored code shown is checked, not only the label typed: a twin whose code looks like a record
+    // number is never printed, and nothing is offered (the lab decides which patient it is).
+    if (looksLikeRecordNumber(twin)) return { label: null, nearMisses: [{ message: LABEL_TWIN_HIDDEN }] };
+    const split = spelled(reading.label) as SampleLabel;
+    return { label: null, nearMisses: [
+      { message: `This label may be the stored patient ${twin} (the same code up to leading zeros).`, suggestion: { patient: twin, raw: value } },
+      // ASTR29 (0071): chosen knowing the twin: not checked again inside the write.
+      { message: `Or ${formatSampleLabel(split)}, as read.`, suggestion: { ...reading.label, checked: true } },
+    ] };
   };
   const spelled = (read: SampleLabel | null) => read && spell ? { ...read, patient: spell(read.patient) } : read;
   // Receive a tube for one patient (the patient page's button): that patient's code is read as if typed, on the first
@@ -263,14 +284,18 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
   }
 
   // The review stays on screen while the caller saves it (saving), so an error keeps it intact; the caller ends the step.
-  function confirm(label: SampleLabel) {
-    if (saving || !person) return;
-    const day = pending || patientKind(person) === "donor" ? null : dayText.trim();
+  // instead (ASTR30): the stored code a refusal named, confirmed with what the form shows now (the day, Day pending, the
+  // conditions); never create-only, no person picked. The review then shows that code.
+  function confirm(label: SampleLabel, instead?: string) {
+    const who = instead ?? person;
+    if (saving || !who) return;
+    const day = pending || patientKind(who) === "donor" ? null : dayText.trim();
     if (day !== null && !DAY_TEXT.test(day)) { setDayError("Enter the study day (a whole number) or choose Day pending."); return; }
     if (conditionReading && !conditionReading.ok) return;
-    const confirmedLabel: ConfirmedLabel = { ...label, patient: person, day: day === null ? null : Number(day), ...(kind ? { kind } : {}),
-      ...(among.length > 1 && picked ? { chosen: picked } : {}), ...(fromSuggestion ? { suggested: true as const } : {}),
+    const confirmedLabel: ConfirmedLabel = { ...label, patient: who, day: day === null ? null : Number(day), ...(kind ? { kind } : {}),
+      ...(!instead && among.length > 1 && picked ? { chosen: picked } : {}), ...(!instead && fromSuggestion ? { suggested: true as const } : {}),
       ...(conditionReading?.ok ? { conditions: conditionReading.conditions } : {}) };
+    if (instead) { setReviewState({ ...label, patient: instead }); setPicked(null); setFromSuggestion(false); }
     onConfirm(confirmedLabel);
   }
 
@@ -345,6 +370,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, rea
     const confirmRow = <div className={`form-row ${styles.confirmRow}`}>
       <button ref={confirmButton} type="button" className="button" disabled={!canConfirm} onClick={() => confirm(review)}>{confirmText}</button>
       {offer && !saving && <button type="button" className="button secondary" onClick={() => { supersede(); read(offer, true, true); }}>Use suggested: {offer}</button>}
+      {existing && !saving && <button type="button" className="button secondary" onClick={() => confirm(review, existing)}>Use {existing}</button>}
     </div>;
     // Desktop: "Ready to save" beside the form lists what Confirm records and holds Confirm (its label repeats it).
     const readyCard = <section className={`panel ${styles.ready}`} aria-labelledby="label-capture-ready">
