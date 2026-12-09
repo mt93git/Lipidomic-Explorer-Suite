@@ -2,6 +2,8 @@
 // on a card that has statistics. The old tab names (Appearance, Statistics) still select the new tabs.
 import type { Node } from '../../api';
 import { hasPcaScore } from './PcaScoreSection';
+import { behaviourKind } from '../../behaviour/catalog';
+import { hasBehaviourStats } from '../../behaviour/inspector';
 export type InspectorTab = 'Data' | 'Style' | 'Stats' | 'Export';
 const OLD_NAMES: Record<string, InspectorTab> = { Appearance: 'Style', Statistics: 'Stats' };
 /** The tab an event or a link names, in the current names. */
@@ -12,6 +14,8 @@ export const statsSource = (node: Pick<Node, 'id' | 'instance'>): string | undef
 /** PCA and PCA score, group comparison, independent violin copies and the significance ledger (its p order) have a Stats tab. */
 export function hasStatistics(node: Pick<Node, 'id' | 'instance'>): boolean {
   const source = statsSource(node);
+  // A behaviour card with a median and range table (phase P5b).
+  if (hasBehaviourStats(behaviourKind(source))) return true;
   return hasPcaScore(source) || !!source?.includes('group_comparison') || source === 'results_dashboard-plot_violin' || source === 'longitudinal_tab-ledger_table';
 }
 export function tabsFor(node: Pick<Node, 'id' | 'instance' | 'kind' | 'finished'>): InspectorTab[] {

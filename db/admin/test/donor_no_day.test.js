@@ -22,5 +22,5 @@ test('a no-day donor tube that asks for the Atlas gets its token and its registr
   const visit = await one('SELECT day, tube_token, atlas_requested_at IS NOT NULL AS requested FROM admin.visit WHERE id = $1', [tube.visit_id]);
   expect(visit).toEqual({ day: null, tube_token: tube.tube_token, requested: true });
   const registry = (await one('SELECT admin.atlas_expectations() AS r')).r;
-  expect(registry.rows).toContainEqual({ token: tube.tube_token, issue: expect.any(String), label: 'Donor-30', received_on: date, state: 'expected', reason: null, admin_exclusion: null });
+  expect(registry.rows).toContainEqual({ token: tube.tube_token, issue: expect.any(String), label: 'Donor-30', received_on: date, state: 'expected', reason: null, admin_exclusion: null, conditions: [] });
 });

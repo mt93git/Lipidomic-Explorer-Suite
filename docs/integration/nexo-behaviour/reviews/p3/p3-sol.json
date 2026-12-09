@@ -1,0 +1,229 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 293,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Duplicate conditions can reach release",
+   "evidence": "The build compares the number of bridge rows with conditions_exported and validates each row individually. It never enforces uniqueness of (draw_id, condition), required by docs/integration/behaviour-dataset.md:258. A synthetic probe emitted two Samples rows and two manifest entries for Control on one draw. The manifest's values hash also collapses duplicate condition keys at line 381. An in-memory SQL probe confirmed that this manifest shape can be attested, published, signed and returned to a client by nexo_behaviour_datasets_for_caller. The checked-in HTTP client list omits all behaviour versions because its RPC registry is lipid-only."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 306,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Cells can disagree with the Behaviours sheet",
+   "evidence": "Line 300 checks that B1 through B5 sum to Samples.cells. Lines 306–311 check Cells row count, sequence and labels without comparing the count of each label against Behaviours. The contract requires exact agreement through 400 cells and no per-behaviour overcount above 400 (docs/integration/behaviour-dataset.md:303). A synthetic probe changed one uncapped cell's label and still emitted a workbook. The manifest carries a digest without the counts needed to repeat this check. An in-memory SQL probe confirmed that the manifest shape can be attested, published, signed and listed by the client SQL RPC. The checked-in HTTP list does not yet call that RPC."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 208,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "G2's inclusive 1–10,000 range is rejected above 1,000",
+   "evidence": "An offline build accepted 1 and 1,000 and refused 1,001 and 10,000. The fixture validator retains the old ceiling in both workbook Provenance and bridge input at tests/fixtures/behaviour-dataset-v1/check.mjs:213 and :434. The generator at :365 and the mutation test at check-mutations.mjs:76 also encode the old boundary. The local Atlas contract copy retains it in the bridge DDL at docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:276. The separate P4 commit be5f0127 still validates 1–1,000 at frontends/nexo-api/behaviour.R:349."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 256,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Nexo never calls the four behaviour lookup RPCs",
+   "evidence": "The registry contains only lipidomics. The fresh-open and staff-reopen loop at line 380 and GET /datasets at line 647 therefore never ask the behaviour RPCs. A stubbed R probe confirmed the client list calls only the lipid RPC. The new SQL functions supply the expected fields, staff and client gates, and effective members_prepare at db/admin/migrations/0066_behaviour_dataset.sql:593, :611 and :635. The SQL reopen preserves audited staff access to historical versions, including withdrawn ones, at :652–682. The missing API registration prevents signed behaviour versions from appearing in the client list and prevents direct links from reaching either P3's kind_not_supported response or P4's behaviour session."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 647,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A failed behaviour listing would also fail lipid listings",
+   "evidence": "The list loop propagates any failure from read_list. In the stubbed R probe, adding the behaviour RPC to the registry allowed a behaviour row to appear, then a 503 from that RPC failed the entire route. The P3 note at docs/integration/nexo-behaviour/P0-ANSWERS.md:270 requires the API to retain the lipid rows and report the behaviour listing failure."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 469,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Client checkpoint authorization only checks lipid datasets",
+   "evidence": "api_admin_dataset_allowed hardcodes nexo_dataset_for_caller. A stubbed R probe confirmed that registering behaviour in the API lookup registry still leaves this authorization path lipid-only. The checkpoint source gate uses it at frontends/nexo-api/storage.R:51, and docs/integration/nexo-behaviour/P0-ANSWERS.md:259 explicitly assigns this change to P3. The collaboration sidecar's separate lipid-only check at frontends/nexo-collab/src/auth.mjs:130 is assigned to P4."
+  },
+  {
+   "file": "frontends/nexo/src/ui/entry/StartScreen.tsx",
+   "line": 107,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Nexo's staff list would label unsigned versions as released",
+   "evidence": "The SQL list correctly returns released_at null for a built version. The wire type declares a string at frontends/nexo/src/api/datasetsList.ts:5, and Start always renders Released with a date. Once behaviour rows are wired in, a null date goes through new Date(null) and is presented as a release date. The Admin panel already marks these versions Not signed, as docs/integration/behaviour-admin.md:269 also requires for the Nexo list."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 193,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Behaviour omits linked sample terms when assigning pseudonyms",
+   "evidence": "The allocator receives patientTerms: [], and the snapshot at db/admin/migrations/0066_behaviour_dataset.sql:286 returns a flat term list without the patient links. The lipid build passes each linked sample's term at frontends/admin/src/lib/data/study-datasets.ts:181–184. The allocator needs those links to reuse a pseudonym already assigned to a sample alias or refuse a conflict (db/admin/migrations/0059_client_publication_checks.sql:259–308). Behaviour can allocate a second immutable number for the same person. The visit join itself correctly uses live orders and samples once per visit. The build preserves visit.day, the per-draw Atlas group and the draw_order P4 needs to select the first draw with a condition."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 33,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The Admin sign action ignores configured signer eligibility",
+   "evidence": "The panel and server action hardcode Owner or Admin. The current release policy can whitelist an Operator or omit an Owner or Admin (db/admin/migrations/0005_wave2.sql:60–65 and :275–279). An eligible Operator has no Sign action, and an ineligible Admin can be offered one. The SQL RPC correctly applies the current policy and atomically records one signature with release at db/admin/migrations/0066_behaviour_dataset.sql:527–550. It also correctly permits the builder to sign under the F11 default."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 203,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Attestation lacks the required fresh full identifier scan",
+   "evidence": "The full carriesCode check uses the original build snapshot at frontends/admin/src/lib/behaviour-dataset-build.ts:317–323. After serialization, upload and read-back, the server attests immediately. SQL re-checks the current terms using whole-unit person keys and stripped equality (db/admin/migrations/0066_behaviour_dataset.sql:328–350). For example, the full scanner recognizes synthetic P31D7 as carrying P-31, while SQL's whole-unit check does not. A matching code introduced between the initial scan and attestation can pass. The sign action does run a fresh full scan, but that scan is still separate from the signature transaction."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 363,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Publication and signing leave the client-wide collision check open to concurrent writes",
+   "evidence": "The re-check reads every patient code and sample term of the client at lines 318–350. The lock helper locks only manifest patients and visits, the study's orders and samples linked to those visits. Normal reception also takes a compatible client FOR SHARE lock and can create another patient of the same client (db/admin/migrations/0061_patient_rule_in_database.sql:142 and :208–210). That can introduce a collision after the re-check and commit before publication or signature. Signing also reads the study's archival state at line 535 without locking the study row."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 470,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Publishing can record a version whose Storage object is gone",
+   "evidence": "Read-back, attestation and publishing are separate requests at frontends/admin/src/lib/data/behaviour-datasets.ts:201–209. The orphan policy at lines 577–587 protects paths once a version references them. Between attestation and publish, cleanup or another writer can remove the file. Publish checks the attestation and manifest without checking that the object still exists. The attestation can also survive a failed publish whose cleanup removed the file. A built row can consequently point to missing bytes."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 269,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The bridge validator accepts missing or duplicate draw records",
+   "evidence": "The all-table check at lines 239–247 compares the issues of rows that exist. It does not establish the one-to-one relationship between tube_status and behaviour_token or require a parent for child rows. The builder takes the first matching behaviour_token and writes nothing when it finds no parent. A malformed pair can silently discard a used tube_behaviour row or supply competing diagnoses for the same token and issue. Atlas 1.7 defines one behaviour_token per tube_status token and keys its exported rows to that parent (docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md:284–315)."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 290,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A token-wide window-settings loss can leave an accepted matrix",
+   "evidence": "The builder compares the sum of all transition-loss reasons with the number of missing matrices. It can accept a two-condition draw with window_settings_unknown:1, one missing matrix and one ok matrix. F5 requires every matrix of that draw to be missing when its window settings are unknown or differ (docs/integration/behaviour-dataset.md:201–205). Otherwise the accepted matrix is presented under Provenance settings the bridge has flagged as unverified."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 295,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The builder coerces a malformed condition into a registered string",
+   "evidence": "The allow-list and grammar check see String(r.condition). A bridge NULL becomes the string 'null', which is a legal registered spelling. Associated NULL-condition cells and transitions still join using the original NULL at lines 303 and 306. The workbook then writes the synthesized string at line 366. A9 and A10 require validation of the input type and copying the registered condition as received."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 202,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The pair gate omits several bridge format checks",
+   "evidence": "The revision gate checks numeric equality and age relative to the snapshot without checking that the revisions are nonnegative integers. Equal fractional SQLite values can get as far as upload before the recorder's bigint cast refuses them. The build also ignores the two behaviour metadata singleton IDs and validates tokens for nonempty text at line 243 instead of checking the Atlas token alphabet. A3 requires the reader to revalidate values even when another writer created the files. The recorder additionally compares the snapshot revision against the live counter at db/admin/migrations/0066_behaviour_dataset.sql:432. Publish and sign correctly leave the registry out of their re-checks."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 373,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Package and metadata are generated but never checked before Storage",
+   "evidence": "The sheet order, headers and fixed metadata are set at lines 43–52 and 352–372. Lines 154–161 set explicit ZIP timestamps, and the checked-in fixture has 16 entries dated 1980-01-01 and the reported sha256. The live path applies the size limit and verifies read-back bytes. It has no check of the serialized package parts or property XML before attestation, required by docs/integration/behaviour-dataset.md:354–355 and docs/integration/behaviour-admin.md:398. The independent checker runs in the fixture test."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 281,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Archived patients' visits are missing from the R7 notice",
+   "evidence": "The snapshot computes the archived reason at line 272 but filters out archived patients before returning visits. Both the builder's notes and the live R7 list consume that snapshot, so they cannot name those visits and their reason. Leaving them out of new workbook versions is correct. The reporting omission violates docs/integration/behaviour-admin.md:135–138."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 197,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Build notes never reach the lab",
+   "evidence": "The live server action consumes blockers and bytes and discards built.notes. An older issuance, an eligible draw the Atlas has not seen, unknown-token counts and undated-draw notes therefore have no build feedback. The R7 panel recomputes only visits missing from the latest carried manifest at lines 126–133. It cannot recover notes about draws carried as nothing or explain withheld draws and their losses as required by docs/integration/behaviour-admin.md:140–144 and :370–386."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-atlas-groups.ts",
+   "line": 21,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "R8 reports an absent Atlas row as a diagnosis change",
+   "evidence": "The reader drops rows whose issue differs at frontends/admin/src/lib/data/atlas-behaviour.ts:119. The comparison then substitutes null when no matching row exists and counts that as a change for any previously exported group. A missing or different-issuance row thus increases the group-change count without a current diagnosis to compare. Publish-time change history does correctly compare successive frozen versions by visit and report opaque draw IDs (db/admin/migrations/0066_behaviour_dataset.sql:490–514)."
+  },
+  {
+   "file": "frontends/admin/src/lib/data/behaviour-datasets.ts",
+   "line": 208,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Some build failures expose raw paths or unrecognised Atlas codes",
+   "evidence": "The action surfaces raw attestation errors and uses Storage helpers that include the object path and underlying error in their messages (frontends/admin/src/lib/data/release.ts:261–278). The bridge failure branch also echoes any lowercase underscore string matching its regex, rather than limiting output to the six R4 codes (frontends/admin/src/lib/behaviour-dataset-build.ts:179–181). A12 calls for fixed check messages without paths or raw bridge text."
+  },
+  {
+   "file": "frontends/admin/src/components/study-dataset-panel.tsx",
+   "line": 76,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Withdrawal is available through SQL only",
+   "evidence": "The panel renders Open and Sign and has no withdrawal action or reason input. The RPC at db/admin/migrations/0066_behaviour_dataset.sql:553–564 satisfies section 4: a current release signer supplies a reason and can withdraw a built or released version. The contract specifies the RPC without explicitly requiring a panel button, so this is an Admin workflow gap."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 593,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Replay safety uses CREATE OR REPLACE for the new lookups",
+   "evidence": "The four behaviour lookups and their Storage predicates use CREATE OR REPLACE. G1 and docs/integration/behaviour-admin.md:262 explicitly specify CREATE only for those names. The replay requirement is real, and the migration leaves the lipid definitions and ACLs intact. This is a literal contract deviation on the new functions."
+  },
+  {
+   "file": "db/admin/migrations/0066_behaviour_dataset.sql",
+   "line": 572,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The Storage predicate adds an undocumented six-digit version limit",
+   "evidence": "The version table and path generator allow any positive int version (lines 71 and 213–215). The upload and cleanup predicate accepts at most six digits. A generated v1000000 path would therefore be rejected. The folder, digest and study scoping otherwise match section 2 and keep behaviour files out of the lipid path rules."
+  },
+  {
+   "file": "db/admin/test/behaviour_dataset.test.js",
+   "line": 200,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Several database tests pass without the behavior their titles claim",
+   "evidence": "'Publishing and signing take the patient-then-visit locks' checks source-text order and would pass with the lock clauses removed. 'Signing releases in the same transaction' at line 254 checks success and an early second-sign refusal without forcing the requested failure after signature insertion. 'An archived study hides the version from every lookup' at line 352 omits reopen, which correctly remains available to staff. 'Lab writers read ... the client codes and terms' at line 406 never asserts the returned client_terms."
+  },
+  {
+   "file": "frontends/admin/tests/behaviour-dataset-build.test.ts",
+   "line": 41,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The workbook tests leave important invariants unexercised",
+   "evidence": "'Never reads the clock ... the manifest binds every draw to its visit' checks repeated hashes and visit-set membership while providing the same now, so it can pass with a clock read or shuffled visit-to-draw assignments. The numbering test at line 64 removes a draw from a different patient than the next checked draw, and its conditional assertion skips the case where draw_order changes. The malformed-pair tests at lines 83–146 also omit duplicate conditions, per-behaviour cell tallies and both ends of the G2 range."
+  },
+  {
+   "file": "frontends/admin/tests/behaviour-dataset-panel.test.tsx",
+   "line": 56,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The panel tests exercise seeded notices and demo transitions only",
+   "evidence": "'Lab notes' asserts hardcoded demo values and passes with the live R7 or R8 data path missing. 'An Operator builds ... an Admin signs' at line 68 exercises cookie state and passes with live read-back, attestation or signature wiring missing. In frontends/admin/tests/atlas-behaviour-reader.test.ts:92, the foreign-export check is conditional on read.readable, so that test also passes if a foreign export wrongly makes the status file unreadable."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/P0-ANSWERS.md",
+   "line": 257,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "G3 is absent from the reviewed decision record",
+   "evidence": "At 0defbb186 the document contains G1 and ends with the P3 and P4 notes at line 272. It has no G2 or G3 section. The review applied the supplied G2 range of 1–10,000. The contents of G3 could not be verified from the checkout."
+  }
+ ]
+}

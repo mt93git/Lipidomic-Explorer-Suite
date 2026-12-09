@@ -331,3 +331,74 @@ test('a checkpoint open never asks for the staff reopen read', async t => {
   await engine.connect(doc, 'staff', allowed, 'socket-staff', async () => true);
   assert.deepEqual(r.calls[0].body.collab, { project: 'project', workspace: 'lab', source: 'ds-retired' });
 });
+// P4 (docs/integration/nexo-behaviour/P0-ANSWERS.md, notes for P4): R refuses a behaviour dataset or checkpoint in a
+// shared project with 422 {error: 'unprocessable', reason: 'kind_not_supported'}. The board says so in meta
+// (engineStatus 'unsupported', engineReason) instead of a generic failure, and the lease timer does not ask R again every
+// minute while the same people stay; a later connect after everyone left asks once more.
+for (const origin of [{ adminDatasetId: 'synthetic-dataset' }, { checkpointId: 'synthetic' }]) {
+  test(`a kind_not_supported answer marks the board unsupported and is not retried (${Object.keys(origin)[0]})`, async t => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const { r, doc, engine } = await setup(t, origin);
+    r.replies.push({ status: 422, body: { error: 'unprocessable', reason: 'kind_not_supported', message: 'synthetic' } });
+    await assert.rejects(engine.connect(doc, 'a', allowed), e => e.code === 'kind_not_supported' && e.status === 422);
+    const meta = doc.getMap('meta');
+    assert.equal(meta.get('engineStatus'), 'unsupported');
+    assert.equal(meta.get('engineReason'), 'kind_not_supported');
+    assert.equal(meta.has('session'), false);
+    const count = r.calls.length;
+    t.mock.timers.tick(180_000); await engine.idle('project');
+    assert.equal(r.calls.length, count);
+    engine.disconnect('project');
+    r.replies.push({ status: 422, body: { error: 'unprocessable', reason: 'kind_not_supported', message: 'synthetic' } });
+    await assert.rejects(engine.connect(doc, 'b', allowed), e => e.code === 'kind_not_supported');
+    assert.equal(r.calls.length, count + 1);
+  });
+}
+// P4ASTRA-18 / P4SOL-14: the second open of a checkpoint whose source R named (409 checkpoint_source) is refused the same
+// way, and is marked the same way.
+test('a checkpoint R refuses as kind_not_supported after naming its source marks the board unsupported', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { r, doc, engine } = await setup(t, { checkpointId: 'chk-pruned' });
+  r.replies.push(recorded, { status: 422, body: { error: 'unprocessable', reason: 'kind_not_supported', message: 'synthetic' } });
+  await assert.rejects(engine.connect(doc, 'staff', allowed), e => e.code === 'kind_not_supported' && e.status === 422);
+  const meta = doc.getMap('meta');
+  assert.equal(r.calls.filter(c => c.path === '/api/v1/sessions').length, 2);
+  assert.equal(meta.get('engineStatus'), 'unsupported');
+  assert.equal(meta.get('engineReason'), 'kind_not_supported');
+  const count = r.calls.length;
+  t.mock.timers.tick(180_000); await engine.idle('project');
+  assert.equal(r.calls.length, count);
+});
+// P4SOL-14: a kind_not_supported answered to an open the lease timer started (here a lost session) leaves the board
+// unsupported: the timer never writes 'error' over it, and later renewals neither ask R nor change it.
+test('a kind_not_supported answered during a timer renewal stays the board status', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'synthetic-dataset' });
+  await engine.connect(doc, 'a', allowed);
+  const meta = doc.getMap('meta');
+  assert.equal(meta.get('engineStatus'), 'ready');
+  r.replies.push({ status: 409, body: { error: 'session_lost' } },
+    { status: 422, body: { error: 'unprocessable', reason: 'kind_not_supported', message: 'synthetic' } });
+  t.mock.timers.tick(60_000); await engine.idle('project'); await new Promise(setImmediate);
+  assert.equal(meta.get('engineStatus'), 'unsupported');
+  assert.equal(meta.get('engineReason'), 'kind_not_supported');
+  const count = r.calls.length;
+  t.mock.timers.tick(180_000); await engine.idle('project'); await new Promise(setImmediate);
+  assert.equal(r.calls.length, count);
+  assert.equal(meta.get('engineStatus'), 'unsupported');
+  engine.disconnect('project');
+  r.replies.push({ status: 409, body: { error: 'session_lost' } }); // the session the board still names is gone in R
+  await engine.connect(doc, 'b', allowed); // after everyone left, R is asked again (here it opens)
+  assert.equal(meta.get('engineStatus'), 'ready');
+  assert.equal(meta.get('session').id, 'generation.3');
+  // P4R2ASTRA-23: the recovered board keeps no earlier refusal's reason.
+  assert.equal(meta.get('engineReason') ?? null, null);
+});
+test('another 422 keeps the generic failure and the board is not marked unsupported', async t => {
+  const { r, doc, engine } = await setup(t, { adminDatasetId: 'synthetic-dataset' });
+  r.replies.push({ status: 422, body: { error: 'unprocessable', reason: 'dataset_invalid', message: 'synthetic' } });
+  await assert.rejects(engine.connect(doc, 'a', allowed), e => e.code === 'unprocessable' && e.reason === 'dataset_invalid');
+  assert.equal(doc.getMap('meta').has('engineStatus'), false);
+  await engine.connect(doc, 'b', allowed);
+  assert.equal(doc.getMap('meta').get('session').id, 'generation.2');
+});

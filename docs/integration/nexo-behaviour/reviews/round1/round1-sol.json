@@ -1,0 +1,237 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 349,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The condition guard allows identifiers, dates and filenames",
+   "evidence": "Details accepts free-text conditions and stores the trimmed value (`app/lib/addData.ts:986-992,1018-1025`). The proposed regex and the actual `looksLikeMrn` both accepted the synthetic inputs `Zz-901`, `Zz-901-D5`, `2099-03-01`, `20990301`, `Zz901.nd2` and `Severe Sepsis` in a read-only probe. `looksLikeMrn` deliberately masks valid standalone dates (`app/lib/core/addMovies.ts:205-220`). `withFollowupControls` passes through any label outside its known control set (`app/lib/core/followup.ts:139-158`). A condition can therefore carry any of those values into all three keyed tables and the cross-check detail file (draft lines 467-468). Define which source values may become publishable condition labels, and test the accepted counterexamples at each output."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 265,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The proposed pair key can accept files from different publications",
+   "evidence": "`status_seq` increments inside the transaction and rolls back if it fails before commit (`app/lib/server/registry.ts:623-647`). `written_at` comes from a millisecond wall-clock `Date`, which the caller can supply and the sync pass samples before publication (`app/lib/server/registry.ts:25,513,595,637,1086`). If publication A renames both files and rolls back, publication B can reuse the sequence and the same timestamp. Between B's two renames, R5 can then accept status A with export B if their atlas version also matches. Keep the timestamp for freshness and give each attempt a unique identifier in both files. Test the rollback and retry with the same supplied clock value."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 257,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The export I/O fallback is undefined and contradicts the status schema",
+   "evidence": "The only explicit catch covers computation. Steps 4 and 5 promise a fresh status after export build or rename failure, yet the v1.5 writer's build/rename catch rethrows and exits through `write_failed` (`app/lib/server/registry.ts:635-652`). If export rename fails after the status temporary is prepared, that temporary still has success metadata. Line 154 requires empty `tube_behaviour` for any failure, line 278 promises populated counts for `export_write_failed`, and R4 gives one rule for both. Specify the catch, fallback status build and cleanup for each pre-rename failure, and distinguish failures after an export rename, when the export may already be new."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 243,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The second file can make legacy Admin status go stale during rollout or rollback",
+   "evidence": "The v1.5 guard rejects `behaviour_export.sqlite` and its temporaries as `directory_not_alone` (`app/lib/server/registry.ts:520-528,575-577`). The timer and app actions both invoke the writer (`app/lib/server/registry.ts:1086`, `app/lib/server/tubeCheck.ts:233-240`). Any old writer used after the second file lands will stop refreshing status. The current Admin reader explicitly selects only the existing `meta` and `tube_status` columns and matches the issue, so the additive schema itself is compatible. A stopped writer still makes those screens report status unavailable after two hours. Specify rollout and rollback of both writer entry points and the sibling files. See LES `frontends/admin/src/lib/data/atlas-status.ts:32-56` and `frontends/admin/src/lib/atlas-status.ts:43-65`."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 259,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Export-target failures can suppress publication of the legacy status",
+   "evidence": "Step 3 puts both target checks and both sets of temporary-file cleanup on the status publication's critical path. The existing pattern aborts on a failed check and propagates cleanup errors (`app/lib/server/registry.ts:628-634,649-652`). An invalid sibling export target or an unremovable export temporary can therefore block even a legacy-only publish, despite the guarantee at line 258. Define which shared directory failures stop publication and which export-specific failures take the status-only path. `ATLAS_STATUS_PATH` can also set an arbitrary basename, including `behaviour_export.sqlite`, so validate that the two targets are distinct before opening either one (`app/lib/server/registry.ts:515-518`)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 68,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A credited token does not establish an Atlas sample or subject boundary",
+   "evidence": "`patientSeries` groups by Atlas subject and linked sample and skips unlinked runs (`app/lib/core/followup.ts:27-39,59-80`). `creditOf` accepts a hand assignment to a nonretired token without the subject, date or sample-day vetoes, and the assignment action checks that the upload has runs and the target is eligible (`app/lib/core/registry.ts:191-202`, `app/lib/server/registry.ts:452-465`). Multiple samples or subjects can therefore supply counts, transitions and cells under one Admin visit, even when all group labels agree. Define how the behaviour writer handles conflicting subject or sample provenance while preserving the existing credit rule. The cross-check's `spans_samples` bucket and zero-mismatch criterion (lines 459-472) currently permit the mismatch."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 122,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A minimum across independent acquisition clocks can select the wrong recording",
+   "evidence": "Explore's helper resets on the exact stored subject code and New York calendar day (`app/lib/exploreData.ts:93-115`, `app/lib/core/acquisitionTime.ts:28-38`). The draft takes the minimum of offsets from all counted runs. In a synthetic probe, the first condition recording was 25 minutes into day one and a later recording was 5 minutes into day two. `MIN` returned 5. Name credit can also accept spellings that the clock treats as separate subjects because it ignores case and the optional separator (`app/lib/core/registry.ts:159-182`). Define the result when one row spans clock groups. The patient page separately uses the linked sample's recordings and leaves a zero elapsed time unset (`app/lib/server/patientData.ts:207-220`)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 212,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The reader can accept a pair whose required transition matrix is missing",
+   "evidence": "The draft promises 25 rows per `tube_behaviour` row, but F3 omits all 25 for one invalid window and leaves the status row present (lines 219-221 and 381). R5 checks global metadata and version equality, so the pair still passes (lines 302-306). The LES workbook requires and validates all 25 entries (`docs/integration/behaviour-dataset.md:141-142,172`). The contract needs a build rule for an affected sample and a completeness check against the exact `(token, issue, condition)` keys the build uses. Missing matrices and valid all-zero matrices must have distinct outcomes."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 323,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Group validation admits arbitrary words and silently expands the bridge vocabulary",
+   "evidence": "R10 accepts any letters-and-spaces string up to 40 characters that passes the MRN check. Line 109 also lets changes to the app's `DISEASES` constant expand the bridge without a contract change. Neither enforces the draft's closed-list promise at line 362. Use exact membership in the bridge revision's seven values on write and read. The existing Atlas lists are `app/lib/core/atlasExport.ts:13-20` and `app/lib/core/diagnosis.ts:5`."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 330,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The exported grain cannot reproduce Compare's first-sample ordering in a tie",
+   "evidence": "`oneDayPerSubject` delegates to `sampleOrder`, which puts unknown days last and then breaks ties by the earliest Atlas `acquisition_date` and sample code (`app/lib/core/compare.ts:96-139`, `app/lib/compareData.ts:12-14,43-52`). Contract 1.5 allows more than one pending-day visit for a patient on different reception dates (`CONTRACT.md:58-63`). Two such draws can have the same condition, while R12 receives neither of the Atlas tie-breakers. An opaque draw ID preserves pairing but gives no Atlas order. Specify a privacy-safe ordering input or an explicit tie policy."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 73,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The diagnosis citation overstates the provenance of stored run labels",
+   "evidence": "`app/lib/core/samples.ts:66-77` describes and implements the rule for new runs. Lines 79-86 describe `kindForDiagnosis`, rather than implementing the listed recalculation paths. `saveDetails` has a `renamed-import` branch that can use a manifest label, and the atlas importer inserts the export's stored label directly (`app/lib/addData.ts:1003-1013`, `app/scripts/import-atlas.ts:50-58`). Cite the actual recomputation call sites in `app/lib/server/samples.ts:130,320,479-482,494-515` and specify how the bridge ensures rule-derived provenance for any eligible stored label that bypassed `diagnosisOf`."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 331,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Compare's disease view applies a separate filter before choosing a condition's draw",
+   "evidence": "`diseaseRuns` first assigns a disease from the first sample without a condition filter, using the sample category or a vote when the runs disagree. It filters out other disease labels before `diseaseGroups` picks the first remaining draw with the requested condition (`app/lib/core/compare.ts:402-414,426-438`). The draft's per-draw label and first-condition selection can consequently produce a different result from today's Between diseases view. Document the difference so that view is used only for comparisons with equivalent inputs and selection."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 60,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Control normalization needs the full Atlas condition set",
+   "evidence": "`withFollowupControls` calls `baselineOf`, which uses the metadata baseline only when it appears among the available conditions and otherwise falls back to Vehicle if present (`app/lib/core/followup.ts:151-158`, `app/lib/core/compare.ts:527-538`). Compare takes the condition list from all visible runs (`app/lib/compareData.ts:41-58`, `app/lib/core/explore.ts:329-338`). Running the helper after filtering to credited runs or inside a tube can therefore normalize a different set of labels from the patient page. The patient page's plots normalize controls while its movie cards retain original labels (`app/lib/server/patientData.ts:174-183,196-197`). Specify normalization before filtering to credited runs."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 219,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The transition helper does not validate a singleton window",
+   "evidence": "`transitionMatrix` looks up states only while visiting pairs, starting at index 1 (`app/lib/core/transitions.ts:23-38`). A synthetic track whose only window was `B7` returned 25 zeros. The writer must validate every loaded state before aggregation to implement the omission rule. The `loadWindows` citation at line 216 also stops before the ready/version predicate at `app/lib/movieData.ts:412`."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 490,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The patient map supplies the background selection, but its return value lacks behaviour",
+   "evidence": "`app/lib/server/patientData.ts:285-296,319-325` selects visible `origin = 'atlas'` runs, excludes tracks missing either coordinate, orders by track ID, caps with `evenSubsample` and returns transformed x/y only. The four export fields are computable by selecting `tracks.state` and both stored coordinates for that same ordered population, then assigning `seq` after sampling (`app/migrations/0002_atlas.sql:32-42`). Specify raw coordinates on the same scale as the cell sheet, a cap rather than a required row count, and validation before sampling out-of-range or malformed values."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 466,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The cross-check has no safe boundary for exceptions",
+   "evidence": "The cross-check calls `loadExploreData` and `sampleTransitions` (lines 454-458), but its output rule covers the normal result only. The Explore loader throws with a run ID and raw state, the transition helper interpolates both raw window states, and the patient map's validation error contains the sample code (`app/lib/exploreData.ts:122-127`, `app/lib/core/transitions.ts:27-32`, `app/lib/server/patientData.ts:302-309`). Catch exceptions at the script's entry point and map failures to fixed codes there and wherever R4 displays a code. The existing status publisher discards filesystem exception text because it can contain paths (`app/lib/server/registry.ts:649-652`)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 344,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The privacy sweep would flag the legacy registry read timestamp",
+   "evidence": "The draft allows only `written_at` and sweeps every text field of both files at lines 432-433. The current writer also stores `meta.registry_read_at`, and Admin uses it for the registry-read notice (`app/lib/server/registry.ts:587-595`, LES `frontends/admin/src/lib/atlas-status.ts:70-76`). Explicitly allow both operational timestamps in their existing bridge columns and scope the no-clinical-date assertion to the new payload and published workbook. Preserve `registry_read_at` for today's screens."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 253,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The contract conflates publication locking with the registry sync lock",
+   "evidence": "App actions call `publishStatusFile` directly (`app/lib/server/tubeCheck.ts:233-243`). The common writer lock is the Atlas database's immediate transaction (`app/lib/server/registry.ts:623-647`). The sibling SQLite lock serializes sync passes and can be bypassed if unavailable (`app/lib/server/registry.ts:985-1019`). Name the publication lock explicitly so both replacements remain inside it for every caller. Also state the durability guarantee precisely. The cited `syncDir` swallows directory fsync failures (`app/lib/server/registry.ts:663-674`), and the timer interval in `CONTRACT.md:193-195` schedules a retry without guaranteeing a successful recovery in ten minutes."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 113,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The unique constraint permits different issues on different conditions of the same token",
+   "evidence": "The primary key and `UNIQUE (token, condition)` at lines 101-102 allow the same token to have issue A for Control and issue B for LTB4. An in-memory SQLite check accepted both rows. The existing `tube_status` definition instead has one parent row per token (`app/lib/server/registry.ts:587-589`). Enforce the intended token-to-issue invariant through that parent or through explicit validation of all child keys. Preserve the Admin's current case-insensitive issue matching (`LES frontends/admin/src/lib/data/atlas-status.ts:35,48-49`)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 369,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The bridge and workbook accept different condition names",
+   "evidence": "The draft passes through safe-looking non-control values up to 40 characters and allows spaces, underscores, periods and hyphens (lines 349-351,369-371). The LES v1 workbook accepts 1-30 characters of letters, digits and `+` (`docs/integration/behaviour-dataset.md:77,168`), which is also the character set used by the Admin's visit-condition constraint (`db/admin/migrations/0065_visit_conditions.sql:20-22`). Specify the shared vocabulary or the build outcome for values that pass one side only."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 298,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The freshness rule needs the Admin's timestamp validation",
+   "evidence": "R3 states a maximum age, while the existing Admin code also rejects missing, malformed, unzoned and future `written_at` values (`LES frontends/admin/src/lib/atlas-status.ts:17-51`). Reference that predicate in R3 and R5, so a future timestamp or an invalid status header cannot pass the behaviour build while the legacy screen reports status unavailable."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 58,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The legacy row does not report every category excluded from behaviour",
+   "evidence": "`tubeStatusRows` emits rows for stored, nonretired tokens only. Its counts include all joined runs of credited uploads, with `to_review` counting uncredited uploads rather than individual runs (`app/lib/server/registry.ts:353-378`). Unknown and retired tokens have no row, and the legacy counts carry no atlas-version breakdown. Line 112's claim that the status row always explains a missing behaviour row is also too strong. A token can have a positive legacy ready count made up entirely of runs outside the active version."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 454,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The cross-check does not verify every exported field and can skip real mismatches",
+   "evidence": "The planned comparison covers counts, minutes and transitions (lines 454-458), then accepts all `no_sample`, `spans_samples` and `sample_has_other_runs` rows without field-level verification (lines 459-472). `patientSeries` also omits zero-cell rows, while `loadWindows` plus the same `sampleTransitions` call tests little beyond helper reuse (`app/lib/core/followup.ts:72-80,254-255`). Check movie and well counts from joined upload/run IDs, group provenance, selected cell IDs and feature indexes, and the background population independently. Treat expected grain differences as a separate check from validating the values actually exported."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 434,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The zero-token golden test contradicts the required metadata row",
+   "evidence": "The test says the new tables are empty, but line 154 requires one `behaviour_meta` row, even with no data. In addition, legacy `meta` varies with the publication clock and the sequence increment (`app/lib/server/registry.ts:593-595,623-626`). Compare legacy schema and query results with fixed inputs and assert the new metadata row explicitly."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 360,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The cited single-reader policy is not the existing workbook topology",
+   "evidence": "`CONTRACT.md:15` gives a design default, while `CONTRACT.md:239,291` says the workbook is still read twice and consolidation is out of scope. The Atlas watcher imports it independently (`app/lib/watcher/patientDb.ts:161,187`). The draft's privacy explanation can rely on the Admin's role as registry of record at `CONTRACT.md:11` without claiming it is the only workbook reader."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 349,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The MRN citation omits the predicate and its date exception",
+   "evidence": "The cited `app/lib/core/addMovies.ts:201-205` ends at the function declaration. The implementation and masking exception are at lines 206-220. `CONTRACT.md:45` describes stripping separators between digits but does not mention the exception. Cite the implementation when describing what the guard detects."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 236,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Several campaign context citations are stale",
+   "evidence": "Draft lines 236 and 492 cite `CONTEXT.md:39`, which covers dataset preparation permissions. The measures note is at line 40. Draft lines 153 and 328 cite `CONTEXT.md:49-50`, which stops before the marked-and-retained rule at line 51. Draft line 478 cites `CONTEXT.md:57` for the lipidomics guard, which is at line 58. Draft lines 508-509 should cite `CONTEXT.md:84` for the LES bridge document and line 83 for its reader. The actual LES reader ends at line 58, so `frontends/admin/src/lib/data/atlas-status.ts:32-63` extends past the file."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 517,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The citation inventory repeats obsolete corrections and overstates three code references",
+   "evidence": "Draft lines 523-528 refer to superseded context. Current `CONTEXT.md:95` already cites the full `creditOf` function and labels line 181 as the recording-day veto. Current lines 100-101 already give `app/migrations/0002_atlas.sql` and `evenSubsample:114-118`. At draft lines 518-520, `app/lib/core/compare.ts:255` defines the default comparison warning threshold, and lines 257-262 explicitly say the page still shows groups below it. `app/lib/core/samples.ts:117-123` extracts the day number, while the day-zero convention is documented in `app/lib/core/followup.ts:1-4`. `app/lib/core/transitions.ts:23-39` counts the given states, and the worker can store unsmoothed states when smoothing is off (`worker/atlas_worker/pipeline/transitions.py:205-213`)."
+  },
+  {
+   "file": "projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.6-behaviour.md",
+   "line": 163,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The cell column count and two source pointers need correction",
+   "evidence": "The `cells` DDL has 34 columns, comprising seven key, order and map columns plus 27 measures (draft lines 192-205). At line 248, the cited `app/lib/server/registry.ts:892-893` stops at the function declaration and the lock filename is constructed at line 894. At line 178, `app/lib/queries.ts:100` shows the movie-detail consumer. The enum is defined at `app/lib/settings/schema.json:40`, and the active-version settings source is `app/lib/settings/server.ts:63-67`."
+  }
+ ]
+}

@@ -1,3 +1,6 @@
+# Untrusted JSON is parsed as text only (json_text.R; P4R2ASTRA-4: never a file name or URL).
+if (!exists("api_json_text", mode = "function"))
+  source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("json_text.R")) "." else "frontends/nexo-api", "json_text.R"))
 # Excel uploads reuse Team's sheet gate, reader and metadata confirmation checks.
 local({
   root <- if (dir.exists("R")) "." else file.path(if (exists("api_run_dir")) api_run_dir else ".", "../..")
@@ -153,7 +156,7 @@ api_dataset_upload_route <- function(req, res) tryCatch({
   if (length(file$value) > team_sheet_max_bytes) api_abort("api_too_large", "Excel workbooks up to 50 MB can be loaded.")
   name <- basename(file$filename %||% "workbook.xlsx")
   if (!team_sheet_is_excel(name)) api_abort("api_bad_request", "Choose an Excel workbook.")
-  choices <- tryCatch(jsonlite::fromJSON(text("choices") %||% "{}", simplifyVector = FALSE),
+  choices <- tryCatch(api_json_text(text("choices") %||% "{}"),
     error = function(e) api_abort("api_bad_request", "choices must be a JSON object."))
   if (!is.list(choices) || (length(choices) && is.null(names(choices)))) api_abort("api_bad_request", "choices must be a JSON object.")
   # A workspace choice is returned alongside workbook choices for multi-client members.

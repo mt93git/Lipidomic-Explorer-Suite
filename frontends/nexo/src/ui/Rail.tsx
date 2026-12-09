@@ -4,6 +4,7 @@ import { openFigureAdd } from './railActions';
 import { store, ui, useShell, openLibrary } from './model';
 import { strings as s, keys, tip } from './strings';
 import { isReadOnly } from '../state/readonly';
+import { isBehaviourSession } from '../behaviour/session';
 import { collab } from '../collab/mode';
 import { retryLazy } from './retryLazy';
 // UX-B4: collab only, loaded lazily so flag off loads no yjs.
@@ -35,7 +36,7 @@ export function Rail() {
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, []);
   return <><nav className="rail" aria-label={s.tools}>
-    {!isReadOnly() && <>{(['plots','illustrations','text','palettes'] as const).map(k => <button key={k} data-tip={touch ? undefined : tip(s[k], k === 'plots' ? keys.plots : k === 'illustrations' ? keys.illustrations : undefined)} aria-keyshortcuts={k === 'plots' ? 'L' : k === 'illustrations' ? 'Shift+L' : undefined} aria-label={s[k]} aria-pressed={k === 'plots' || k === 'illustrations' ? state.libraryOpen && state.library === k : k === 'text' ? state.figureMode : k === 'palettes' ? state.paletteOpen : undefined} onClick={() => open(k)}><Icon kind={k}/></button>)}
+    {!isReadOnly() && <>{(['plots','illustrations','text','palettes'] as const).filter(k => (k !== 'palettes' && k !== 'text') || !isBehaviourSession(handle?.getSession())).map(k => <button key={k} data-tip={touch ? undefined : tip(s[k], k === 'plots' ? keys.plots : k === 'illustrations' ? keys.illustrations : undefined)} aria-keyshortcuts={k === 'plots' ? 'L' : k === 'illustrations' ? 'Shift+L' : undefined} aria-label={s[k]} aria-pressed={k === 'plots' || k === 'illustrations' ? state.libraryOpen && state.library === k : k === 'text' ? state.figureMode : k === 'palettes' ? state.paletteOpen : undefined} onClick={() => open(k)}><Icon kind={k}/></button>)}
     <hr/></>}{(['select','move'] as const).map(k => <button key={k} data-tip={touch ? undefined : tip(k === 'select' ? s.selectTouch : s.moveTouch, keys[k])} aria-keyshortcuts={touch ? undefined : keys[k]} aria-label={k === 'select' ? s.selectTouch : s.moveTouch} aria-pressed={state.mode === k} onClick={() => ui({ mode: k })}><Icon kind={k}/></button>)}
     {collab() && <Suspense fallback={null}><CommentsButton/></Suspense>}
     <button data-tip={touch ? undefined : tip(s.inspectorTouch, keys.inspector)} aria-keyshortcuts={touch ? undefined : keys.inspector} aria-label={s.inspectorTouch} aria-pressed={state.inspectorOpen} onClick={() => ui({ inspectorOpen: !state.inspectorOpen })}><Icon kind="inspector"/></button>

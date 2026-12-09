@@ -52,7 +52,8 @@ describe('0056: patients and visits are read by lab staff only', () => {
     }
     expect(registryBefore.count).toBeGreaterThan(0);
 
-    await applyMigrations(db, '0056');
+    // Up to 0078 (0075 to 0077 add admin_exclusion; 0078 adds the key conditions, checked at the end).
+    await applyMigrations(db, '0056', '0078');
     const after = await reads([...STAFF, ...CLIENT_USERS, U.member]);
     for (const u of STAFF) expect(after[u], `staff ${u}`).toEqual(before[u]);
     for (const u of CLIENT_USERS) expect(after[u], `client ${u}`).toEqual({ patient: [], visit: [] });
@@ -64,6 +65,12 @@ describe('0056: patients and visits are read by lab staff only', () => {
     const registryAfter = await registry();
     expect(registryAfter.rows.map(row => row.admin_exclusion)).toEqual(registryBefore.rows.map(() => null));
     expect({ ...registryAfter, rows: registryAfter.rows.map(({ admin_exclusion: _, ...row }) => row) }).toEqual(registryBefore);
+    // 0078 adds only the key conditions to the registry rows ([] here) and advances the revision as it installs them.
+    await applyMigrations(db, '0078');
+    expect(await reads([...STAFF, ...CLIENT_USERS, U.member])).toEqual(after);
+    const installed = await registry();
+    expect(BigInt(installed.revision)).toBeGreaterThan(BigInt(registryAfter.revision));
+    expect({ ...installed, revision: registryAfter.revision }).toEqual({ ...registryAfter, rows: registryAfter.rows.map((row) => ({ ...row, conditions: [] })) });
   });
 
   test('a client member of the owning client reads no patient and no visit, even filtered by its own client', async () => {

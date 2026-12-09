@@ -1,5 +1,7 @@
 import { chartKind } from '../../followUpCharts/model';
 import { chartCsv } from '../../followUpCharts/data';
+import { behaviourKind } from '../../behaviour/catalog';
+import { behaviourCsv } from './BehaviourTabs';
 import { notifyFailure } from '../model';
 import { useContext, useEffect, useId, useState } from 'react';
 import { cardDownload, cardDownloads, type Node } from '../../api';
@@ -39,7 +41,8 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
   const [downloads,setDownloads] = useState<CardDownload[]|null>(null);
   // A card that draws a module placeholder cannot make the module's files: say why instead of failing on click.
   const body = useCardBody(node.id), blocked = node.finished ? null : downloadBlockedReason(body), noSvg = svgReason(node, presented);
-  const followUpKind = chartKind(node.instance?.source);
+  // A behaviour card (phase P5b) exports the rows it drew, like a follow-up card.
+  const behaviour = behaviourKind(node.instance?.source), followUpKind = chartKind(node.instance?.source) ?? behaviour;
   useEffect(() => {
     if (followUpKind) { setDownloads(node.finished ? null : [{id:'rows',label:'Download rows (CSV)'}]); return; }
     if (!session || node.finished || node.kind !== 'plot') { setDownloads(null); return; }
@@ -57,7 +60,7 @@ export function ExportTab({node,onStatus}:{node:Node;onStatus:(s:string)=>void})
       {noSvg && format === 'svg' && <p id={svgReasonId} className="export-reason">{noSvg}</p>}
     </section>
     {downloads && downloads.length > 0 && <DataFiles downloads={downloads} busy={busy} blocked={blocked} reasonId={reasonId}
-      onDownload={d => void run(async () => saveFile(followUpKind ? await chartCsv(handle.getSession(),node,handle.followUpView?.()?.selection.day) : await cardDownload(session, instance, d.id)), s.failDownload)}/>}
+      onDownload={d => void run(async () => saveFile(behaviour ? await behaviourCsv(handle!, node, behaviour) : followUpKind ? await chartCsv(handle.getSession(),node,handle.followUpView?.()?.selection.day) : await cardDownload(session, instance, d.id)), s.failDownload)}/>}
     <details className="inspector-more"><summary>{is.more}</summary>
       {live && <button type="button" onClick={() => void run(async () => {
         const gd=live as HTMLElement & {data?:unknown;layout?:unknown};

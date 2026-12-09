@@ -23,6 +23,9 @@ import { BoardNotice, decideSettings, noticeStrings } from './ui/entry/BoardNoti
 import { JoinCard } from './ui/entry/JoinCard';
 import { WaitingForLab } from './ui/entry/WaitingForLab';
 import { isLabPrepares, labPreparesError, projectRefusal, readableRefusal } from './api/labPrepares';
+import { BehaviourCheckScreen, BehaviourPrepareScreen } from './ui/entry/BehaviourScreens';
+import { isBehaviourSession } from './behaviour/session';
+import { behaviourFollowUp, behaviourSettings, datasetRoute } from './behaviour/shell';
 import { mountUpdateBar } from './ui/UpdateBar';
 import { liveMember, unpackCharts } from './followUpCharts/checkpoint';
 import { fromCanvasV1 } from './state/serialize';
@@ -39,8 +42,11 @@ type Failed = { kind: 'checkpoint' | 'dataset'; id: string };
 // `row`: the released dataset's order code and version, Prepare's title ("Prepare ORD041 · v1"); an upload has none.
 type Row = { orderCode: string; version: number };
 type Check = { name: 'check'; id: string; choices: PreparationChoices; row?: Row; settings: DatasetSettings; session: DatasetSession };
-// waiting: a client member whose client does not prepare, on a dataset the lab has not prepared (F1, 403 lab_prepares).
-type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'waiting'; id: string; row?: Row } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check;
+// waiting: a client member whose client does not prepare, on a dataset the lab has not prepared (F1, 403 lab_prepares);
+// `behaviour`: its released row is a behaviour dataset, whose screens never say "Lipidomic" (G7.3).
+type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'waiting'; id: string; row?: Row; behaviour?: boolean } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check
+  // A behaviour dataset (phase P5b): its read-only Prepare, then its quality check, on the session the API opened.
+  | { name: 'behaviour-prepare' | 'behaviour-check'; id: string; session: DatasetSession };
 // The dataset choices endpoint exposes the workbook's mapped metadata on joins and reopens as well as on Prepare.
 async function datasetChoices(id: string, signal: AbortSignal) {
   const result = await openDatasetSession(id, undefined, signal).catch(() => undefined);
@@ -91,6 +97,8 @@ function Boot() {
   useEffect(() => subscribeRole(() => setRoleSeen(n => n + 1)), []);
   // Who prepared the board ("Prepared by X"): the project's creator for a joiner, whose board loads behind the join card.
   const [preparedBy, setPreparedBy] = useState<string | undefined>(), [joining, setJoining] = useState<{ settings: DatasetSettings; by: string } | undefined>();
+  // Who prepared a behaviour board the lab handed over (CANDASTRA-5): named on the board, without the lipid settings card.
+  const [behaviourBy, setBehaviourBy] = useState<string | undefined>();
   // One way in for every session, from a checkpoint or a dataset: a v1 canvas becomes the live document before the shell mounts.
   function show(opened: Session) {
     const receipt = savedDataset(opened.dataset ?? opened.nexo?.dataset);
@@ -101,7 +109,8 @@ function Boot() {
     opened.canvas ??= { version: '1', libraryHidden: false, nodes: [] };
     // Follow-up cards come back from Nexo's member onto the canvas; the live member then holds no saved copy.
     if (opened.canvas.version === '1') {
-      opened.canvas = fromCanvasV1(unpackCharts(opened.canvas as import('./state/document').CanvasState,opened.nexo));
+      // A behaviour board reopens with behaviour cards only, a lipid board without any (G7.5: kinds never mix).
+      opened.canvas = fromCanvasV1(unpackCharts(opened.canvas as import('./state/document').CanvasState,opened.nexo,isBehaviourSession(opened) ? 'behaviour' : 'lipidomics'));
       opened.nexo = liveMember(opened.nexo);
     }
     setSession(opened);
@@ -159,7 +168,11 @@ function Boot() {
   }
   // Start's row for this dataset, for the bare link too (the 422 does not name it); none when the list cannot load.
   async function releasedRow(id: string): Promise<Row | undefined> {
-    try { const row = (await listDatasets()).find(r => r.adminDatasetId === id); return row && { orderCode: row.orderCode, version: row.version }; } catch { return undefined; }
+    return (await releasedEntry(id))?.row;
+  }
+  // The same row with whether it is a behaviour dataset (the waiting screen's top bar, G7.3).
+  async function releasedEntry(id: string): Promise<{ row: Row; behaviour: boolean } | undefined> {
+    try { const row = (await listDatasets()).find(r => r.adminDatasetId === id); return row && { row: { orderCode: row.orderCode, version: row.version }, behaviour: row.datasetKind === 'behaviour' }; } catch { return undefined; }
   }
   async function project(origin: Failed, opened: Session, signal: AbortSignal, settings?: DatasetSettings) {
     const base = import.meta.env.VITE_COLLAB_URL as string | undefined;
@@ -194,11 +207,34 @@ function Boot() {
     const url = new URL(location.href); url.searchParams.set(origin.kind, origin.id); url.searchParams.set('project', value.projectId);
     history.replaceState(null, '', url); initCollab(); return true;
   }
+  // A behaviour board always opens alone (G7.5): R refuses it in a shared project, so a link that still names one drops
+  // it before the canvas mounts; the board then never joins that project and keeps its own autosave.
+  function alone(url: URL) { url.searchParams.delete('project'); history.replaceState(null, '', url); initCollab(); }
+  // CANDASTRA-5 (decision G8.4): the lab's preparation reaches the client as on the lipid side, through the dataset's
+  // project in the client's workspace (the lipid first open's POST, settings in meta.origin.settings), which Start lists
+  // as prepared by the lab. A behaviour board never joins it (G7.5): this only registers it. A refusal (403 lab_prepares)
+  // or any other failure never blocks the board, which is already open alone.
+  async function registerBehaviour(id: string, opened: Session) {
+    const base = import.meta.env.VITE_COLLAB_URL as string | undefined;
+    if (!base || new URLSearchParams(location.search).get('collab') === '0') return;
+    try {
+      await fetch(projects(base).href, { method: 'POST', headers: { 'Content-Type': 'application/json', ...await adminHeaders(undefined, true) },
+        body: JSON.stringify({ origin: { kind: 'dataset', id }, workspace: opened.projectWorkspace ?? opened.workspace, settings: behaviourSettings(opened) }) });
+    } catch { /* the board stays open alone */ }
+  }
   async function open(id: string) {
     const attempt = begin({ kind: 'checkpoint', id }, s.opening);
     try {
       const opened = await openSession(id, attempt.controller.signal);
       if (!attempt.current()) return;
+      // A behaviour checkpoint (phase P5b) opens its board alone: R refuses it in a shared project (kind_not_supported),
+      // it has no lipid preparation or dataset update to look up, and its lenses come from the API's summary.
+      if (isBehaviourSession(opened)) {
+        const url = new URL(location.href); url.searchParams.set('checkpoint', id); alone(url);
+        setFollowUp(behaviourFollowUp(opened)); setPrepared(undefined); setStarter('none'); show(opened);
+        const name = datasetTitle(opened); if (name) document.title = name; setTitle(name);
+        return;
+      }
       const url = new URL(location.href), saved = savedDataset(opened.dataset ?? opened.nexo?.dataset);
       const lookup = saved && findDatasetUpdate(saved, url.searchParams.get('dataset'), attempt.controller.signal).catch(() => undefined);
       // A loose checkpoint can open on either release. Keep its original engine until the person chooses,
@@ -227,10 +263,12 @@ function Boot() {
   }
   // Without settings the API answers with the choices to ask (422): the Prepare screen. With them it opens the prepared session
   // (or takes the one Prepare already opened), creates the project on a first open and shows the board. Failures are thrown.
-  // `by`: a joiner's board, prepared by that person (the join card while it opens).
-  async function requestDataset(id: string, settings?: DatasetSettings, opened?: DatasetSession, by?: string, choices?: SampleMap) {
+  // `by`: a joiner's board, prepared by that person (the join card while it opens). `labPrepared`: the open goes through the
+  // dataset's project, which holds its preparation settings (a behaviour board opens it alone on the canvas, CANDASTRA-5).
+  async function requestDataset(id: string, settings?: DatasetSettings, opened?: DatasetSession, by?: string, choices?: SampleMap, labPrepared = false) {
     const attempt = begin({ kind: 'dataset', id }, settings && !opened ? d.preparing : d.opening);
-    setJoining(by && settings ? { settings, by } : undefined);
+    // A behaviour project keeps no lipid preparation (its settings are `{}`): no lipid join card with Team's facts.
+    setJoining(by && settings && Object.keys(settings).length ? { settings, by } : undefined);
     try {
       // An existing board does not depend on the released-only open (review U12, item 6): lab staff whose board's source
       // was retired open it on the project's shared session; a fresh load and a client member keep the refusal.
@@ -242,6 +280,23 @@ function Boot() {
         const { orderCode, version } = result.choices;
         setScreen({ name: 'prepare', id, choices: result.choices, ...(orderCode && version !== undefined && { row: { orderCode, version } }) });
         void releasedRow(id).then(row => { if (row && attempt.current()) setScreen(now => now.name === 'prepare' && now.id === id ? { ...now, row } : now); });
+        return;
+      }
+      // A behaviour session (phase P5b): its own Prepare and check first, then the board alone (no shared project: R
+      // refuses behaviour there), with the Day and Patient lenses from its summary. A lipid session goes on as before.
+      // The lab preparation handoff (CANDASTRA-5, G8.4): a project the lab prepared opens on the canvas, the lab having
+      // passed Prepare and check. Without one, a client member whose members do not prepare never gets here: the API
+      // refuses their preparation with lab/main's 403 lab_prepares, and the catch below waits for the lab (F1).
+      const route = datasetRoute(result.session, !!opened, { labPrepared });
+      if (route === 'behaviour-prepare') { setJoining(undefined); setScreen({ name: 'behaviour-prepare', id, session: result.session }); return; }
+      if (route === 'canvas') {
+        // A link that named a project before Prepare (one without settings) is never registered again, as a lipid join.
+        const url = new URL(location.href), named = url.searchParams.has('project');
+        alone(url); setStarter('none'); setFollowUp(behaviourFollowUp(result.session));
+        const name = datasetTitle(result.session); if (name) document.title = name; setTitle(name); setPrepared(undefined);
+        setBehaviourBy(labPrepared ? by ?? noticeStrings.theLab : undefined);
+        setJoining(undefined); setBoard(undefined); show(result.session);
+        if (opened && !labPrepared && !named) void registerBehaviour(id, result.session);
         return;
       }
       const design = validateSavedDesign(settings?.design), saved = validateSavedDesign(result.session.nexo?.design) ?? design;
@@ -278,16 +333,17 @@ function Boot() {
       if (collab()) void import('./collab/session').then(m => { following.current?.(); following.current = m.followSettings(next => { if (next) setPrepared(next); }); });
     } catch (e) {
       // W4e review ASTR4: when the sidecar could not say whether the lab prepared it, a transient error with Try again.
-      if (attempt.current()) { if (isLabPrepares(e)) { if (lookupFailed.current) throw new Error(w.unavailable); return waitForLab(id); } throw e; }
+      if (attempt.current()) { if (isLabPrepares(e)) { if (lookupFailed.current) throw new Error(w.unavailable); return waitForLab(id, (e as { datasetKind?: unknown }).datasetKind === 'behaviour'); } throw e; }
     }
     finally { attempt.done(); }
   }
-  // F1: Start's "Waiting for the lab" for this dataset, named by its released row once the list answers.
-  function waitForLab(id: string) {
-    setError(false); setJoining(undefined); setScreen({ name: 'waiting', id });
-    void releasedRow(id).then(row => { if (row) setScreen(now => now.name === 'waiting' && now.id === id ? { ...now, row } : now); });
+  // F1: Start's "Waiting for the lab" for this dataset, named by its released row once the list answers (a behaviour
+  // dataset's too: its API refuses the same preparation with the same 403 lab_prepares, which names its kind).
+  function waitForLab(id: string, behaviour = false) {
+    setError(false); setJoining(undefined); setScreen({ name: 'waiting', id, ...(behaviour && { behaviour: true }) });
+    void releasedEntry(id).then(entry => { if (entry) setScreen(now => now.name === 'waiting' && now.id === id ? { ...now, row: entry.row, ...(entry.behaviour && { behaviour: true }) } : now); });
   }
-  async function openDataset(id: string) { try { const project = await projectSettings(id); unprepared.current = !!project && !project.settings; await requestDataset(id, project?.settings, undefined, creatorName(project)); } catch (e) { fail(e); } }
+  async function openDataset(id: string) { try { const project = await projectSettings(id); unprepared.current = !!project && !project.settings; await requestDataset(id, project?.settings, undefined, creatorName(project), undefined, !!project?.settings); } catch (e) { fail(e); } }
   // "Open the Canvas": the decisions travel in the project's settings (C3); an exclusion was prepared again on the check
   // (CheckScreen rerun), whose session the board opens on.
   function openCanvas(check: Check, decisions: OutlierDecision[], session?: DatasetSession) {
@@ -324,7 +380,7 @@ function Boot() {
       url.searchParams.set(value.origin.kind, value.origin.id); url.searchParams.set('project', id); history.replaceState(null, '', url); initCollab();
       // W4e second review (ASTR4-E): whether this board still waits for its settings is this project's, not the last one's.
       unprepared.current = value.origin.kind === 'dataset' && !value.settings;
-      if (value.origin.kind === 'checkpoint') await open(value.origin.id); else await requestDataset(value.origin.id, value.settings, undefined, creatorName(value));
+      if (value.origin.kind === 'checkpoint') await open(value.origin.id); else await requestDataset(value.origin.id, value.settings, undefined, creatorName(value), undefined, !!value.settings);
     } catch (e) { fail(e); }
   }
   // Start's Prepare: the page's link becomes the dataset's, as Admin's link would be.
@@ -354,18 +410,25 @@ function Boot() {
   }
   const retry = () => failed ? failed.kind === 'checkpoint' ? open(failed.id) : openDataset(failed.id) : picker();
   useEffect(() => { const params = new URLSearchParams(location.search), id = params.get('checkpoint'), dataset = params.get('dataset'), shared = params.get('project'); if (id) void open(id); else if (dataset) void openDataset(dataset); else if (shared) void openProject(shared); else void picker(); }, []);
-  if (session) return <App session={session} datasetUpdate={datasetUpdate} followUp={followUp} title={title} starter={starter} notice={prepared && <BoardNotice settings={prepared} preparedBy={preparedBy ?? noticeStrings.theLab}
-    projectId={collab()?.project} canDecide={canDecide} save={collab() ? undefined : save}/>}/>;
+  if (session) return <App session={session} datasetUpdate={datasetUpdate} followUp={followUp} title={title} starter={starter} notice={prepared ? <BoardNotice settings={prepared} preparedBy={preparedBy ?? noticeStrings.theLab}
+    projectId={collab()?.project} canDecide={canDecide} save={collab() ? undefined : save}/>
+    : behaviourBy && isBehaviourSession(session) ? <span className="board-notice-by">{noticeStrings.title(behaviourBy)}</span> : undefined}/>;
   // The sign-in page is a whole page with its own bar (ENTRY-5).
   if (screen.name === 'signin') return <SignInScreen onSignedIn={() => void retry()} signedOutFrom={signedOutFrom()}/>;
-  const step = screen.name === 'prepare' || screen.name === 'check' ? 'review' : 'data';
-  return <div className="entry-page"><EntryBar step={step} account={adminDisplayName()} companion={screen.name === 'prepare' ? 'data' : screen.name === 'check' ? 'review' : 'start'}/>{
+  const step = screen.name === 'prepare' || screen.name === 'check' || screen.name === 'behaviour-prepare' || screen.name === 'behaviour-check' ? 'review' : 'data';
+  const behaviourStep = screen.name === 'behaviour-prepare' || screen.name === 'behaviour-check' || screen.name === 'waiting' && !!screen.behaviour;
+  return <div className="entry-page"><EntryBar step={step} account={adminDisplayName()} companion={screen.name === 'prepare' || screen.name === 'behaviour-prepare' ? 'data' : screen.name === 'check' || screen.name === 'behaviour-check' ? 'review' : 'start'}
+    diagnostics={!behaviourStep} behaviour={behaviourStep}/>{
     screen.name === 'start' ? <StartScreen view={knownAdminView()} onOpenProject={id => void openProject(id)} onPrepareDataset={prepareDataset} onImportCheckpoint={importCheckpoint}/>
     : screen.name === 'prepare' ? <PrepareScreen dataset={{ adminDatasetId: screen.id, ...screen.row }} choices={screen.choices} saved={screen.saved} onCancel={() => { setError(false); setScreen({ name: 'start' }); }}
         onPrepared={(settings, _sessionId, opened) => setScreen({ name: 'check', id: screen.id, choices: screen.choices, row: screen.row, settings, session: opened })}/>
     : screen.name === 'check' ? <CheckScreen sessionId={screen.session.sessionId} settings={screen.settings} adminDatasetId={screen.id} name={datasetTitle(screen.session)} onOpenCanvas={(decisions, session) => openCanvas(screen, decisions, session)}
         onBack={() => setScreen({ name: 'prepare', id: screen.id, choices: screen.choices, row: screen.row, saved: screen.settings })}/>
     : screen.name === 'waiting' ? <WaitingForLab name={screen.row && d.projectTitle(screen.row.orderCode, screen.row.version)} onStart={backToStart}/>
+    : screen.name === 'behaviour-prepare' ? <BehaviourPrepareScreen session={screen.session} onCancel={() => { setError(false); setScreen({ name: 'start' }); }}
+        onContinue={() => setScreen({ name: 'behaviour-check', id: screen.id, session: screen.session })}/>
+    : screen.name === 'behaviour-check' ? <BehaviourCheckScreen session={screen.session} onBack={() => setScreen({ name: 'behaviour-prepare', id: screen.id, session: screen.session })}
+        onOpenCanvas={() => void requestDataset(screen.id, undefined, screen.session).catch(fail)}/>
     : joining && !error ? <JoinCard settings={joining.settings} preparedBy={joining.by}/>
     : <div className="entry entry-art-matrix"><section className="picker"><h1>{s.app}</h1><p role={error ? 'alert' : 'status'}>{message}</p>
         {(error || stalled) && failed && <button onClick={() => void retry()}>{s.tryAgain}</button>}{(error || stalled) && <button onClick={() => void picker()}>{s.choose}</button>}</section></div>

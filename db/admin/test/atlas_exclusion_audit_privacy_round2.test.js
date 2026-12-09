@@ -208,15 +208,18 @@ describe('ASTR12: the whole rollback puts back the private writer; applying W3 a
 
 describe('ASTR14: applying 0076 or 0077 again never moves the revision', () => {
   test('same rows, same revision, same number of log entries; a write still moves it', async () => {
-    db = await freshDb();
+    // W3's own files (0078, behaviour datasets, recreates atlas_expectations with the key conditions: replaying 0076
+    // before it changes that code on the way; 0078's own replay is in behaviour_dataset.test.js).
+    db = await freshDb({ before: '0078' });
+    await seedAll(db);
     await as(db, U.operator);
     const tube = await receive('P-87', 1);
     await exclude5(tube.visit_id, 'other', 'Synthetic note for the Atlas', true);
     const logCount = async () => { await as(db, null); return (await one('SELECT count(*)::int AS n FROM admin.atlas_registry_revision_log')).n; };
     const start = await registry();
     const startLog = await logCount();
-    await applyMigrations(db, '0076');
-    await applyMigrations(db, '0077');
+    await applyMigrations(db, '0076', '0078');
+    await applyMigrations(db, '0077', '0078');
     const after = await registry();
     expect(after).toEqual(start);
     expect(await logCount()).toBe(startLog);
@@ -226,7 +229,7 @@ describe('ASTR14: applying 0076 or 0077 again never moves the revision', () => {
     expect(moved.revision).toBeGreaterThan(start.revision);
     expect(await logCount()).toBe(startLog + 1);
     // Applied again after that write: still nothing moves.
-    await applyMigrations(db, '0076');
+    await applyMigrations(db, '0076', '0078');
     expect(await registry()).toEqual(moved);
     expect(await logCount()).toBe(startLog + 1);
     // The owner by hand, or a migration that does not recreate the function: never skipped.

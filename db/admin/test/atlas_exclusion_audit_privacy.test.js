@@ -20,6 +20,8 @@ const include = (visit, note) => one('SELECT admin.set_visit_atlas_exclusion($1,
 const registry = async () => { await as(db, null); return (await one('SELECT admin.atlas_expectations() AS registry')).registry; };
 const rowOf = (answer, token) => answer.rows.find(row => row.token === token);
 const ROW_KEYS = ['admin_exclusion', 'issue', 'label', 'reason', 'received_on', 'state', 'token'];
+// Every migration applied: 0078 (behaviour datasets, contract 1.7) adds the key conditions on top of W3's rows.
+const FULL_ROW_KEYS = [...ROW_KEYS, 'conditions'].sort();
 // The Atlas's own check of excluded_at (readAdminExclusion in its app/lib/core/registry.ts).
 const ATLAS_ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
 const markTime = async (visit, seq) => { await as(db, null); return (await one('SELECT created_at FROM admin.visit_atlas_exclusion WHERE visit_id = $1 AND seq = $2', [visit, seq])).created_at; };
@@ -34,14 +36,14 @@ describe('risk 5: the exclusion reaches the Atlas as a warning', () => {
     const tube = await receive('P-61', 2);
     const plain = await receive('P-62', 1);
     let answer = await registry();
-    for (const row of answer.rows) expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
+    for (const row of answer.rows) expect(Object.keys(row).sort()).toEqual(FULL_ROW_KEYS);
     expect(rowOf(answer, tube.tube_token)).toMatchObject({ state: 'expected', reason: null, admin_exclusion: null });
 
     await as(db, U.operator);
     await excludeForAtlas(tube.visit_id, 'sample_not_usable', 'Clotted on arrival, no cells');
     answer = await registry();
     const row = rowOf(answer, tube.tube_token);
-    expect(Object.keys(row).sort()).toEqual(ROW_KEYS);
+    expect(Object.keys(row).sort()).toEqual(FULL_ROW_KEYS);
     expect(row).toMatchObject({ state: 'expected', reason: null });
     expect(Object.keys(row.admin_exclusion).sort()).toEqual(['excluded_at', 'note', 'reason']);
     expect(row.admin_exclusion).toMatchObject({ reason: 'sample_not_usable', note: 'Clotted on arrival, no cells' });
@@ -111,7 +113,7 @@ describe('risk 5: the exclusion reaches the Atlas as a warning', () => {
     const before = await registry();
     expect(before.count).toBeGreaterThanOrEqual(2);
     await as(db, null);
-    await applyMigrations(db, '0075');
+    await applyMigrations(db, '0075', '0078'); // W3's files only (0078 adds conditions and moves the revision on its own)
     const after = await registry();
     expect(after.count).toBe(before.count);
     expect(after.revision).toBeGreaterThan(before.revision);
@@ -121,7 +123,7 @@ describe('risk 5: the exclusion reaches the Atlas as a warning', () => {
     expect(rowOf(after, excluded.tube_token).admin_exclusion).toMatchObject({ reason: 'wrong_tube_or_label', note: null });
     expect(rowOf(after, plain.tube_token).admin_exclusion).toBeNull();
     // Running it twice is harmless.
-    await applyMigrations(db, '0075');
+    await applyMigrations(db, '0075', '0078');
     expect((await registry()).rows).toEqual(after.rows);
   });
 
@@ -131,7 +133,7 @@ describe('risk 5: the exclusion reaches the Atlas as a warning', () => {
     await as(db, U.operator);
     await receive('P-67', 2);
     const before = await registry();
-    await applyMigrations(db, '0075');
+    await applyMigrations(db, '0075', '0078'); // W3's files only (0078 adds conditions and moves the revision on its own)
     expect((await registry()).revision).toBe(before.revision);
   });
 

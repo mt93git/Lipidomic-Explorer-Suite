@@ -293,6 +293,16 @@ test('atlas_expectations() is identical before and after 0061 on existing data, 
   await applyMigrations(db, '0061', '0075');
   expect((await one('SELECT admin.atlas_expectations() AS r')).r).toEqual(before);
   expect((await db.query('SELECT id, code, archived_at FROM admin.patient ORDER BY id')).rows).toEqual(people);
+  // 0075 to 0077 add admin_exclusion to every row (null here: no tube is excluded).
+  await applyMigrations(db, '0075', '0078');
+  const excluded = (await one('SELECT admin.atlas_expectations() AS r')).r;
+  expect(excluded.rows.map((row) => row.admin_exclusion)).toEqual(before.rows.map(() => null));
+  // 0078 (F2) adds only the key conditions to each row ([] here: no visit has registered conditions), and advances the
+  // revision once as it installs the projection (G5.7).
+  await applyMigrations(db, '0078');
+  const after = (await one('SELECT admin.atlas_expectations() AS r')).r;
+  expect(BigInt(after.revision)).toBeGreaterThan(BigInt(excluded.revision));
+  expect({ ...after, revision: excluded.revision }).toEqual({ ...excluded, rows: excluded.rows.map((row) => ({ ...row, conditions: [] })) });
 });
 
 test('finding 9: the comment RPC refuses a seven-digit run split by a control character, as the browser does', async () => {

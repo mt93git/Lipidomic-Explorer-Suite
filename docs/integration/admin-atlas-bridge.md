@@ -157,3 +157,116 @@ Done when, in `frontends/admin`: `npx tsc --noEmit` and `npx vitest run` pass (p
 ## For both
 Commit on your branch with a message `type(area): what changed`; add files one by one. Do not push, do not open a
 pull request, do not touch staging or production. Synthetic data only: no real patient, client, person, host or path.
+
+## v1.7 behaviour (number provisional)
+Status: P0 final fix (2026-12-08), the Admin side of the behaviour amendment, contract **1.7** on both sides (1.8 if
+another bridge change lands first). Everything above stays in force: points 1 to 6, the limits, `tube_status` and `meta`
+column for column, and today's reader (`frontends/admin/src/lib/data/atlas-status.ts`), which selects only
+`meta.written_at`, `meta.registry_read_at` and the `tube_status` columns (`:41-46`) and therefore does not change.
+Who uses it: the behaviour build of phase P3 (`docs/integration/behaviour-admin.md`), which writes the workbook of
+`docs/integration/behaviour-dataset.md`.
+
+**One source of truth (P0-ANSWERS F1).** The Atlas contract 1.7 alone defines both bridge files: ATLAS
+`projects/behaviour-atlas/followup/proposals/sample-registry/CONTRACT-1.7-behaviour.md`, copied for review in this
+repository as `docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md` ("Atlas" below, with its section
+numbers). Every table, column, type, check constraint, reason code, failure code and value format is there and nowhere
+here: the value formats in Atlas 2.0, the four new tables of `registry_status.sqlite` in Atlas 2.1 to 2.4, the second
+file `behaviour_export.sqlite` in Atlas 3.2 to 3.6, the 29 reason codes in Atlas 1.6, the six failure codes in the
+`behaviour_meta` DDL of Atlas 2.1, and what does not exist on the bridge in Atlas 2.0 ("What does not exist on the
+bridge"). If this section and the Atlas contract ever disagree on a name, a type or a code, the Atlas contract wins and
+this section is corrected. What follows are only the Admin's reading rules.
+
+### Admin to Atlas: the `conditions` key (P0-ANSWERS F2)
+- Each row of `admin.atlas_expectations()` (today's form `db/admin/migrations/0064_legacy_donor_atlas_label.sql:184-203`)
+  gains the seventh key `conditions` with the content of Atlas 1.3.1: the visit's `admin.visit_condition.conditions`
+  (`db/admin/migrations/0065_visit_conditions.sql:15-23`) in stored order, `[]` when the visit has none. The Atlas uses
+  it as the per-visit allow-list of Atlas 1.3 (`condition_not_registered`).
+- The transaction that writes a visit's conditions (`admin.set_visit_conditions`, `0065:32`) must also advance
+  `admin.atlas_registry_revision` (point 4), in the same release as the key, so that equal revisions keep carrying the
+  same answer (Atlas 1.3.1, "Revision").
+- **Gate.** That release reaches production only after gbarcia/behaviour-atlas#6 is deployed in both Atlas trees (Atlas
+  5, step 0; `docs/integration/nexo-behaviour/P0-ANSWERS.md:141-146`). Before it, only `Control` crosses, which is safe.
+  If the Atlas must ever roll back to a tree without #6, the key is withdrawn first (Atlas 5, step 0; failure F17 of
+  Atlas 8).
+
+### Atlas to Admin: reading rules
+- **A1. Files.** As Atlas R1. Today's status reader stays as it is; the behaviour reader is new server-only code of P3
+  (for example `frontends/admin/src/lib/data/atlas-behaviour.ts`) that opens `registry_status.sqlite` and
+  `behaviour_export.sqlite` read-only, once per build, and closes them. It never writes either file and never opens the
+  Atlas database.
+- **A2. Absent or failed behaviour.** As Atlas R4: no `behaviour_meta` table, or a `failure` code, blocks every
+  behaviour build with the Atlas's message for it; the status screens keep working.
+- **A3. Build preconditions.** A build reads the pair only when Atlas R3 (freshness, through the existing predicate,
+  `frontends/admin/src/lib/atlas-status.ts:17-51`) and every item of Atlas R5 hold (one `behaviour_meta` row with
+  `failure` NULL; the export's `application_id`; equal `publication_id` and `atlas_version`; completeness of transitions
+  and cells for every row used; the 2.0 format of every value read, re-checked by the reader against Atlas 2.0, since a
+  file can be written by another program; `background_status` agreeing with the background rows). The two `written_at`
+  must also be equal (Atlas 4.5); the pair is decided by `publication_id` only. Otherwise "Behaviour export not ready;
+  try again in a few minutes", nothing is built.
+- **A4. Registry freshness (decision 6; Atlas R14).** The status file's and the export's `registry_revision` are equal,
+  not NULL, and at least `admin.atlas_registry_revision.revision` read in the build's own snapshot. This is a
+  **build-time gate only**: publishing and signing never compare revisions (`behaviour-admin.md` section 4, F9).
+- **A5. Token and issue.** As Atlas R2: a row is used only when its token is the visit's `tube_token` and its issue the
+  visit's `tube_issue`, ignoring case (as `frontends/admin/src/lib/data/atlas-status.ts:35`, `:49`), and only for visits
+  the build includes (`behaviour-admin.md` section 3). Rows of a token whose issue is not the visit's are ignored and
+  counted: the visit is then a draw with nothing exported (`behaviour-dataset.md` section 3.2). A behaviour row whose
+  issue differs from its `behaviour_token` row or from `tube_status` for the same token means a corrupt pair: the whole
+  build is blocked (Atlas R2, last sentence; NEON3-13). A token no visit holds is ignored and counted (Atlas R6).
+- **A6. Whole draws and partial draws.** A draw is refused whole only when its `behaviour_token.status` is `withheld`
+  (Atlas 2.3), never because a `behaviour_loss` row exists: an `exported` token keeps every `tube_behaviour` row it has
+  even when another of its conditions was lost (Atlas 2.0, "What does not exist on the bridge"; ASTRA3-14). `nothing`
+  with `conditions_filmed = 0` is "no behaviour yet"; `nothing` with `conditions_filmed >= 1` lost every filmed
+  condition and carries its reasons (Atlas R13).
+- **A7. Groups.** As Atlas R10: the group of an `exported` token is its `behaviour_token.group_label`, checked for exact
+  membership in the seven labels of Atlas 1.5; any other value blocks the build. The Admin keeps no group status of its
+  own: a mixed group is the `groups_mixed` reason (Atlas 2.0), and `Diagnosis pending` may also come from
+  `group_not_rule_derived`, `group_not_in_contract` or the diagnosis rule itself. Never mapped to the Admin's clinical
+  workbook (decision 6).
+- **A8. Losses (decision 20).** The build checks, for every token it uses, the identities of Atlas 1.6 as Atlas R13
+  states them; a failed identity blocks the build. Every `behaviour_loss` code and both counts of a used token reach
+  the workbook's Draws sheet unchanged (`behaviour-dataset.md` section 3.2, F4). Missing transitions and empty minutes
+  are never filled.
+- **A9. Conditions.** A crossing condition is `Control` or a condition registered for that visit (F2). The build
+  blocks a row whose condition is not exactly one of the visit's registered conditions, and runs the Admin's own guards
+  on it (`behaviour-dataset.md` section 6) as defence in depth; a failure blocks the build and the message names the
+  visit and the check, never the text.
+- **A10. Values copied, values mapped.** The workbook copies the Atlas values unchanged (counts, coordinates, measures,
+  `seq`, `atlas_version`, `publication_id`, `written_at`, `min_cells`, `window_frames`, `measure_units`,
+  `background_status`) and maps exactly two encodings: `smoothing` 0 / 1 becomes the text `off` / `on`, and the JSON
+  array `missing_measures` becomes a comma-separated text (empty for `[]`). `registry_revision` goes on the Admin's
+  version row, never into the workbook. The table of `behaviour-dataset.md` section 3.1 is the mapping; no value is
+  clamped, rounded again or cleared to fit (ASTRA3-7).
+- **A11. Withdrawn visits and changes after release.** As Atlas R7 and R8: rows of a withdrawn visit still arrive and
+  are left out of new versions; a released version is never edited, and later differences are reported per opaque draw
+  id (`behaviour-admin.md` section 7).
+- **A12. Messages.** Every build message names the visit (for the lab) and a check code, never a condition text, a token
+  in a client view, a path or an Atlas message.
+
+### Rollout and rollback on the Admin side
+Nothing of the Admin has to change before the Atlas writes the second file: the status screens read the same columns as
+before (`frontends/admin/src/lib/data/atlas-status.ts:41-46`). If the Atlas goes back to a writer without the export,
+behaviour builds are blocked (A2, A3) while every status screen keeps working. The `conditions` key follows its gate
+above.
+
+### Round 3 BLOCKING findings
+Each LES-side BLOCKING finding of `docs/integration/nexo-behaviour/reviews/round3/INDEX.md` and where it is now settled.
+"Atlas n" is a section of the Atlas contract 1.7.
+
+| Finding | Settled in |
+|---|---|
+| NEON3-1 | Atlas 2.0 (`publication_id` 32 lower-case hex) is the only definition; A10 copies it; `behaviour-dataset.md` 3.1 and `behaviour-admin.md` 2 type it as text of that shape. |
+| NEON3-2 | The restated schema is removed (F1): tables, columns and codes are Atlas 2.0 to 2.4 and 1.6; A6 (status decides whole-draw refusal), A7 (no group status), A8 (per-token losses to the Draws sheet). |
+| NEON3-3 | The restated export `meta` is removed; A10 names the only two mappings (`smoothing`, `missing_measures`); `registry_revision` in A4. |
+| NEON3-4 | A3 (Atlas R5 checks `background_status` against the rows); A10 copies it to Provenance; `behaviour-dataset.md` 3.1 and 3.7 say what Nexo does. |
+| NEON3-5, NEON3-6 | Atlas 1.3 and 1.3.1 (allow-list, guards on every part); the `conditions` key and its gate above; A9. |
+| NEON3-7, ASTRA3-7 | Atlas 2.0 and the 3.2 DDL (bounds, both coordinates or neither); A10 (copied, never clamped or cleared). |
+| NEON3-8, NEON3-9, ASTRA3-1, ASTRA3-2, ASTRA3-3 | A4 (the registry revision is a build-time gate only); `behaviour-admin.md` 3 and 4 (F9). |
+| ASTRA3-4 | A6 and A8; `behaviour-dataset.md` 3.2 (Draws). |
+| ASTRA3-5 | Atlas 3.3 (window settings per token); `behaviour-dataset.md` 3.1 and 3.5. |
+| ASTRA3-6 | `tests/fixtures/behaviour-dataset-v1/` (F10); `behaviour-dataset.md` 13. |
+
+IMPLEMENTATION findings of this document, settled here: ASTRA3-14 (A6, A7), ASTRA3-15 (A3: `application_id` and both
+registry revisions; A10; no per-row `atlas_version`), NEON3-13 (A5, A7: a corrupt pair or an unknown group blocks the
+build). Left for phase P3:
+- ASTRA3-19: the build's snapshot must tell a token of another study or client (ignored silently) from a token no visit
+  holds (counted, A5); for example by adding the set of all issued tokens, without their visits, to the snapshot.

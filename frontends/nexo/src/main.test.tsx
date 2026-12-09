@@ -877,3 +877,170 @@ test('ASTR16: a link whose project belongs to another dataset neither takes its 
   expect(new URL(location.href).searchParams.has('project')).toBe(false);
   expect(edge.fetch.mock.calls.some(([url]) => String(url).includes('dataset=synthetic-dataset'))).toBe(true);
 });
+
+// Decision G1: a dataset of another kind (behaviour) is refused by the API with 422 kind_not_supported. The open screen shows
+// the plain sentence with no board, no Prepare and no project, also for lab staff on an existing board. The open answers
+// with the API's own 422 body, read by the real datasetSession.ts (not an Error made here), so the screen depends on it.
+for (const search of ['?dataset=synthetic-dataset', '?project=0a000000-0000-4000-8000-000000000021']) {
+  test(`a dataset of another kind shows the plain message and opens nothing (${search})`, async () => {
+    const { datasetStrings } = await import('./ui/strings');
+    page(search);
+    edge.fetch.mockImplementation(async () => search.startsWith('?dataset')
+      ? new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 })
+      : new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000021', workspace: 'nexo-client-synthetic',
+        origin: { kind: 'dataset', id: 'synthetic-dataset' }, settings: prepared }), { status: 200 }));
+    const { interpretDatasetResponse } = await vi.importActual<typeof import('./api/datasetSession')>('./api/datasetSession');
+    edge.openDatasetSession.mockImplementation(async () => interpretDatasetResponse(422,
+      { error: 'unprocessable', reason: 'kind_not_supported', message: 'Synthetic API sentence, not shown.' }));
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    await vi.waitFor(() => expect(view().some(e => e.props?.role === 'alert')).toBe(true));
+    expect(view().find(e => e.props?.role === 'alert')!.props.children).toBe(datasetStrings.kindNotSupported);
+    expect(shown(screens.App)).toBeUndefined();
+    expect(shown(screens.PrepareScreen)).toBeUndefined();
+    expect(edge.openShared).not.toHaveBeenCalled();
+    expect(posts()).toEqual([]);
+  });
+}
+
+// P5b review fix (P5BSOL-6, decision G7.5): a behaviour board always opens alone. A checkpoint or dataset link that
+// still names a shared project drops it before the canvas mounts, so the board never joins a project R refuses and
+// keeps its own autosave.
+for (const search of ['?checkpoint=synthetic-behaviour-cp&project=0a000000-0000-4000-8000-000000000031',
+  '?dataset=synthetic-behaviour&project=0a000000-0000-4000-8000-000000000031']) {
+  test(`a behaviour board opens alone, without the link's shared project (${search.split('=')[0]})`, async () => {
+    page(search);
+    edge.fetch.mockImplementation(async () => new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000031', workspace: 'nexo-client-synthetic',
+      origin: { kind: 'dataset', id: 'synthetic-behaviour' } }), { status: 200 }));
+    const behaviour = { sessionId: 'synthetic-behaviour-session', datasetKind: 'behaviour', canvas: { version: '2', nodes: [] },
+      dataset: { adminDatasetId: 'synthetic-behaviour', orderCode: 'STD900', version: 1, datasetKind: 'behaviour' } };
+    edge.openSession.mockResolvedValue(structuredClone(behaviour));
+    edge.openDatasetSession.mockResolvedValue({ status: 'ready', session: structuredClone(behaviour) });
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    const { collab } = await import('./collab/mode');
+    if (search.startsWith('?dataset')) {
+      // The dataset opens on its own Prepare and check first; going on from the check shows the board.
+      await vi.waitFor(() => expect(view().some(e => typeof e.props?.onContinue === 'function')).toBe(true));
+      view().find(e => typeof e.props?.onContinue === 'function')!.props.onContinue();
+      view().find(e => typeof e.props?.onOpenCanvas === 'function')!.props.onOpenCanvas();
+    }
+    await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe(behaviour.sessionId));
+    expect(new URL(location.href).searchParams.has('project')).toBe(false);
+    expect(collab()).toBeNull();
+    expect(posts()).toEqual([]);
+  });
+}
+
+// CANDASTRA-5 (decision G8.4): the lab's preparation hands a behaviour board to a client as on the lipid side, through
+// the dataset's project in the client's workspace, but the board always opens alone (G7.5: R refuses a shared one).
+const behaviourSession = (extra: object = {}) => ({ sessionId: 'synthetic-behaviour-session', datasetKind: 'behaviour', workspace: 'nexo-lab',
+  projectWorkspace: 'nexo-client-synthetic', settings: {}, canvas: { version: '2', nodes: [] },
+  dataset: { adminDatasetId: 'synthetic-behaviour', orderCode: 'STD900', version: 1, datasetKind: 'behaviour' }, ...extra });
+const behaviourPrepare = () => view().find(e => typeof e.props?.onContinue === 'function');
+const behaviourWaiting = () => view().find(e => typeof e.props?.onStart === 'function');
+const labProject = { projectId: '0a000000-0000-4000-8000-000000000041', workspace: 'nexo-client-synthetic', origin: { kind: 'dataset', id: 'synthetic-behaviour' },
+  settings: {}, createdBy: { displayName: 'Synthetic Lab Person' } };
+const said = (node: unknown): string => !node || typeof node !== 'object' ? typeof node === 'string' ? node : ''
+  : Array.isArray(node) ? node.map(said).join(' ') : said((node as { props?: { children?: unknown } }).props?.children);
+
+for (const answer of [{ status: 201, body: { projectId: '0a000000-0000-4000-8000-000000000040' } }, { status: 403, body: { error: 'lab_prepares' } }]) {
+  test(`a behaviour board reaching the canvas after Prepare and check registers its project without joining it (sidecar ${answer.status})`, async () => {
+    page('?dataset=synthetic-behaviour');
+    edge.fetch.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === 'POST'
+      ? new Response(JSON.stringify(answer.body), { status: answer.status }) : new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+    edge.openDatasetSession.mockResolvedValue({ status: 'ready', session: behaviourSession() });
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    const { collab } = await import('./collab/mode');
+    await vi.waitFor(() => expect(behaviourPrepare()).toBeDefined());
+    expect(posts()).toEqual([]);
+    behaviourPrepare()!.props.onContinue();
+    view().find(e => typeof e.props?.onOpenCanvas === 'function')!.props.onOpenCanvas();
+    await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe('synthetic-behaviour-session'));
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(created({ origin: { kind: 'dataset', id: 'synthetic-behaviour' }, workspace: 'nexo-client-synthetic', settings: {} })?.[0]).toBe('https://synthetic.invalid/collab/projects');
+    // Alone: no project in the link, no shared session, the board shown whatever the sidecar said.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(new URL(location.href).searchParams.has('project')).toBe(false);
+    expect(collab()).toBeNull();
+    expect(shown(screens.App)).toBeDefined();
+  });
+}
+
+test('a behaviour board registers no project without the sidecar or with collab=0', async () => {
+  page('?dataset=synthetic-behaviour&collab=0');
+  edge.openDatasetSession.mockResolvedValue({ status: 'ready', session: behaviourSession() });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(behaviourPrepare()).toBeDefined());
+  behaviourPrepare()!.props.onContinue();
+  view().find(e => typeof e.props?.onOpenCanvas === 'function')!.props.onOpenCanvas();
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(edge.fetch).not.toHaveBeenCalled();
+});
+
+for (const search of ['?project=0a000000-0000-4000-8000-000000000041', '?dataset=synthetic-behaviour']) {
+  test(`a lab-prepared behaviour project opens alone, straight to the canvas, naming who prepared it (${search.split('=')[0]})`, async () => {
+    page(search);
+    edge.view = 'client';
+    edge.fetch.mockImplementation(async () => new Response(JSON.stringify(labProject), { status: 200 }));
+    // The client's members do not prepare: the lab's board opens all the same (no dead end).
+    let answer: (value: unknown) => void = () => {};
+    edge.openDatasetSession.mockImplementation(() => new Promise(resolve => { answer = resolve; }));
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    const { collab } = await import('./collab/mode');
+    // While it opens: no lipid join card (its preparation facts are Team's), only the opening card.
+    await vi.waitFor(() => expect(edge.openDatasetSession).toHaveBeenCalled());
+    expect(shown(screens.JoinCard)).toBeUndefined();
+    answer({ status: 'ready', session: behaviourSession({ membersPrepare: false }) });
+    await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe('synthetic-behaviour-session'));
+    expect(edge.openDatasetSession).toHaveBeenCalledWith('synthetic-behaviour', {}, expect.any(AbortSignal));
+    expect(behaviourPrepare()).toBeUndefined();
+    expect(new URL(location.href).searchParams.get('dataset')).toBe('synthetic-behaviour');
+    expect(new URL(location.href).searchParams.has('project')).toBe(false);
+    expect(collab()).toBeNull();
+    expect(said(shown(screens.App)!.props.notice)).toContain('Prepared by Synthetic Lab Person');
+    // No lipid preparation card on the board.
+    expect(shown(screens.BoardNotice)).toBeUndefined();
+    expect(posts()).toEqual([]);
+  });
+}
+
+// Rule of the lab/main merge (one mechanism for "a client member whose client does not prepare"): the API refuses their
+// preparation of a behaviour dataset with lab/main's 403 lab_prepares (F1), and Nexo shows lab/main's "Waiting for the
+// lab" (WaitingForLab), named by its released row; the top bar keeps the behaviour name (G7.3, never "Lipidomic").
+test('a client member whose client does not prepare waits for the lab on a behaviour dataset with no project', async () => {
+  page('?dataset=synthetic-behaviour');
+  edge.view = 'client';
+  edge.fetch.mockImplementation(async () => new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+  edge.listDatasets.mockResolvedValue([{ adminDatasetId: 'synthetic-behaviour', orderCode: 'STD900', version: 1, clientId: 'c', clientName: 'Synthetic client',
+    releasedAt: '2026-12-01T00:00:00Z', membersPrepare: false, datasetKind: 'behaviour' }]);
+  edge.openDatasetSession.mockRejectedValue(Object.assign(labPrepares(), { datasetKind: 'behaviour' }));
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.WaitingForLab)).toBeDefined());
+  // The top bar says the behaviour name from the refusal itself, before the released row names the dataset.
+  expect(view().find(e => (e.type as { name?: string }).name === 'EntryBar')!.props).toMatchObject({ behaviour: true, diagnostics: false });
+  await vi.waitFor(() => expect(shown(screens.WaitingForLab)?.props.name).toBe('STD900 · v1'));
+  await vi.waitFor(() => expect(view().find(e => (e.type as { name?: string }).name === 'EntryBar')!.props).toMatchObject({ behaviour: true, diagnostics: false }));
+  expect(edge.openDatasetSession).toHaveBeenCalledWith('synthetic-behaviour', undefined, expect.any(AbortSignal));
+  expect(behaviourPrepare()).toBeUndefined();
+  expect(shown(screens.App)).toBeUndefined();
+  expect(posts()).toEqual([]);
+  shown(screens.WaitingForLab)!.props.onStart();
+  await vi.waitFor(() => expect(shown(screens.StartScreen)).toBeDefined());
+});
+
+test('a client member who prepares keeps the behaviour Prepare', async () => {
+  page('?dataset=synthetic-behaviour');
+  edge.view = 'client';
+  edge.fetch.mockImplementation(async () => new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+  edge.openDatasetSession.mockResolvedValue({ status: 'ready', session: behaviourSession({ membersPrepare: true }) });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(behaviourPrepare()).toBeDefined());
+  expect(behaviourWaiting()).toBeUndefined();
+});

@@ -71,3 +71,30 @@ describe('boardCamera (Fit and the opening view)', () => {
     expect(cam.x + b.x * cam.scale).toBeCloseTo(M * cam.scale, 6); expect(cam.y + b.y * cam.scale).toBeCloseTo(M * cam.scale, 6);
   });
 });
+
+// P5b review fix (P5BNEON-7, decision G7.7): on a phone a behaviour board opens at a readable zoom from its first card,
+// not at ~30 % from the board's corner: its smallest text (10 px, behaviourCharts/style.ts MIN_FONT) shows at 11 px.
+describe('behaviourCamera (a behaviour board on a phone)', () => {
+  it('opens at a zoom that draws 10 px text at 11 px or more, with the first card at the top left', async () => {
+    const { behaviourCamera, READABLE_PX } = await import('./overview');
+    const { MIN_FONT } = await import('../behaviourCharts/style');
+    const b = { x: 520, y: 200, width: 440, height: 440 }, phone = { width: 334, height: 700 };
+    expect(boardCamera(phone, b).scale * MIN_FONT).toBeLessThan(READABLE_PX);
+    const cam = behaviourCamera(phone, b, true);
+    expect(cam.scale * MIN_FONT).toBeGreaterThanOrEqual(READABLE_PX);
+    const left = cam.x + b.x * cam.scale, top = cam.y + b.y * cam.scale;
+    expect(left).toBeGreaterThanOrEqual(0); expect(left).toBeLessThanOrEqual(16);
+    expect(top).toBeGreaterThanOrEqual(0); expect(top).toBeLessThanOrEqual(16);
+  });
+  it('starts from the card nearest the board’s top left corner, not from an empty corner', async () => {
+    const { behaviourCamera } = await import('./overview');
+    const cards = [{ x: 852, y: 261, width: 440, height: 380 }, { x: 212, y: 414, width: 440, height: 440 }, { x: 72, y: 894, width: 440, height: 440 }];
+    const x = 72, y = 261, b = { x, y, width: 1292 - x, height: 1334 - y }, cam = behaviourCamera({ width: 334, height: 700 }, b, true, cards);
+    expect([cam.x + 212 * cam.scale, cam.y + 414 * cam.scale].map(Math.round)).toEqual([12, 12]);
+  });
+  it('keeps the board fit on a wider screen, as a lipid board has it', async () => {
+    const { behaviourCamera } = await import('./overview');
+    const b = { x: 520, y: 200, width: 440, height: 440 };
+    expect(behaviourCamera(view, b, false)).toEqual(boardCamera(view, b));
+  });
+});
