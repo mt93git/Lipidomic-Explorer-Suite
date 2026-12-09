@@ -60,7 +60,11 @@ In every sheet:
 - One record per row from row 2, no blank row between records, nothing below the last record.
 - A cell is a **number** (an xlsx numeric cell), a **text** (shared or inline string) or **empty** (no cell). Dates,
   booleans, formulas, rich text and error cells are never written and a reader refuses them. "Integer" means a numeric
-  cell holding a whole number (never the text `"12"`); an on/off value is the text `on` or `off`.
+  cell holding a whole number (never the text `"12"`); an on/off value is the text `on` or `off`. No integer, count or
+  total exceeds 9,007,199,254,740,991 (2^53 - 1), so every reader can serialise it exactly; a larger value is refused
+  with its column's code.
+- A workbook with no Samples row is valid (for example every draw withheld); publishing one is a separate rule of the
+  Admin (behaviour-admin.md), not part of this format.
 - Text is UTF-8, trimmed and never empty (an absent value is an empty cell).
 
 ## 3. Sheets

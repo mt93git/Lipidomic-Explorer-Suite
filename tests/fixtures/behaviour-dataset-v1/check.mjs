@@ -259,7 +259,7 @@ for (const [, list] of drawsOfPatient) {
 
 // ================================================================== 3.3 Samples
 const samples = data.Samples.slice(1).map((row, i) => ({ r: i + 2, ...Object.fromEntries(HEADERS.Samples.map((h, c) => [h, row[c]])) }));
-if (!samples.length) fail("empty", "Samples has no row");
+// A workbook with no Samples row is valid (section 2; P4 round 2): publishing one is an Admin rule, not a format rule.
 if (samples.length > MAX_SAMPLES) fail("size", `more than ${MAX_SAMPLES} samples`);
 const byId = new Map(), rowsOfDraw = new Map();
 const S = (check, s, column) => fail(check, at("Samples", s.r, column));
