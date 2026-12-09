@@ -391,6 +391,8 @@ test('a kind_not_supported answered during a timer renewal stays the board statu
   await engine.connect(doc, 'b', allowed); // after everyone left, R is asked again (here it opens)
   assert.equal(meta.get('engineStatus'), 'ready');
   assert.equal(meta.get('session').id, 'generation.3');
+  // P4R2ASTRA-23: the recovered board keeps no earlier refusal's reason.
+  assert.equal(meta.get('engineReason') ?? null, null);
 });
 test('another 422 keeps the generic failure and the board is not marked unsupported', async t => {
   const { r, doc, engine } = await setup(t, { adminDatasetId: 'synthetic-dataset' });

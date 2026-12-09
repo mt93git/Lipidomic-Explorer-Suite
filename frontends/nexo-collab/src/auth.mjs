@@ -120,7 +120,10 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     // lookup (admin.nexo_behaviour_dataset_for_caller, behaviour-admin.md section 6), asked only when the lipid one
     // answers no row, as R asks them (datasets.R, decision G1); the lipid request and its answer are as before.
     let { allowed, matches, row } = await ask(token, id, workspace, who, view, 'nexo_dataset_for_caller');
-    if (!row) ({ allowed, matches } = await ask(token, id, workspace, who, view, 'nexo_behaviour_dataset_for_caller'));
+    // A behaviour lookup that cannot answer is admin_unavailable (fail closed, decision G6.6), marked `behaviour` so a
+    // listing can leave that one board out and keep the others (projects.mjs; P4R2ASTRA-8).
+    if (!row) ({ allowed, matches } = await ask(token, id, workspace, who, view, 'nexo_behaviour_dataset_for_caller')
+      .catch(e => { throw e.reason === 'admin_unavailable' ? Object.assign(e, { behaviour: true }) : e; }));
     if (matches) answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view });
     return allowed;
   }
@@ -140,7 +143,14 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
       });
     } catch { throw refused('admin_unavailable'); }
     if (response.status === 401) throw refused('admin_auth_required');
-    if (response.status === 404 && lookup === 'nexo_behaviour_dataset_for_caller') return { allowed: false, matches: true, row: false };
+    // Decision G6.6 (P4R2ASTRA-19): PostgREST's "no such function" (404, PGRST202: the behaviour lookup before Admin's
+    // P3) is no row, a denial that is never cached (the function may appear); any other 404 (a gateway, a route) is no
+    // answer: admin_unavailable.
+    if (response.status === 404 && lookup === 'nexo_behaviour_dataset_for_caller') {
+      const body = await response.json().catch(() => null);
+      if (body?.code === 'PGRST202') return { allowed: false, matches: false, row: false };
+      throw refused('admin_unavailable');
+    }
     const rows = response.ok ? await response.json().catch(() => null) : null;
     if (!Array.isArray(rows)) throw refused('admin_unavailable');
     const client = /^nexo-client-(.+)$/.exec(workspace)?.[1];

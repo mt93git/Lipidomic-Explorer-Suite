@@ -145,15 +145,22 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         // joins the shared board). A row outside the caller's scope is never revealed: 404 as for none.
         const params = new URL(request.url, 'http://x').searchParams;
         if (!params.has('dataset') && !params.toString()) {
+          // A board whose behaviour source Admin cannot check now is left out of the list (fail closed) and the list
+          // says so (`unavailable`); every other board is still listed (decision G6.6, P4R2ASTRA-8). Any other failure
+          // (the caller lookup, a lipid lookup) fails the list as before.
           const rows = [];
-          for (const row of all.all()) if (await visible(row)) rows.push(row);
+          let unavailable = false;
+          for (const row of all.all()) {
+            try { if (await visible(row)) rows.push(row); }
+            catch (e) { if (!e.behaviour) throw e; unavailable = true; }
+          }
           const names = new Map();
           value = { projects: await Promise.all(rows.map(async row => {
             const states = online(row.id).filter(person => person?.userId).map(({ userId, displayName }) => ({ userId, displayName }));
             return { projectId: row.id, workspace: row.workspace, origin: row.origin_kind ? { kind: row.origin_kind, id: row.origin_id } : null,
               createdBy: await creator(row, who, token, names),
               createdAt: row.created_at, updatedAt: row.updated_at, online: [...new Map(states.map(person => [person.userId, person])).values()] };
-          })) };
+          })), ...(unavailable && { unavailable: true }) };
         } else {
         const origin = params.get('dataset');
         let row = null;

@@ -151,7 +151,8 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
         replaceBoard(state.doc, opened.canvas, opened.nexo ?? { version: 1, nodes: {} });
       }
       if (confirmed && followUp) board.set('design', { unit: design.unit, type: design.type, confirmed: true, followUp });
-      write(state, { session: { id: opened.sessionId, generation: opened.generation }, engineRevision: state.revision, engineStatus: 'ready', engineQueue: state.queued ?? 0 }); // a crash may have left a count
+      // engineReason: null (P4R2ASTRA-23): a board that recovers keeps no earlier refusal's reason.
+      write(state, { session: { id: opened.sessionId, generation: opened.generation }, engineRevision: state.revision, engineStatus: 'ready', engineReason: null, engineQueue: state.queued ?? 0 }); // a crash may have left a count
     }, 'server');
   }
   // A preparation change (projects.mjs decisions): a session prepared with `settings`, the board replayed onto it as

@@ -57,6 +57,8 @@ export async function fakePostgrest(table, { people = {}, dataset = null, datase
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     calls,
+    // The behaviour lookup's answer from now on (rows, an HTTP status, or undefined: no such function).
+    setBehaviour: value => { behaviour = value; },
     close: () => new Promise(resolve => server.close(resolve)),
   };
 }

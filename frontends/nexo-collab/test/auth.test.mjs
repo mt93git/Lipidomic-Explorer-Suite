@@ -218,3 +218,21 @@ test('an Admin without the behaviour lookup answers dataset not found, not unava
   const down = createAuth({ restUrl: failing.url, anonKey: 'anon-test', db, log: () => {} });
   await assert.rejects(down.dataset('token-staff', unknown, workspace), { reason: 'admin_unavailable' });
 });
+
+// Decision G6.6 (P4R2ASTRA-19): only PostgREST's "no such function" (404 PGRST202) is no row, and that denial is asked again
+// next time (never cached: the function may appear); any other 404 from the behaviour lookup is Admin unavailable.
+test('a behaviour lookup 404 is never a cached denial', async t => {
+  const unknown = 'e0000000-0000-4000-8000-0000000000e1', workspace = `nexo-client-${clientA}`;
+  const missing = await fakePostgrest(callers);
+  t.after(() => missing.close());
+  const before = createAuth({ restUrl: missing.url, anonKey: 'anon-test', db, log: () => {} });
+  assert.equal(await before.dataset('token-staff', unknown, workspace), false);
+  assert.equal(await before.dataset('token-staff', unknown, workspace), false);
+  assert.equal(missing.calls.filter(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller').length, 2);
+  const gateway = await fakePostgrest(callers, { behaviour: 404 });
+  t.after(() => gateway.close());
+  const routed = createAuth({ restUrl: gateway.url, anonKey: 'anon-test', db, log: () => {} });
+  await assert.rejects(routed.dataset('token-staff', unknown, workspace), { reason: 'admin_unavailable' });
+  await assert.rejects(routed.dataset('token-staff', unknown, workspace), { reason: 'admin_unavailable' });
+  assert.equal(gateway.calls.filter(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller').length, 2);
+});
