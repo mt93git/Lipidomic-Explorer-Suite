@@ -113,3 +113,39 @@ describe('defaults and titles (P5BNEON-10, P5BNEON-15)', () => {
     expect(card.title).toMatch(/^Mix by condition · PX-/);
   });
 });
+
+// P5b review fix (P5BNEON-7, decision G7.7): no behaviour card draws text under MIN_FONT (10 px), so the phone's opening
+// zoom (canvas/overview.ts behaviourCamera) shows every word at 11 px or more.
+describe('readable text on every behaviour card (P5BNEON-7)', () => {
+  const sizes = (figure: Figure) => {
+    const out: number[] = [], walk = (value: unknown, key = '') => {
+      if (Array.isArray(value)) value.forEach(v => walk(v, key));
+      else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) {
+        if ((k === 'font' || k === 'textfont' || k === 'tickfont') && v && typeof v === 'object' && typeof (v as { size?: unknown }).size === 'number') out.push((v as { size: number }).size);
+        walk(v, k);
+      }
+    };
+    walk(figure.layout); walk(figure.data); return out;
+  };
+  it.each(['cells', 'minutes', 'mix-sample', 'mix-group', 'group-dots', 'response', 'donors', 'mix-visits', 'trajectories', 'change',
+    'switches-sample', 'switches-visits', 'switches-group', 'cell-map', 'measures'] as const)('%s', async kind => {
+    const { MIN_FONT } = await import('../behaviourCharts/style');
+    const card = await behaviourCard(session, kind, {});
+    for (const size of sizes(card.figure)) expect(size).toBeGreaterThanOrEqual(MIN_FONT);
+  });
+});
+
+// P5BNEON-15: two cards of the same kind export files named for what each draws, not the catalogue's label.
+describe('the CSV file of a behaviour card (P5BNEON-15)', () => {
+  it('is named for the card’s title, safe as a file name', async () => {
+    vi.stubGlobal('CSS', { supports: () => false });
+    const { behaviourCsv } = await import('../ui/Inspector/BehaviourTabs');
+    const node = { id: 'tcinstance_0123456789ab-group-dots', label: 'Share by group', instance: { instanceId: 'tcinstance_0123456789ab', source: 'nexo_behaviour-group-dots', inputs: { behaviour: 'B2', condition: 'TL0259' } } };
+    const handle = { getSession: () => ({ ...session, canvas: { nodes: [node] } }), nexoInputs: () => undefined, followUpView: () => undefined };
+    const card = await behaviourCard(session, 'group-dots', { behaviour: 'B2', condition: 'TL0259' });
+    const file = await behaviourCsv(handle as never, node as never, 'group-dots');
+    expect(file.filename).toBe(card.title.replace(/[\\/:*?"<>|]/g, '-') + '.csv');
+    expect(file.filename).not.toBe('Share by group.csv');
+    vi.unstubAllGlobals();
+  });
+});

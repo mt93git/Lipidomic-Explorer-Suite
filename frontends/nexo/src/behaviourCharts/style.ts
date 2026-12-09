@@ -167,6 +167,23 @@ export function frame(figure: Figure, line: string, lines: string[] = []) {
 }
 /** A group's tick label: its name on short lines, then its n. */
 export const groupTick = (group: string, n: number | string) => wrap(group, 12) + '<br>n = ' + n;
+/** The smallest text a behaviour card draws, in px at 100 % (P5BNEON-7, G7.7): a phone opens a behaviour board at
+ *  110 % (canvas/overview.ts behaviourCamera), so every word shows at 11 px or more. */
+export const MIN_FONT = 10;
+/** The figure with every font, text font and tick font raised to MIN_FONT where it was smaller (a heatmap's cell
+ *  labels, the quality line's note, the transition marks). Presentation only: no value changes. */
+export function readableFonts(figure: Figure, min = MIN_FONT): Figure {
+  const raise = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(raise);
+    if (!value || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => {
+      const font = (k === 'font' || k === 'textfont' || k === 'tickfont') && v && typeof v === 'object' && !Array.isArray(v)
+        && typeof (v as {size?: unknown}).size === 'number' && (v as {size: number}).size < min;
+      return [k, font ? {...raise(v) as object, size: min} : raise(v)];
+    }));
+  };
+  return {...figure, layout: raise(figure.layout) as Figure['layout'], data: raise(figure.data) as Figure['data']};
+}
 /** The least card body height (px) that leaves a figure about 140 px of plot under its note rows. Plotly refuses to draw
  *  ("Something went wrong with axis scaling") when the margins leave no plot at all, so P5b sizes a behaviour card to
  *  at least this. */

@@ -11,7 +11,7 @@ import { cellMap, measuresByBehaviour, mixByCondition } from '../behaviourCharts
 import { conditionResponse, donorDifference, groupDots, mixByGroup } from '../behaviourCharts/groups';
 import { changeFromD0, mixAcrossVisits, visitTrajectories } from '../behaviourCharts/visits';
 import { switchesByGroup, switchesByVisit, switchesInVideo } from '../behaviourCharts/transitions';
-import { minCardHeight, pendingNote, withBehaviourTitle, PENDING } from '../behaviourCharts/style';
+import { minCardHeight, pendingNote, readableFonts, withBehaviourTitle, PENDING } from '../behaviourCharts/style';
 import { BEHAVIOURS, isBehaviour, type Behaviour, type BehaviourSummary, type DrawInfo, type MixRow, type SummaryRow } from '../behaviourCharts/types';
 import type { Session } from '../api/types';
 
@@ -244,7 +244,7 @@ export async function behaviourCard(session: Pick<Session, 'sessionId'>, kind: B
     }
   }
   const text = title(o, summary);
-  figure = withBehaviourTitle(withLensNotes(figure, o.lensNotes), text);
+  figure = readableFonts(withBehaviourTitle(withLensNotes(figure, o.lensNotes), text));
   return {figure, title: text, options: o, stats, csv, minHeight: minCardHeight(figure)};
 }
 /** The sample a level-1 card draws, as the Data tab names it. */

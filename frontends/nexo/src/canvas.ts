@@ -48,7 +48,8 @@ import { validate as validateTabs, setActive as setActiveTab, serialize as seria
 import { fitScale, revealCamera, revealAddedCamera, type Cam } from './canvas/reveal';
 import { focusCamera, FOCUS_BELOW } from './canvas/focus';
 import { titleEditCommand } from './canvas/titleEdit';
-import { boardCamera, overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
+import { behaviourCamera, boardCamera, overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
+import { isBehaviourSession } from './behaviour/session';
 import { adminSignInUrl, adminUserId } from './api/adminToken';
 import { minimapVisible, remoteViewports, type RemoteViewport } from './canvas/minimap';
 import { dropWorldPoint, type DropPoint } from './canvas/drop';
@@ -573,7 +574,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     if (!visible.length) return;
     const x = Math.min(...visible.map(c => c.node.x)), y = Math.min(...visible.map(c => c.node.y));
     const w = Math.max(...visible.map(c => c.node.x + c.node.width)) - x, h = Math.max(...visible.map(c => c.node.y + c.node.height)) - y;
-    const next = boardCamera({ width: vp.clientWidth, height: vp.clientHeight }, { x, y, width: w, height: h });
+    // A behaviour board on a phone opens on its first card at a readable zoom (G7.7); a lipid board keeps the board fit.
+    const view = { width: vp.clientWidth, height: vp.clientHeight }, bounds = { x, y, width: w, height: h };
+    const next = isBehaviourSession(session) ? behaviourCamera(view, bounds, matchMedia('(max-width: 600px)').matches) : boardCamera(view, bounds);
     camera.scale = next.scale; camera.x = next.x; camera.y = next.y; draw();
   }
   // Wave 2 library/canvas: fit only the selection into the unobscured viewport.

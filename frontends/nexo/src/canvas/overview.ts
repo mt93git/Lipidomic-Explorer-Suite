@@ -17,6 +17,17 @@ export function boardCamera(view: { width: number; height: number }, b: Rect, ma
   const scale = Math.min(1, view.width / (w + 2 * margin), view.height / (h + 2 * margin));
   return { scale, x: (margin - x0) * scale, y: (margin - y0) * scale };
 }
+/** The least size text may show at on a behaviour board on a phone (P5BNEON-7, decision G7.7). */
+export const READABLE_PX = 11;
+/** The phone's opening zoom for a behaviour board: its smallest text (behaviourCharts/style.ts MIN_FONT, 10 px) at 11 px. */
+export const PHONE_ZOOM = 1.1;
+/** Fit and the opening view of a behaviour board: on a phone (`phone`), the first card at the top left at PHONE_ZOOM,
+ *  so its text is readable and its plot stays live (a fit of the whole board drew 10 px text at about 3 px); the rest
+ *  of the board is a pan away. On a wider screen, the board fit every board has. */
+export function behaviourCamera(view: { width: number; height: number }, b: Rect, phone: boolean, margin = 12) {
+  if (!phone) return boardCamera(view, b);
+  return { scale: PHONE_ZOOM, x: margin - b.x * PHONE_ZOOM, y: margin - b.y * PHONE_ZOOM };
+}
 type Cam = { x: number; y: number; scale: number };
 type Size = { width: number; height: number };
 /** The opening fit holds through a resize until the person moves the camera: fit again when the camera is still the one

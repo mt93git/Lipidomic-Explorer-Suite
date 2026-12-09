@@ -71,3 +71,24 @@ describe('boardCamera (Fit and the opening view)', () => {
     expect(cam.x + b.x * cam.scale).toBeCloseTo(M * cam.scale, 6); expect(cam.y + b.y * cam.scale).toBeCloseTo(M * cam.scale, 6);
   });
 });
+
+// P5b review fix (P5BNEON-7, decision G7.7): on a phone a behaviour board opens at a readable zoom from its first card,
+// not at ~30 % from the board's corner: its smallest text (10 px, behaviourCharts/style.ts MIN_FONT) shows at 11 px.
+describe('behaviourCamera (a behaviour board on a phone)', () => {
+  it('opens at a zoom that draws 10 px text at 11 px or more, with the first card at the top left', async () => {
+    const { behaviourCamera, READABLE_PX } = await import('./overview');
+    const { MIN_FONT } = await import('../behaviourCharts/style');
+    const b = { x: 520, y: 200, width: 440, height: 440 }, phone = { width: 334, height: 700 };
+    expect(boardCamera(phone, b).scale * MIN_FONT).toBeLessThan(READABLE_PX);
+    const cam = behaviourCamera(phone, b, true);
+    expect(cam.scale * MIN_FONT).toBeGreaterThanOrEqual(READABLE_PX);
+    const left = cam.x + b.x * cam.scale, top = cam.y + b.y * cam.scale;
+    expect(left).toBeGreaterThanOrEqual(0); expect(left).toBeLessThanOrEqual(16);
+    expect(top).toBeGreaterThanOrEqual(0); expect(top).toBeLessThanOrEqual(16);
+  });
+  it('keeps the board fit on a wider screen, as a lipid board has it', async () => {
+    const { behaviourCamera } = await import('./overview');
+    const b = { x: 520, y: 200, width: 440, height: 440 };
+    expect(behaviourCamera(view, b, false)).toEqual(boardCamera(view, b));
+  });
+});

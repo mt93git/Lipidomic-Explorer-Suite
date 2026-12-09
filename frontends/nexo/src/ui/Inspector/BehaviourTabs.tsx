@@ -68,5 +68,6 @@ export function BehaviourStatsTable({ stats }: { stats: StatsTable }) {
 /** The rows of a behaviour card for its Export tab's CSV (what the builders drew, from the API's answers). */
 export async function behaviourCsv(handle: CanvasHandle, node: Node, kind: BehaviourKind) {
   const card = await behaviourCard(handle.getSession(), kind, inputsOf(handle, node), handle.followUpView?.()?.selection ?? {});
-  return csvFile(node.label, card.csv.columns, card.csv.rows);
+  // Named for what this card draws (its title), so two cards of one kind never export the same file name (P5BNEON-15).
+  return csvFile(card.title.replace(/[\\/:*?"<>|]/g, '-') || node.label, card.csv.columns, card.csv.rows);
 }
