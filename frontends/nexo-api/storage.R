@@ -65,7 +65,7 @@ api_source_ask <- function(f, source, kind, fresh = FALSE) if (length(formals(f)
 # A stored record's kind: "behaviour" when its ZIP names the behaviour member, else "lipidomics". Only while the behaviour
 # lookups are registered or the behaviour setting is on (otherwise every record is lipid, as on lab/main, and nothing is read).
 api_checkpoint_kind <- function(workspace, x) {
-  if (is.null(workspace) || !("behaviour" %in% names(api_dataset_lookups) || api_behaviour_setting())) return("lipidomics")
+  if (is.null(workspace) || !(api_storage_behaviour_on() || (exists("api_dataset_lookups") && "behaviour" %in% names(api_dataset_lookups)))) return("lipidomics")
   path <- tryCatch(api_store()$path(workspace, x$id), error = function(e) NULL)
   if (is.character(path) && exists("api_behaviour_checkpoint_is", mode = "function") && api_behaviour_checkpoint_is(path))
     "behaviour" else "lipidomics"
@@ -74,8 +74,11 @@ api_checkpoint_kind <- function(workspace, x) {
 # Admin behaviour version while the behaviour setting is on (lab staff saved it, possibly of an unsigned version, and anyone
 # is the lab here): left out of the list and answered as unknown. A staff upload's is the lab's, as a lipid upload's.
 # With the setting off nothing is looked at (lab/main).
+# The behaviour switch, read here so the lipid checkpoint paths never depend on datasets.R being loaded (decision G1):
+# the same variable and default as api_behaviour_setting in datasets.R and the sidecar (G8.2).
+api_storage_behaviour_on <- function() identical(Sys.getenv("LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS"), "1")
 api_checkpoint_shared_ok <- function(x, caller, workspace) {
-  if (!is.null(caller) || !api_behaviour_setting()) return(TRUE)
+  if (!is.null(caller) || !api_storage_behaviour_on()) return(TRUE)
   source <- x$source_dataset_id
   admin <- is.character(source) && length(source) == 1L && !is.na(source) && !api_storage_upload(source) &&
     grepl("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", source)
