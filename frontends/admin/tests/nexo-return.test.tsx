@@ -134,6 +134,7 @@ describe("invitation", () => {
     const { AcceptForm } = await import("@/app/invite/[token]/accept-form");
     const user = userEvent.setup();
     render(<AcceptForm token={TOKEN} email="kai@cedar.example.test" minPassword={12} next={NEXO} />);
+    await user.type(screen.getByLabelText("Your name"), "Synthetic Kai");
     await user.type(screen.getByLabelText("Password"), "synthetic-long-pass");
     await user.type(screen.getByLabelText("Repeat password"), "synthetic-long-pass");
     await user.click(screen.getByRole("button", { name: "Set password and join" }));
@@ -147,6 +148,7 @@ describe("invitation", () => {
     const { AcceptMineForm } = await import("@/app/invite/[token]/accept-form");
     const user = userEvent.setup();
     render(<AcceptMineForm token={TOKEN} target="Viewer of Example Cedar" next={NEXO} />);
+    await user.type(screen.getByLabelText("Your name"), "Kai Example"); // 0070 (ASTR38): the name is required
     await user.click(screen.getByRole("button", { name: "Accept invitation" }));
     expect(await screen.findByRole("link", { name: "Continue to Nexo →" })).toHaveAttribute("href", NEXO);
     vi.doUnmock("@/app/invite/[token]/actions");

@@ -6,7 +6,7 @@ import type { AtlasExclusion } from "./atlas-exclusion";
 import type { AtlasSkip } from "./atlas-matrix";
 import { dayLabel } from "./sample-checks";
 import { refusesPatientCode } from "./atlas-file-name";
-import { personKey, personParts, standardName } from "./sample-label";
+import { patientCodeKey, personKey, personParts, standardName } from "./sample-label";
 import { plural } from "./samples";
 
 export type Study = { id: string; clientId: string; code: string; title: string };
@@ -111,13 +111,25 @@ export function assignVisits(state: DemoStudyState, clientId: string, samples: S
   const items: { code: string; term: string | null; patient: Patient; day: number; proof: readonly string[]; orderCode?: string }[] = [];
   // As admin.resolve_person for the link (0061, ASTR15): the client's exact code ignoring case first, else the one person
   // with the same key (P-31, p31, P-031), else a new one with the standard spelling; two people with the key: unlinked.
+  // ASTR42 (0070): as admin.resolve_person (0069/0070), a new code that is a stored patient's code up to separators and
+  // leading zeros (Yale-099 beside Yale-99) creates nobody: its samples are refused, naming the stored code (never one
+  // that looks like a record number).
+  const refusedTerms = new Map<string, string>();
   const resolve = (text: string): Patient | null => {
     const own = patients.filter(p => p.clientId === clientId);
     const exact = own.find(p => p.code.toLowerCase() === text.toLowerCase());
     if (exact) return exact;
     const keyed = own.filter(p => personKey(p.code) === personKey(text));
     if (keyed.length) return keyed.length === 1 ? keyed[0] : null;
-    const patient: Patient = { id: nextId(), clientId, code: standardName(text)?.code ?? text, status: "pending_clinical", diseaseCategory: null };
+    const newCode = standardName(text)?.code ?? text;
+    const twin = own.find(p => patientCodeKey(p.code) === patientCodeKey(newCode));
+    if (twin) {
+      refusedTerms.set(text.toLowerCase(), refusesPatientCode(twin.code)
+        ? "A patient of this client already has this ID up to leading zeros: correct the PatientTerm"
+        : `Patient ${twin.code} is already recorded for this client: write ${twin.code} in the PatientTerm`);
+      return null;
+    }
+    const patient: Patient = { id: nextId(), clientId, code: newCode, status: "pending_clinical", diseaseCategory: null };
     patients.push(patient);
     patientsCreated += 1;
     return patient;
@@ -183,7 +195,13 @@ export function assignVisits(state: DemoStudyState, clientId: string, samples: S
     sampleVisit[code] = visit.id;
   }
   const linked = ordered.filter(item => sampleVisit[item.code]);
-  const unlinked = ordered.filter(item => !sampleVisit[item.code]);
+  // ASTR42 (0071): as the database, a refused term is reported also for a sample still linked from before (its term
+  // was corrected to the refused spelling since): it keeps its tube, and the refusal is never hidden by that link.
+  const refused = ordered.flatMap(item => {
+    const reason = visitDay(item.time_point_term) !== null ? refusedTerms.get((item.patient_term ?? "").trim().toLowerCase()) : undefined;
+    return reason ? [{ sampleCode: item.code, reason }] : [];
+  });
+  const unlinked = ordered.filter(item => !sampleVisit[item.code] && !refused.some(entry => entry.sampleCode === item.code));
   return {
     state: { ...state, patients, visits, sampleVisit },
     report: {
@@ -191,6 +209,7 @@ export function assignVisits(state: DemoStudyState, clientId: string, samples: S
       withoutDay: unlinked.filter(item => visitDay(item.time_point_term) === null).map(item => ({ sampleCode: item.code, timePointTerm: item.time_point_term })),
       withoutPatient: unlinked.filter(item => visitDay(item.time_point_term) !== null).map(item => item.code),
       ...(visitsDated ? { visitsDated } : {}),
+      ...(refused.length ? { refused } : {}),
     },
   };
 }

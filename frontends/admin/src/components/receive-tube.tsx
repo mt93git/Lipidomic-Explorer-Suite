@@ -13,7 +13,7 @@ import { PHOTO_MAX_BYTES, PHOTO_TOO_BIG, shrinkPhoto } from "@/lib/photo-shrink"
 import { rememberKind, rememberedKind, subscribeKind } from "@/lib/receive-kind-memory";
 import { plural } from "@/lib/samples";
 import { donorWithoutDay, kindLabel, lastKind, NO_DAY_DONOR, patientKind, type PatientKind, sameDrawNotice, suggestCode, suggestDay, usualGap, type IntakeDraw, type IntakeOrder, type IntakePatient, type TubeResult } from "@/lib/study-intake";
-import { findStoredPerson, storedSpellings, wholeStoredCode } from "@/lib/sample-label";
+import { findStoredPerson, parseSampleLabel, storedSpellings, wholeStoredCode, wholeStoredVariant } from "@/lib/sample-label";
 import { dayHeading, patientHref } from "@/lib/study-view";
 import { conditionsText } from "@/lib/tube-conditions";
 import styles from "./study.module.css";
@@ -30,8 +30,10 @@ const LATE_UNCONFIRMED = "The save of a tube confirmed earlier could not be conf
 
 // suggested: the suggested code was used meanwhile (create-only) and this is the next free one, offered at the review.
 // confirmNew: refused because a live patient of the client is stored only as the bare number; the page offers Confirm
-// a new person, which sends the same tube again with confirmNew (review_u16 item 4).
-export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string; confirmNew?: true };
+// a new person, which sends the same tube again with confirmNew (review_u16 item 4). existing (0069, risk 6): refused
+// because a live patient of the client has this code up to leading zeros; "Use <existing>" (in the review) confirms that
+// patient with the day and conditions on screen at that moment (ASTR30, 0070).
+export type ReceiveResult = { ok: true; message: string; tube?: TubeResult } | { ok: false; error: string; suggested?: string; confirmNew?: true; existing?: string };
 // createOnly: only when the code is the page's suggestion; the server records it only if it is still new.
 // kind: Patient or Donor as chosen, sent with the label (a bare number is read with it again on the server). chosen: the
 // stored person picked in "Which person is this tube?", only from that step (second review). requestKey: this
@@ -158,7 +160,10 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
     setResult(null);
     setLateError(null);
     try {
-      const input = { client: client.id, order: order || null, patient: label.patient, day: label.day, ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...(label.conditions ? { conditions: label.conditions } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}), ...(confirmNew ? { confirmNew: true as const } : {}) };
+      // ASTR29 (0071): a label read as a person and a day, with nobody choosing between readings (no person picked, no
+      // stored twin offered), goes with the reception: the database checks it again inside the write.
+      const split = !label.checked && !label.chosen && !label.suggested && label.raw && parseSampleLabel(label.raw)?.day !== undefined ? label.raw : null;
+      const input = { client: client.id, order: order || null, patient: label.patient, day: label.day, ...(split ? { label: split } : {}), ...(label.kind ? { kind: label.kind } : {}), ...(label.chosen ? { chosen: label.chosen } : {}), ...(label.conditions ? { conditions: label.conditions } : {}), ...requests, ...(label.suggested ? { createOnly: true } : {}), ...(confirmNew ? { confirmNew: true as const } : {}) };
       // The same confirmation as the last unanswered or refused one keeps its key; any other gets a new one.
       const payload = JSON.stringify(input);
       if (pendingKey.current?.payload !== payload) pendingKey.current = typeof crypto?.randomUUID === "function" ? { payload, key: crypto.randomUUID() } : null;
@@ -280,12 +285,12 @@ export function ReceiveTube({ client, orders, patients: initial, receive, readPh
       {done ? <TubeDone ref={doneHeading} client={client.id} result={done} names={names} saveComment={saveComment} onAnother={another} request={requestLine} /> : <LabelCapture
         key={round} focusFirst={round > 0} initial={round === 0 ? preset : undefined} conditions
         kinds={{ initial: remembered ?? lastKind(draws), suggest: kind => suggestCode(kind, patients.map(patient => patient.code), [...archived, ...taken]), remember: kind => rememberKind(client.id, kind) }}
-        saving={busy} offer={result && !result.ok ? result.suggested ?? null : null}
+        saving={busy} offer={result && !result.ok ? result.suggested ?? null : null} existing={result && !result.ok ? result.existing ?? null : null}
         sameDraw={(patient, day) => sameDrawNotice(patient, day, draws, receptionDate(), defaultDay)}
         onConfirm={label => { void confirm(label); }}
         suggestDay={patient => suggestDay(patient, patients, gap)} dayChoices={dayChoices} describe={describe}
         footer={requestLine} readySlot={phone ? null : slot} ready={{ request: requestLabel, received: receivedLabel, onChange: changeRequest }}
-        spell={spell} choices={patient => storedSpellings(patient, stored)} whole={text => wholeStoredCode(text, stored)}
+        spell={spell} choices={patient => storedSpellings(patient, stored)} whole={text => wholeStoredCode(text, stored)} variant={text => wholeStoredVariant(text, stored)}
         readPhoto={readPhoto ? async photo => {
           // Small and upright first (lib/photo-shrink.ts); a photo still over the reader's limit says so here.
           const image = await shrinkPhoto(photo);

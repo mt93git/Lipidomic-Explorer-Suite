@@ -10,6 +10,7 @@ import { LabDeliverables } from "@/components/deliverables";
 import { LabContact } from "@/components/lab-contact";
 import { OrderDetail } from "@/components/order-detail";
 import { approvalMessage, declineMessage, type AccessRequest } from "@/lib/access-requests";
+import { declineEmailMessage } from "@/lib/activation";
 import { auditSummary, entityLabel } from "@/lib/audit";
 import type { ClientOrder } from "@/lib/client-portal";
 import { clientOrderFromRow, type ClientOrderRow } from "@/lib/data/client-orders";
@@ -352,7 +353,9 @@ describe("10 · People: the lab writes to the requester itself", () => {
   };
   it("after a decline the notice keeps the requester's email and offers Copy message", async () => {
     const { AccessRequests } = await import("@/app/(workspace)/people/access-requests");
-    vi.mocked(answerAccessAction).mockResolvedValue({ requestId: "r1", declined: true });
+    // 0069 (risk 34): the app emails the requester; when that email did not go, the notice says why and keeps Copy message.
+    const declineText = declineEmailMessage({ reference: "AR-0011", note: "Synthetic: try again next year" }).text;
+    vi.mocked(answerAccessAction).mockResolvedValue({ requestId: "r1", declined: true, emailNote: "Not emailed: sending is off on this server (ADMIN_NOTIFY_ENABLED).", emailed: false, declineText });
     const user = userEvent.setup();
     const { rerender } = render(<AccessRequests requests={[request]} clients={[]} actors={null} />);
     await user.click(screen.getByRole("button", { name: /Review/ }));
@@ -360,11 +363,32 @@ describe("10 · People: the lab writes to the requester itself", () => {
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Synthetic: not a service we offer" } });
     await user.click(screen.getByRole("button", { name: "Decline request" }));
     rerender(<AccessRequests requests={[{ ...request, status: "declined" }]} clients={[]} actors={null} />);
-    const notice = await screen.findByText(/declined\. The app does not tell the requester/);
+    const notice = await screen.findByText(/declined\. Not emailed: sending is off/);
     expect(notice).toHaveTextContent("Request AR-0011 from Robin Example, robin@larch.example.test declined.");
     await user.click(within(notice).getByRole("button", { name: "Copy message" }));
-    expect(await navigator.clipboard.readText()).toBe(declineMessage({ fullName: "Robin Example", reference: "AR-0011" }));
+    // ASTR39 (0071): the copy is the email's own text: fixed greeting, the lab's note, never the public form's name.
+    expect(await navigator.clipboard.readText()).toBe(declineText);
+    expect(declineText).not.toContain("Robin Example");
+    expect(declineText).toContain("A note from the lab: Synthetic: try again next year");
     expect(within(notice).getByRole("button", { name: "Copied" })).toBeVisible();
+  });
+  it("0069: a decline emailed to the requester says so, sends the optional note field, and needs no Copy message", async () => {
+    const { AccessRequests } = await import("@/app/(workspace)/people/access-requests");
+    vi.mocked(answerAccessAction).mockResolvedValue({ requestId: "r1", declined: true, emailNote: "Emailed to robin@larch.example.test.", emailed: true });
+    const user = userEvent.setup();
+    const { rerender } = render(<AccessRequests requests={[request]} clients={[]} actors={null} />);
+    await user.click(screen.getByRole("button", { name: /Review/ }));
+    await user.click(screen.getByRole("button", { name: "Decline…" }));
+    expect(screen.getByLabelText("Reason")).toBeRequired();
+    expect(screen.getByLabelText("Note to the requester (optional)")).not.toBeRequired();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Synthetic: not a service we offer" } });
+    fireEvent.change(screen.getByLabelText("Note to the requester (optional)"), { target: { value: "Synthetic: try again next year" } });
+    await user.click(screen.getByRole("button", { name: "Decline request" }));
+    const sent = vi.mocked(answerAccessAction).mock.calls.at(-1)![1] as FormData;
+    expect(sent.get("note")).toBe("Synthetic: try again next year");
+    rerender(<AccessRequests requests={[{ ...request, status: "declined" }]} clients={[]} actors={null} />);
+    const notice = await screen.findByText(/declined\. Emailed to robin@larch\.example\.test\./);
+    expect(within(notice).queryByRole("button", { name: "Copy message" })).toBeNull();
   });
   it("approving shows Copy link and Copy message", async () => {
     const { AccessRequests } = await import("@/app/(workspace)/people/access-requests");

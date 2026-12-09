@@ -43,6 +43,7 @@ export const ALL_TABLES = [
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
   'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request', 'visit_condition', 'sample_link_refusal', 'lipidomics_request_move',
+  'clinical_field_hold',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -50,8 +51,11 @@ export const APPEND_ONLY = ['audit_event', 'notification_log'];
 // kept out of the audit trail on purpose (its own comment_by and comment_at say who and when); reception_request (0061):
 // a reception's idempotency key and first answer, written by admin.receive_tube beside the audited visit;
 // visit_condition (0065): a tube's conditions, written once (its own set_by and set_at say who and when);
-// lipidomics_request_move (0068): a merge's leave to move a Lipidomics request, read only inside that merge.
-export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition', 'lipidomics_request_move'];
+// lipidomics_request_move (0068): a merge's leave to move a Lipidomics request, read only inside that merge;
+// clinical_field_hold (0071, replacing 0070's clinical_correction_hold): the fields a correction held, each written
+// beside its correction's audit row; its DELETE guard is per statement, so it needs no seed row.
+export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition', 'lipidomics_request_move',
+  'clinical_field_hold'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 
@@ -242,6 +246,12 @@ export async function seedAll(db) {
     // tube per client; the row is never read outside its own transaction). A database stopped before 0068 has no such table.
     if ((await q("SELECT to_regclass('admin.lipidomics_request_move') IS NOT NULL AS present")).rows[0].present) {
       await q(`INSERT INTO admin.lipidomics_request_move(kept, dropped, xact) VALUES ($1, $1, '1'::xid8)`, [id(b + 17)]);
+    }
+    // 0070: a value a correction replaced on the patient (k16), released since (it holds nothing back). Only a database
+    // stopped between 0070 and 0071 has this table (0071 drops it).
+    if ((await q("SELECT to_regclass('admin.clinical_correction_hold') IS NOT NULL AS present")).rows[0].present) {
+      await q(`INSERT INTO admin.clinical_correction_hold(patient_id, field, value_sha256, held_by, released_at, released_by)
+        VALUES ($1, 'diagnosis', md5('synthetic') || md5('synthetic'), $2, now(), $2)`, [id(b + 16), U.admin]);
     }
   }
 }

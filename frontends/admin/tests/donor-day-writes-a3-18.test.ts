@@ -80,8 +80,8 @@ describe("A3-18 review: the clinical workbook never dates a donor's visit", () =
     const [donor] = await visitOf("Donor-6");
     const [patient] = await visitOf("SYN-010");
     expect(await applyClinicalAction({ client: CEDAR, sha256: null, rows: [
-      { patient: "Donor-6", draws: [], visit_days: [{ visit_id: donor.id, day: 12 }] },
-      { patient: "SYN-010", draws: [], visit_days: [{ visit_id: patient.id, day: 12 }] },
+      { patient: "Donor-6", patient_id: donor.patientId, draws: [], visit_days: [{ visit_id: donor.id, day: 12 }] },
+      { patient: "SYN-010", patient_id: patient.patientId, draws: [], visit_days: [{ visit_id: patient.id, day: 12 }] },
     ] })).toMatchObject({ ok: true });
     expect((await visitOf("Donor-6")).map(visit => visit.day)).toEqual([null]);
     expect((await visitOf("SYN-010")).map(visit => visit.day)).toEqual([12]);
@@ -92,9 +92,9 @@ describe("A3-18 review: the clinical workbook never dates a donor's visit", () =
     const rpc = vi.fn().mockResolvedValue({ data: { patients_updated: 0, visits_dated: 1, times_set: 0, conflicts: 0, complete: 0, unknown: 0 }, error: null });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc }) } as never);
     await applyClinical({ id: "c-1", name: "Example" }, [
-      { patient: "D-7", draws: [], visit_days: [{ visit_id: "v-7", day: 3 }] },
-      { patient: "donor-8", draws: [], visit_days: [{ visit_id: "v-8", day: 3 }] },
-      { patient: "SYN-010", draws: [], visit_days: [{ visit_id: "v-10", day: 3 }] },
+      { patient: "D-7", patient_id: "p-7", draws: [], visit_days: [{ visit_id: "v-7", day: 3 }] },
+      { patient: "donor-8", patient_id: "p-8", draws: [], visit_days: [{ visit_id: "v-8", day: 3 }] },
+      { patient: "SYN-010", patient_id: "p-10", draws: [], visit_days: [{ visit_id: "v-10", day: 3 }] },
     ], null);
     const rows = rpc.mock.calls[0][1].p_rows as { patient: string; visit_days: unknown[] }[];
     // apply_clinical busca al paciente por el código sin mayúsculas.
@@ -115,6 +115,7 @@ describe("A3-18 review: the clinical workbook never dates a donor's visit", () =
       if (fn === "clinical_sync_sources") return { data: [{ client_id: A, client_name: "Synthetic Lab Alpha", site: "https://synthetic-my.sharepoint.com/personal/synthetic_alpha", file_id: "0a1b2c3d-0000-4000-8000-000000000001" }], error: null };
       if (fn === "clinical_sync_snapshot") return { data: snapshot, error: null };
       if (fn === "note_clinical_sync") return { data: true, error: null };
+      if (fn === "note_clinical_sync_rows" || fn === "note_clinical_sync_ok") return { data: null, error: null }; // 0069
       if (fn === "sync_clinical_workbook") return { data: { unchanged: false, completed: [], patients_updated: 0, visits_dated: 1, times_set: 0, conflicts: 0, complete: 0, unknown: 0 }, error: null };
       return { data: null, error: { code: "42883", message: "unknown function" } };
     });

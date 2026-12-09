@@ -74,6 +74,8 @@ export function ClinicalImport({ client, preview, apply }: Props) {
 
     {ready && <section aria-labelledby="clinical-preview-title">
       <h3 id="clinical-preview-title">{previewSummary(ready.preview)}</h3>
+      {/* 0069 (risk 23): a sheet longer than the reader's limit is read up to it, and says so. */}
+      {ready.preview.rowLimit ? <p className="notice" role="status"><span className="status-pill" data-tone="wait">Only the first {ready.preview.rowLimit} rows of the workbook were read</span> The rows after them are not in this preview.</p> : null}
       <p className="field-hint">
         {ready.preview.complete ? `${ready.preview.complete} ${ready.preview.complete === 1 ? "patient becomes" : "patients become"} complete. ` : ""}
         {ready.preview.timesSet ? `${ready.preview.timesSet} collection ${ready.preview.timesSet === 1 ? "time is" : "times are"} set. ` : ""}
@@ -87,7 +89,7 @@ export function ClinicalImport({ client, preview, apply }: Props) {
           <td className="mono">{conflict.patient}</td><td>{fieldName(conflict.field)}</td><td>{conflict.values?.join(" / ") ?? "—"}</td><td>{conflict.message}</td>
         </tr>)}</tbody>
       </table></div></div>}
-      {ready.preview.conflicts.length > 0 && <p className="field-hint">Fix it in the hospital workbook; the next sync picks it up.</p>}
+      {ready.preview.conflicts.length > 0 && <p className="field-hint">The workbook never overwrites a stored value. If the stored one is wrong, use Correct next to the field on the patient&apos;s page (lab Owner or Admin).</p>}
       {ready.preview.unknownPatients.length > 0 && <p className="field-hint">Not a patient of this client (nothing is created from the workbook): {ready.preview.unknownPatients.join(", ")}.</p>}
       {ready.preview.dateColumns.length > 0 && <p className="field-hint">Dates used only to count days, never kept: {ready.preview.dateColumns.join(", ")}.</p>}
       {ready.preview.ignoredColumns.length > 0 && <p className="field-hint">{ready.preview.ignoredColumns.length} {ready.preview.ignoredColumns.length === 1 ? "column" : "columns"} ignored on purpose (never read): {ready.preview.ignoredColumns.join(", ")}.</p>}

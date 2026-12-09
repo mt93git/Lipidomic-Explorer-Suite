@@ -34,7 +34,7 @@ export default async function InvitePage({ params, searchParams }: { params: Pro
       {invitation ? <>
         <h1 id="invite-title">Join as {invitation.target}.</h1>
         {!invitation.hasAccount ? <>
-          <p className="muted">This invitation is for <strong>{invitation.email}</strong> and expires {formatLabInstant(invitation.expiresAt)}. Choose a password to create your account.</p>
+          <p className="muted">This invitation is for <strong>{invitation.email}</strong> and expires {formatLabInstant(invitation.expiresAt)}. Give your name and choose a password to create your account.</p>
           <AcceptForm token={token} email={invitation.email} minPassword={MIN_PASSWORD} next={next} />
         </> : signedIn === invitation.email ? <>
           <p className="muted">This invitation is for your account, <strong>{invitation.email}</strong>, and expires {formatLabInstant(invitation.expiresAt)}.</p>

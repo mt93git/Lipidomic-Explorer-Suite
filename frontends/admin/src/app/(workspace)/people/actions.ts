@@ -3,10 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { validateApprove } from "@/lib/access-requests";
-import { emailNote, type EmailOutcome } from "@/lib/activation";
+import { declineEmailMessage, emailNote, type EmailOutcome } from "@/lib/activation";
 import { withBasePath } from "@/lib/base-path";
 import { approveAccessRequest, declineAccessRequest } from "@/lib/data/access-requests";
-import { emailInvitation, sendActivation } from "@/lib/data/activation";
+import { emailDecline, emailInvitation, sendActivation } from "@/lib/data/activation";
 import { archiveMember, createInvitation, DataError, revokeInvitation, setRole } from "@/lib/data/people";
 import { invitePath, type PersonKind } from "@/lib/people";
 import { getAppSession } from "@/lib/session";
@@ -62,7 +62,9 @@ export async function archiveMemberAction(_previous: PeopleActionState, form: Fo
 
 // Access requests (F3). One state per section, so the link survives the request leaving the list. requestId names
 // the request the result (or the error) is about.
-export type AccessAnswerState = { error?: string; requestId?: string; link?: string; declined?: boolean; emailNote?: string; emailed?: boolean };
+// declineText (ASTR39, 0071): the decline email's own text (fixed greeting, the lab's note), for Copy message when the
+// email did not go: the copy never greets with the name typed in the public form nor loses the note.
+export type AccessAnswerState = { error?: string; requestId?: string; link?: string; declined?: boolean; emailNote?: string; emailed?: boolean; declineText?: string };
 // intent = "approve" (target existing|new, clientId or newClientName + newClientKind, role) or "decline" (reason).
 export async function answerAccessAction(_previous: AccessAnswerState, form: FormData): Promise<AccessAnswerState> {
   return value(form, "intent") === "decline" ? decline(form) : approve(form);
@@ -84,9 +86,15 @@ async function decline(form: FormData): Promise<AccessAnswerState> {
   await authorize();
   const requestId = value(form, "requestId");
   try {
-    await declineAccessRequest({ requestId, reason: value(form, "reason"), actorId: actor(form) });
+    const requester = await declineAccessRequest({ requestId, reason: value(form, "reason"), actorId: actor(form) });
     revalidatePath("/people");
-    return { requestId, declined: true };
+    // 0069 (risk 34): a short answer to the requester, with the lab's optional note to them (never the internal reason).
+    const note = value(form, "note") || null;
+    const outcome = requester ? await emailDecline({ ...requester, note }) : null;
+    const declineText = declineEmailMessage({ reference: requester?.reference ?? null, note }).text;
+    return { requestId, declined: true, declineText, ...(outcome
+      ? { emailNote: emailNote(outcome, outcome.email), emailed: outcome.status === "sent" }
+      : { emailNote: "Not emailed: the request's email could not be read.", emailed: false }) };
   } catch (error) {
     if (error instanceof DataError) return { requestId, error: error.message };
     throw error;

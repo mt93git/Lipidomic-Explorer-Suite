@@ -3,11 +3,13 @@ import { printLabelName } from "@/app/(workspace)/receive/label/label-layout";
 import { AtlasExclusionPanel, type SaveExclusion } from "@/components/atlas-exclusion";
 import { AtlasFileName } from "@/components/atlas-file-name";
 import { AtlasToggle } from "@/components/atlas-toggle";
+import { ClinicalCorrect } from "@/components/clinical-correct";
 import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { Spot } from "@/components/spot";
 import { RemoveAtlasRequest, VisitAtlasActions } from "@/components/visit-atlas-actions";
 import { MergeVisit, SetVisitDay } from "@/components/visit-fix";
 import { atlasLabel } from "@/lib/atlas-file-name";
+import type { PatientField } from "@/lib/clinical-sheet";
 import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
 import { formatLabInstant } from "@/lib/lab-time";
 import { donorWithoutDay, NO_DAY_DONOR, tubeComment } from "@/lib/study-intake";
@@ -32,18 +34,23 @@ export type TimelineAtlas = { statuses: Readonly<Record<string, string>>; notice
 // U2: each tube's comment (0054) under its line. saveComment: for tests only (the field calls the server action).
 // U3 (0055): who asked for Lipidomics and when; a tube with an Atlas request is excluded from it with a reason (a mark in
 // the Admin only) and included again. saveExclusion: for tests only.
-export function PatientTimeline({ overview, atlas, requesters = [], saveComment, saveExclusion }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[]; saveComment?: SaveComment; saveExclusion?: SaveExclusion }) {
+// canCorrect (0069, risk 12): a lab Owner or Admin gets "Correct" next to each clinical field.
+export function PatientTimeline({ overview, atlas, requesters = [], saveComment, saveExclusion, canCorrect = false }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[]; saveComment?: SaveComment; saveExclusion?: SaveExclusion; canCorrect?: boolean }) {
   const { patient } = overview;
   const tubes = patientTubes(overview);
   const names = new Map(requesters.map(person => [person.userId, person.name]));
   // Step 3 of the prototype plan: the status and five fields in view, the other three behind "3 more fields" (the cross-review of PR 151: it opens only those).
-  const facts: [string, string | number | null | undefined][] = [
-    ["Disease category", patient.diseaseCategory], ["Age", patient.age === 90 ? "90 or older" : patient.age], ["Sex", patient.sex],
-    ["Hospitalized", yesNo(patient.hospitalized)], ["Care level", patient.careLevel],
+  type Fact = [string, string | number | null | undefined, PatientField, string | number | boolean | null | undefined];
+  const facts: Fact[] = [
+    ["Disease category", patient.diseaseCategory, "disease_category", patient.diseaseCategory], ["Age", patient.age === 90 ? "90 or older" : patient.age, "age", patient.age],
+    ["Sex", patient.sex, "sex", patient.sex], ["Hospitalized", yesNo(patient.hospitalized), "hospitalized", patient.hospitalized], ["Care level", patient.careLevel, "care_level", patient.careLevel],
   ];
-  const more: [string, string | number | null | undefined][] = [
-    ["Diagnosis", patient.diagnosis], ["Died in hospital", yesNo(patient.diedInHospital)], ["Days to discharge", patient.daysToDischarge],
+  const more: Fact[] = [
+    ["Diagnosis", patient.diagnosis, "diagnosis", patient.diagnosis], ["Died in hospital", yesNo(patient.diedInHospital), "died_in_hospital", patient.diedInHospital],
+    ["Days to discharge", patient.daysToDischarge, "days_to_discharge", patient.daysToDischarge],
   ];
+  const fact = ([name, value, field, stored]: Fact) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}
+    {canCorrect && <ClinicalCorrect client={overview.clientId} patient={patient.code} field={field} current={stored} />}</dd></div>;
   const complete = patient.status === "complete";
   // 0066: each tube named for "Merge into..." (the day, or "Day pending" with its reception date: two pending tubes differ).
   const tubeName = (visit: PatientOverview["visits"][number]) => donorWithoutDay(patient.code, visit.day) ? `${NO_DAY_DONOR}${visit.receivedOn ? ` · received ${showDay(visit.receivedOn)}` : ""}`
@@ -124,12 +131,12 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
       <p className="field-hint">From {overview.clientName}&apos;s <Link href={`/clients/${encodeURIComponent(overview.clientId)}/clinical`}>clinical workbook</Link></p>
       <dl className={styles.clinical}>
         <div className="fact-row"><dt>Status</dt><dd><span className="status-pill" data-tone={complete ? "ok" : "wait"}>{statusLabel(patient.status)}</span></dd></div>
-        {facts.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
+        {facts.map(fact)}
       </dl>
       <details className={styles.moreFacts}>
         <summary>{more.length} more fields</summary>
         <dl className={styles.clinical}>
-          {more.map(([name, value]) => <div className="fact-row" key={name}><dt>{name}</dt><dd>{value ?? "Not in yet"}</dd></div>)}
+          {more.map(fact)}
         </dl>
       </details>
     </section>

@@ -1,4 +1,5 @@
-import { parsePatientId } from "@/lib/sample-label";
+import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
+import { parsePatientId, patientCodeKey, personKey } from "@/lib/sample-label";
 
 // Several draws match a pending tube: staff date it by hand with "Set day" on the patient page (0066, admin.set_visit_day).
 export const SET_DAY_BY_HAND = "Several draws match the order's received date: set the tube's day on the patient page (Set day)";
@@ -72,7 +73,9 @@ const EXCEL_EPOCH_OFFSET = 25_569; // Excel serial of 1970-01-01
 // ---------------------------------------------------------------- paste
 
 // Excel copies cells with tabs, newlines or quotes inside double quotes ("" for a quote); everything else is raw.
-function readTsv(text: string): string[][] {
+// maxRows (ASTR37, 0071): the records (rows, the header included) read at most; the text is cut only after a row has
+// closed, never inside a quoted cell, and truncated says whether anything but blank text came after.
+export function readTsvRecords(text: string, maxRows = Infinity): { rows: string[][]; truncated: boolean } {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", quoted = false, i = 0;
   const endCell = () => { row.push(cell); cell = ""; };
@@ -83,13 +86,17 @@ function readTsv(text: string): string[][] {
       if (char === '"') quoted = false; else cell += char;
     } else if (char === '"' && cell === "") quoted = true;
     else if (char === "\t") endCell();
-    else if (char === "\n" || char === "\r") { endCell(); rows.push(row); row = []; if (char === "\r" && text[i + 1] === "\n") i++; }
+    else if (char === "\n" || char === "\r") {
+      endCell(); rows.push(row); row = []; if (char === "\r" && text[i + 1] === "\n") i++;
+      if (rows.length >= maxRows) return { rows, truncated: text.slice(i + 1).trim() !== "" };
+    }
     else cell += char;
     i++;
   }
   if (cell !== "" || row.length) { endCell(); rows.push(row); }
-  return rows;
+  return { rows, truncated: false };
 }
+const readTsv = (text: string) => readTsvRecords(text).rows;
 
 // ---------------------------------------------------------------- cell readers
 
@@ -105,6 +112,8 @@ function readText(value: Cell, max: number): Read<string> {
   const text = clean(value);
   if (!text) return ok(null);
   if (DATE_SHAPED.test(text)) return bad("looks like a date, not kept");
+  // ASTR32 (0071): never stored, never quoted (admin.apply_clinical_rows reads such a value as empty too).
+  if (looksLikeRecordNumber(text)) return bad("looks like a medical record number, not kept");
   return text.length > max ? bad(`is longer than ${max} characters`) : ok(text);
 }
 function readAge(value: Cell): Read<number> {
@@ -211,11 +220,46 @@ function readField(field: PatientField, value: Cell): Read<unknown> {
   }
 }
 
+// A correction of one stored clinical field on the patient page (0069, admin.correct_patient_clinical; lab Owner and
+// Admin): the text typed, read as the parser reads a workbook cell (an empty text clears the field). The database reads
+// it again the same way. The field keys are the database's columns.
+export const CORRECTABLE_FIELDS: readonly PatientField[] = ["disease_category", "diagnosis", "age", "sex", "hospitalized", "care_level", "died_in_hospital", "days_to_discharge"];
+// ASTR32 (0070): a value or a reason that looks like a record number is refused before the audit, never quoted.
+export const CORRECTION_RECORD_NUMBER = "This value looks like a medical record number: it is never stored.";
+export function readCorrection(field: string, text: string): { ok: true; value: string | number | boolean | null } | { ok: false; error: string } {
+  if (!(CORRECTABLE_FIELDS as readonly string[]).includes(field)) return { ok: false, error: "Only a clinical field can be corrected here." };
+  if (looksLikeRecordNumber(text)) return { ok: false, error: CORRECTION_RECORD_NUMBER };
+  const read = readField(field as PatientField, text);
+  return read.ok ? { ok: true, value: read.value as string | number | boolean | null } : { ok: false, error: `${PATIENT_FIELD_NAMES[field as PatientField]} ${read.reason}.` };
+}
+// The reason of a correction: required, 500 characters at most (as the database checks it).
+export function correctionReasonProblem(reason: string): string | null {
+  const clean = reason.replace(/\s+/g, " ").trim();
+  return !clean ? "Say why the value is corrected." : clean.length > 500 ? "The reason is 500 characters at most."
+    : looksLikeRecordNumber(clean) ? "A reason must not contain a medical record number." : null;
+}
+
 // One key for a patient across the workbook and the Admin, as the Behaviour Atlas matches them: the letters without
 // case and the number without leading zeros, whatever separates them (Yale30, Yale-030 and "yale 30" are one patient).
 export function patientKey(code: string): string {
   const match = code.trim().match(/^([A-Za-z]+)[\s._-]*0*(\d+)$/);
   return match ? `${match[1].toLowerCase()}-${match[2]}` : code.trim().toLowerCase();
+}
+
+// ASTR45 (0071): the stored code a workbook ID names, never guessed. The stored code that is the ID ignoring case, else
+// the stored code with the same patientCodeKey (the
+// database keeps one live patient of a client per key: Yale-099 is a legacy Yale99, P-031 is P-31, and a legacy P31
+// beside P-31 is P31 only), else the only stored code that is the same person under personKey (P31 or Patient-31 for a
+// lone P-31, as admin.person_key, 0061). None, or two or more (Patient-31 beside both P31 and P-31): null.
+export function storedCodeFor(name: string, codes: readonly string[]): string | null {
+  const exact = codes.filter(code => code.toLowerCase() === name.trim().toLowerCase());
+  if (exact.length === 1) return exact[0];
+  const key = patientCodeKey(name);
+  const same = codes.filter(code => patientCodeKey(code) === key);
+  if (same.length) return same.length === 1 ? same[0] : null;
+  const person = personKey(name);
+  const alike = codes.filter(code => personKey(code) === person);
+  return alike.length === 1 ? alike[0] : null;
 }
 
 // The hospital workbook numbers its first cohort 1, 2, 3...; the Admin and the Behaviour Atlas call those patients P-1,
@@ -225,7 +269,9 @@ export const NUMBER_ONLY_PREFIX = "P";
 const numberOnlyPatient = (id: string): { patient: string; day?: number } | null =>
   /^\d{1,4}$/.test(id) ? { patient: `${NUMBER_ONLY_PREFIX}-${Number(id)}` } : null;
 
-export function parseClinicalSheet(input: string | Cell[][], options: { pending?: PendingVisit[] } = {}): ClinicalSheet {
+// codes (ASTR45): every live code of the client, so a pending visit takes a draw only from the workbook rows that name
+// its patient (storedCodeFor); without them, the pending visits' codes.
+export function parseClinicalSheet(input: string | Cell[][], options: { pending?: PendingVisit[]; codes?: readonly string[] } = {}): ClinicalSheet {
   const empty: ClinicalSheet = { patients: [], visitDays: [], ignoredColumns: [], dateColumns: [], conflicts: [], skippedRows: [] };
   const table: Cell[][] = typeof input === "string" ? readTsv(input) : input;
   const blank = (row: Cell[]) => !row.some(cell => !blankCell(cell));
@@ -249,7 +295,8 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
 
   // Rows are numbered as in Excel (the header is its own row).
   const byPatient = new Map<string, PatientRows>();
-  // One patient written two ways in the workbook (Yale30, Yale-030) is one patient here, under its first spelling.
+  // One patient written two ways in the workbook (Yale30, Yale-030) is one patient here, under its first spelling as
+  // written (ASTR45: grouped by patientCodeKey, so P31 and P-31 stay two IDs, as the database keeps them).
   const spellings = new Map<string, string>();
   const skippedRows: ClinicalSheet["skippedRows"] = [];
   const conflicts: ClinicalConflict[] = [];
@@ -257,9 +304,9 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
     if (blank(row)) return;
     const excelRow = headerIndex + index + 2;
     const id = clean(row[patientColumn]);
-    const read = id ? parsePatientId(id) ?? numberOnlyPatient(id) : null;
-    const parsed = read ? { ...read, patient: spellings.get(patientKey(read.patient)) ?? read.patient } : null;
-    if (parsed && !spellings.has(patientKey(parsed.patient))) spellings.set(patientKey(parsed.patient), parsed.patient);
+    const read = id ? parsePatientId(id, { asWritten: true }) ?? numberOnlyPatient(id) : null;
+    const parsed = read ? { ...read, patient: spellings.get(patientCodeKey(read.patient)) ?? read.patient } : null;
+    if (parsed && !spellings.has(patientCodeKey(parsed.patient))) spellings.set(patientCodeKey(parsed.patient), parsed.patient);
     // The ID is shown only when it is shaped like a pseudonym prefix: a name or an MRN in this column is not quoted.
     if (!parsed) { skippedRows.push({ row: excelRow, reason: id ? "The Patient ID is not a pseudonym like Yale-003" : "No Patient ID" }); return; }
     const entry: PatientRows = byPatient.get(parsed.patient) ?? { values: new Map(), ed: [], discharge: [], draws: [] };
@@ -329,7 +376,7 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
       } else if (!known || (!known.collection_time && time)) draws.set(day, { day, collection_time: time });
       inMemory.push({ day, collectedDay: draw.collected?.day ?? null });
     }
-    memoryDraws.set(patientKey(patient), inMemory);
+    memoryDraws.set(patient, inMemory);
     patients.push({
       patient,
       disease_category: value("disease_category"), diagnosis: value("diagnosis"), age: value("age"), sex: value("sex"),
@@ -342,10 +389,13 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
   // order was received, with a day the patient does not have yet. Two candidates, or two visits on one draw: conflict.
   const visitDays: VisitDay[] = [];
   const claimed = new Map<string, VisitDay[]>();
+  const codes = options.codes ?? [...new Set((options.pending ?? []).map(visit => visit.patient))];
+  // The workbook rows of a stored patient: the IDs that name it (ASTR45), never another patient's.
+  const drawsOf = (code: string) => [...memoryDraws].filter(([name]) => storedCodeFor(name, codes) === code).flatMap(([, list]) => list);
   for (const visit of options.pending ?? []) {
     const received = dayOf(visit.receivedOn);
     if (received === null) continue;
-    const candidates = [...new Set((memoryDraws.get(patientKey(visit.patient)) ?? [])
+    const candidates = [...new Set(drawsOf(visit.patient)
       .filter(draw => draw.collectedDay !== null && received - draw.collectedDay >= 0 && received - draw.collectedDay <= MATCH_WINDOW_DAYS && !visit.takenDays.includes(draw.day))
       .map(draw => draw.day))];
     if (candidates.length > 1) { conflicts.push({ patient: visit.patient, field: "visit day", values: candidates.map(String), message: SET_DAY_BY_HAND }); continue; }
@@ -364,14 +414,22 @@ export function parseClinicalSheet(input: string | Cell[][], options: { pending?
 
 // ---------------------------------------------------------------- the preview against the study
 
-// What the study has now: each patient's stored fields and its visits (day null = pending).
-export type StoredPatient = Omit<ClinicalPatient, "patient" | "draws"> & { code: string; complete: boolean; visits: { id: string; day: number | null; collection_time: string | null }[] };
-export type ApplyRow = ClinicalPatient & { visit_days: { visit_id: string; day: number }[] };
+// What the study has now: each patient's id (ASTR45: the row sent names it), stored fields and visits (day null =
+// pending). held (ASTR31, ASTR47): the fields a lab Owner or Admin corrected (admin.clinical_field_hold, 0071): never
+// filled by a workbook; a different value there is a conflict.
+export type StoredPatient = Omit<ClinicalPatient, "patient" | "draws"> & { id: string; code: string; complete: boolean; held?: readonly string[]; visits: { id: string; day: number | null; collection_time: string | null }[] };
+export type ApplyRow = ClinicalPatient & { patient_id: string; visit_days: { visit_id: string; day: number }[] };
+// ASTR31 (0071): a corrected field's workbook value is shown, not taken; the lab takes it by correcting the field.
+export const HELD_CONFLICT = "Corrected by a lab Owner or Admin: the workbook's value is not taken. To take it, correct the field on the patient page";
+// ASTR45 (0071): two workbook IDs that name one stored patient (P31 and P-031 for a lone P-31).
+export const WRITTEN_TWICE = "Written two ways in the workbook: only the first is applied";
 export type ClinicalPreview = {
   patientsUpdated: number; visitsDated: number; timesSet: number; complete: number;
   conflicts: ClinicalConflict[]; unknownPatients: string[];
   ignoredColumns: string[]; dateColumns: string[]; skippedRows: ClinicalSheet["skippedRows"];
   rows: ApplyRow[];
+  // 0069 (risk 23): the workbook's sheet had more rows than were read (this many): the rows after it were not read.
+  rowLimit?: number;
 };
 export const PATIENT_FIELD_NAMES: Record<PatientField, string> = {
   disease_category: "Disease category", diagnosis: "Diagnosis", age: "Age", sex: "Sex", hospitalized: "Hospitalized",
@@ -392,26 +450,33 @@ export function planClinicalImport(sheet: ClinicalSheet, stored: readonly Stored
   // The workbook's own conflicts name a known patient with its stored spelling (SYN-002, not the parser's Syn-002).
   // The stored patient a workbook ID names: the same code ignoring case, else the only stored patient with the same
   // letters and number (Yale30 is Yale-030, 19 is P-19). Two stored patients that differ only in padding: no guess.
-  const alike = new Map<string, StoredPatient[]>();
-  for (const patient of stored) alike.set(patientKey(patient.code), [...(alike.get(patientKey(patient.code)) ?? []), patient]);
+  // ASTR45 (0071): storedCodeFor, the one rule; the row sent carries that patient's id.
+  const codes = stored.map(patient => patient.code);
   const storedFor = (name: string): StoredPatient | undefined => {
-    const exact = stored.find(item => item.code.toLowerCase() === name.toLowerCase());
-    const sameKey = alike.get(patientKey(name)) ?? [];
-    return exact ?? (sameKey.length === 1 ? sameKey[0] : undefined);
+    const code = storedCodeFor(name, codes);
+    return code === null ? undefined : stored.find(item => item.code === code);
   };
   const conflicts = sheet.conflicts.map(item => ({ ...item, patient: storedFor(item.patient)?.code ?? item.patient }));
   const unknownPatients: string[] = [];
   const rows: ApplyRow[] = [];
   let patientsUpdated = 0, timesSet = 0, complete = 0;
   const dated = new Set(sheet.visitDays.map(item => item.visitId));
+  const applied = new Set<string>();
   for (const row of sheet.patients) {
     const current = storedFor(row.patient);
     if (!current) { unknownPatients.push(row.patient); continue; }
+    if (applied.has(current.id)) { conflicts.push({ patient: current.code, field: "patient", values: [row.patient], message: WRITTEN_TWICE }); continue; }
+    applied.add(current.id);
     const merged = { ...current };
     let changed = false;
     for (const field of FIELD_LIST) {
       const next = row[field], now = current[field];
       if (next === null) continue;
+      // As admin.apply_clinical_rows (0071): a held field is never filled; a value that is not the stored one is a conflict.
+      if (current.held?.includes(field)) {
+        if (now === null || !same(now, next)) conflicts.push({ patient: current.code, field, values: [now === null ? "(empty)" : shown(now), shown(next)], message: HELD_CONFLICT });
+        continue;
+      }
       if (now === null) { (merged as Record<PatientField, unknown>)[field] = next; changed = true; }
       else if (!same(now, next)) conflicts.push({ patient: current.code, field, values: [shown(now), shown(next)], message: "The workbook differs from what is stored: kept as stored" });
     }
@@ -426,7 +491,7 @@ export function planClinicalImport(sheet: ClinicalSheet, stored: readonly Stored
       if (!visit.collection_time) timesSet++;
       else if (visit.collection_time !== draw.collection_time) conflicts.push({ patient: current.code, field: "collection_time", values: [visit.collection_time, draw.collection_time], message: `Day ${draw.day}: the workbook differs from what is stored: kept as stored` });
     }
-    rows.push({ ...row, patient: current.code, visit_days: visitDays.map(item => ({ visit_id: item.visitId, day: item.day })) });
+    rows.push({ ...row, patient: current.code, patient_id: current.id, visit_days: visitDays.map(item => ({ visit_id: item.visitId, day: item.day })) });
   }
   return {
     patientsUpdated, visitsDated: dated.size, timesSet, complete, conflicts, unknownPatients,
@@ -442,23 +507,31 @@ export function previewSummary(preview: Pick<ClinicalPreview, "patientsUpdated" 
 
 // The rows an Apply sends back from the page, read again field by field: only the allowlist, each value re-checked as
 // the parser reads it (anything else in the request is dropped before it can reach the database).
+// ASTR45 (0071): each row names its patient by the stored code AND the id the preview matched (admin.apply_clinical
+// checks both, in the client): the code is never read again as a pseudonym (Yale99 stays Yale99). A row without them
+// makes the whole request stale. ASTR48: a list is never cut; a request longer than a workbook can be is refused.
+// The id as an id (the database takes only a UUID; the demo store's ids are words and digits).
+const RECORD_ID = /^[0-9a-zA-Z-]{1,64}$/;
+export const APPLY_LIMIT = 5000;
 export function applyRowsFrom(input: unknown): ApplyRow[] | null {
-  if (!Array.isArray(input) || input.length > 5000) return null;
+  if (!Array.isArray(input) || input.length > APPLY_LIMIT) return null;
   const rows: ApplyRow[] = [];
   for (const item of input) {
     if (!item || typeof item !== "object") return null;
     const source = item as Record<string, unknown>;
-    const id = typeof source.patient === "string" ? parsePatientId(source.patient) : null;
-    if (!id || id.day !== undefined) return null;
+    const code = typeof source.patient === "string" ? source.patient.trim() : "";
+    if (!code || code.length > 80 || looksLikeRecordNumber(code)) return null;
+    if (typeof source.patient_id !== "string" || !RECORD_ID.test(source.patient_id)) return null;
+    if ([source.draws, source.visit_days].some(value => Array.isArray(value) && value.length > APPLY_LIMIT)) return null;
     const pick = <T>(field: PatientField, read: (value: Cell) => Read<T>): T | null => {
       const value = source[field];
       if (value !== null && value !== undefined && typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") return null;
       const result = read(value as Cell);
       return result.ok ? result.value : null;
     };
-    const list = (value: unknown) => Array.isArray(value) ? value.slice(0, 500).filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === "object") : [];
+    const list = (value: unknown) => Array.isArray(value) ? value.filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === "object") : [];
     rows.push({
-      patient: id.patient,
+      patient: code, patient_id: source.patient_id,
       disease_category: pick("disease_category", value => readText(value, 120)), diagnosis: pick("diagnosis", value => readText(value, 120)),
       age: pick("age", readAge), sex: pick("sex", readSex), hospitalized: pick("hospitalized", readYesNo),
       care_level: pick("care_level", value => readText(value, 80)), died_in_hospital: pick("died_in_hospital", readYesNo),

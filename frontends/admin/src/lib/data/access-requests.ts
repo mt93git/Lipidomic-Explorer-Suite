@@ -155,12 +155,21 @@ export async function approveAccessRequest(input: { requestId: string; target: A
   return token;
 }
 
-export async function declineAccessRequest(input: { requestId: string; reason: string; actorId?: string }): Promise<void> {
+// Returns who asked (0069, risk 34: the decline email goes to them); null when unreadable. ASTR40 (0070): live, from
+// admin.decline_access_request itself (the row it locked and declined), never from a separate, paged list.
+export type DeclinedRequester = { email: string | null; fullName: string | null; reference: string | null };
+export async function declineAccessRequest(input: { requestId: string; reason: string; actorId?: string }): Promise<DeclinedRequester | null> {
   const session = await requireWorkspace("staff");
+  const of = (row: { email: string | null; fullName: string | null; reference?: string | null } | undefined): DeclinedRequester | null =>
+    row ? { email: row.email, fullName: row.fullName, reference: row.reference ?? null } : null;
   if (live()) {
-    const { error } = await (await db()).rpc("decline_access_request", { p_request_id: input.requestId, p_reason: input.reason });
+    const { data, error } = await (await db()).rpc("decline_access_request", { p_request_id: input.requestId, p_reason: input.reason });
     if (error) throw new DataError(error.message);
-  } else {
-    await writeDemoAccess(answerDemoAccess(await demoState(), { id: input.requestId, status: "declined", reason: input.reason, actor: demoActorOf(session, input.actorId), now: new Date() }));
+    const answer = data && typeof data === "object" ? data as { email?: string | null; full_name?: string | null; reference?: string | null } : null;
+    return answer ? of({ email: answer.email ?? null, fullName: answer.full_name ?? null, reference: answer.reference ?? null }) : null;
   }
+  const state = await demoState();
+  const listed = listDemoAccess(state, []).find(item => item.id === input.requestId);
+  await writeDemoAccess(answerDemoAccess(state, { id: input.requestId, status: "declined", reason: input.reason, actor: demoActorOf(session, input.actorId), now: new Date() }));
+  return of(listed);
 }

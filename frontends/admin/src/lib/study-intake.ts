@@ -2,11 +2,11 @@
 // confirm step, or "Day pending". No study is chosen: on Confirm the patient is created for the client if new
 // (pending_clinical) and the visit (the mother sample) for that day, as admin.receive_tube does. The samples derived from
 // the tube later go to orders of any of the client's studies. Pure functions; the data layer is data/study-intake.ts.
-import { looksLikeRecordNumber } from "./atlas-file-name";
+import { looksLikeRecordNumber, refusesPatientCode } from "./atlas-file-name";
 import { mergeDemoRequests, otherPatientCodes, takenTokens, type Requester, type RequestInput } from "./atlas-request";
 import { DataError, plural } from "./samples";
 import { labToday } from "./lab-time";
-import { findStoredPerson, personKey, personParts, prefixKind, readSampleLabel, STANDARD_PREFIX, standardName, type PatientKind } from "./sample-label";
+import { findStoredPerson, patientCodeKey, personKey, personParts, prefixKind, readSampleLabel, STANDARD_PREFIX, standardName, type PatientKind } from "./sample-label";
 import type { DemoStudyState, Patient, Visit } from "./study";
 
 // admin.receive_tube's refusal of a record-number-like patient code (0050), word for word.
@@ -31,7 +31,11 @@ export type ClientIntake = {
 // requestKey: the confirmation's idempotency key (0061): the database records a repeat of it (a lost answer) only once.
 // confirmNew: the operator confirmed a new person although a live patient of the client is stored only as the bare
 // number (review_u16 item 4).
-export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null; requestKey?: string | null; confirmNew?: boolean; conditions?: string[] } & Partial<RequestInput>;
+// label (ASTR29, 0071): the label text the page split into this person and day (P31D05 read as P-31, day 5), sent only
+// when nobody chose between readings: the database checks it again inside the write (admin.receive_tube_label).
+export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null; requestKey?: string | null; confirmNew?: boolean; conditions?: string[]; label?: string | null } & Partial<RequestInput>;
+// ASTR29 (0071): another live patient of the client is recorded as the whole label (admin.receive_tube_label).
+export const LABEL_TWIN_CHANGED = "Another patient of this client is now recorded as this whole label. Nothing was recorded: read the label again and choose.";
 // comment: the tube's comment as stored (0054), read back with the rest; a second reception shows the one already there.
 // patient: the code as stored, read back after saving; null when it could not be read (the receipt then names no code,
 // never the typed one: review round 2, A4). visitCreated false: a second reception of the same
@@ -125,6 +129,11 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   let patient = patients.find(item => item.clientId === clientId && item.code.toLowerCase() === code.toLowerCase());
   const patientCreated = !patient;
   if (!patient) {
+    // 0069 (risk 6): as the database, a new code that is a live patient's code up to leading zeros is refused.
+    const twin = patients.find(item => item.clientId === clientId && patientCodeKey(item.code) === patientCodeKey(code));
+    // ASTR34 (0070): a stored code that looks like a record number is never named.
+    if (twin && refusesPatientCode(twin.code)) throw new DataError(ZERO_VARIANT_UNNAMED);
+    if (twin) throw new ZeroVariantError(twin.code, code);
     patient = { id: nextId(), clientId, code, status: "pending_clinical", diseaseCategory: null };
     patients.push(patient);
   }
@@ -231,6 +240,19 @@ export class CodeTakenError extends DataError {
   constructor(code: string, next: string | null) {
     super(`${code} was just used for this client: nothing was recorded. ${next ? `The next free code is ${next}.` : "Read the label again."}`);
     this.next = next;
+  }
+}
+
+// A new person refused because a live patient of the client has the same code up to the leading zeros of its number
+// (0069, risk 6: admin.receive_tube, hint person_zero_variant, the stored code in its detail): the page offers
+// "Use <existing>", never a second person.
+// ASTR34 (0070): admin.resolve_person's words when the stored code is record-number-like (no detail, no Use <code>).
+export const ZERO_VARIANT_UNNAMED = "A patient of this client already has this ID up to leading zeros. Nothing was recorded: ask a lab Owner or Admin which patient this is.";
+export class ZeroVariantError extends DataError {
+  readonly existing: string;
+  constructor(existing: string, asked: string, message?: string) {
+    super(message ?? `Patient ${existing} is already recorded for this client (${asked} differs only by leading zeros): use ${existing}. Nothing was recorded.`);
+    this.existing = existing;
   }
 }
 

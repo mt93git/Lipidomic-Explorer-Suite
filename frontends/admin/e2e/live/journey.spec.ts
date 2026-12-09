@@ -173,6 +173,7 @@ async function acceptAndSignIn(page: Page, link: string, persona: Persona, who: 
   await page.goto(link);
   await expect(page.getByRole("heading", { level: 1, name: /^Join as / })).toBeVisible(slow);
   await shot(page, `${prefix}-invitation`, client(`${who} opens the invitation link`, persona.name));
+  await page.getByLabel("Your name").fill(persona.name);
   await page.getByLabel("Password", { exact: true }).fill(persona.password);
   await page.getByLabel("Repeat password", { exact: true }).fill(persona.password);
   await page.getByRole("button", { name: "Set password and join" }).click();

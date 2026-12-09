@@ -20,13 +20,13 @@ export async function getClinicalSyncState(clientId: string): Promise<SyncState>
     const db = await adminDb();
     const [source, sync, applied] = await Promise.all([
       db.from("client_clinical_source").select("client_id, kind, site, file_id, enabled, set_at, set_by").eq("client_id", clientId).maybeSingle(),
-      db.from("client_clinical_sync").select("checked_at, refused_since").eq("client_id", clientId).maybeSingle(),
+      db.from("client_clinical_sync").select("checked_at, refused_since, rows_truncated").eq("client_id", clientId).maybeSingle(),
       db.from("clinical_workbook").select("applied_at").eq("client_id", clientId).is("study_id", null).is("applied_by", null).not("applied_at", "is", null)
         .order("applied_at", { ascending: false }).limit(1),
     ]);
     for (const answer of [source, sync, applied]) if (answer.error) throw refusal(answer.error);
     const row = source.data as SourceRow | null;
-    const state = sync.data as { checked_at: string | null; refused_since: string | null } | null;
+    const state = sync.data as { checked_at: string | null; refused_since: string | null; rows_truncated?: boolean | null } | null;
     let setBy: string | null = null;
     if (row?.set_by) {
       const person = await db.from("lab_staff").select("display_name").eq("user_id", row.set_by).maybeSingle();
@@ -34,7 +34,7 @@ export async function getClinicalSyncState(clientId: string): Promise<SyncState>
     }
     return {
       source: row ? { clientId: row.client_id, kind: row.kind, site: row.site, fileId: row.file_id, enabled: row.enabled, setAt: row.set_at, setBy } : null,
-      checkedAt: state?.checked_at ?? null, refusedSince: state?.refused_since ?? null,
+      checkedAt: state?.checked_at ?? null, refusedSince: state?.refused_since ?? null, rowsTruncated: state?.rows_truncated === true,
       syncAppliedAt: (applied.data as { applied_at: string }[] | null)?.[0]?.applied_at ?? null,
     };
   }

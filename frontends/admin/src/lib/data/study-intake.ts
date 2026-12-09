@@ -5,10 +5,10 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { isUuid, readRefusalMessage, refusalMessage, SAVE_NOT_CONFIRMED, type Requester } from "../atlas-request";
 import { demoPeopleSeed } from "../people";
-import { personKey } from "../sample-label";
+import { patientCodeKey, personKey } from "../sample-label";
 import { getAppSession } from "../session";
 import { seedDemoStudies, type DemoStudyState } from "../study";
-import { CodeTakenError, intakeDraws, intakePatients, NewPersonConfirmError, patientKind, PersonChoiceError, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
+import { CodeTakenError, intakeDraws, LABEL_TWIN_CHANGED, intakePatients, NewPersonConfirmError, patientKind, PersonChoiceError, receiveTubeInDemo, refuseTakenCode, rosterPatients, storedPatientCode, tubeComment, usualGap, ZERO_VARIANT_UNNAMED, ZeroVariantError, type ClientIntake, type ClientRoster, type RosterPatient, type TubeInput, type TubeResult } from "../study-intake";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPeople, readDemoState, readDemoStudies, writeDemoStudies } from "./demo-store";
 
@@ -77,7 +77,7 @@ export async function getRecentTubes(client: { id: string }, since: string): Pro
   if (live()) {
     const db = await adminDb();
     const rows = await readPaged<RecentTubeRow>(() => db.from("visit").select("id, day, received_on, patient!inner(code, archived_at)")
-      .eq("client_id", client.id).is("archived_at", null).is("patient.archived_at", null).or(`day.is.null,received_on.gte.${since}`).order("id"));
+      .eq("client_id", client.id).is("archived_at", null).is("patient.archived_at", null).or(`day.is.null,received_on.gte.${since}`).order("id"), { byId: true });
     return rows.flatMap(row => {
       const patient = Array.isArray(row.patient) ? row.patient[0] : row.patient;
       return patient ? [{ visitId: row.id, code: patient.code, day: row.day, receivedOn: row.received_on }] : [];
@@ -93,7 +93,7 @@ export async function getRecentTubes(client: { id: string }, since: string): Pro
 type Db = Awaited<ReturnType<typeof adminDb>>;
 function clientPatients(db: Db, clientId: string) {
   return readPaged<{ id: string; code: string; archived_at: string | null }>(() =>
-    db.from("patient").select("id, code, archived_at").eq("client_id", clientId).order("id"));
+    db.from("patient").select("id, code, archived_at").eq("client_id", clientId).order("id"), { byId: true });
 }
 
 // PostgREST answers RANGE_PAGE rows at most (its max-rows, 1000 by default): a read that can pass that goes page by
@@ -102,14 +102,20 @@ function clientPatients(db: Db, clientId: string) {
 // after the rows received, until a page is empty. A backend that answers a non-empty page it already answered (the
 // same rows by their stable keys: the id, else the whole row) would make that loop endless: it fails loudly instead
 // (second review, finding 8).
+// byId (ASTR49, 0071): for a query ordered by id alone, each page starts after the last id read (id > last) instead
+// of at an offset: a row archived between two pages no longer shifts the next page and skips a row.
 const RANGE_PAGE = 1000;
-type Ranged = { range: (from: number, to: number) => PromiseLike<{ data: unknown; error: DbError | null }> };
+type Page = PromiseLike<{ data: unknown; error: DbError | null }>;
+type Ranged = { range: (from: number, to: number) => Page; gt?: (column: string, value: string) => { range: (from: number, to: number) => Page } };
 const rowKey = (row: unknown) => row && typeof row === "object" && "id" in row ? `id:${String((row as { id: unknown }).id)}` : JSON.stringify(row);
-export async function readPaged<T>(query: () => Ranged): Promise<T[]> {
+export async function readPaged<T>(query: () => Ranged, options: { byId?: boolean } = {}): Promise<T[]> {
   const out: T[] = [];
   const pages = new Set<string>();
   for (let from = 0; ;) {
-    const { data, error } = await query().range(from, from + RANGE_PAGE - 1);
+    const last = options.byId && out.length ? String((out[out.length - 1] as { id: unknown }).id) : null;
+    const q = query();
+    if (last !== null && !q.gt) throw new DataError("This read needs a query that can start after an id.");
+    const { data, error } = await (last !== null ? q.gt!("id", last).range(0, RANGE_PAGE - 1) : q.range(from, from + RANGE_PAGE - 1));
     if (error) throw refusal(error);
     const rows = (data ?? []) as T[];
     if (!rows.length) return out;
@@ -130,9 +136,9 @@ export async function getPatientRoster(clients: readonly { id: string; name: str
     return Promise.all(clients.map(async (client): Promise<ClientRoster> => {
       const [rows, visits] = await Promise.all([
         readPaged<{ id: string; code: string; status: RosterPatient["status"] }>(() =>
-          db.from("patient").select("id, code, status").eq("client_id", client.id).is("archived_at", null).order("id")),
-        readPaged<{ patient_id: string; day: number | null; received_on: string | null }>(() =>
-          db.from("visit").select("patient_id, day, received_on").eq("client_id", client.id).is("archived_at", null).order("id")),
+          db.from("patient").select("id, code, status").eq("client_id", client.id).is("archived_at", null).order("id"), { byId: true }),
+        readPaged<{ id: string; patient_id: string; day: number | null; received_on: string | null }>(() =>
+          db.from("visit").select("id, patient_id, day, received_on").eq("client_id", client.id).is("archived_at", null).order("id"), { byId: true }),
       ]);
       const tubes = visits.map(row => ({ patientId: row.patient_id, day: row.day, receivedOn: row.received_on }));
       return { client: { id: client.id, name: client.name }, patients: rosterPatients(rows, tubes) };
@@ -219,9 +225,11 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
     // resuelta (su ortografía guardada, D-7 incluido).
     const day = patientKind(patientCode) === "donor" ? null : input.day;
     const patientId = input.createOnly || !input.chosen || input.chosen !== patientCode ? null : rows.find(row => row.code === patientCode)?.id ?? null;
-    let answer: { data: unknown; error: (DbError & { hint?: string | null }) | null };
+    let answer: { data: unknown; error: (DbError & { hint?: string | null; details?: string | null }) | null };
     try {
-      answer = await db.rpc("receive_tube", {
+      // ASTR29 (0071): with the label it split, through admin.receive_tube_label (the same arguments, plus p_label).
+      answer = await db.rpc(input.label ? "receive_tube_label" : "receive_tube", {
+        ...(input.label ? { p_label: input.label } : {}),
         p_client_id: clientId, p_code: patientCode, p_day: day, p_order_id: orderId,
         p_requested_by: input.requestedBy ?? null, p_requested_for: input.requestedFor ?? [], p_partner_recipient: input.partnerRecipient ?? null,
         p_received_on: input.receivedOn ?? null, p_patient_id: patientId, p_create_only: input.createOnly === true,
@@ -242,8 +250,18 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
       const choices = fresh.filter(row => !row.archived_at && personKey(row.code) === key).map(row => row.code);
       if (choices.length > 1) throw new PersonChoiceError(patientCode, choices);
     }
+    // 0069 (risk 6): a live patient of the client has this code up to leading zeros: its stored code (the detail) is
+    // offered as "Use <code>" on the page; nothing was recorded.
+    if (answer.error?.hint === "person_zero_variant" && typeof answer.error.details === "string" && answer.error.details) {
+      throw new ZeroVariantError(answer.error.details, patientCode, answer.error.message);
+    }
+    // ASTR34 (0070): the stored code looks like a record number, so the database named none: its fixed words, no button.
+    if (answer.error?.hint === "person_zero_variant") throw new DataError(ZERO_VARIANT_UNNAMED);
     // A live patient stored only as the bare number: the database's own words, and Confirm a new person on the page.
     if (answer.error?.hint === "person_bare_number") throw new NewPersonConfirmError(answer.error.message);
+    // ASTR29, ASTR34 (0071): the database's fixed words (a hidden code is never named).
+    if (answer.error?.hint === "person_label_twin") throw new DataError(answer.error.details ? answer.error.message : LABEL_TWIN_CHANGED);
+    if (answer.error?.hint === "person_bare_number_hidden") throw new DataError(answer.error.message);
     if (answer.error) throw new DataError(refusalMessage(answer.error));
     const row = answer.data as { patient_id: string; visit_id: string; patient_created: boolean; visit_created: boolean; received_on?: string | null; tube_token?: string | null; tube_issue?: string | null; archived?: boolean };
     // ASTR2 (0067): the first answer of a retried reception whose tube was merged or archived since, or a tube no longer
@@ -285,6 +303,13 @@ export async function receiveTube(clientId: string, input: TubeInput): Promise<T
   // The receiver is stamped as who asked for Lipidomics, as the database does with auth.uid() (0055).
   const author = await (async () => (await getAppSession())?.userId ?? null)().catch(() => null);
   const { state: next, result } = receiveTubeInDemo(state, clientId, input, () => crypto.randomUUID(), { author });
+  // ASTR29 (0071): as admin.receive_tube_label, another stored patient that is the whole label undoes the reception.
+  if (input.label) {
+    const received = (result.storedCode ?? result.patient ?? "").toLowerCase();
+    if (next.patients.some(patient => patient.clientId === clientId && patient.code.toLowerCase() !== received && patientCodeKey(patient.code) === patientCodeKey(input.label!))) {
+      throw new DataError(LABEL_TWIN_CHANGED);
+    }
+  }
   await writeDemoStudies(next);
   return result;
 }

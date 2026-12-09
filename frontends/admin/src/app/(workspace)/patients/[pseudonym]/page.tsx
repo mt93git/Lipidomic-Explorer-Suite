@@ -41,6 +41,6 @@ export default async function PatientPage({ params, searchParams }: Props) {
       {/* Step 3 of the prototype plan: Receive a tube with this patient already read. */}
       <div className="heading-actions"><Link className={`button ${styles.wrap}`} href={`/receive?client=${encodeURIComponent(client.id)}&patient=${encodeURIComponent(overview.patient.code)}`}>Receive a tube for {overview.patient.code}</Link></div>
     </div>
-    <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} />
+    <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} canCorrect={session.role === "Owner" || session.role === "Admin"} />
   </>;
 }

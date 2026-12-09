@@ -22,7 +22,8 @@ describe("clinical sheet paste", () => {
     const blank = { diagnosis: null, hospitalized: null, care_level: null, died_in_hospital: null, days_to_discharge: null };
     expect(result.patients).toEqual([
       { patient: "Yale-003", disease_category: "Type A", age: 54, sex: "female", ...blank, draws: [{ day: 5, collection_time: null }] },
-      { patient: "Yale-004", disease_category: "type a", age: 61, sex: "male", ...blank, draws: [{ day: 0, collection_time: null }] },
+      // ASTR45 (0071): an ID keeps its first spelling as written (YALE 004); the preview matches it to the stored code.
+      { patient: "YALE 004", disease_category: "type a", age: 61, sex: "male", ...blank, draws: [{ day: 0, collection_time: null }] },
       { patient: "Yale-005", disease_category: null, age: 47, sex: "female", ...blank, draws: [] },
       { patient: "Yale-006", disease_category: null, age: 39, sex: "male", ...blank, draws: [{ day: 2, collection_time: null }] },
     ]);
@@ -44,7 +45,7 @@ describe("clinical sheet paste", () => {
   it("names a stored patient in the conflicts with its stored spelling (SYN-002, never Syn-002)", () => {
     const sheet = parseClinicalSheet("Patient ID\tDisease category\nsyn-002\tType A\nSYN-002\tType B");
     const empty = { disease_category: null, diagnosis: null, age: null, sex: null, hospitalized: null, care_level: null, died_in_hospital: null, days_to_discharge: null };
-    const plan = planClinicalImport(sheet, [{ code: "SYN-002", complete: false, visits: [], ...empty }]);
+    const plan = planClinicalImport(sheet, [{ id: "p-syn-002", code: "SYN-002", complete: false, visits: [], ...empty }]);
     expect(plan.conflicts.map(item => item.patient)).toEqual(["SYN-002"]);
   });
 });
@@ -79,7 +80,7 @@ describe("a draw whose day the workbook cannot give yet", () => {
   it("is left out without a conflict (no Draw day, no -D in the ID, no ED arrival date to count from)", () => {
     const result = parseClinicalSheet([["Patient ID", "Date of Collection", "Age"], ["Yale908", "2031-05-02", 50]]);
     expect(result.conflicts).toEqual([]);
-    expect(result.patients).toEqual([expect.objectContaining({ patient: "Yale-908", age: 50, draws: [] })]);
+    expect(result.patients).toEqual([expect.objectContaining({ patient: "Yale908", age: 50, draws: [] })]);
   });
 });
 
@@ -87,7 +88,7 @@ describe("a draw whose day the workbook cannot give yet", () => {
 // (Yale30); the Admin stores P-19 and Yale-030, and the Behaviour Atlas matches both. Synthetic values only.
 describe("patient IDs as the hospital workbook writes them", () => {
   const empty = { disease_category: null, diagnosis: null, age: null, sex: null, hospitalized: null, care_level: null, died_in_hospital: null, days_to_discharge: null };
-  const stored = (code: string, visits: { id: string; day: number | null; collection_time: string | null }[] = []) => ({ code, complete: false, visits, ...empty });
+  const stored = (code: string, visits: { id: string; day: number | null; collection_time: string | null }[] = []) => ({ id: `id-${code}`, code, complete: false, visits, ...empty });
 
   it("reads a Patient ID that is only a number of one to four digits as the patient P-<number>", () => {
     const sheet = parseClinicalSheet([["Patient ID", "Disease Category", "Age"], [19, "Type A", 54], ["007", "Type B", 61], ["19", null, null]]);
@@ -108,7 +109,7 @@ describe("patient IDs as the hospital workbook writes them", () => {
   it("merges the rows of one patient written with and without padding, under its first spelling", () => {
     const sheet = parseClinicalSheet("Patient ID\tDisease category\nYale30\tType A\nYale-030-D2\t");
     expect(sheet.conflicts).toEqual([]);
-    expect(sheet.patients).toEqual([expect.objectContaining({ patient: "Yale-30", disease_category: "Type A", draws: [{ day: 2, collection_time: null }] })]);
+    expect(sheet.patients).toEqual([expect.objectContaining({ patient: "Yale30", disease_category: "Type A", draws: [{ day: 2, collection_time: null }] })]);
   });
 
   it("matches a workbook ID to the stored patient ignoring case, separator and leading zeros, with the stored spelling", () => {

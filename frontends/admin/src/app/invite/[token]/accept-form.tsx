@@ -26,6 +26,10 @@ export function AcceptForm({ token, email, minPassword, next }: { token: string;
     <input type="hidden" name="token" value={token} />
     {next && <input type="hidden" name="next" value={next} />}
     <input type="email" name="username" value={email} autoComplete="username" readOnly hidden />
+    {/* F10 (0069): the name orders and Nexo show for this person, instead of their email. */}
+    <label className="field"><span className="field-label">Your name</span>
+      <input name="name" autoComplete="name" maxLength={120} required aria-describedby="name-help" /></label>
+    <p id="name-help" className="muted"><small>As the lab and your team will see it.</small></p>
     <label className="field"><span className="field-label">Password</span>
       <input name="password" type="password" autoComplete="new-password" minLength={minPassword} required aria-describedby="password-help" /></label>
     <label className="field"><span className="field-label">Repeat password</span>
@@ -36,7 +40,7 @@ export function AcceptForm({ token, email, minPassword, next }: { token: string;
   </form>;
 }
 
-// The invited email already has an account and is signed in on this browser: one button, no password.
+// The invited email already has an account and is signed in on this browser: their name and one button, no password.
 export function AcceptMineForm({ token, target, next }: { token: string; target: string; next?: string }) {
   const [state, action, pending] = useActionState(acceptMyInvitationAction, {});
   if (state.email) return <div role="status">
@@ -45,6 +49,10 @@ export function AcceptMineForm({ token, target, next }: { token: string; target:
   </div>;
   return <form action={action} aria-busy={pending}>
     <input type="hidden" name="token" value={token} />
+    {/* ASTR38 (0070): the name this membership shows, as on the new-account form. */}
+    <label className="field"><span className="field-label">Your name</span>
+      <input name="name" autoComplete="name" maxLength={120} required aria-describedby="mine-name-help" /></label>
+    <p id="mine-name-help" className="muted"><small>As the lab and your team will see it.</small></p>
     <button className="button" disabled={pending}>{pending ? "Joining…" : "Accept invitation"}</button>
     {state.error && <FormAlert>{state.error}</FormAlert>}
   </form>;

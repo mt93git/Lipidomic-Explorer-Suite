@@ -89,7 +89,7 @@ export const NO_ORIGIN = "ADMIN_PUBLIC_ORIGIN is not set, so the email would hav
 type Log = (entries: LogEntry[]) => Promise<void>;
 type Report = (message: string) => void;
 const say = (error: unknown) => error instanceof Error ? error.message : String(error);
-const entry = (kind: "invitation" | "activation", userId: string | null, email: string, subject: string, outcome: EmailOutcome, clientId: string | null): LogEntry =>
+const entry = (kind: "invitation" | "activation" | "access_declined", userId: string | null, email: string, subject: string, outcome: EmailOutcome, clientId: string | null): LogEntry =>
   ({ kind, userId, email, subject, ...outcome, clientId, orderId: null, datasetId: null, reference: null });
 // blocked() of 0028, and an account email without a link is no use.
 const stopped = (email: string, config: NotifyConfig): EmailOutcome | null => blocked(email, config) ?? (config.origin ? null : { status: "failed", error: NO_ORIGIN });
@@ -105,6 +105,36 @@ export async function sendInvitationEmail(input: InvitationMail & { email: strin
   const outcome = stopped(input.email, deps.config)
     ?? await sendOne(input.email, invitationMessage(input, deps.config.origin as string), deps.config, deps.transport);
   await quietly(() => deps.log([entry("invitation", null, input.email, INVITATION_SUBJECT, outcome, input.clientId)]), "invitation: the send log could not be written", report);
+  return outcome;
+}
+
+// 0069 (risk 34): declining an access request emails the requester a short answer, with the lab's optional note to them
+// (never the internal reason, which only the lab reads). No link; the same sender, gate (switch, allowlist) and log as
+// the invitation, logged without a user (kind access_declined: there is no account). Never throws: the request is
+// declined either way, and People says whether the email went.
+// ASTR39 (0070): the greeting is fixed ("Hello,"): the name typed in the public form is never sent back to an address
+// nobody verified; the lab's note is the only free text. ASTR33 (0070): the log row names the request (reference) and
+// "the requester of AR-nnnn", never the address (the 90-day erase of access_request cannot reach the append-only log;
+// admin.notification_log refuses an address for this kind), and a failure's text has the address removed.
+export const DECLINE_SUBJECT = "Your access request to Lipidomics";
+export const DECLINE_NOTE_MAX = 500;
+export type DeclineMail = { reference: string | null; note: string | null };
+export const declineLogRecipient = (reference: string | null) => reference ? `the requester of ${reference}` : "the access requester";
+export function declineEmailMessage(input: DeclineMail): Message {
+  const note = input.note?.replace(/\s+/g, " ").trim().slice(0, DECLINE_NOTE_MAX) || null;
+  return renderMessage(DECLINE_SUBJECT, [
+    [`Thank you for your access request${input.reference ? ` ${input.reference}` : ""} to ${SERVICE}. The lab cannot give you access at this time.`],
+    note ? [`A note from the lab: ${note}`] : [],
+    ["If you have a question about it, reply to this message."],
+    [SENDER_NAME],
+  ], "Hello,");
+}
+export async function sendDeclineEmail(input: DeclineMail & { email: string }, deps: InvitationDeps): Promise<EmailOutcome> {
+  const report = deps.report ?? (message => console.error(message));
+  const outcome = blocked(input.email, deps.config) ?? await sendOne(input.email, declineEmailMessage(input), deps.config, deps.transport);
+  const logged = { ...outcome, error: outcome.error === null ? null : outcome.error.split(input.email).join("the requester").replace(/[^\s@]+@[^\s@]+/g, "an address") };
+  await quietly(() => deps.log([{ ...entry("access_declined", null, declineLogRecipient(input.reference), DECLINE_SUBJECT, logged, null), reference: input.reference }]),
+    "access declined: the send log could not be written", report);
   return outcome;
 }
 

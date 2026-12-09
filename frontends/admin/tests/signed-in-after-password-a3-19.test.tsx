@@ -51,7 +51,7 @@ function fakeAuth({ login = null as { status: number; message: string } | null }
 }
 const form = (values: Record<string, string>) => { const data = new FormData(); for (const [key, value] of Object.entries(values)) data.set(key, value); return data; };
 const resetForm = (extra: Record<string, string> = {}) => form({ token_hash: TOKEN, password: CHOSEN, confirm: CHOSEN, code: "", ...extra });
-const inviteForm = (extra: Record<string, string> = {}) => form({ token: "a".repeat(64), password: CHOSEN, confirm: CHOSEN, ...extra });
+const inviteForm = (extra: Record<string, string> = {}) => form({ token: "a".repeat(64), name: "Synthetic Person", password: CHOSEN, confirm: CHOSEN, ...extra });
 // Nada de lo que la aplicación escribe en la consola lleva la contraseña.
 const logged = () => JSON.stringify([...vi.mocked(console.error).mock.calls, ...vi.mocked(console.log).mock.calls, ...vi.mocked(console.warn).mock.calls]);
 
@@ -118,7 +118,7 @@ describe("A3-19: accepting an invitation signs the person in", () => {
   it("creates the account, then signs in with the same password and lands where a sign-in lands", async () => {
     const auth = fakeAuth();
     await expect(acceptInvitationAction({}, inviteForm())).rejects.toThrow("redirect:/choose-client");
-    expect(acceptInvitation).toHaveBeenCalledWith({ token: "a".repeat(64), password: CHOSEN });
+    expect(acceptInvitation).toHaveBeenCalledWith({ token: "a".repeat(64), password: CHOSEN, name: "Synthetic Person" });
     expect(auth.signInWithPassword).toHaveBeenCalledWith({ email: EMAIL, password: CHOSEN });
     expect(logged()).not.toContain(CHOSEN);
   });
@@ -156,6 +156,7 @@ describe("A3-19: accepting an invitation signs the person in", () => {
     const { AcceptForm: Form } = await import("@/app/invite/[token]/accept-form");
     const user = userEvent.setup();
     const { unmount } = render(<Form token={TOKEN} email={EMAIL} minPassword={12} />);
+    await user.type(screen.getByLabelText("Your name"), "Synthetic Person");
     await user.type(screen.getByLabelText("Password"), CHOSEN);
     await user.type(screen.getByLabelText("Repeat password"), CHOSEN);
     await user.click(screen.getByRole("button", { name: "Set password and join" }));
@@ -164,6 +165,7 @@ describe("A3-19: accepting an invitation signs the person in", () => {
     unmount();
     render(<Form token={TOKEN} email={EMAIL} minPassword={12} next={NEXO} />);
     expect(document.querySelector("input[name=next]")).toHaveValue(NEXO);
+    await user.type(screen.getByLabelText("Your name"), "Synthetic Person");
     await user.type(screen.getByLabelText("Password"), CHOSEN);
     await user.type(screen.getByLabelText("Repeat password"), CHOSEN);
     await user.click(screen.getByRole("button", { name: "Set password and join" }));
@@ -178,6 +180,7 @@ describe("A3-19: accepting an invitation signs the person in", () => {
     const { AcceptForm: Form } = await import("@/app/invite/[token]/accept-form");
     const user = userEvent.setup();
     render(<Form token={TOKEN} email={EMAIL} minPassword={12} />);
+    await user.type(screen.getByLabelText("Your name"), "Synthetic Person");
     await user.type(screen.getByLabelText("Password"), CHOSEN);
     await user.type(screen.getByLabelText("Repeat password"), CHOSEN);
     await user.click(screen.getByRole("button", { name: "Set password and join" }));

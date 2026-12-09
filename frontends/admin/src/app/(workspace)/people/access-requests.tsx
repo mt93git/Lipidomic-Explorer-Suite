@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { FormAlert } from "@/components/error-summary";
-import { approvalMessage, clientKindNames, clientKinds, declineMessage, defaultRoleFor, type AccessRequest } from "@/lib/access-requests";
+import { approvalMessage, clientKindNames, clientKinds, defaultRoleFor, type AccessRequest } from "@/lib/access-requests";
 import { formatLabInstant } from "@/lib/lab-time";
 import type { LabPerson } from "@/lib/release";
 import { clientRoleNames, clientRoles, type ClientRoleKey } from "@/lib/roles";
@@ -17,7 +17,8 @@ const answerHint = "Answering needs the demo Owner or an Admin.";
 // picks (approving creates the 7-day invitation link, shown here once) or declines with an internal reason. One
 // action state for the section: the link stays on screen after the request leaves the list. An approval's invitation
 // emails itself (activation.ts); Copy message gives the lab a ready text to send if it did not (the link, 7 days, single
-// use), or the answer to a declined request, which the app does not send.
+// use). A decline emails the requester a short answer with the lab's optional note to them (0069, risk 34); Copy message
+// stays for when it did not go.
 export function AccessRequests({ requests, clients, actors }: { requests: AccessRequest[]; clients: Client[]; actors: LabPerson[] | null }) {
   const [state, action, pending] = useActionState<AccessAnswerState, FormData>(answerAccessAction, {});
   const [open, setOpen] = useState<string | null>(null);
@@ -44,8 +45,8 @@ export function AccessRequests({ requests, clients, actors }: { requests: Access
       </div>
     </div>}
     {state.declined && <div className="notice success" role="status">
-      Request {answered?.reference ?? ""}{answered?.email ? ` from ${answered.fullName ? `${answered.fullName}, ` : ""}${answered.email}` : ""} declined. The app does not tell the requester: write to them yourself if you want to. Its personal data is erased after 90 days.
-      <div className={styles.copy}><CopyButton key={state.requestId} label="Copy message" text={declineMessage({ fullName: answered?.fullName, reference: answered?.reference })} /></div>
+      Request {answered?.reference ?? ""}{answered?.email ? ` from ${answered.fullName ? `${answered.fullName}, ` : ""}${answered.email}` : ""} declined. {state.emailNote} Its personal data is erased after 90 days.
+      {!state.emailed && state.declineText && <div className={styles.copy}><CopyButton key={state.requestId} label="Copy message" text={state.declineText} /></div>}
     </div>}
     {waiting.length ? <div className={styles.scroll}><table className={styles.table} aria-label="Access requests">
       <thead><tr><th scope="col">Person</th><th scope="col">Organisation</th><th scope="col">Asked for</th><th scope="col">Received</th><th scope="col"><span className="sr-only">Review</span></th></tr></thead>
@@ -124,7 +125,10 @@ function Review({ request, clients, actors, action, pending, error }: {
       <input type="hidden" name="intent" value="decline" /><input type="hidden" name="requestId" value={request.id} />
       <div className="field"><label className="field-label" htmlFor={id("reason")}>Reason</label>
         <textarea id={id("reason")} name="reason" rows={2} maxLength={500} required aria-describedby={id("reason-hint")} />
-        <small id={id("reason-hint")} className="field-hint">Only the lab reads it. The app tells the requester nothing; write to them yourself if you want to.</small></div>
+        <small id={id("reason-hint")} className="field-hint">Only the lab reads it.</small></div>
+      <div className="field"><label className="field-label" htmlFor={id("note")}>Note to the requester (optional)</label>
+        <textarea id={id("note")} name="note" rows={2} maxLength={500} aria-describedby={id("note-hint")} />
+        <small id={id("note-hint")} className="field-hint">The requester gets a short email saying the lab cannot give access now, with this note if you write one.</small></div>
       <DemoActor actors={actors} id={id("decline-actor")} hint={answerHint} />
       <button className="button secondary" disabled={pending}>{pending ? "Declining…" : "Decline request"}</button>
     </form>}

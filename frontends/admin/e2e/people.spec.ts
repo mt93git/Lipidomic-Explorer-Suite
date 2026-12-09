@@ -29,6 +29,7 @@ test("invite a client member, accept with a password and find them in People", a
 
   await page.goto(link);
   await expect(page.getByRole("heading", { level: 1, name: "Join as Requester at Example Cedar." })).toBeVisible(slow);
+  await page.getByLabel("Your name").fill("Synthetic Requester");
   await page.getByLabel("Password", { exact: true }).fill("synthetic passphrase 42");
   await page.getByLabel("Repeat password", { exact: true }).fill("synthetic passphrase 42");
   await page.getByRole("button", { name: "Set password and join" }).click();

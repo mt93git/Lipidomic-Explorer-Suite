@@ -310,11 +310,11 @@ export type Mail = { from: string; to: string; subject: string; text: string; ht
 export type Transport = (mail: Mail) => Promise<void>;
 export type LogStatus = "sent" | "failed" | "skipped";
 // The log also records the account emails (0029), which have no switch: an invitation (to an email with no account
-// yet, so no user) and an activation email.
-export type LogKind = NotificationKind | "invitation" | "activation";
+// yet, so no user) and an activation email; 0069 (risk 34): the email to a declined access requester (no account either).
+export type LogKind = NotificationKind | "invitation" | "activation" | "access_declined";
 export const logKindLabels: Record<LogKind, string> = {
   ...Object.fromEntries(notificationKinds.map(kind => [kind, kindInfo[kind].label])) as Record<NotificationKind, string>,
-  invitation: "Invitation", activation: "Activation email",
+  invitation: "Invitation", activation: "Activation email", access_declined: "Access request declined",
 };
 export type LogEntry = {
   kind: LogKind; userId: string | null; email: string; subject: string; status: LogStatus; error: string | null;
