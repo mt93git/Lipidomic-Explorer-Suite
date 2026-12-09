@@ -39,7 +39,10 @@ export function rowShares(counts: number[][]) {
 /** A drawn matrix: the cells in percent (null: no windows in that row), the hover's customdata and template. */
 export interface Matrix { z: (number | null)[][]; customdata: unknown[][]; hovertemplate: string;
   /** What an all-empty row says instead of "no windows" (a group row whose patients are too few for a median). */
-  rowMarks?: (string | null)[] }
+  rowMarks?: (string | null)[];
+  /** Cells observed in one patient only (a group matrix, CANDASTRA-9): that patient's share in percent, null elsewhere,
+   *  drawn over the matrix and marked "n = 1", never as a median. */
+  alone?: (number | null)[][] }
 /** A panel: its title and its matrix, or why it has none (`mark` inside the panel, `why` as a note row when given). */
 export interface Panel { title: string; matrix: Matrix | null; why: string; mark?: string }
 const scale = HEAT_PRESETS.find(p => p.id === 'cividis')!.stops;
@@ -88,10 +91,14 @@ export function matrixPanels(panels: Panel[], settings: WindowSettings, extra: s
       if (panel.why) untold.push([panel.title.replaceAll('<br>',' '), (panel.mark ?? 'missing') + ' · ' + panel.why]);
       return;
     }
-    const {z, customdata, hovertemplate, rowMarks} = panel.matrix;
+    const {z, customdata, hovertemplate, rowMarks, alone} = panel.matrix;
     data.push({type:'heatmap', xaxis:'x' + s, yaxis:'y' + s, x:[...BEHAVIOURS], y:[...BEHAVIOURS], z, coloraxis:'coloraxis',
       xgap:1, ygap:1, hoverongaps:false, customdata, hovertemplate:hovertemplate + '<extra>' + panel.title.replaceAll('<br>',' ') + '</extra>'});
-    z.forEach((cells,r) => { if (cells.every(v => v === null)) annotations.push({text:rowMarks?.[r] ?? (narrow ? '∅' : 'no windows'), showarrow:false,
+    if (alone?.some(row => row.some(v => v !== null))) data.push({type:'heatmap', name:ONE_PATIENT, xaxis:'x' + s, yaxis:'y' + s, x:[...BEHAVIOURS],
+      y:[...BEHAVIOURS], z:alone, coloraxis:'coloraxis', xgap:1, ygap:1, hoverongaps:false,
+      text:alone.map(row => row.map(v => v === null ? '' : 'n = 1')), texttemplate:'%{text}', textfont:{size:9},
+      hovertemplate:'%{y} → %{x}<br>one patient: %{z:.1f} % of the row · no median or range<extra>' + panel.title.replaceAll('<br>',' ') + '</extra>'});
+    z.forEach((cells,r) => { if (cells.every((v,c) => v === null && (alone?.[r]?.[c] ?? null) === null)) annotations.push({text:rowMarks?.[r] ?? (narrow ? '∅' : 'no windows'), showarrow:false,
       xref:'x' + s, yref:'y' + s, x:'B3', y:BEHAVIOURS[r], font:{size:9,color:GREY}}); });
   });
   const notes = [windowSettings(settings), ...byNote(untold),
@@ -138,9 +145,14 @@ export function switchesInVideo(item: TransitionItem | undefined, settings: Wind
 
 /** What a group matrix shows where the API has no median: fewer than 2 patients (section 11), never 0 %. */
 export const NOT_ENOUGH = 'not enough data';
+/** The layer of a group matrix that draws a cell observed in one patient: that share alone (CANDASTRA-9). */
+export const ONE_PATIENT = 'One patient';
+export const ONE_PATIENT_NOTE = '"n = 1": one patient: their share alone, no median or range';
 /** Level 2: one matrix per group, each cell the API's median of the patients' row shares (one draw per patient, the
- *  first with the condition), its range on hover; a cell whose median is null (one patient) stays empty and a group
- *  with no median at all says "not enough data", never 0 %; samples without transitions are counted apart, never as
+ *  first with the condition), its range on hover; a cell observed in one patient (its `values` hold that one share)
+ *  draws that share alone, marked "n = 1", never as a median (CANDASTRA-9); a cell with no patient stays empty; a cell
+ *  whose median is null without its values (an older answer) stays empty and a group with nothing to draw says "not
+ *  enough data", never 0 %; samples without transitions are counted apart, never as
  *  zeros; the API's note per group, else the Atlas sentence below 3 patients; Diagnosis pending is never a panel and
  *  its patients are counted apart (`pending`: their number, from the group mix, since this route leaves them out). */
 export function switchesByGroup(answer: GroupTransitionsAnswer, groups: string[], settings: WindowSettings, condition: string,
@@ -148,15 +160,20 @@ export function switchesByGroup(answer: GroupTransitionsAnswer, groups: string[]
   const byKey = new Map(answer.groups.map(g => [g.key, g]));
   const order = [...new Set([...groups, ...answer.groups.map(g => g.key)])].filter(g => g !== PENDING);
   const pc = (v: number | null | undefined) => v === null || v === undefined || !Number.isFinite(v) ? null : v * 100;
-  let thin = false;
+  let thin = false, single1 = false;
   const panels = order.map((group): Panel => {
     const g = byKey.get(group), title = group + '<br>n = ' + (g?.n ?? 0);
     if (!g || !g.n || g.cells.every(row => row.every(c => c === null))) return {title, matrix:null, why:'', mark:'no patient'};
     const median = (r: number, c: number) => pc(g.cells[r]?.[c]?.median);
-    if (BEHAVIOURS.every((_,r) => BEHAVIOURS.every((__,c) => median(r, c) === null)))
+    // One patient's share: the cell's own n is 1 (or its values hold one share) and the API gives no median.
+    const single = (r: number, c: number) => { const cell = g.cells[r]?.[c];
+      return cell && median(r, c) === null && Array.isArray(cell.values) && cell.values.length === 1 && (cell.n ?? 1) === 1 ? pc(cell.values[0]) : null; };
+    const alone = BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => single(r, c)));
+    if (BEHAVIOURS.every((_,r) => BEHAVIOURS.every((__,c) => median(r, c) === null && alone[r][c] === null)))
       return {title, matrix:null, mark:NOT_ENOUGH, why:g.n === 1 ? 'one patient, no median or range' : 'no median or range'};
-    thin ||= g.cells.some(row => row?.some(c => c !== null && pc(c.median) === null));
-    return {title, why:'', matrix:{z:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => median(r, c))),
+    thin ||= g.cells.some((row,r) => row?.some((c,j) => c !== null && pc(c.median) === null && alone[r][j] === null));
+    single1 ||= alone.some(row => row.some(v => v !== null));
+    return {title, why:'', matrix:{z:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => median(r, c))), alone,
       customdata:BEHAVIOURS.map((_,r) => BEHAVIOURS.map((__,c) => { const cell = g.cells[r]?.[c], lo = pc(cell?.min), hi = pc(cell?.max);
         return cell && cell.median !== null && lo !== null && hi !== null ? [lo, hi] : null; })),
       rowMarks:BEHAVIOURS.map((_,r) => g.cells[r]?.some(c => c !== null) ? NOT_ENOUGH : null),
@@ -166,7 +183,7 @@ export function switchesByGroup(answer: GroupTransitionsAnswer, groups: string[]
   const lines = byNote(order.map(group => { const g = byKey.get(group); return [group, g ? summaryNote(g) : null]; }));
   const pendingN = pending ?? byKey.get(PENDING)?.n ?? 0;
   return matrixPanels(panels, settings, ['Rows from, columns to · median of row shares (first draw with ' + condition + ')',
-    ...(thin ? ['Empty cell: fewer than 2 patients have that row, no median'] : []),
+    ...(single1 ? [ONE_PATIENT_NOTE] : []), ...(thin ? ['Empty cell: fewer than 2 patients have that row, no median'] : []),
     ...(missing.length ? ['Samples without transitions, counted apart: ' + missing.join(', ')] : []), ...lines,
     ...(pendingN ? [pendingNote(pendingN)] : [])], 'No group has transitions in ' + condition, true);
 }

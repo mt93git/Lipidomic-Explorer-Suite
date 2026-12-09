@@ -44,6 +44,10 @@ export const behaviourStrings = {
   minutes: (n: number) => n ? `${n} ${n === 1 ? 'sample has' : 'samples have'} no minutes since the first recording.` : 'Every sample has its minutes since the first recording.',
   statLow: (n: number) => `${n} low ${n === 1 ? 'sample' : 'samples'} marked`, statOk: 'Ready for the Canvas',
   note: 'Low samples are marked, never dropped. The Canvas opens either way.',
+  // CANDASTRA-5: a client member whose client's members do not prepare, on a dataset the lab has not prepared yet.
+  // The title is Start's own words for that row (startStrings.waiting).
+  waitingTitle: 'Waiting for the lab', waiting: (name?: string) => `The lab prepares ${name ?? 'this dataset'} first. When it is ready, it shows up on Start as prepared by the lab, ready to open.`,
+  toStart: 'Go to Start',
 };
 const s = behaviourStrings;
 
@@ -166,4 +170,12 @@ export function BehaviourCheckScreen({ session, onBack, onOpenCanvas }: { sessio
     <p className="check-grow check-note">{s.note}</p>
     <button type="button" className="check-btn secondary check-change" onClick={onBack}>{s.back}</button>
     <button type="button" className="check-btn primary" onClick={onOpenCanvas}>{s.open}</button></div></div></>;
+}
+
+/** A client member whose client's members do not prepare, on a behaviour dataset the lab has not prepared yet
+ *  (CANDASTRA-5, decision G8.4): a plain message and the way back to Start, never Prepare and never a board. */
+export function BehaviourWaitingScreen({ name, onStart }: { name?: string; onStart(): void }) {
+  return <div className="entry entry-art-matrix"><section className="picker" aria-labelledby="behaviour-waiting-title">
+    <h1 id="behaviour-waiting-title">{s.waitingTitle}</h1><p role="status">{s.waiting(name)}</p>
+    <button type="button" onClick={onStart}>{s.toStart}</button></section></div>;
 }

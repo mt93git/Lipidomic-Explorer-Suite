@@ -386,12 +386,13 @@ describe('level 1: one patient at one visit', () => {
   });
   it('draws each measure by behaviour with the API median and range, never its own', () => {
     const figure = figures['measures by behaviour'];
-    expect(figure.layout.xaxis.ticktext).toEqual(['B1<br>4 cells','B2<br>2 cells','B3<br>1 cell','B4<br>0 cells','B5<br>4 cells']);
+    // B1 has 5 cells, one without a value (CANDASTRA-10): counted in the column, never drawn.
+    expect(figure.layout.xaxis.ticktext).toEqual(['B1<br>5 cells (1 without a value)','B2<br>2 cells','B3<br>1 cell','B4<br>0 cells','B5<br>4 cells']);
     expect(figure.layout.yaxis.title).toBe('MeanVelocity');
-    const b1 = figure.data.find(t => t.meta?.strip === 'B1<br>4 cells' && t.meta.mark === 'median')!;
+    const b1 = figure.data.find(t => t.meta?.strip === 'B1<br>5 cells (1 without a value)' && t.meta.mark === 'median')!;
     expect(b1.y[0]).toBeCloseTo(1.15, 9);
     expect(figure.data.filter(t => t.meta?.strip === 'B3<br>1 cell').map(t => t.meta.mark)).toEqual(['points']);
-    expectSaid(figure, ['Units not confirmed', RANGE_KEY, '1 cell has no value']);
+    expectSaid(figure, ['Units not confirmed', RANGE_KEY, '1 cell without a value']);
     expect(JSON.stringify(figure)).not.toMatch(/µm|um\/|\/min\b|\bpx\b/);
     // The API's statistics, as given: a median the values alone would not give is drawn as sent.
     const sent = measuresByBehaviour({...f.measures, byBehaviour:f.measures.byBehaviour.map(r => r.behaviour === 'B5' ? {...r, median:3.33} : r)});

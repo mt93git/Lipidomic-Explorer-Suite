@@ -2,7 +2,7 @@
 // shared board R refuses, and the mock's behaviour dataset on Start (synthetic fixture only).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fixture from '../mock/behaviourFixture.json';
-import { behaviourFollowUp, behaviourIndex, datasetRoute, prepareModel, sessionSummary } from './shell';
+import { behaviourFollowUp, behaviourIndex, behaviourSettings, datasetRoute, prepareModel, sessionMembersPrepare, sessionSummary } from './shell';
 import { behaviourBandSummary, isBehaviourSession } from './session';
 import type { BehaviourSummary } from '../behaviourCharts/types';
 
@@ -23,6 +23,27 @@ describe('routing a dataset session', () => {
     expect(datasetRoute({ datasetKind: 'behaviour' }, false)).toBe('behaviour-prepare');
     expect(datasetRoute({ dataset: { ...lipidSession.dataset, datasetKind: 'behaviour' } } as never, false)).toBe('behaviour-prepare');
     expect(isBehaviourSession({ kind: 'collab' } as never)).toBe(false);
+  });
+  // CANDASTRA-5 (decision G8.4): the lab's preparation hands the board over; a client whose members do not prepare waits.
+  it('opens a lab-prepared behaviour project straight on the canvas, and makes a member who does not prepare wait', () => {
+    expect(datasetRoute(behaviourSession, false, { labPrepared: true })).toBe('canvas');
+    expect(datasetRoute(behaviourSession, false, { labPrepared: true, membersPrepare: false })).toBe('canvas');
+    expect(datasetRoute(behaviourSession, false, { membersPrepare: false })).toBe('behaviour-waiting');
+    expect(datasetRoute(behaviourSession, false, { membersPrepare: true })).toBe('behaviour-prepare');
+    // An older API without the field keeps today's Prepare.
+    expect(datasetRoute(behaviourSession, false, { membersPrepare: undefined })).toBe('behaviour-prepare');
+    // A lipid session's path never depends on either.
+    expect(datasetRoute(lipidSession, false, { labPrepared: true, membersPrepare: false })).toBe('lipid');
+  });
+  it('reads the open answer’s membersPrepare and the settings a behaviour project keeps', () => {
+    expect(sessionMembersPrepare({ membersPrepare: false })).toBe(false);
+    expect(sessionMembersPrepare({ membersPrepare: true })).toBe(true);
+    expect(sessionMembersPrepare({})).toBeUndefined();
+    expect(sessionMembersPrepare({ membersPrepare: 'no' })).toBeUndefined();
+    expect(behaviourSettings({ settings: { a: 1 } })).toEqual({ a: 1 });
+    expect(behaviourSettings({ settings: null })).toEqual({});
+    expect(behaviourSettings({})).toEqual({});
+    expect(behaviourSettings({ settings: [] })).toEqual({});
   });
 });
 

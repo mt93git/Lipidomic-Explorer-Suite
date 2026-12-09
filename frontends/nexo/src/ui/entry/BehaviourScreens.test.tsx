@@ -5,7 +5,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import fixture from '../../mock/behaviourFixture.json';
-import { BehaviourPrepareScreen, FlaggedSamples } from './BehaviourScreens';
+import { BehaviourPrepareScreen, BehaviourWaitingScreen, FlaggedSamples } from './BehaviourScreens';
+import { startStrings } from './StartScreen';
 import { prepareModel } from '../../behaviour/shell';
 import { flaggedSamples } from '../../behaviour/quality';
 import type { BehaviourSummary, MixAnswer, QualityAnswer } from '../../behaviourCharts/types';
@@ -64,5 +65,16 @@ describe('the quality check lists the flagged samples (P5BNEON-8, G7.7)', () => 
     expect(html).toContain('<table');
     expect(html).toContain('fewer than 30 cells');
     expect(html).toContain('no minutes');
+  });
+});
+
+// CANDASTRA-5 (decision G8.4): a client member whose client's members do not prepare never gets the behaviour Prepare.
+describe('waiting for the lab on a behaviour dataset', () => {
+  it('says plainly that the lab prepares it first, in Start’s words, with a way back to Start', () => {
+    const html = renderToStaticMarkup(<BehaviourWaitingScreen name="STD900 · v1" onStart={() => {}}/>);
+    expect(html).toContain(startStrings.waiting);
+    expect(html).toContain('The lab prepares STD900 · v1 first.');
+    expect(html).toMatch(/<button[^>]*>Go to Start<\/button>/);
+    expect(html).not.toMatch(/Prepare STD900|quality check/i);
   });
 });

@@ -14,10 +14,29 @@ import { isBehaviourSession } from './session';
 
 /** The first screen of a dataset session the API has opened: a behaviour session passes its own Prepare and quality
  *  check before the canvas (unless they were passed already); a lipid session keeps today's path untouched. */
-export type DatasetRoute = 'lipid' | 'behaviour-prepare' | 'canvas';
-export function datasetRoute(session: Pick<Session, 'dataset'> & { datasetKind?: unknown }, checked: boolean): DatasetRoute {
+export type DatasetRoute = 'lipid' | 'behaviour-prepare' | 'behaviour-waiting' | 'canvas';
+/** How a behaviour dataset is being opened (CANDASTRA-5, decision G8.4, the lab preparation handoff as on the lipid
+ *  side): `labPrepared` opens the dataset's project, whose settings the lab's Prepare and check left (Start's project
+ *  row, or a bare link that found it), so the lab already passed both; `membersPrepare` false is a client member whose
+ *  client's members do not prepare (the open answer's field, or the released list's row for an older API). */
+export interface BehaviourOpen { labPrepared?: boolean; membersPrepare?: boolean }
+export function datasetRoute(session: Pick<Session, 'dataset'> & { datasetKind?: unknown }, checked: boolean, open: BehaviourOpen = {}): DatasetRoute {
   if (!isBehaviourSession(session)) return 'lipid';
-  return checked ? 'canvas' : 'behaviour-prepare';
+  if (checked || open.labPrepared) return 'canvas';
+  // Never the behaviour Prepare, never a board of their own: they wait for the lab's (Start's "Waiting for the lab").
+  return open.membersPrepare === false ? 'behaviour-waiting' : 'behaviour-prepare';
+}
+/** The open answer's `membersPrepare` (false only for a client member whose client's members do not prepare); undefined
+ *  from an API that does not send it. */
+export function sessionMembersPrepare(session: unknown): boolean | undefined {
+  const value = (session as { membersPrepare?: unknown } | null | undefined)?.membersPrepare;
+  return typeof value === 'boolean' ? value : undefined;
+}
+/** The settings a behaviour board's project keeps (meta.origin.settings): the session's settings object, `{}` when it
+ *  has none. */
+export function behaviourSettings(session: unknown): Record<string, unknown> {
+  const value = (session as { settings?: unknown } | null | undefined)?.settings;
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
 /** The summary a behaviour session carries (the API's /datasets/sessions answer has it), when it has the API's shape. */

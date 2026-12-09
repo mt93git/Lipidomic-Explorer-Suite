@@ -7,12 +7,12 @@ import { withLensNotes } from '../followUpCharts/frame';
 import { behaviourInfo, followsDay, followsPatient, marksPatient, type BehaviourKind } from './catalog';
 import { behaviourRoute, behaviourSummary } from './session';
 import { cellsPerSample, minutesByCondition, sampleName } from './quality';
-import { cellMap, measuresByBehaviour, mixByCondition } from '../behaviourCharts/sample';
+import { cellMap, measuresByBehaviour, missingIn, mixByCondition, withoutValue } from '../behaviourCharts/sample';
 import { conditionResponse, donorDifference, groupDots, mixByGroup } from '../behaviourCharts/groups';
 import { changeFromD0, mixAcrossVisits, visitTrajectories } from '../behaviourCharts/visits';
 import { switchesByGroup, switchesByVisit, switchesInVideo } from '../behaviourCharts/transitions';
 import { minCardHeight, pendingNote, readableFonts, withBehaviourTitle, PENDING } from '../behaviourCharts/style';
-import { BEHAVIOURS, isBehaviour, type Behaviour, type BehaviourSummary, type DrawInfo, type MixRow, type SummaryRow } from '../behaviourCharts/types';
+import { BEHAVIOURS, isBehaviour, type Behaviour, type BehaviourSummary, type CellSummary, type DrawInfo, type MixRow, type SummaryRow } from '../behaviourCharts/types';
 import type { Session } from '../api/types';
 
 /** The 27 cell measures of workbook v1 (behaviour-dataset.md section 3.6); the summary's missingMeasures are left out. */
@@ -214,8 +214,11 @@ export async function behaviourCard(session: Pick<Session, 'sessionId'>, kind: B
           behaviourRoute(session, 'mix', {level: 'group', condition: o.condition})]);
         const pending = mix.rows.filter(r => r.key === PENDING || r.label === PENDING).reduce((n, r) => n + (r.n ?? 0), 0);
         figure = switchesByGroup(answer, groups, settings, o.condition, pending);
-        csv = {columns: ['group', 'n', 'missing', 'from', 'to', 'median', 'min', 'max'], rows: answer.groups.flatMap(g => g.cells.flatMap((row, i) =>
-          row.map((c, j) => [g.key, g.n, g.missing, BEHAVIOURS[i], BEHAVIOURS[j], c?.median ?? null, c?.min ?? null, c?.max ?? null])))};
+        // Each cell's own n (the patients with that `from` row) and their shares, a singleton's one share included; a cell
+        // with no patient has n 0 and no value, never 0 % (CANDASTRA-9). `patients`: the group's n.
+        const values = (c: CellSummary | null) => c?.values?.length ? c.values.join(';') : null;
+        csv = {columns: ['group', 'patients', 'missing', 'from', 'to', 'n', 'median', 'min', 'max', 'values'], rows: answer.groups.flatMap(g => g.cells.flatMap((row, i) =>
+          row.map((c, j) => [g.key, g.n, g.missing, BEHAVIOURS[i], BEHAVIOURS[j], c ? c.n ?? c.values?.length ?? null : 0, c?.median ?? null, c?.min ?? null, c?.max ?? null, values(c)])))};
         break;
       }
       need(o.patient && (kind === 'switches-visits' || o.draw), o.patient ? o.patient + ' has no sample in ' + o.condition + '.' : 'This dataset has no patient to show.');
@@ -239,8 +242,11 @@ export async function behaviourCard(session: Pick<Session, 'sessionId'>, kind: B
         figure = measuresByBehaviour(answer);
         stats = {unit: 'measure', title: answer.measure + ' by behaviour (cells of one sample)', keyLabel: 'Behaviour',
           rows: answer.byBehaviour.map(c => ({key: c.behaviour, n: c.n, median: c.median, min: c.min, max: c.max, note: null})),
-          notes: ['n: cells of this sample, up to 400 cells kept per sample.', answer.unitsNote ?? 'Units not confirmed.']};
-        csv = {columns: ['behaviour', answer.measure], rows: answer.byBehaviour.flatMap(c => c.values.map(v => [c.behaviour, v]))};
+          notes: ['n: cells of this sample, up to 400 cells kept per sample.', answer.unitsNote ?? 'Units not confirmed.',
+            // Cells without a measurement are in the sample but not in n (CANDASTRA-10).
+            ...answer.byBehaviour.flatMap(c => missingIn(c) ? [c.behaviour + ': ' + withoutValue(missingIn(c)) + ', not in n.'] : [])]};
+        // One row per cell, a cell without a measurement with an empty value (never 0, never dropped).
+        csv = {columns: ['behaviour', answer.measure], rows: answer.byBehaviour.flatMap(c => c.values.map(v => [c.behaviour, typeof v === 'number' && Number.isFinite(v) ? v : null]))};
       }
       break;
     }

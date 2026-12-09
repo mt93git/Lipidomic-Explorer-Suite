@@ -4,7 +4,7 @@ import type { Figure } from '../editor/applyEditor';
 import { empty } from '../followUpCharts/frame';
 import { ATLAS_GREY, BEHAVIOUR_COLOURS, INK, MEASURE_FORMAT, RANGE_KEY, TRACK_LEGEND, dotStrip, frame, hatchKey, hatched,
   hoverOn, mixBars, plural } from './style';
-import { BEHAVIOURS, isBehaviour, type CellsAnswer, type MeasuresAnswer, type MixRow } from './types';
+import { BEHAVIOURS, isBehaviour, type CellsAnswer, type MeasureColumn, type MeasuresAnswer, type MixRow } from './types';
 
 /** The mix of one draw by condition, in the API's order (the reference condition first). */
 export function mixByCondition(rows: MixRow[], minCells: number): Figure {
@@ -47,21 +47,28 @@ export function cellMap(answer: CellsAnswer, cap = 400): Figure {
 /** The note every measure plot carries: the API's units note, else "Units not confirmed" (CONTEXT.md, the 27 measures
  *  are left without units). */
 export const UNITS_NOT_CONFIRMED = 'Units not confirmed';
-/** One measure of the sample's cells by track behaviour: every cell a dot, with the API's median bar and range line
- *  where a behaviour has 2 or more values (section 11; the client never recomputes them). All five behaviours keep their
- *  column, with its number of cells. No unit is ever added. */
+const measured = (v: number | null): v is number => typeof v === 'number' && Number.isFinite(v);
+/** The cells of a behaviour without a measurement: the API's `missing`, else (an older answer) its null values. */
+export const missingIn = (row: Pick<MeasureColumn, 'values' | 'missing'>) =>
+  typeof row.missing === 'number' && Number.isFinite(row.missing) ? row.missing : row.values.filter(v => !measured(v)).length;
+/** "1 cell without a value", "2 cells without a value". */
+export const withoutValue = (n: number) => plural(n, 'cell') + ' without a value';
+/** One measure of the sample's cells by track behaviour: every measured cell a dot, with the API's median bar and range
+ *  line where a behaviour has 2 or more values (section 11; the client never recomputes them). All five behaviours keep
+ *  their column, with its number of cells, those without a measurement included and said (CANDASTRA-10); they are
+ *  never drawn and never 0. No unit is ever added. */
 export function measuresByBehaviour(answer: MeasuresAnswer, cap = 400): Figure {
   const columns = BEHAVIOURS.map(b => ({b, row:answer.byBehaviour.find(r => r.behaviour === b)}));
-  const blank = columns.reduce((n,c) => n + (c.row?.values.filter(v => v === null || !Number.isFinite(v)).length ?? 0), 0);
+  const blank = columns.reduce((n,c) => n + (c.row ? missingIn(c.row) : 0), 0);
   const strips = columns.map(({b, row}) => {
-    const values = (row?.values ?? []).filter((v): v is number => v !== null && Number.isFinite(v));
+    const values = (row?.values ?? []).filter(measured), without = row ? missingIn(row) : 0;
     const usable = row && row.n >= 2 && row.median !== null && row.min !== null && row.max !== null;
-    return {label:b + '<br>' + plural(values.length, 'cell'), colour:BEHAVIOUR_COLOURS[b],
+    return {label:b + '<br>' + plural(values.length + without, 'cell') + (without ? ' (' + without + ' without a value)' : ''), colour:BEHAVIOUR_COLOURS[b],
       points:values.map(y => ({y, low:false, text:b})),
       summary:usable ? {median:row.median!, min:row.min!, max:row.max!, n:row.n} : null};
   });
   const figure = dotStrip(strips, answer.measure, MEASURE_FORMAT, 'No cells with this measure');
   const lines = [answer.unitsNote ?? UNITS_NOT_CONFIRMED, RANGE_KEY,
-    ...(blank ? [blank + (blank === 1 ? ' cell has' : ' cells have') + ' no value'] : [])];
+    ...(blank ? [withoutValue(blank)] : [])];
   return frame(figure, answer.measure + ' by track behaviour · median and range of up to ' + cap + ' cells per sample', lines);
 }

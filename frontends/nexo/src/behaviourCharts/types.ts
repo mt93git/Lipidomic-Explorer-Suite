@@ -71,9 +71,10 @@ export interface TransitionItem { drawId: string; day: number | null; status: 'o
 export interface TransitionsAnswer { items: TransitionItem[] }
 /** POST /sessions/{id}/behaviour/transitions with `level: "group"`: per group, per matrix cell, the median and range
  *  (shares 0..1) of the patients' row shares; null where no patient has that `from` row. `missing` counts the samples
- *  without transitions (never zeros). A cell from one patient has `n: 1` and null median, min and max (section 11):
- *  "not enough data", never 0 %. */
-export interface CellSummary { n?: number; median: number | null; min: number | null; max: number | null }
+ *  without transitions (never zeros). Each cell carries its own `n` (the patients that have that `from` row) and their
+ *  shares in `values`; a cell from one patient has `n: 1`, null median, min and max (section 11) and its one share in
+ *  `values`: drawn alone, never a median and never 0 % (CANDASTRA-9). An older answer may lack `n` and `values`. */
+export interface CellSummary { n?: number; median: number | null; min: number | null; max: number | null; values?: number[] }
 export interface GroupTransitions { key: string; n: number; missing: number; note: string | null; cells: (CellSummary | null)[][] }
 export interface GroupTransitionsAnswer { groups: GroupTransitions[] }
 
@@ -83,8 +84,10 @@ export interface BackgroundCell { behaviour: string; x: number; y: number }
 export interface CellsAnswer { cells: MapCell[]; background: BackgroundCell[]; backgroundStatus: BackgroundStatus }
 
 /** POST /sessions/{id}/behaviour/measures: one measure's values of the sample's cells, by behaviour, with the API's
- *  median and range of them (section 11; the client never recomputes a median). */
-export interface MeasureColumn { behaviour: string; values: (number | null)[]; n: number; median: number | null; min: number | null; max: number | null }
+ *  median and range of them (section 11; the client never recomputes a median). `values` has one entry per cell of the
+ *  behaviour, null where the cell has no measurement (never dropped); `missing` is the number of those nulls (absent
+ *  from an older answer: count the nulls); `n`, median and range are over the measured values only (CANDASTRA-10). */
+export interface MeasureColumn { behaviour: string; values: (number | null)[]; n: number; median: number | null; min: number | null; max: number | null; missing?: number }
 export interface MeasuresAnswer { measure: string; unitsNote: string | null; byBehaviour: MeasureColumn[] }
 
 /** The window settings every transitions plot names (behaviour-dataset.md section 3.5). */
