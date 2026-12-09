@@ -5,12 +5,18 @@
 // samples and subjects; the Library offers the six behaviour groups and no lipid group; one card of each level is added
 // and draws; the Inspector's Data tab changes a card, its Stats tab shows the API's median and range (no test); the Day
 // and Patient lenses redraw the cards that follow them; the board is saved and reopened from its checkpoint.
+// P5b review fix (G7): Start marks the behaviour row and keeps the lipid rows; Prepare counts each patient once for the
+// condition it names; the quality check's flagged samples are a table the keyboard reaches; Stats marks low samples
+// and Diagnosis pending; the CSV is downloaded, named for the card and without the patients the plot leaves out; the
+// Patient lens marks its patient on the trajectories; save and reopen ask for no shared project; a 390 px phone opens
+// the board on its first card with every word at 11 px or more.
 // node tests/dual-ui/test_nexo_behaviour.cjs      (NEXO_BROWSERS=chromium limits the run; NEXO_PLOTLY_JS for the build)
 'use strict';
 const { spawn, spawnSync } = require('node:child_process');
 const net = require('node:net');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const root = path.resolve(__dirname, '../..');
 const nexo = path.join(root, 'frontends/nexo');
 const ci = path.join(root, 'tests/browser/ci');
@@ -54,9 +60,17 @@ async function browserTests(pw, name, base) {
     });
     const page = await context.newPage();
 
-    // 0. Start lists the behaviour dataset beside the lipid ones (mock flag), and a lipid row is unchanged.
+    // 0. Start lists the behaviour dataset beside the lipid ones (mock flag), and a lipid row is unchanged: the behaviour
+    // row is marked Behaviour (P5b review G7.6), the lipid rows are still there and carry no such mark.
     await page.goto(`${base}/nexo/`); await page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor();
     await page.getByText('STD900', { exact: false }).first().waitFor();
+    const releasedRows = page.locator('section[aria-labelledby=start-released] li');
+    const behaviourRow = releasedRows.filter({ hasText: 'STD900' }).first();
+    assert.match(await behaviourRow.textContent(), /STD900 · v1 New Behaviour/);
+    assert.match(await behaviourRow.textContent(), /Released /);
+    const lipidRows = await releasedRows.filter({ hasText: /ORD\d+ · v\d/ }).allTextContents();
+    assert.ok(lipidRows.length >= 1, 'the lipid rows stay on Start');
+    for (const row of lipidRows) { assert.doesNotMatch(row, /Behaviour/); assert.match(row, /Released .* · (opens after one preparation step|the lab prepares it first)/); }
     console.log(`PASS behaviour ${name} start-lists-dataset`);
 
     // 1. The Admin's link opens the read-only behaviour Prepare: groups, days and undated draws, conditions, the rules.
@@ -65,13 +79,27 @@ async function browserTests(pw, name, base) {
     await prep.getByRole('heading', { name: 'Prepare STD900 · v1', level: 1 }).waitFor();
     const groups = await prep.getByRole('group', { name: 'Groups' }).locator('.behaviour-list b').allTextContents();
     assert.deepEqual(groups, ['Healthy donor', 'Hospitalized control', 'Severe sepsis', 'Septic shock']);
-    assert.match(await prep.getByRole('group', { name: 'Groups' }).textContent(), /Diagnosis pending: draws of 2 patients/);
+    // Unique patients per group for the named condition, by the first draw with it (G7.2); Diagnosis pending apart.
+    assert.match(await prep.getByRole('group', { name: 'Groups' }).textContent(), /Patients per group in.*Control/);
+    assert.match(await prep.getByRole('group', { name: 'Groups' }).textContent(), /Diagnosis pending: 1 pending, not in groups/);
     assert.deepEqual(await prep.getByRole('group', { name: 'Visits' }).locator('.behaviour-list b').allTextContents(), ['D0', 'D2', 'D5']);
     assert.match(await prep.getByRole('group', { name: 'Visits' }).textContent(), /\d+ undated draws?/);
     assert.deepEqual(await prep.locator('.behaviour-chips li').allTextContents(), ['Control', 'LTB4+fMLP', 'TL0259']);
-    const rules = await prep.locator('.behaviour-rules').textContent();
+    const rules = await prep.getByRole('group', { name: 'How Nexo summarises' }).locator('.behaviour-rules').textContent();
+    // The draws without behaviour (withheld or nothing exported) are listed with their reasons (P5BNEON-9).
+    const lost = await prep.getByRole('group', { name: 'Draws without behaviour' }).textContent();
+    assert.match(lost, /PX-\d+ · D\d+: no behaviour, the Atlas withheld this draw/);
     assert.match(rules, /counts once/); assert.match(rules, /Median and range only/); assert.match(rules, /fewer than 30 cells/);
-    assert.equal(await prep.locator('input, select, textarea').count(), 0, 'Prepare has no setting to change');
+    // Nothing to set: the only control picks which condition the group counts are for (a view, never a setting), and
+    // the counts follow it, each patient once (G7.2).
+    assert.equal(await prep.locator('input, textarea').count(), 0, 'Prepare has no setting to change');
+    const countsIn = prep.getByLabel('Condition for the group counts');
+    assert.equal(await prep.locator('select').count(), 1);
+    const perGroup = () => prep.getByRole('group', { name: 'Groups' }).textContent();
+    const inControl = await perGroup();
+    await countsIn.selectOption('LTB4+fMLP');
+    assert.notEqual(await perGroup(), inControl);
+    await countsIn.selectOption('Control');
     assert.match(await prep.locator('.facts').textContent(), /Minimum cells30/);
     assert.equal(await page.locator('.entry-page nav').getByText('Diagnostics').count(), 0, 'no Diagnostics step');
     console.log(`PASS behaviour ${name} prepare-read-only`);
@@ -81,9 +109,22 @@ async function browserTests(pw, name, base) {
     const check = page.locator('.behaviour-check');
     await check.getByRole('heading', { name: 'Quality check', level: 1 }).waitFor();
     await check.locator('.behaviour-plot .main-svg').nth(1).waitFor();
-    assert.equal(await check.locator('.check-cards section').count(), 3);
+    assert.deepEqual(await check.locator('.check-cards > section > h2').allTextContents(),
+      ['Cells per sample', 'Minutes by condition', 'Flagged samples', 'Draws without behaviour', 'Positions agree']);
     assert.match(await check.getByRole('heading', { name: 'Cells per sample' }).locator('..').textContent(), /low samples? \(fewer than 30 cells\): marked and kept/);
     assert.equal((await check.locator('.behaviour-positions').textContent()).trim(), 'Not available: positions are pooled in the dataset.');
+    // The flagged samples (G7.7): a table the keyboard reaches, naming every low sample and every sample without minutes.
+    const fixtureQuality = require(path.join(nexo, 'src/mock/behaviourFixture.json')).quality;
+    const flagged = check.locator('.behaviour-table[role=region][tabindex="0"]');
+    await flagged.waitFor();
+    const flaggedRows = await flagged.locator('tbody tr').allTextContents();
+    assert.equal(flaggedRows.filter(r => /low/.test(r)).length, fixtureQuality.cellsPerSample.filter(r => r.low).length);
+    assert.equal(flaggedRows.filter(r => /no minutes/.test(r)).length, fixtureQuality.minutes.filter(r => r.minutes === null).length);
+    for (const row of flaggedRows) assert.match(row, /^PX-\d+ · /);
+    await page.locator('.behaviour-check h1').first().click();
+    let reached = false;
+    for (let i = 0; i < 60 && !reached; i++) { await page.keyboard.press('Tab'); reached = await flagged.evaluate(el => el === document.activeElement); }
+    assert.ok(reached, 'Tab reaches the flagged samples');
     // Back returns to Prepare and forward again.
     await page.locator('.check-bar').getByRole('button', { name: 'Back to Prepare' }).click();
     await prep.getByRole('heading', { name: 'Prepare STD900 · v1' }).waitFor();
@@ -138,6 +179,9 @@ async function browserTests(pw, name, base) {
     await inspector.getByLabel('Behaviour', { exact: true }).selectOption('B3');
     await page.waitForFunction(id => window.__nexo.handle.presentedPlot(id)?.figure?.layout?.title?.text?.startsWith('B3 by group'), id('group-dots'));
     assert.deepEqual(await inspector.getByLabel('Condition', { exact: true }).locator('option').allTextContents(), ['Control', 'LTB4+fMLP', 'TL0259']);
+    // TL0259: the fixture's condition with a low sample among the donors, so the Stats tab has one to mark.
+    await inspector.getByLabel('Condition', { exact: true }).selectOption('TL0259');
+    await page.waitForFunction(id => window.__nexo.handle.presentedPlot(id)?.figure?.layout?.title?.text === 'B3 by group · TL0259', id('group-dots'));
     await inspector.getByRole('tab', { name: 'Stats' }).click();
     const stats = inspector.locator('[data-section=behaviour-stats]');
     await stats.locator('table').waitFor();
@@ -145,8 +189,19 @@ async function browserTests(pw, name, base) {
     assert.ok(await stats.locator('tbody tr').count() >= 4);
     assert.match(await stats.textContent(), /No statistical test, no p-value/);
     assert.doesNotMatch(await stats.locator('table').textContent(), /p-value|p =|t-test|Wilcoxon/i);
+    // n, low samples, Diagnosis pending (G7.4); no pooled "All patients" row.
+    assert.match(await stats.textContent(), /low sample/i);
+    assert.match(await stats.textContent(), /Diagnosis pending: \d+ patients? counted apart/);
+    assert.doesNotMatch(await stats.locator('table').textContent(), /All patients/);
     await inspector.getByRole('tab', { name: 'Export' }).click();
-    await inspector.getByRole('button', { name: 'Download rows (CSV)' }).waitFor();
+    // The CSV is downloaded, named for the card's title, with the rows the plot draws.
+    const [download] = await Promise.all([page.waitForEvent('download'), inspector.getByRole('button', { name: 'Download rows (CSV)' }).click()]);
+    // (WebKit writes the file name's spaces as underscores.)
+    assert.equal(download.suggestedFilename().replaceAll('_', ' '), (await titleOf(page, id('group-dots'))) + '.csv');
+    const csvLines = fs.readFileSync(await download.path(), 'utf8').trim().split(/\r?\n/);
+    assert.match(csvLines[0], /patient/i);
+    assert.ok(csvLines.length > 5, 'the CSV has the plot\'s rows');
+    assert.doesNotMatch(csvLines.slice(1).join('\n'), /Diagnosis pending/, 'Diagnosis pending is not a group row');
     console.log(`PASS behaviour ${name} inspector`);
 
     // 7. The lenses: a Patient redraws the one-draw card for that patient, a Day picks that patient's draw; the
@@ -155,18 +210,25 @@ async function browserTests(pw, name, base) {
     const draws = require(path.join(nexo, 'src/mock/behaviourFixture.json')).summary.drawList.filter(d => d.status === 'exported');
     const withD2 = draws.find(d => d.day === 2).patient, undatedOnly = draws.find(d => draws.filter(x => x.patient === d.patient).every(x => x.day === null)).patient;
     await page.getByLabel('Patient', { exact: true }).selectOption(withD2);
-    await page.waitForFunction(([id, p]) => window.__nexo.handle.presentedPlot(id)?.figure?.layout?.title?.text?.startsWith(p), [id('mix-sample'), withD2], { timeout: 15000 });
+    await page.waitForFunction(([id, p]) => window.__nexo.handle.presentedPlot(id)?.figure?.layout?.title?.text?.startsWith('Mix by condition · ' + p), [id('mix-sample'), withD2], { timeout: 15000 });
+    // The trajectories mark the Patient lens's patient: that patient's line at full strength, every other one muted.
+    await page.waitForFunction(([id, p]) => { const data = window.__nexo.handle.presentedPlot(id)?.figure?.data ?? [];
+      const own = data.filter(t => t.name === p), others = data.filter(t => /^PX-/.test(String(t.name)) && t.name !== p);
+      return own.length > 0 && own.every(t => (t.opacity ?? 1) === 1) && others.length > 0 && others.every(t => (t.opacity ?? 1) < 1); }, [id('trajectories'), withD2], { timeout: 15000 });
     await page.getByLabel('Day', { exact: true }).selectOption('D2');
-    await page.waitForFunction(([id, p]) => window.__nexo.handle.presentedPlot(id)?.figure?.layout?.title?.text === p + ' · D2', [id('mix-sample'), withD2], { timeout: 15000 });
+    await page.waitForFunction(([id, p]) => window.__nexo.handle.presentedPlot(id)?.figure?.layout?.title?.text === 'Mix by condition · ' + p + ' · D2', [id('mix-sample'), withD2], { timeout: 15000 });
     await page.waitForFunction(id => /Day lens not applied/.test(JSON.stringify(window.__nexo.handle.presentedPlot(id)?.figure?.layout?.annotations ?? [])), id('group-dots'), { timeout: 15000 });
     await page.getByLabel('Patient', { exact: true }).selectOption(undatedOnly);
     await page.waitForFunction(([id, p]) => JSON.stringify(window.__nexo.handle.presentedPlot(id)?.figure?.layout?.annotations ?? []).includes(p + ' has no draw at D2 (Day lens not applied)'), [id('mix-sample'), undatedOnly], { timeout: 15000 });
     assert.match(await titleOf(page, id('trajectories')), /^B1 over visits/);
+
     assert.match(await layoutOf(page, id('cells')), /Cells per sample/);
     console.log(`PASS behaviour ${name} lenses`);
 
     // 8. Save (autosave's flush, as the toolbar's save does) and reopen from the checkpoint: the same cards, drawn, the
-    // B3 choice kept, kept in Nexo's checkpoint member (followUpCard) and never sent to Team.
+    // B3 choice kept, kept in Nexo's checkpoint member (followUpCard) and never sent to Team; no shared project is asked
+    // for or joined (a behaviour board opens alone, G7.5).
+    const projectCalls = []; context.on('request', r => { if (/\/projects(\/|\?|$)/.test(new URL(r.url()).pathname + new URL(r.url()).search)) projectCalls.push(r.url()); });
     await page.evaluate(() => window.__nexo.autosave.flush());
     await page.waitForFunction(() => new URL(location.href).searchParams.has('checkpoint'));
     const url = new URL(page.url());
@@ -190,7 +252,33 @@ async function browserTests(pw, name, base) {
     assert.equal(await reopened.locator('[data-cohort-trigger]').count(), 0);
     const member = await reopened.evaluate(() => window.__nexo.handle.getSession().nexo);
     assert.equal(member?.nodes ? Object.values(member.nodes).some(n => n.followUpCard) : false, false, 'the live member holds no saved copy');
+    assert.equal(new URL(reopened.url()).searchParams.has('project'), false, 'no shared project in the link');
+    assert.deepEqual(projectCalls, [], 'no shared project asked for');
     console.log(`PASS behaviour ${name} save-reopen`);
+
+    // 9. A phone (390 px): the saved board opens view only on its first card at a readable zoom, every word of the
+    // card's plot at 11 px or more on screen (G7.7), not at about 30 % from the board's corner.
+    await reopened.setViewportSize({ width: 390, height: 844 });
+    await reopened.goto(`${base}/nexo/?checkpoint=${encodeURIComponent(url.searchParams.get('checkpoint'))}`);
+    await reopened.locator('#canvas-host').waitFor();
+    // Only the card in view draws (the others are culled off screen): wait for the board, fit it, then one figure.
+    await reopened.waitForFunction(() => window.__nexo?.handle?.getSession().canvas.nodes.length >= 4, null, { timeout: 30000 });
+    await reopened.evaluate(() => window.__nexo.handle.fit());
+    await reopened.waitForFunction(() => document.querySelector('.card .main-svg text'), null, { timeout: 30000 });
+    await reopened.waitForTimeout(800);
+    const phone = await reopened.evaluate(() => {
+      const nodes = window.__nexo.handle.getSession().canvas.nodes, cards = [...document.querySelectorAll('.card')], vp = document.querySelector('#viewport').getBoundingClientRect();
+      // The card the board opens on: the one at the top left of the canvas.
+      const first = cards.map(el => ({ el, r: el.getBoundingClientRect(), node: nodes.find(n => n.id === el.dataset.id) })).filter(c => c.node && c.r.width > 0)
+        .sort((a, b) => Math.hypot(a.r.left - vp.left, a.r.top - vp.top) - Math.hypot(b.r.left - vp.left, b.r.top - vp.top))[0];
+      const scale = first.r.width / first.node.width;
+      const sizes = [...first.el.querySelectorAll('.main-svg text')].filter(t => t.textContent.trim()).map(t => parseFloat(getComputedStyle(t).fontSize));
+      return { scale, left: first.r.left - vp.left, top: first.r.top - vp.top, texts: sizes.length, smallest: Math.min(...sizes) * scale };
+    });
+    assert.ok(phone.texts > 0, 'the first card draws its plot');
+    assert.ok(phone.smallest >= 10.99, `smallest text on screen ${phone.smallest.toFixed(2)} px (zoom ${phone.scale.toFixed(2)})`);
+    assert.ok(phone.left >= 0 && phone.left <= 16 && phone.top >= 0 && phone.top <= 16, `the first card starts at the top left (${Math.round(phone.left)}, ${Math.round(phone.top)} px)`);
+    console.log(`PASS behaviour ${name} phone-readable-zoom`);
 
     assert.deepEqual(errors.filter(e => !/Failed to load resource/.test(e)), []); console.log(`PASS behaviour ${name} no-console-errors`);
     await context.close();
