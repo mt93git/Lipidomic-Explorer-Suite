@@ -1,0 +1,173 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 1054,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Checkpoint authorization and workbook retrieval use different source identities",
+   "evidence": "storage.R:101 authorizes the stored record’s source and workspace, but storage.R:149 passes only the ZIP path to the reader. The manifest then selects a workbook from a process-wide SHA cache, an Admin read using the default staff workspace at behaviour.R:1057, or the lab dataset store at line 1060. Line 1062 compares the bytes with the manifest’s own digest. An admitted record whose outer source and manifest disagree can therefore return another client’s data or mislabel its version. Direct ZIP import is staff-only when client enforcement is enabled."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 1031,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Checkpoint JSON and upload settings can trigger server-side file or network reads",
+   "evidence": "The reader gives untrusted text to jsonlite::fromJSON. Inspection of the installed jsonlite 2.0.0 implementation confirmed that a short non-JSON string may be opened as a URL or local filename. The fixed ZIP member names prevent ordinary path traversal and nested ZIP entries, but the 2 MiB member limit does not bound this secondary read. datasets.R:557 uses the same parser for multipart settings, and behaviour.R:927 returns the resulting settings in the response."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 474,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A client member can save a behaviour checkpoint and then lose access to it",
+   "evidence": "HEAD registers only lipid lookups at datasets.R:256. With the planned P3 behaviour lookup supplied and client enforcement enabled, a synthetic authorized member opened a signed dataset and saved into the correct client workspace. Listing returned zero records, and cold reopen and delete both returned 404. All three use storage.R:45, whose authorization helper calls only the lipid RPC. The existing session test disables enforcement at test_api_behaviour_session.R:20. This is a P3 integration dependency for merging a working client path."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 234,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "An allowed XLSX part can be a symbolic link outside the extraction directory",
+   "evidence": "The reader selects entries by filename and extracts them with zip::unzip. The probe does the same at line 547. The reviewed Unix implementation of zip 3.0.2 creates archive symlinks directly in zip/src/zip.c:654. behaviour.R:236–238 then follows them through file.exists, readLines and read_xml. A permitted part name can therefore cause a read outside staging, beyond the workbook’s declared byte budget."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 547,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The upload probe inflates workbook parts before checking their sizes or kind",
+   "evidence": "The probe extracts the workbook, shared strings and entire first worksheet before line 550 even checks the first sheet’s name. The 80 MiB workbook limit and 1.5 GiB unpacked limit run later at lines 225 and 230. datasets.R:550 caps only the already-buffered multipart file at 90 MiB. This exposes lipid uploads to the same inflation cost. The route requires staff with client enforcement enabled and admits proxy-authorized callers in shared mode. The separate Admin download does bound received bytes at datasets.R:283–298."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 100,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Sparse worksheet coordinates control dense allocations before row limits run",
+   "evidence": "The largest declared row determines the size of two full matrices. A cell reference can grow both matrices again at lines 157–161. The Excel row limit is checked at line 327, and the 400,000-row Cells limit at line 518. A small worksheet can therefore exhaust the R process before the reader reaches either rejection."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 900,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A valid 160-sample workbook exceeds the API’s default hard memory threshold",
+   "evidence": "An accepted synthetic workbook with 160 samples × 400 cells was 8,343,757 bytes compressed. The reader alone took 8.82 seconds and peaked at 3,477 MiB RSS in an isolated macOS R process. The contract allows 1,000 such samples. The API’s default hard threshold is 2,700 MiB at session.R:769. Parsing happens before clean-session reuse or eviction, outside the engine deadline, while the shared request lock is held. The memory guard runs only on exit at plumber.R:56–60."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 1082,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A checkpoint can pass validation and then fail or expose extra fields on reopen",
+   "evidence": "Lines 1035–1044 validate selected dataset fields. Line 1082 retains every non-null field, and line 928 returns the entire object. An unchecked scalar openedBy passes the envelope check but fails when line 925 reads its clientId, after the session has entered the cache at line 1086. A scalar manifest root also reaches record$dataset at line 1036 before its type check. These ordinary R errors escape the typed handlers at plumber.R:21–45."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 286,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Hidden workbook metadata and external relationships survive validation",
+   "evidence": "Lines 246–252 read workbook relationship targets without checking relationship type or external mode. The reader also omits package-root relationships, unused shared-string text and worksheet code-name attributes. The original upload is retained intact at line 911. Ordinary cell formulas are rejected at lines 119–144, but private labels and external URLs can remain in an accepted stored workbook. docs/integration/behaviour-dataset.md:599 explicitly requires these hidden values to be rejected."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 238,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "XML parser warnings can put workbook text in API logs",
+   "evidence": "The workbook, worksheet and probe parsers catch errors while leaving warnings on R’s warning stream at lines 238, 266 and 543–555. A harmless synthetic XML namespace diagnostic emitted the supplied namespace value using the installed parser. The fixed HTTP error message therefore does not protect the log. The same privacy rule applies to both at docs/integration/behaviour-dataset.md:386–388."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 905,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A second upload can receive the first uploader’s filename",
+   "evidence": "Two normal uploads of identical synthetic workbook bytes under different names returned the same session ID. The second response contained the first filename. datasets.R:552 takes the supplied basename, the reuse check omits it and both multipart opens carry no opener identity. behaviour.R:928 exposes the name and line 977 persists it in the checkpoint, which a cold read confirmed. A filename containing a code or collection date follows the same path."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 1009,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Failed and replayed checkpoint saves can change a supposedly clean session",
+   "evidence": "A synthetic storage failure left the new canvas installed with the old checkpoint SHA, dirty false and revision zero. Lines 1005–1007 roll back ZIP-write failures only. A warm reopen can then return the altered session at line 1074. Separately, plumber.R:173 assigns settings before the intent replay check at session.R:799–806, so a retried request can change settings while returning the earlier save receipt."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 985,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A canvas at the documented 2 MiB limit produces an unreadable checkpoint",
+   "evidence": "A 2,097,151-byte synthetic canvas serialized to a 2,097,152-byte member and reopened. A 2,097,152-byte canvas passed line 961 and saved successfully, but writeLines added a newline, producing a 2,097,153-byte member. The cold reader rejected that saved checkpoint at line 1027. The optional Nexo member uses the same writer at line 987."
+  },
+  {
+   "file": "frontends/nexo-collab/src/engine.mjs",
+   "line": 107,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Authorized behaviour projects cannot reach the sidecar’s unsupported-kind response",
+   "evidence": "For a new Admin dataset project, projects.mjs:112 calls auth.dataset before the engine opens anything. auth.mjs:130 asks only the lipid RPC, so a legitimate behaviour-only dataset gets 404 and the new board status is never written. The passing engine test at engine.test.mjs:343 supplies an authorization stub. The behaviour lookup is an explicit P4 requirement at docs/integration/nexo-behaviour/P0-ANSWERS.md:267–268."
+  },
+  {
+   "file": "frontends/nexo-api/session.R",
+   "line": 359,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Lipid routes reach Team and change shared state before rejecting a behaviour session",
+   "evidence": "A valid lipid card request against a synthetic behaviour session entered Team’s source resolver at cards.R:138, advanced the process-wide R random state at line 141, then raised an untyped error on the absent instance registry at line 142. The design route also marks the session dirty at session.R:560 before the input guard refuses it. An invalid card source can reach stderr through plumber.R:366 and cards.R:763–766. The ordinary lipid checkpoint round-trip passed."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 915,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Behaviour opens can exceed session capacity or evict a dirty lipid session",
+   "evidence": "With two live synthetic collaboration leases, a normal behaviour open succeeded and left three sessions resident. session.R:591–597 silently returns when every candidate is leased and otherwise closes the oldest unleased session without checking its dirty state. Under soft memory pressure, session.R:781–782 can immediately evict the newly opened session. Cold checkpoint reopen uses the same path at behaviour.R:1081."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 939,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "A fresh client session remains readable and saveable after its version is withdrawn",
+   "evidence": "Fresh behaviour sessions use legacy session scope. session.R:693 checks workspace membership, and line 698 rechecks source eligibility only for restored sessions. A member who retains workspace membership can keep reading an already-open version and save it at behaviour.R:995 after Admin withdraws it. This persists beyond the authorization cache lifetime while the session remains active."
+  },
+  {
+   "file": "frontends/nexo-collab/src/engine.mjs",
+   "line": 119,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Checkpoint recovery loses the unsupported-kind status",
+   "evidence": "A synthetic R response sequence of 409 checkpoint_source followed by 422 kind_not_supported made two requests, returned generic unprocessable and left engineStatus unset. The second open runs outside the handler at line 107. A timer-driven refusal can also overwrite unsupported with error at line 198. The direct handler at line 109 writes a fixed reason to shared metadata."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 1069,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "A marker filename alone classifies a stored checkpoint as behaviour for collaboration",
+   "evidence": "session.R:634 dispatches on the presence of behaviour-session.json. The collaboration branch refuses the kind before the envelope check at behaviour.R:1077. A mixed or malformed ZIP already present in a checkpoint folder can therefore mark a board unsupported without validating either format. The staff import path does perform the full member check at storage.R:273."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 491,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Valid transition counts can turn into null values in successful responses",
+   "evidence": "Line 481 accepts finite nonnegative whole counts, consistent with docs/integration/behaviour-dataset.md:195. Line 491 narrows them to R’s signed 32-bit integer range. A count above 2,147,483,647 becomes NA, and line 824 still returns the transition matrix with status ok."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 998,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Behaviour checkpoint saves ignore the canvas token",
+   "evidence": "The save checks canvas.state and never reads canvas.token. A missing or malformed token therefore passes this route even though the behaviour canvas endpoint validates it at line 965 and the lipid checkpoint save validates it at storage.R:229."
+  }
+ ]
+}

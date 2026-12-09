@@ -1,3 +1,6 @@
+# Untrusted JSON is parsed as text only (json_text.R; P4R2ASTRA-4: never a file name or URL).
+if (!exists("api_json_text", mode = "function"))
+  source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("json_text.R")) "." else "frontends/nexo-api", "json_text.R"))
 # This carrier is stripped by nginx. Never include it in errors or logs.
 api_service_caller <- function(req) {
   token <- req$HTTP_X_NEXO_SERVICE_TOKEN
@@ -13,8 +16,8 @@ api_service_caller <- function(req) {
   decode <- function(x) jsonlite::base64_dec(paste0(chartr("-_", "+/", x),
     strrep("=", (4L - nchar(x) %% 4L) %% 4L)))
   parsed <- tryCatch(list(
-    header = jsonlite::fromJSON(rawToChar(decode(parts[[1L]])), simplifyVector = FALSE),
-    claims = jsonlite::fromJSON(rawToChar(decode(parts[[2L]])), simplifyVector = FALSE),
+    header = api_json_text(decode(parts[[1L]])),
+    claims = api_json_text(decode(parts[[2L]])),
     signature = decode(parts[[3L]])), error = function(e) refuse())
   expected <- digest::hmac(secret, paste(parts[1:2], collapse = "."), algo = "sha256", raw = TRUE)
   if (length(parsed$signature) != length(expected) ||

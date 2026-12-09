@@ -253,6 +253,7 @@ api_guard <- function(s, expr) api_time_limited({
 })
 api_inputs <- function(s, ...) {
   api_alive(s)
+  api_behaviour_refuse(s)
   values <- list(...)
   if (!is.null(s$changed_inputs) && !isTRUE(s$restoring))
     s$changed_inputs <- union(s$changed_inputs, names(values))
@@ -286,6 +287,7 @@ api_domain <- function(mock, bus) {
 
 api_flush <- function(s, until = NULL, max = 8L) {
   api_alive(s)
+  api_behaviour_refuse(s)
   api_time_limited(tryCatch(api_with_loop(s, for (i in seq_len(max)) {
     api_debug("flush ", i, " queue=", length(s$bus$queue))
     if (is.function(s$on_flush)) s$on_flush()
@@ -353,7 +355,17 @@ api_output_want <- function(s, name) {
   invisible(FALSE)
 }
 # getOutput() also flushes (and drains the current later loop): keep reads on the private loop.
-api_read <- function(s, expr) api_guard(s, api_with_loop(s, shiny::isolate(expr)))
+# A behaviour session (behaviour.R) has no Team session: the lipid routes answer 422 instead of reaching into it.
+api_behaviour_refuse <- function(s) if (identical(s$datasetKind, "behaviour"))
+  api_abort("api_unprocessable", "This route is not available for a behaviour dataset.")
+api_read <- function(s, expr) { api_behaviour_refuse(s); api_guard(s, api_with_loop(s, shiny::isolate(expr))) }
+# A lipid route's session (P4SOL-12, P4ASTRA-15): the caller's session, refused with 422 when it is a behaviour session,
+# before the route touches Team, R's random state, the card registry, a bus or the dirty flag.
+api_lipid_session_get <- function(id, caller = NULL, touch = TRUE) {
+  s <- api_session_get(id, caller, touch)
+  api_behaviour_refuse(s)
+  s
+}
 api_require <- function(ok, reason) if (!isTRUE(ok)) api_abort("api_unprocessable", reason)
 
 # Team's QC module also hands shared data its PCA settings (R/modules/2_qc_boxplot_module.R settings_out, through
@@ -474,6 +486,7 @@ api_session_open <- function(zip) {
 
 
 api_session_close <- function(s) {
+  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_session_close(s))
   if (!isTRUE(s$closed) && !is.null(s$engineRevision)) api_session_dirty(s)
   api_mutation(s, NULL, NULL, (function() {
   on.exit({
@@ -582,12 +595,22 @@ api_session_admit <- function() {
     stop(structure(list(message = "capacity", call = NULL, liveProjects = live),
       class = c("api_capacity", "error", "condition")))
 }
-api_session_make_room <- function() {
-  ids <- ls(api_sessions)
-  ids <- ids[!vapply(ids, function(id) api_session_lease_live(api_sessions[[id]]), logical(1))]
-  if (length(ls(api_sessions)) >= 2L && length(ids)) {
+# strict (a behaviour open, P4ASTRA-16): a session with unsaved edits is never evicted and the two resident sessions are
+# never exceeded: with no clean unleased session to close, the open is refused with the capacity answer (503).
+api_session_make_room <- function(strict = FALSE) {
+  repeat {
+    ids <- ls(api_sessions)
+    ids <- ids[!vapply(ids, function(id) api_session_lease_live(api_sessions[[id]]), logical(1))]
+    if (strict) ids <- ids[!vapply(ids, function(id) isTRUE(api_sessions[[id]]$dirty), logical(1))]
+    if (length(ls(api_sessions)) < 2L) return(invisible())
+    if (!length(ids)) {
+      if (!strict) return(invisible())
+      stop(structure(list(message = "capacity", call = NULL, liveProjects = api_session_leases()),
+        class = c("api_capacity", "error", "condition")))
+    }
     oldest <- which.min(vapply(ids, function(id) as.numeric(api_sessions[[id]]$last_used), numeric(1)))
     api_session_close(api_sessions[[ids[[oldest]]]])
+    if (!strict) return(invisible())
   }
 }
 api_session_bind <- function(s, collab = NULL) {
@@ -623,7 +646,13 @@ api_session_dirty <- function(s) {
   }
   invisible(s)
 }
-api_session_for_checkpoint <- function(path, collab = NULL) {
+# context: the stored record the checkpoint was resolved from, list(source, workspace) (storage.R api_checkpoint_session);
+# a behaviour checkpoint fetches its workbook for that source in that workspace.
+api_session_for_checkpoint <- function(path, collab = NULL, context = NULL) {
+  # A behaviour checkpoint (behaviour.R) never reaches Team, the render pool or its reuse rule; its envelope is checked
+  # before anything is decided from it (P4ASTRA-19).
+  if (exists("api_behaviour_checkpoint_is", mode = "function") && api_behaviour_checkpoint_is(path))
+    return(api_behaviour_session_for_checkpoint(path, collab, context))
   if (!is.null(collab)) api_session_admit()
   sha <- digest::digest(file = path, algo = "sha256")
   for (id in ls(api_sessions)) {
@@ -687,6 +716,11 @@ api_session_get <- function(id, caller = NULL, touch = TRUE) {
     # session restored without a recorded source) is refused as a session that does not exist. Lab staff and the
     # sidecar keep it; a fresh dataset load keeps its own released-only gate.
     if (isTRUE(s$restored) && !api_checkpoint_source_allowed(list(source_dataset_id = s$checkpointSource), caller))
+      api_abort("api_not_found", "Unknown session.")
+    # P4ASTRA-17: a fresh behaviour session follows its source the same way (the same rule, the same 60 s answer cache of
+    # api_admin_dataset_allowed): once Admin withdraws the version, a member's reads and saves answer as for no session.
+    if (!isTRUE(s$restored) && identical(s$datasetKind, "behaviour") &&
+        !api_checkpoint_source_allowed(list(source_dataset_id = api_checkpoint_source_id(s)), caller))
       api_abort("api_not_found", "Unknown session.")
   }
   if (touch) s$last_used <- Sys.time()
@@ -758,8 +792,10 @@ api_render_cache_put <- function(s, key, value) {
 # Hard limit: exit with status 3 shortly after the response; systemd restarts the unit.
 api_rss_soft_mb <- function() as.integer(Sys.getenv("LIPIDOMIC_API_RSS_SOFT_MB", "2400"))
 api_rss_hard_mb <- function() as.integer(Sys.getenv("LIPIDOMIC_API_RSS_HARD_MB", "2700"))
+# fresh_since: the time the current request started; a session it opened is never the one evicted (P4ASTRA-16).
 api_memory_guard <- function(rss = api_rss_mb(), current = NULL,
-                             quit = function(status) later::later(function() base::quit(save = "no", status = status), 1)) {
+                             quit = function(status) later::later(function() base::quit(save = "no", status = status), 1),
+                             fresh_since = NULL) {
   api_pressure <<- FALSE
   if (is.na(rss)) return(invisible(NULL))
   if (rss > api_rss_hard_mb()) { quit(3L); return(invisible("hard")) }
@@ -770,6 +806,12 @@ api_memory_guard <- function(rss = api_rss_mb(), current = NULL,
   leased <- ids[vapply(ids, function(id) api_session_lease_live(api_sessions[[id]]), logical(1))]
   # Under lease pressure the newest unleased session is also an eviction candidate.
   others <- if (length(leased)) setdiff(ids, leased) else setdiff(ids, keep)
+  # Decision G6.3 (P4R2SOL-11, P4R2ASTRA-2, P4ASTRA-16): the soft guard never discards unsaved work (a dirty session,
+  # lipid or behaviour, also after a refused open) and never a session this request opened, reused or touched.
+  others <- others[!vapply(others, function(id) isTRUE(api_sessions[[id]]$dirty), logical(1))]
+  if (!is.null(fresh_since))
+    others <- others[!vapply(others, function(id) isTRUE(api_sessions[[id]]$created >= fresh_since) ||
+      isTRUE(api_sessions[[id]]$last_used >= fresh_since), logical(1))]
   if (length(others)) api_session_close(api_sessions[[others[[which.min(used[others])]]]])
   remaining <- as.list(api_sessions)
   api_pressure <<- length(remaining) > 0L && all(vapply(remaining, api_session_lease_live, logical(1)))
