@@ -15,6 +15,9 @@ source("frontends/nexo-api/datasets.R")
 # The open route's collaboration step is not under test: no collab body, no collab caller.
 api_collab_open <- function(req, collab) NULL
 if (!exists("api_sessions")) api_sessions <- new.env(parent = emptyenv())
+# The engine's capacity check (session.R), which a behaviour open now runs before reading the workbook (P4R2ASTRA-1): not
+# under test here, and never reached by a refused read.
+if (!exists("api_session_make_room")) api_session_make_room <- function(strict = FALSE) invisible()
 for (fn in c("api_dataset_kind_of", "api_dataset_lookups", "api_dataset_kind_refused"))
   if (!exists(fn)) stop("Missing in frontends/nexo-api/datasets.R: ", fn)
 
