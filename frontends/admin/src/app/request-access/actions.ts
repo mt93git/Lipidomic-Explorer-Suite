@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { clientIp, takeAccessLimit, validateAccessForm, type AccessForm, type AccessFormErrors, type AccessOutcome } from "@/lib/access-requests";
 import { AccessRefusal, DataError, submitAccessRequest } from "@/lib/data/access-requests";
+import { takePublicLimit } from "@/lib/data/public-limits";
 import { getEnvironment } from "@/lib/environment";
 
 // attempt: counts sends, so the form re-mounts with the typed values after each refusal.
@@ -24,7 +25,16 @@ async function send(form: FormData): Promise<RequestAccessState> {
   const checked = validateAccessForm(values);
   if ("errors" in checked) return { errors: checked.errors, values };
   // The demo writes only to this browser's in-memory records, so it is not limited (its end-to-end runs share one address).
-  if (!getEnvironment().mock && !takeAccessLimit(clientIp(await headers()), checked.values.email)) return { outcome: { kind: "limited" }, values };
+  // The limit lives in the database (0072), shared by every replica. When the database cannot record the attempt,
+  // nothing is sent (round 2 of the review of 0072, ASTR13). This server's own counter answers only when it has no
+  // service key at all (no database to ask).
+  if (!getEnvironment().mock) {
+    const ip = clientIp(await headers());
+    const local = takeAccessLimit(ip, checked.values.email);
+    const taken = await takePublicLimit("access_request", ip, checked.values.email);
+    if (taken === "unavailable") return { outcome: { kind: "unavailable" }, values };
+    if (!(taken ?? local)) return { outcome: { kind: "limited" }, values };
+  }
   try {
     return { outcome: { kind: "sent", email: checked.values.email, reference: await submitAccessRequest(checked.values) } };
   } catch (error) {

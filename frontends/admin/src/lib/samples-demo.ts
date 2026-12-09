@@ -84,9 +84,10 @@ export function recordSamples(state: DemoState, { order, shipmentId, samples, ac
 
 type ResultArgs = { order: Pick<Order, "code" | "stage" | "released">; id: string; sha256: string; actor: string; now: Date; counts?: ResultCounts };
 
-// accept_result_file: a results file is accepted for a Registered or Acquired order; the order reads Processed.
+// accept_result_file: a results file is accepted for a Registered, Acquired or (a second file before QC) Processed order; the order reads Processed.
 export function recordResultFile(state: DemoState, { order, id, sha256, actor, now, counts }: ResultArgs): DemoState {
-  if (order.released || (order.stage !== REGISTERED && order.stage !== ACQUIRED)) throw new DataError("The order is no longer acquired or registered.");
+  // 0073 (ASTR4): a Processed order takes a second file before QC, as the database allows.
+  if (order.released || (order.stage !== REGISTERED && order.stage !== ACQUIRED && order.stage !== PROCESSED)) throw new DataError("The order is no longer registered, acquired or processed.");
   return { ...state, results: [...(state.results ?? []), { id, orderCode: order.code, sha256, acceptedAt: now.toISOString(), acceptedBy: actor, ...(counts ? { counts } : {}) }] };
 }
 

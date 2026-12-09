@@ -1,6 +1,6 @@
 // Wave 2b fixes (0008_wave2b_fixes.sql, docs/admin/wave2b-review.md findings 1, 3 and 7). Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C, recordChecked } from './helpers.js';
+import { freshDb, as, count, id, U, C, recordChecked, acceptResults } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -11,7 +11,7 @@ const MANIFEST = { sha256: sha('b'), analysis_sha256: sha('9'), analysis_size_by
 // The combined workbook lives in admin-files at <client_id>/<order_code>/datasets/<its sha256>/<name>.xlsx.
 const pathOf = (order, client, m = MANIFEST) => `${client}/${order.code}/datasets/${m.sha256}/dataset-v1.xlsx`;
 
-const accept = (oid) => db.query("SELECT admin.accept_result_file($1, 'results/synthetic.txt', $2, '3.4.5', 'Global v1', '{\"analytes\": 42}'::jsonb) AS id", [oid, sha('a')]).then((r) => r.rows[0].id);
+const accept = (oid) => acceptResults(db, oid, { summary: { analytes: 42, checks: [] } }).then((r) => r.id); // 0074: the checked path
 const build = async (order, client, rf, { expected = 1, m = MANIFEST, path = pathOf(order, client, m) } = {}) =>
   (await recordChecked(db, { order: order.id, version: expected, sha256: m.sha256, analysis: m.analysis_sha256, companion: m.companion_sha256 }), db.query('SELECT admin.build_dataset($1, $2, $3, $4, $5, $6, $7, $8, $9) AS id',
     [order.id, rf, expected, path, m.sha256, m.analysis_sha256, m.analysis_size_bytes, m.companion_sha256, m.companion_size_bytes]).then((r) => r.rows[0].id));

@@ -1,7 +1,7 @@
 // Wave 2b, release side (0007_release.sql): build_dataset, withdraw_dataset, supersede_dataset and the
 // pre-release upload of the analysis file to Team's bucket. Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C, recordChecked } from './helpers.js';
+import { freshDb, as, count, id, U, C, recordChecked, acceptResults } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); orders.clear(); });
@@ -11,7 +11,7 @@ const sha = (c) => c.repeat(64);
 // What the app records when it builds: the combined workbook and the two files it is split into.
 const MANIFEST = { sha256: sha('b'), analysis_sha256: sha('9'), analysis_size_bytes: 1234, companion_sha256: sha('7'), companion_size_bytes: 99 };
 
-const accept = (oid) => db.query("SELECT admin.accept_result_file($1, 'results/synthetic.txt', $2, '3.4.5', 'Global v1', '{\"analytes\": 42}'::jsonb) AS id", [oid, sha('a')]).then((r) => r.rows[0].id);
+const accept = (oid) => acceptResults(db, oid, { summary: { analytes: 42, checks: [] } }).then((r) => r.id); // 0074: the checked path
 // build_dataset (0008): the version the files were built for, and the combined workbook at
 // <client_id>/<order_code>/datasets/<sha256>/dataset-v1.xlsx. orderKey(oid) looks the order up as the migration owner.
 const orders = new Map();
@@ -105,7 +105,9 @@ describe('0007: build, withdraw, supersede', () => {
     await expect(build(order.id, rf, { ...MANIFEST, sha256: 'not-a-digest' })).rejects.toThrow(/p_sha256 must be/);
     await expect(build(order.id, rf, { ...MANIFEST, analysis_size_bytes: 0 })).rejects.toThrow(/check constraint/);
     await expect(build(order.id, rf, MANIFEST, '  ')).rejects.toThrow(/storage_path/);
+    await as(db, null); // 0073: result_file is written only by the accept functions; the owner stands in for a re-run
     await db.query("UPDATE admin.result_file SET status = 'superseded' WHERE id = $1", [rf]);
+    await as(db, U.operator);
     await expect(build(order.id, rf)).rejects.toThrow(/is superseded; only an accepted/);
     await as(db, null);
     expect(await count(db, 'SELECT 1 FROM admin.dataset WHERE order_id = $1', [order.id])).toBe(0);

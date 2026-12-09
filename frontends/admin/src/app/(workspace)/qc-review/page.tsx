@@ -4,7 +4,7 @@ import { Spot } from "@/components/spot";
 import { getQcOrder, listQcOrders } from "@/lib/data/qc-review";
 import { formatLabInstant } from "@/lib/lab-time";
 import { stageNumber, stages } from "@/lib/models";
-import { PROCESSED, QC_REVIEWED, qcOpen, type QcOrder, type QcSample } from "@/lib/qc-review";
+import { acceptedFilesNote, PROCESSED, QC_REVIEWED, qcOpen, type QcOrder, type QcSample } from "@/lib/qc-review";
 import { allows, labRoleKey } from "@/lib/roles";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
@@ -19,8 +19,9 @@ type Query = { order?: string; excluded?: string; withdrawn?: string; reviewed?:
 // A3-20 (revisión u20): el número de la etapa es su lugar en el tablero (stageNumber), no el índice guardado.
 const stageIndex = stageNumber;
 const StageTag = ({ stage }: { stage: number }) => <span className={styles.state} data-status="stage">{stageIndex(stage)} · {stages[stage] ?? "Released"}</span>;
-const resultLine = (order: QcOrder) => !order.resultFile ? "None accepted"
-  : `${order.resultFile.sha256 ? `SHA-256 ${order.resultFile.sha256.slice(0, 12)}…` : "Example file"}${order.resultFile.acceptedAt ? ` · ${formatLabInstant(order.resultFile.acceptedAt)}` : ""}`;
+const resultLine = (order: QcOrder) => (!order.resultFile ? "None accepted"
+  : `${order.resultFile.sha256 ? `SHA-256 ${order.resultFile.sha256.slice(0, 12)}…` : "Example file"}${order.resultFile.acceptedAt ? ` · ${formatLabInstant(order.resultFile.acceptedAt)}` : ""}`)
+  + acceptedFilesNote(order.acceptedFiles);
 
 function OrderTable({ orders }: { orders: QcOrder[] }) {
   // A1-13 (auditoría 2026-12-04): la tabla ancha en un marco con nombre que el teclado alcanza, como el del registro.

@@ -1,9 +1,9 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { toBenchSheetCsv, toSequenceCsv } from "../batch";
-import type { SaveInjection, StoredRules, BuilderSample } from "../batch-builder";
-import { demoBuilderSamples, recordAcquired, recordBatch, recordExported, recordInjectionStatus, toBatchDetail } from "../batch-demo";
-import { batchFileNames, type BatchDetail, type BatchFile, type BatchInjection, type BatchStatus, type BatchSummary } from "../batch-run";
+import type { SaveInjection, StoredRules, BuilderSample, HeldSample } from "../batch-builder";
+import { demoBuilderList, recordAcquired, recordArchived, recordBatch, recordExported, recordInjectionStatus, recordRequeued, toBatchDetail } from "../batch-demo";
+import { acquiredOrderCodes, batchFileNames, type BatchDetail, type BatchFile, type BatchInjection, type BatchStatus, type BatchSummary } from "../batch-run";
 import { demoClients, demoOrders, demoSession } from "../demo";
 import { getEnvironment } from "../environment";
 import { DataError } from "../samples";
@@ -50,7 +50,7 @@ type SampleRow = {
   id: string; sample_code: string; full_name: string; client_id: string;
   ord: One<{ code: string; stage: string; archived_at: string | null }>; aliquot: { id: string; archived_at: string | null }[] | null;
 };
-type PlannedRow = { id: string; aliquot_id: string; batch_version: One<{ archived_at: string | null; batch: One<{ status: string; archived_at: string | null }> }> };
+type PlannedRow = { id: string; aliquot_id: string; batch_version: One<{ archived_at: string | null; batch: One<{ name?: string; status: string; archived_at: string | null }> }> };
 
 // Registered samples that can go into a batch: not archived, order batchable, and not already in a live batch of any
 // status (planned, sequence exported, acquired, ...). A batch is cancelled by archiving it or its version (there is no
@@ -59,11 +59,15 @@ type PlannedRow = { id: string; aliquot_id: string; batch_version: One<{ archive
 // newer free ones, and a cut injection read must not offer a sample that is in a batch. Saving uses this list; the
 // Atlas marks play no part in a save.
 export async function listBuilderSamples(): Promise<BuilderSample[]> {
+  return (await builderList()).samples;
+}
+// Free samples, and (risk 19) the samples of batchable orders a live batch holds, with that batch's name.
+async function builderList(db?: Admin): Promise<{ samples: BuilderSample[]; held: HeldSample[] }> {
   if (!live()) {
     const state = await readDemoState();
-    return demoBuilderSamples(state, applyDemoState(demoOrders, state), demoClients);
+    return demoBuilderList(state, applyDemoState(demoOrders, state), demoClients);
   }
-  return liveBuilderSamples(await admin());
+  return liveBuilderSamples(db ?? await admin());
 }
 
 // The builder page's list: the same samples, each flagged when it is marked for the Behaviour Atlas
@@ -71,24 +75,24 @@ export async function listBuilderSamples(): Promise<BuilderSample[]> {
 // to it (risk 30, 2026-12-08); it never hides or refuses the sample. The marks are read only for these samples. A
 // failed marks read leaves atlasChecked false: the page says the marks could not be checked and the builder and its
 // save still work (ASTR7).
-export type BuilderChoices = { samples: BuilderSample[]; atlasChecked: boolean };
+export type BuilderChoices = { samples: BuilderSample[]; held: HeldSample[]; atlasChecked: boolean };
 export async function listBuilderChoices(): Promise<BuilderChoices> {
   if (!live()) {
     // The demo's marks are by sample code (the demo studies' atlas list).
-    const samples = await listBuilderSamples();
-    return withAtlasMarks(samples, async () => new Set(((await readDemoStudies()) ?? seedDemoStudies()).atlas ?? []), item => item.code);
+    const { samples, held } = await builderList();
+    return withAtlasMarks(samples, held, async () => new Set(((await readDemoStudies()) ?? seedDemoStudies()).atlas ?? []), item => item.code);
   }
   const db = await admin();
-  const samples = await liveBuilderSamples(db);
-  return withAtlasMarks(samples, () => atlasMarked(db, samples.map(item => item.id)), item => item.id);
+  const { samples, held } = await builderList(db);
+  return withAtlasMarks(samples, held, () => atlasMarked(db, samples.map(item => item.id)), item => item.id);
 }
-async function withAtlasMarks(samples: BuilderSample[], read: () => Promise<Set<string>>, key: (item: BuilderSample) => string): Promise<BuilderChoices> {
+async function withAtlasMarks(samples: BuilderSample[], held: HeldSample[], read: () => Promise<Set<string>>, key: (item: BuilderSample) => string): Promise<BuilderChoices> {
   try {
     const marked = await read();
-    return { samples: samples.map(item => marked.has(key(item)) ? { ...item, atlas: true } : item), atlasChecked: true };
+    return { samples: samples.map(item => marked.has(key(item)) ? { ...item, atlas: true } : item), held, atlasChecked: true };
   } catch (error) {
     console.error(`[batch-builder] Atlas marks: not read (${error instanceof Error ? error.message : error})`);
-    return { samples, atlasChecked: false };
+    return { samples, held, atlasChecked: false };
   }
 }
 
@@ -96,26 +100,31 @@ type Admin = Awaited<ReturnType<typeof admin>>;
 // Ids per in() filter, so the request line stays short.
 const ID_CHUNK = 150;
 
-async function liveBuilderSamples(db: Admin): Promise<BuilderSample[]> {
+async function liveBuilderSamples(db: Admin): Promise<{ samples: BuilderSample[]; held: HeldSample[] }> {
   const [samples, planned, clients] = await Promise.all([
     readPaged<SampleRow>(() => db.from("sample").select("id, sample_code, full_name, client_id, ord:order(code, stage, archived_at), aliquot(id, archived_at)")
       .is("archived_at", null).order("sample_code").order("id")),
-    readPaged<PlannedRow>(() => db.from("injection").select("id, aliquot_id, batch_version(archived_at, batch(status, archived_at))")
-      .is("archived_at", null).not("aliquot_id", "is", null).order("id")),
+    // A re-queued injection (0072) holds nothing.
+    readPaged<PlannedRow>(() => db.from("injection").select("id, aliquot_id, batch_version(archived_at, batch(name, status, archived_at))")
+      .is("archived_at", null).is("requeued_at", null).not("aliquot_id", "is", null).order("id")),
     listClients(),
   ]);
-  const busy = new Set(planned.filter(row => {
+  // aliquot id -> the live batch holding it
+  const busy = new Map(planned.flatMap(row => {
     const version = one(row.batch_version);
     const batch = version && one(version.batch);
-    return version && !version.archived_at && batch && !batch.archived_at;
-  }).map(row => row.aliquot_id));
+    return version && !version.archived_at && batch && !batch.archived_at ? [[row.aliquot_id, batch.name ?? "a batch"] as const] : [];
+  }));
   const names = new Map(clients.map(client => [client.id, client.name]));
-  return samples.flatMap(row => {
+  const free: BuilderSample[] = [], held: HeldSample[] = [];
+  for (const row of samples) {
     const order = one(row.ord);
-    if (!order || order.archived_at || !BATCHABLE.includes(order.stage)) return [];
-    if ((row.aliquot ?? []).some(aliquot => !aliquot.archived_at && busy.has(aliquot.id))) return [];
-    return [{ id: row.id, code: row.sample_code, fullName: row.full_name, orderCode: order.code, clientId: row.client_id, clientName: names.get(row.client_id) ?? "Client" }];
-  });
+    if (!order || order.archived_at || !BATCHABLE.includes(order.stage)) continue;
+    const sample = { id: row.id, code: row.sample_code, fullName: row.full_name, orderCode: order.code, clientId: row.client_id, clientName: names.get(row.client_id) ?? "Client" };
+    const by = (row.aliquot ?? []).filter(aliquot => !aliquot.archived_at).map(aliquot => busy.get(aliquot.id)).find(Boolean);
+    if (by) held.push({ ...sample, heldBy: by }); else free.push(sample);
+  }
+  return { samples: free, held };
 }
 
 // The live Behaviour Atlas marks of these samples, page by page.
@@ -128,7 +137,7 @@ async function atlasMarked(db: Admin, sampleIds: readonly string[]): Promise<Set
 
 type InjectionRow = {
   seq: number; sample_type: BatchInjection["sample_type"]; sample_name: string; client_id: string | null; aliquot_id: string | null;
-  plate: string | null; vial: string | null; status: string; archived_at: string | null; client: One<{ name: string }>;
+  plate: string | null; vial: string | null; status: string; archived_at: string | null; requeued_at?: string | null; client: One<{ name: string }>;
   aliquot: One<{ sample: One<{ sample_code: string; full_name: string; ord: One<{ code: string }> }> }>;
 };
 type VersionRow = {
@@ -140,7 +149,7 @@ type BatchRow = { id: string; name: string; status: BatchStatus; created_at: str
 const detailSelect = [
   "id, name, status, created_at", "panel:panel(name)",
   "batch_version(id, version, archived_at, exported_at, exported_by, sequence_sha256, rules",
-  "injection(seq, sample_type, sample_name, client_id, aliquot_id, plate, vial, status, archived_at, client:client(name), aliquot:aliquot(sample:sample(sample_code, full_name, ord:order(code)))))",
+  "injection(seq, sample_type, sample_name, client_id, aliquot_id, plate, vial, status, archived_at, requeued_at, client:client(name), aliquot:aliquot(sample:sample(sample_code, full_name, ord:order(code)))))",
 ].join(", "); // the commas matter: supabase-js strips whitespace from select
 
 function toDetail(row: BatchRow, exportedBy: string | null): BatchDetail | null {
@@ -151,6 +160,7 @@ function toDetail(row: BatchRow, exportedBy: string | null): BatchDetail | null 
     return {
       seq: item.seq, sample_type: item.sample_type, sample_name: item.sample_name, FullName: sample?.full_name.trim() ?? null, client_id: item.client_id, aliquot_id: item.aliquot_id,
       plate: item.plate ?? "", vial: item.vial ?? "", sampleCode: sample?.sample_code ?? null, orderCode: one(sample?.ord ?? null)?.code ?? null, status: item.status, clientName: one(item.client)?.name ?? null,
+      ...(item.requeued_at ? { requeued: true } : {}),
     };
   });
   return {
@@ -163,8 +173,9 @@ function toDetail(row: BatchRow, exportedBy: string | null): BatchDetail | null 
 // One batch with its current version and injections, or null when it does not exist or RLS hides it.
 export async function getBatch(name: string): Promise<BatchDetail | null> {
   if (!live()) {
-    const batch = ((await readDemoState()).batches ?? []).find(item => item.name === name);
-    return batch ? toBatchDetail(batch) : null;
+    const state = await readDemoState();
+    const batch = (state.batches ?? []).find(item => item.name === name && !item.archivedAt);
+    return batch ? toBatchDetail(batch, state) : null;
   }
   const db = await admin();
   const found = await db.from("batch").select(detailSelect).eq("name", name).is("archived_at", null).maybeSingle();
@@ -177,13 +188,20 @@ export async function getBatch(name: string): Promise<BatchDetail | null> {
     const person = await db.from("lab_staff").select("display_name").eq("user_id", exporter).maybeSingle();
     exportedBy = (person.data as { display_name: string | null } | null)?.display_name ?? "Lab staff";
   }
-  return toDetail(row, exportedBy);
+  const detail = toDetail(row, exportedBy);
+  if (!detail) return null;
+  // Review of 0072, ASTR16: whether a results file was accepted for the batch (archive_batch then refuses). As
+  // admin.batch_has_results (0074): accepted_at set, or accepted or superseded (historical rows lack accepted_at).
+  const accepted = await db.from("result_file").select("id").eq("batch_id", row.id)
+    .or("accepted_at.not.is.null,status.eq.accepted,status.eq.superseded").limit(1);
+  if (accepted.error) throw readFailure("The batch's results files", accepted.error);
+  return { ...detail, acceptedResults: (accepted.data ?? []).length > 0 };
 }
 
 // Every batch the lab planned in Admin, newest first (batches imported with a results file have no sequence here).
 export async function listBatches(): Promise<BatchSummary[]> {
   if (!live()) {
-    return [...((await readDemoState()).batches ?? [])].reverse()
+    return [...((await readDemoState()).batches ?? [])].filter(batch => !batch.archivedAt).reverse()
       .map(batch => ({ name: batch.name, status: batch.status, panel: batch.panel, createdAt: batch.createdAt, injectionCount: batch.injections.length }));
   }
   const { data, error } = await (await admin()).from("batch")
@@ -252,18 +270,24 @@ export async function markBatchExported(name: string): Promise<void> {
   if (error) throw refusal(error);
 }
 
-// admin.mark_batch_acquired(p_batch_id)
+// admin.acquire_batch(p_batch_id) → the codes of the orders it moved (0074)
 export async function markBatchAcquired(name: string): Promise<void> {
   const batch = await getBatch(name);
   if (!batch) throw new DataError(`Batch ${name} was not found.`);
+  let codes: string[];
   if (!live()) {
     await writeDemoState(recordAcquired(await readDemoState(), name, new Date()));
+    codes = acquiredOrderCodes(batch);
   } else {
-    const { error } = await (await admin()).rpc("mark_batch_acquired", { p_batch_id: batch.id });
+    // The orders told come from the acquisition's own transaction (0074, ASTR15): a sample re-queued after this page
+    // read the batch is not announced.
+    const { data, error } = await (await admin()).rpc("acquire_batch", { p_batch_id: batch.id });
     if (error) throw refusal(error);
+    codes = (Array.isArray(data) ? data : []).map(String).sort();
   }
-  // Who is told is the Notifications matrix's row (0036): the lab once, each order's client for its own order.
-  await notifyBatch("batch_acquired", name, batch.orderCodes);
+  // Who is told is the Notifications matrix's row (0036): the lab once, each order's client for its own order; an order
+  // whose samples were all re-queued is not told its samples were acquired (review of 0072, ASTR15).
+  await notifyBatch("batch_acquired", name, codes);
 }
 
 
@@ -300,4 +324,33 @@ export async function recordInjectionStatuses(name: string, rows: { sample_name:
     await notifyBatch("gate_failed", name, [...orders].sort(), { gate: count(failed.size), stepOwner: exporter });
   }
   return changed;
+}
+
+// admin.archive_batch(p_batch_id, p_reason) (0072, risk 19): a reason is required; refused once results were accepted
+// for the batch. Archiving frees its samples for a new batch; the orders keep their stage (it never moves back).
+export async function archiveBatch(name: string, reason: string): Promise<void> {
+  const why = reason.trim();
+  if (!why) throw new DataError("Give a reason to archive the batch.");
+  if (why.length > 500) throw new DataError("Keep the reason within 500 characters.");
+  const batch = await getBatch(name);
+  if (!batch) throw new DataError(`Batch ${name} was not found.`);
+  if (!live()) {
+    await writeDemoState(recordArchived(await readDemoState(), name, why, new Date()));
+    return;
+  }
+  const { error } = await (await admin()).rpc("archive_batch", { p_batch_id: batch.id, p_reason: why });
+  if (error) throw refusal(error);
+}
+
+// admin.requeue_injection(p_batch_id, p_sample_name) (0072, risk 19): a failed sample injection stops holding its
+// sample, which the batch builder offers again. The injection stays failed in this batch's sequence.
+export async function requeueInjection(name: string, sampleName: string): Promise<void> {
+  const batch = await getBatch(name);
+  if (!batch) throw new DataError(`Batch ${name} was not found.`);
+  if (!live()) {
+    await writeDemoState(recordRequeued(await readDemoState(), name, sampleName));
+    return;
+  }
+  const { error } = await (await admin()).rpc("requeue_injection", { p_batch_id: batch.id, p_sample_name: sampleName });
+  if (error) throw refusal(error);
 }

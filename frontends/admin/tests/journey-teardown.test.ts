@@ -39,7 +39,10 @@ function stack(overrides: Record<string, Answer> = {}) {
     "GET /rest/v1/aliquot": [{ id: "a1" }],
     "GET /rest/v1/injection": (url: URL) => json(url.searchParams.has("aliquot_id") ? [{ batch_version_id: "v1" }] : [{ aliquot_id: null }, { aliquot_id: "a1" }]),
     "GET /rest/v1/batch_version": (url: URL) => json(url.searchParams.has("id") ? [{ batch_id: "batch-uuid" }] : [{ id: "v1", exported_at: "2026-11-10" }]),
-    "PATCH /rest/v1/batch_version": [], "PATCH /rest/v1/batch": [], "PATCH /rest/v1/aliquot": [],
+    // Its v1 was released: a results file was accepted for the batch (0074 keeps such a batch, ASTR19).
+    "GET /rest/v1/result_file": [{ batch_id: "batch-uuid" }],
+    "POST /rest/v1/rpc/archive_batch": null,
+    "PATCH /rest/v1/aliquot": [],
     "PATCH /rest/v1/order": [{ id: "order-uuid", archived_at: "2026-11-10" }],
     "GET /rest/v1/client_member": [{ id: "m-dana" }],
     "POST /rest/v1/rpc/archive_member": null,
@@ -98,8 +101,7 @@ describe("journey teardown", () => {
       "GET /batch_version?select=batch_id&id=in.(v1)",
       "GET /batch_version?select=id,exported_at&batch_id=in.(batch-uuid)",
       "GET /injection?select=aliquot_id&batch_version_id=in.(v1)",
-      "PATCH /batch_version?batch_id=in.(batch-uuid)&archived_at=is.null",
-      "PATCH /batch?id=in.(batch-uuid)&archived_at=is.null",
+      "GET /result_file?select=batch_id&batch_id=in.(batch-uuid)&or=(accepted_at.not.is.null,status.in.(accepted,superseded))",
       "PATCH /aliquot?id=in.(a1)&archived_at=is.null",
       "PATCH /order?id=in.(order-uuid)&archived_at=is.null",
       "GET /client_member?select=id&client_id=eq.client-uuid&archived_at=is.null",
@@ -158,6 +160,16 @@ describe("journey teardown", () => {
     expect(read().runId).toBe(RUN);
   });
 
+  // Round 2 of the review of 0072 (0074, ASTR19): a batch is archived only through admin.archive_batch (one call, all or
+  // nothing; a direct PATCH is refused by the database), and a batch with accepted results is kept.
+  it("archives a batch without results through archive_batch, never by PATCH; keeps one with results", async () => {
+    write({ runId: RUN, previousPolicy: null, previousShipping: null });
+    const fetch = stack({ "GET /rest/v1/result_file": [], "GET /rest/v1/dataset": [] });
+    await teardown();
+    expect(calls(fetch)).toContain("POST /rpc/archive_batch");
+    expect(body(fetch, "/archive_batch")).toEqual({ p_batch_id: "batch-uuid", p_reason: REASON });
+    expect(calls(fetch).filter(call => /^PATCH \/(batch|batch_version|injection)\?/.test(call))).toEqual([]);
+  });
   it("refuses a batch that also holds another order's injections, and does nothing without a marker or outside journey mode", async () => {
     write({ runId: RUN, previousPolicy: null, previousShipping: null });
     stack({ "GET /rest/v1/injection": (url: URL) => json(url.searchParams.has("aliquot_id") ? [{ batch_version_id: "v1" }] : [{ aliquot_id: "someone-elses" }]) });

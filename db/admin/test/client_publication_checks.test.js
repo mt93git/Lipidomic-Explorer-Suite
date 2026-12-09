@@ -7,7 +7,7 @@
 // - Quick check 5: the server's attestation (admin.record_checked_workbook) rechecks the pseudonyms the workbook used
 //   against the client's current patient codes and terms.
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { applyMigrations, as, C, freshDb, id, markPrivacy, recordChecked, U } from './helpers.js';
+import { applyMigrations, as, C, freshDb, id, markPrivacy, recordChecked, U, acceptResults } from './helpers.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 let db;
@@ -18,11 +18,22 @@ const sha = (c) => c.repeat(64);
 // released with two signatures. pseudonymised: its dataset_privacy row (null: none, as a version stored before 0058).
 // current: with the server's attestation under the current identifier scan (false: an attestation from before 0059's
 // scan, as 0058 recorded it).
-async function version2({ status = 'built', pseudonymised = null, signed = false, current = true } = {}) {
+// 0073: an accepted results file per order (the seeded batches archived first, so each is a manual import), as the
+// operator; returns their ids. record_checked_workbook names the file an order's workbook was built from.
+async function acceptFor(orders) {
+  await as(db, null);
+  await db.query("UPDATE admin.batch SET archived_at = now(), archived_reason = 'synthetic' WHERE archived_at IS NULL");
+  await as(db, U.operator);
+  const ids = [];
+  for (const o of orders) ids.push((await acceptResults(db, o)).id); // 0074: the checked path
+  await as(db, null);
+  return ids;
+}
+async function version2({ status = 'built', pseudonymised = null, signed = false, current = true, resultFile = id(405) } = {}) {
   await as(db, null);
   const ds = id(7001);
   await db.query("INSERT INTO admin.dataset(id, client_id, order_id, result_file_id, version, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes) VALUES ($1, $2, $3, $4, 2, 'datasets/v2.xlsx', $5, $6, 100, $7, 50)",
-    [ds, C.A, id(101), id(405), sha('c'), sha('d'), sha('e')]);
+    [ds, C.A, id(101), resultFile, sha('c'), sha('d'), sha('e')]);
   if (pseudonymised !== null) await markPrivacy(db, { dataset: ds, pseudonymised, current });
   if (!current) {
     await db.query('INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for) VALUES ($1, $2, 2, $3, $4, $5, $6)',
@@ -73,7 +84,9 @@ describe('Review 5: a version built before client pseudonyms is never signed or 
 describe('Review 1: a version attested before 0059\'s identifier scan is never signed or released', () => {
   test('pseudonymised but checked before the scan: sign and both releases refuse it, telling staff to build a new version; a current check lets it through', async () => {
     db = await freshDb();
-    const old = await version2({ pseudonymised: true, current: false });
+    // 0074 (ASTR20): built from the order's accepted results file, which the current check below must name.
+    const [rf] = await acceptFor([id(101)]);
+    const old = await version2({ pseudonymised: true, current: false, resultFile: rf });
     await as(db, U.owner);
     await expect(db.query("SELECT admin.sign_dataset($1, 'prepared', null)", [old])).rejects.toThrow(/before the current identifier check.*Build a new version/);
     await as(db, null);
@@ -84,7 +97,8 @@ describe('Review 1: a version attested before 0059\'s identifier scan is never s
       .rejects.toThrow(/before the current identifier check.*Build a new version/);
     await as(db, null);
     expect((await db.query('SELECT status FROM admin.dataset WHERE id = $1', [old])).rows).toEqual([{ status: 'built' }]);
-    // The Admin server checks these files again (admin.record_checked_workbook records the current scan): released.
+    // The Admin server checks these files again (admin.record_checked_workbook records the current scan, and since 0073
+    // the order's live accepted results file they were built from): released.
     await recordChecked(db, { user: U.operator, order: id(101), version: 2, sha256: sha('c'), analysis: sha('d'), companion: sha('e') });
     await as(db, U.admin);
     await db.query("SELECT admin.release_dataset($1, 'companion.xlsx')", [old]);
@@ -178,7 +192,7 @@ describe('Review 7: one person never gets two pseudonyms', () => {
 });
 
 describe('Quick check 5: the attestation rechecks the pseudonyms against the current codes and terms', () => {
-  const RECORD = 'SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[]) AS id';
+  const RECORD = 'SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9) AS id';
   async function asService() {
     await db.exec('RESET ROLE');
     await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");
@@ -186,24 +200,25 @@ describe('Quick check 5: the attestation rechecks the pseudonyms against the cur
   }
   test('a patient code or patient term added since the build that spells a pseudonym of the workbook refuses the record, with the lab message', async () => {
     db = await freshDb();
+    const [fa, fb] = await acceptFor([id(101), id(201)]);
     await asService();
-    await expect(db.query(RECORD, [U.operator, id(101), null, 2, sha('c'), sha('d'), sha('e'), ['PX-01', 'PX-02']])).resolves.toBeTruthy();
+    await expect(db.query(RECORD, [U.operator, id(101), null, 2, sha('c'), sha('d'), sha('e'), ['PX-01', 'PX-02'], fa])).resolves.toBeTruthy();
     // Intake (never refused) records a code and a term that spell PX-02 and PX-03.
     await as(db, null);
     await db.query("INSERT INTO admin.patient(client_id, code) VALUES ($1, 'P.X 002')", [C.A]);
     await db.query("UPDATE admin.sample SET patient_term = 'px3' WHERE id = $1", [id(104)]);
     await asService();
-    await expect(db.query(RECORD, [U.operator, id(101), null, 3, sha('c'), sha('d'), sha('e'), ['PX-01', 'PX-02', 'PX-03']]))
+    await expect(db.query(RECORD, [U.operator, id(101), null, 3, sha('c'), sha('d'), sha('e'), ['PX-01', 'PX-02', 'PX-03'], fa]))
       .rejects.toThrow(/PX-02 and PX-03 are how this client also writes a patient code or patient term of its own \(P\.X 002, px3\): the client could take one person for another/);
-    await expect(db.query(RECORD, [U.operator, null, id(115), 2, sha('f'), null, null, ['PX-02']])).rejects.toThrow(/PX-02 is how this client/);
+    await expect(db.query(RECORD, [U.operator, null, id(115), 2, sha('f'), null, null, ['PX-02'], null])).rejects.toThrow(/PX-02 is how this client/);
     // Another client's codes are not this client's: client B records PX-02.
-    await expect(db.query(RECORD, [U.operator, id(201), null, 2, sha('c'), sha('d'), sha('e'), ['PX-02']])).resolves.toBeTruthy();
+    await expect(db.query(RECORD, [U.operator, id(201), null, 2, sha('c'), sha('d'), sha('e'), ['PX-02'], fb])).resolves.toBeTruthy();
     // The pseudonyms are required (an empty list: a workbook without people); the old seven-argument form is gone.
-    await expect(db.query(RECORD, [U.operator, id(101), null, 4, sha('c'), sha('d'), sha('e'), null])).rejects.toThrow(/pseudonyms/);
-    await expect(db.query(RECORD, [U.operator, id(101), null, 4, sha('c'), sha('d'), sha('e'), []])).resolves.toBeTruthy();
+    await expect(db.query(RECORD, [U.operator, id(101), null, 4, sha('c'), sha('d'), sha('e'), null, fa])).rejects.toThrow(/pseudonyms/);
+    await expect(db.query(RECORD, [U.operator, id(101), null, 4, sha('c'), sha('d'), sha('e'), [], fa])).resolves.toBeTruthy();
     await db.exec('RESET ROLE');
     const forms = (await db.query("SELECT pronargs, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth, has_function_privilege('service_role', p.oid, 'EXECUTE') AS service FROM pg_proc p WHERE proname = 'record_checked_workbook' AND pronamespace = 'admin'::regnamespace")).rows;
-    expect(forms).toEqual([{ pronargs: 8, auth: false, service: true }]);
+    expect(forms).toEqual([{ pronargs: 9, auth: false, service: true }]); // 0073: plus the results file
   });
 });
 

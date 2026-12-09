@@ -1,6 +1,7 @@
 // Global teardown of the golden journey; it also runs after a failed run. Everything the run created through the
 // screens is archived, never deleted, with Stephania's token (an Owner), never the service key:
-//   the client's orders (the released dataset withdrawn first, then its batch, versions and injections, the aliquots,
+//   the client's orders (the released dataset withdrawn first, then its batch through admin.archive_batch unless results
+//   were accepted for it, the aliquots,
 //   last the order: the same walk as pilot-teardown.mjs), the client lab's memberships (archive_member) and pending
 //   invitations (revoke_invitation), the client (archive_client), the shipping text if the run wrote it, and the release
 //   policy put back as it was recorded by journey-setup.mjs.
@@ -10,6 +11,7 @@
 //   ADMIN_E2E_JOURNEY=1 ADMIN_JOURNEY_RUN_ID=<runId from the file> node -e 'import("./e2e/live/journey-teardown.mjs").then(m => m.default())'
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { REASON, RUN_ID, runNames, SHIPPING_TEXT } from "./journey-run.mjs";
+import { archiveRunBatches } from "./archive-run-batches.mjs";
 
 async function call(url, init) {
   const res = await fetch(url, init);
@@ -71,14 +73,12 @@ export default async function teardown() {
       if (batchIds.length) {
         const versions = await api(`batch_version?select=id,exported_at&batch_id=${list(batchIds)}`);
         const versionIds = unique(versions.map(row => row.id));
-        // An exported version's injections are frozen (0016 refuses archiving them); archiving the version covers them.
-        const openVersionIds = unique(versions.filter(row => !row.exported_at).map(row => row.id));
         const own = new Set(aliquotIds);
         const foreign = (await api(`injection?select=aliquot_id&batch_version_id=${list(versionIds)}`)).filter(row => row.aliquot_id && !own.has(row.aliquot_id));
         if (foreign.length) throw new Error(`the run's batch also holds ${foreign.length} injection(s) of another order; nothing archived`);
-        if (openVersionIds.length) await archive(`injection?batch_version_id=${list(openVersionIds)}`);
-        await archive(`batch_version?batch_id=${list(batchIds)}`);
-        await archive(`batch?id=${list(batchIds)}`);
+        // 0074 (ASTR19): through admin.archive_batch, all or nothing; a batch with accepted results is kept.
+        const { kept } = await archiveRunBatches(batchIds, api, id => rpc("archive_batch", { p_batch_id: id, p_reason: REASON }));
+        if (kept.length) console.log(`journey teardown: ${kept.length} batch(es) with accepted results kept`);
       }
       if (aliquotIds.length) await archive(`aliquot?id=${list(aliquotIds)}`);
       const archived = await archive(`order?id=${list(orderIds)}`);

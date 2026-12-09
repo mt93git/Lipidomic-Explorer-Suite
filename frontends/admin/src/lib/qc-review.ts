@@ -22,6 +22,8 @@ export type RecordedExclusion = { sampleCode: string; reason: string; decidedBy:
 export type QcOrder = {
   id: string; code: string; clientId: string; clientName: string; title: string; stage: number;
   resultFile: { sha256: string; acceptedAt: string | null } | null; sampleCount: number; exclusionCount: number;
+  // Results files ever accepted for the order (the current one and those a re-run superseded, 0072).
+  acceptedFiles?: number;
 };
 export type QcSample = { id: string; code: string; fullName: string; exclusion: Exclusion | null };
 export type QcDetail = { order: QcOrder; samples: QcSample[]; reviewed: { at: string; by: string | null } | null };
@@ -89,3 +91,6 @@ export function applyQcState(orders: Order[], state: DemoQcState): Order[] {
     };
   });
 }
+
+// Risk 27 (0072): when a re-run superseded an earlier file, QC and Release say how many were accepted.
+export const acceptedFilesNote = (count = 0) => count > 1 ? ` · ${count} accepted files` : "";

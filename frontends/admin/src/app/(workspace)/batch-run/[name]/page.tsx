@@ -9,17 +9,17 @@ import map from "@/components/visual-map.module.css";
 import { endsAt, injectionStatuses, orderOf, statusCounts } from "@/lib/visual-map";
 import styles from "@/components/batch-plan.module.css";
 import { formatRunTime, storedMinutes } from "@/lib/batch-builder";
-import { batchFileNames, batchStatusLabel, batchSteps, BATCH_NAME } from "@/lib/batch-run";
+import { batchFileNames, batchStatusLabel, batchSteps, BATCH_NAME, canArchiveBatch } from "@/lib/batch-run";
 import { getBatch } from "@/lib/data/batches";
 import { formatLabInstant } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
 import { ActionForm } from "../../release/action-form";
-import { markAcquiredAction, markExportedAction, pasteStatusAction, setInjectionStatusAction } from "../actions";
+import { archiveBatchAction, markAcquiredAction, markExportedAction, pasteStatusAction, requeueSampleAction, setInjectionStatusAction } from "../actions";
 import { BASE_PATH } from "@/lib/base-path";
 
 export const metadata: Metadata = { title: "Batch run" };
-type Params = { saved?: string; exported?: string; acquired?: string; status?: string; unmatched?: string };
+type Params = { saved?: string; exported?: string; acquired?: string; status?: string; unmatched?: string; requeued?: string };
 
 // The Next.js basePath: a plain download link is not rewritten by the router.
 const BASE = BASE_PATH;
@@ -29,7 +29,7 @@ const BASE = BASE_PATH;
 export default async function BatchPage({ params, searchParams }: { params: Promise<{ name: string }>; searchParams: Promise<Params> }) {
   await requireWorkspace("staff");
   const { name } = await params;
-  const { saved, exported, acquired, status, unmatched } = await searchParams;
+  const { saved, exported, acquired, status, unmatched, requeued } = await searchParams;
   if (!BATCH_NAME.test(name)) notFound();
   const batch = await getBatch(name);
   if (!batch) notFound();
@@ -40,6 +40,9 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
   const running = batch.status !== "planned";
   const canRecord = batch.status === "sequence_exported" || batch.status === "acquired";
   const tally = statusCounts(batch.injections);
+  // Risk 19 (0072): a failed sample injection can release its sample; a batch without accepted results can be archived.
+  const requeueable = canRecord ? batch.injections.filter(row => row.sample_type === "Unknown" && row.status === "failed" && !row.requeued) : [];
+  const canArchive = canArchiveBatch(batch); // not once a results file was accepted for it (review of 0072, ASTR16)
   const tiles: StatTile[] = [
     { value: batch.injections.length, label: "injections" }, { value: counts[0], label: "samples" },
     { value: counts[2], label: "pooled QC" }, { value: counts[1], label: "blanks" },
@@ -67,6 +70,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
     {saved && <p className="notice success" role="status"><strong>Batch {batch.name} saved as planned.</strong> Its orders are In batch. Download the files below.</p>}
     {exported && <p className="notice success" role="status"><strong>Sequence exported.</strong> Version {batch.version} is frozen{batch.sequenceSha256 ? <> · SHA-256 <span className="mono">{batch.sequenceSha256.slice(0, 12)}…</span></> : null}. Its orders are at Sequence exported.</p>}
     {status !== undefined && <p className="notice success" role="status"><strong>Injection status recorded.</strong> {plural(Number(status) || 0, "injection")} changed{Number(unmatched) ? `; ${plural(Number(unmatched), "pasted line")} matched no injection of this batch and ${Number(unmatched) === 1 ? "was" : "were"} ignored` : ""}.</p>}
+    {requeued && <p className="notice success" role="status"><strong>Sample re-queued.</strong> The batch builder offers it again; this injection stays failed.</p>}
     {acquired && <Moment title="Batch acquired.">Its orders are at Acquired. <Link className="button" href="/ingest-results">Ingest results →</Link></Moment>}
 
     <section className="panel" aria-labelledby="run-title">
@@ -96,6 +100,15 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
             </ActionForm>}
         </li>
       </ol>
+      {canArchive && <details>
+        <summary>Archive batch</summary>
+        <ActionForm action={archiveBatchAction} submit="Archive batch" pendingLabel="Archiving…" secondary keepValues>
+          <input type="hidden" name="name" value={batch.name} />
+          <label className="field"><span className="field-label">Reason</span>
+            <input name="reason" required maxLength={500} />
+            <small className="field-hint">Recorded in the audit log. Its samples can be batched again; order stages stay where they are.</small></label>
+        </ActionForm>
+      </details>}
       <p className="muted"><small>Orders in this batch: {batch.orderCodes.length ? batch.orderCodes.map((code, index) => <span key={code}>{index > 0 && ", "}<Link href={`/orders/${code}`}>{code}</Link></span>) : "none"}. The CSV files use the generic layout; the SCIEX OS template is added when the lab has it.</small></p>
     </section>
 
@@ -119,7 +132,7 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
             <td className="mono">{String(row.seq).padStart(3, "0")}</td><td className="mono">{row.sample_name}</td>
             <td>{orderOf(row) ? <Link className="mono" href={`/orders/${orderOf(row)}`}>{orderOf(row)}</Link> : "—"}</td>
             <td className="mono">{row.vial}</td>
-            <td><span className={`${map.status} ${map[row.status] ?? ""}`}>{row.status}</span></td>
+            <td><span className={`${map.status} ${map[row.status] ?? ""}`}>{row.status}</span>{row.requeued && <small className="muted"> · re-queued</small>}</td>
           </tr>)}</tbody>
         </table>
       </div></div>
@@ -139,6 +152,13 @@ export default async function BatchPage({ params, searchParams }: { params: Prom
             <select name="status" required defaultValue="failed">{injectionStatuses.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
         </ActionForm>
       </div> : <p className="muted"><small>Results are accepted for this batch; its injection status is final.</small></p>}
+      {requeueable.length > 0 && <ActionForm action={requeueSampleAction} submit="Re-queue sample" pendingLabel="Re-queuing…" secondary>
+        <input type="hidden" name="name" value={batch.name} />
+        <label className="field"><span className="field-label">Failed injection</span>
+          <select name="injection" required defaultValue=""><option value="" disabled>Choose a failed injection…</option>
+            {requeueable.map(row => <option key={row.seq} value={row.sample_name}>{String(row.seq).padStart(3, "0")} · {row.sample_name}</option>)}</select>
+          <small className="field-hint">The sample can go into a new batch; this injection stays failed here.</small></label>
+      </ActionForm>}
       <p className="muted"><small>The 7500 PC stays offline: the operator pastes the batch status exported from SCIEX OS and Admin matches it by injection name. Mark acquired still moves the orders; a failed injection stays failed.</small></p>
     </section>}
   </>;

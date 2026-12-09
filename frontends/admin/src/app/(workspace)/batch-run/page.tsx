@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
-import { batchStatusLabel } from "@/lib/batch-run";
+import { BATCH_NAME, batchStatusLabel } from "@/lib/batch-run";
 import { listBatches } from "@/lib/data/batches";
 import { formatLabInstant } from "@/lib/lab-time";
 import { requireWorkspace } from "@/lib/session";
@@ -8,8 +8,9 @@ import { requireWorkspace } from "@/lib/session";
 export const metadata: Metadata = { title: "Batch run" };
 
 // The batches planned in Admin and where each one is: open one to download its sequence and record the run.
-export default async function BatchRunPage() {
+export default async function BatchRunPage({ searchParams }: { searchParams: Promise<{ archived?: string }> }) {
   await requireWorkspace("staff");
+  const { archived } = await searchParams;
   const batches = await listBatches();
   return <>
     <div className="page-heading">
@@ -23,6 +24,7 @@ export default async function BatchRunPage() {
         <Link className="button secondary" href="/pipeline">← Back to pipeline</Link>
       </div>
     </div>
+    {archived && BATCH_NAME.test(archived) && <p className="notice success" role="status"><strong>Batch {archived} archived.</strong> Its samples can be batched again.</p>}
     {batches.length ? <section className="panel" aria-labelledby="batches-title">
       <div className="eyebrow">Planned in Admin</div>
       <h2 id="batches-title">Batches</h2>

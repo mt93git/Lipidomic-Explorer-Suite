@@ -9,15 +9,15 @@
 // - 0058 is replay-safe: applied twice, it changes nothing and loses no assignment.
 // Synthetic data only.
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { applyMigrations, as, C, freshDb, id, markPrivacy, recordChecked, seedAll, setNexoAccess, sha256Of, storeObject, U } from './helpers.js';
+import { applyMigrations, as, C, freshDb, id, markPrivacy, recordChecked, seedAll, setNexoAccess, sha256Of, storeObject, U, acceptResults } from './helpers.js';
 
 vi.setConfig({ testTimeout: 60_000 });
 let db;
 afterEach(async () => { await db?.close(); db = undefined; });
 
 const sha = (c) => c.repeat(64);
-// 0059: one more argument, the pseudonyms the workbook carries (none here).
-const RECORD = "SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, '{}'::text[]) AS id";
+// 0059: one more argument, the pseudonyms the workbook carries (none here); 0073: the results file it was built from.
+const RECORD = "SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, '{}'::text[], $8) AS id";
 async function asService() {
   await db.exec('RESET ROLE');
   await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");
@@ -31,7 +31,11 @@ const privacy = async () => (await as(db, null), (await db.query('SELECT coalesc
 async function acceptedOrder(order = null) {
   await as(db, U.operator);
   const o = order ?? (await db.query("INSERT INTO admin.\"order\"(client_id, title) VALUES ($1, 'Synthetic privacy order') RETURNING id, code", [C.A])).rows[0];
-  const rf = (await db.query("SELECT admin.accept_result_file($1, 'results/privacy.txt', $2, '3.4.5', 'Global v1', '{}'::jsonb) AS id", [o.id, sha('a')])).rows[0].id;
+  if (order) { // 0074: the checked path takes a TXT of an acquired batch only; the seeded planned batches are set aside
+    await as(db, null);
+    await db.query("UPDATE admin.batch SET archived_at = now(), archived_reason = 'synthetic' WHERE archived_at IS NULL");
+  }
+  const { id: rf } = await acceptResults(db, o.id); // 0074: the checked path
   return { ...o, rf };
 }
 // Real bytes for every digest: the three files of an order dataset as the server builds and stores them (the digest is
@@ -60,21 +64,21 @@ describe('0058: the privacy check cannot be skipped', () => {
     const o = await acceptedOrder();
     for (const u of [U.owner, U.operator, U.aAdmin]) {
       await as(db, u);
-      await expect(db.query(RECORD, [u, o.id, null, 1, M.sha256, M.analysis, M.companion]), u).rejects.toThrow(/permission denied/);
+      await expect(db.query(RECORD, [u, o.id, null, 1, M.sha256, M.analysis, M.companion, o.rf]), u).rejects.toThrow(/permission denied/);
     }
     await db.exec('RESET ROLE');
     await db.exec('SET ROLE anon');
-    await expect(db.query(RECORD, [U.operator, o.id, null, 1, M.sha256, M.analysis, M.companion])).rejects.toThrow(/permission denied/);
+    await expect(db.query(RECORD, [U.operator, o.id, null, 1, M.sha256, M.analysis, M.companion, o.rf])).rejects.toThrow(/permission denied/);
     await asService();
     for (const u of [U.aAdmin, U.member, null]) {
-      await expect(db.query(RECORD, [u, o.id, null, 1, M.sha256, M.analysis, M.companion]), String(u)).rejects.toThrow(/lab writer only/);
+      await expect(db.query(RECORD, [u, o.id, null, 1, M.sha256, M.analysis, M.companion, o.rf]), String(u)).rejects.toThrow(/lab writer only/);
     }
-    await expect(db.query(RECORD, [U.operator, o.id, id(115), 1, M.sha256, M.analysis, M.companion])).rejects.toThrow(/exactly one order or one study/);
-    await expect(db.query(RECORD, [U.operator, id(9999), null, 1, M.sha256, M.analysis, M.companion])).rejects.toThrow(/not found/);
-    await expect(db.query(RECORD, [U.operator, o.id, null, 1, 'E'.repeat(64), M.analysis, M.companion])).rejects.toThrow(/check constraint/);
-    await expect(db.query(RECORD, [U.operator, o.id, null, 1, M.sha256, null, M.companion])).rejects.toThrow(/check constraint/); // an order's three files
-    await expect(db.query(RECORD, [U.operator, null, id(115), 1, sha('c'), M.analysis, null])).rejects.toThrow(/check constraint/); // a study's one workbook
-    await expect(db.query(RECORD, [U.operator, o.id, null, 1, M.sha256, M.analysis, M.companion])).resolves.toBeTruthy();
+    await expect(db.query(RECORD, [U.operator, o.id, id(115), 1, M.sha256, M.analysis, M.companion, null])).rejects.toThrow(/exactly one order or one study/);
+    await expect(db.query(RECORD, [U.operator, id(9999), null, 1, M.sha256, M.analysis, M.companion, null])).rejects.toThrow(/not found/);
+    await expect(db.query(RECORD, [U.operator, o.id, null, 1, 'E'.repeat(64), M.analysis, M.companion, o.rf])).rejects.toThrow(/check constraint/);
+    await expect(db.query(RECORD, [U.operator, o.id, null, 1, M.sha256, null, M.companion, o.rf])).rejects.toThrow(/check constraint/); // an order's three files
+    await expect(db.query(RECORD, [U.operator, null, id(115), 1, sha('c'), M.analysis, null, null])).rejects.toThrow(/check constraint/); // a study's one workbook
+    await expect(db.query(RECORD, [U.operator, o.id, null, 1, M.sha256, M.analysis, M.companion, o.rf])).resolves.toBeTruthy();
     await db.exec('RESET ROLE');
     const fn = (await db.query(`SELECT prosecdef, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
       has_function_privilege('service_role', p.oid, 'EXECUTE') AS service FROM pg_proc p WHERE proname = 'record_checked_workbook' AND pronamespace = 'admin'::regnamespace`)).rows;

@@ -6,7 +6,7 @@ import { PlateMap } from "@/components/plate-map";
 import { SequenceTable } from "@/components/sequence-table";
 import { StatTiles } from "@/components/stat-tiles";
 import styles from "@/components/batch-plan.module.css";
-import { ATLAS_NOTE, ATLAS_UNCHECKED, atlasWarning, formatRunTime, parseBuilderForm, planBatch, planKey, PLATE, problemText, type BuilderErrors, type BuilderSample, type BuilderValues } from "@/lib/batch-builder";
+import { ATLAS_NOTE, ATLAS_UNCHECKED, atlasWarning, formatRunTime, parseBuilderForm, planBatch, planKey, PLATE, problemText, type BuilderErrors, type BuilderSample, type BuilderValues, type HeldSample } from "@/lib/batch-builder";
 import { listBuilderChoices } from "@/lib/data/batches";
 import { activeBuilderDefaults } from "@/lib/data/instrument-profiles";
 import { listPanels } from "@/lib/data/orders";
@@ -43,10 +43,17 @@ function Carried({ values }: { values: BuilderValues }) {
   </>;
 }
 
-function groupByOrder(samples: BuilderSample[]) {
-  const groups = new Map<string, BuilderSample[]>();
+function groupByOrder<T extends BuilderSample>(samples: T[]) {
+  const groups = new Map<string, T[]>();
   for (const sample of samples) groups.set(sample.orderCode, [...(groups.get(sample.orderCode) ?? []), sample]);
   return [...groups];
+}
+// Risk 19 (0072): a sample a live batch holds is listed in its order with that batch, not hidden; it cannot be picked.
+function HeldList({ held }: { held: HeldSample[] }) {
+  return held.length ? <ul className={styles.pickList} aria-label="Held by a batch">{held.map(sample => <li key={sample.id}>
+    <span><span className="mono">{sample.fullName}</span> <small className="muted">{sample.code}</small>
+      {" "}<small className="muted">held by <Link className="mono" href={`/batch-run/${sample.heldBy}`}>{sample.heldBy}</Link></small></span>
+  </li>)}</ul> : null;
 }
 
 // The query string is the whole plan (it keys the form, so a link to ?order=… resets the checkboxes): ?order=ORD042 preselects an order's samples; "Preview sequence" is a GET that adds
@@ -54,7 +61,9 @@ function groupByOrder(samples: BuilderSample[]) {
 export default async function BatchBuilderPage({ searchParams }: { searchParams: Promise<Params> }) {
   await requireWorkspace("staff");
   const search = searchOf(await searchParams);
-  const [{ samples, atlasChecked }, panels, defaults] = await Promise.all([listBuilderChoices(), listPanels(), activeBuilderDefaults()]);
+  const [{ samples, held, atlasChecked }, panels, defaults] = await Promise.all([listBuilderChoices(), listPanels(), activeBuilderDefaults()]);
+  const heldBy = new Map(groupByOrder(held));
+  const heldOnly = groupByOrder(held).filter(([code]) => !samples.some(sample => sample.orderCode === code));
   const previewing = search.has("preview");
   const parsed = previewing ? parseBuilderForm(search, samples, defaults) : null;
   const plan = parsed?.ok ? planBatch(parsed.value, samples) : null;
@@ -87,6 +96,7 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
       <Spot name="empty" />
       <strong>No registered sample is waiting for a batch.</strong>
       <p>Samples appear here once their order is Registered. <Link href="/sample-registry">Open the sample registry</Link> or <Link href="/receive-shipment">receive a shipment</Link>.</p>
+      {held.length > 0 && <HeldList held={held} />}
     </div> : <form key={search.toString()} method="get" className="record-form" aria-label="Batch plan">
       <ErrorSummary fields={labels.filter(([field]) => errors[field]).map(([, label, id]) => ({ id, label }))} />
       <section className="panel" aria-labelledby="pick-title">
@@ -103,6 +113,11 @@ export default async function BatchBuilderPage({ searchParams }: { searchParams:
               <span><span className="mono">{sample.fullName}</span> <small className="muted">{sample.code}</small>
                 {sample.atlas && <small className={styles.atlasNote}>⚠ {ATLAS_NOTE}</small>}</span>
             </label></li>)}</ul>
+            <HeldList held={heldBy.get(code) ?? []} />
+          </fieldset>)}
+          {heldOnly.map(([code, list]) => <fieldset key={code} className={styles.pickGroup}>
+            <legend><span className="mono">{code}</span> · {list[0].clientName} · {plural(list.length, "sample")} held</legend>
+            <HeldList held={list} />
           </fieldset>)}
           {problem("samples")}
         </div>

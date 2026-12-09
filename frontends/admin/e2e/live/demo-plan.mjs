@@ -59,7 +59,7 @@ export const STEPS = {
   store: { who: "staff", rpc: "place_aliquot" },
   export: { who: "staff", rpc: "mark_batch_exported" },
   acquire: { who: "staff", rpc: "mark_batch_acquired" },
-  results: { who: "staff", rpc: "accept_result_file" },
+  results: { who: "staff", rpc: "accept_result_review" },
   build: { who: "staff", rpc: "build_dataset" },
   sign_prepared: { who: "staff", rpc: "sign_dataset" },
   sign_approved: { who: "approver", rpc: "sign_dataset" },

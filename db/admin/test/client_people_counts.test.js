@@ -14,7 +14,8 @@ const RELEASED_A = id(109); // seeded: client A's released, signed v1
 const BUILT_A = id(190);
 async function builtVersion() {
   await as(db, null);
-  await db.query("INSERT INTO admin.dataset(id, client_id, order_id, version, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes) VALUES ($1, $2, $3, 2, 'datasets/v2.xlsx', $4, $5, 100, $6, 50)", [BUILT_A, C.A, id(101), 'c'.repeat(64), 'd'.repeat(64), 'e'.repeat(64)]);
+  // 0074 (ASTR20): built from a results file of the order (the seed's), which its attestation names.
+  await db.query("INSERT INTO admin.dataset(id, client_id, order_id, result_file_id, version, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes) VALUES ($1, $2, $3, $7, 2, 'datasets/v2.xlsx', $4, $5, 100, $6, 50)", [BUILT_A, C.A, id(101), 'c'.repeat(64), 'd'.repeat(64), 'e'.repeat(64), id(405)]);
   return BUILT_A;
 }
 

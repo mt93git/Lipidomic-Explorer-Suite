@@ -129,7 +129,8 @@ describe("live seam", () => {
         { id: "s-x", sample_code: "ORD048-S003", full_name: "Gone", sample_number: 3, archived_at: "2026-11-09T00:00:00Z", exclusion: [] },
       ],
       result_file: [
-        { sha256: "b".repeat(64), status: "accepted", accepted_at: "2026-11-08T12:00:00Z", archived_at: null },
+        // A re-run (0072): the earlier file is superseded, and still counts as an accepted file (review of 0072, ASTR14).
+        { sha256: "b".repeat(64), status: "superseded", accepted_at: "2026-11-08T12:00:00Z", archived_at: null },
         { sha256: "c".repeat(64), status: "accepted", accepted_at: "2026-11-09T12:00:00Z", archived_at: null },
       ],
     }],
@@ -179,6 +180,9 @@ describe("live seam", () => {
     expect(detail.samples.map(sample => [sample.code, sample.exclusion?.reason ?? null, sample.exclusion?.decidedBy ?? null])).toEqual([["ORD048-S001", null, null], ["ORD048-S002", "haemolysed", "Lab Operator"]]);
     expect(detail.reviewed).toEqual({ at: "2026-11-10T12:00:00Z", by: "Lab Admin" });
     expect((await listQcOrders()).map(order => [order.code, order.sampleCount, order.exclusionCount])).toEqual([["ORD048", 2, 1]]);
+    // Risk 27 (0072): two files were accepted for the order, so the list and the detail say so.
+    expect((await listQcOrders())[0].acceptedFiles).toBe(2);
+    expect(detail.order.acceptedFiles).toBe(2);
   });
   it("a dataset version lists the exclusions in force at its build, with the decider's name", async () => {
     rpc.mockResolvedValue({ data: [], error: null }); // admin.signature_notes (0059): no notes

@@ -2,7 +2,7 @@
 // function that would have recorded it fails. admin-files: lab writers, only objects no admin row refers to.
 // case-files: eligible signers, only a pending analysis file (0007's condition). Synthetic data only.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, as, count, id, U, C, recordChecked } from './helpers.js';
+import { freshDb, as, count, id, U, C, recordChecked, acceptResults } from './helpers.js';
 
 let db;
 beforeEach(async () => { db = await freshDb(); });
@@ -12,18 +12,17 @@ const sha = (c) => c.repeat(64);
 const MANIFEST = { sha256: sha('b'), analysis_sha256: sha('9'), analysis_size_bytes: 1234, companion_sha256: sha('7'), companion_size_bytes: 99 };
 
 // Objects are written as the migration owner (RLS off) unless a test is about the insert itself.
-const plant = async (bucket, name) => { await as(db, null); await db.query('INSERT INTO storage.objects(bucket_id, name) VALUES ($1, $2)', [bucket, name]); };
+const plant = async (bucket, name) => { await as(db, null); await db.query('INSERT INTO storage.objects(bucket_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING', [bucket, name]); };
 const exists = async (bucket, name) => { await as(db, null); return (await count(db, 'SELECT 1 FROM storage.objects WHERE bucket_id = $1 AND name = $2', [bucket, name])) === 1; };
 // What Storage's remove() runs (DELETE ... WHERE bucket_id AND name IN (...) RETURNING): the rows it really removed.
 const remove = async (bucket, names) => (await db.query('DELETE FROM storage.objects WHERE bucket_id = $1 AND name = ANY($2) RETURNING name', [bucket, names])).rows.map((r) => r.name);
 
-// A fresh order of client A with an accepted results TXT stored at <client>/<code>/review-1/results.txt.
+// A fresh order of client A with an accepted results TXT stored at its reserved path (0074: the checked path).
 async function processedOrder() {
   await as(db, U.operator);
   const order = (await db.query("INSERT INTO admin.\"order\"(client_id, title) VALUES ($1, 'Cleanup synthetic') RETURNING id, code", [C.A])).rows[0];
   const folder = `${C.A}/${order.code}`;
-  const results = `${folder}/review-1/results.txt`;
-  const rf = (await db.query("SELECT admin.accept_result_file($1, $2, $3, '3.4.5', 'Global v1', '{}'::jsonb) AS id", [order.id, results, sha('a')])).rows[0].id;
+  const { id: rf, path: results } = await acceptResults(db, order.id);
   return { order, rf, folder, results, next: 1 };
 }
 const paths = (folder, m = MANIFEST) => ({
@@ -58,11 +57,12 @@ describe('0012: the helper and the policies', () => {
       // 0063: no client member reads admin-files directly any more (the download route serves their files).
       ['admin_files_nexo_read', 'SELECT'], ['admin_files_nexo_reopen_read', 'SELECT'], // 0060: retired workbook after an audited staff reopen
       ['admin_files_orphan_delete', 'DELETE'], ['admin_files_staff_insert', 'INSERT'], ['admin_files_staff_read', 'SELECT'],
+      ['admin_files_stale_review_delete', 'DELETE'], // 0074 (ASTR10): the object of an expired or discarded review
       ['admin_files_study_insert', 'INSERT'], ['admin_files_study_orphan_delete', 'DELETE'], // 0048: study dataset workbooks
       ['case_files_pending_delete', 'DELETE'], ['case_files_pending_read', 'SELECT'], ['case_files_release_insert', 'INSERT'],
       ['pilot_object_insert', 'INSERT'], ['pilot_object_read', 'SELECT'],
     ]);
-    for (const r of rows.filter((r) => /orphan|pending/.test(r.policyname))) expect(r.roles, r.policyname).toBe('{authenticated}');
+    for (const r of rows.filter((r) => /orphan|pending|stale/.test(r.policyname))) expect(r.roles, r.policyname).toBe('{authenticated}');
     // No UPDATE policy anywhere: an object is still never overwritten.
     expect(rows.filter((r) => r.cmd === 'UPDATE' || r.cmd === 'ALL')).toEqual([]);
   });
