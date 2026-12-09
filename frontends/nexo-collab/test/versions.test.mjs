@@ -225,7 +225,8 @@ test('the versions route lists rows newest first with checkpointId and displayNa
     { id: 'version-2', kind: 'autosave', name: null, checkpointId: 'checkpoint.2', actor: null, displayName: null, createdAt: '2026-11-10T10:05:00.000Z', revision: 2 },
     { id: 'version-1', kind: 'named', name: 'First', checkpointId: 'checkpoint.1', actor: 'staff-id', displayName: 'Staff', createdAt: '2026-11-10T10:00:00.000Z', revision: 1 },
   ]);
-  assert.equal((await request('GET', `/${projectId}/versions`, 'member')).status, 403);
+  // W4e second review (ASTR11): another workspace's project is not found.
+  assert.equal((await request('GET', `/${projectId}/versions`, 'member')).status, 404);
 });
 
 // Astra review #6: the restored checkpoint is the recovery baseline, with the recovery globals R's open answer gives.

@@ -76,7 +76,7 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
   const relationship = chosenRelationship ?? (reason ? 'paired' : '');
   const suggested = chosenRelationship === undefined && !!reason;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [preview, setPreview] = useState<DatasetPreview | null>(null);
+  const [preview, setPreview] = useState<DatasetPreview | null>(null), [refused, setRefused] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [signIn, setSignIn] = useState(false);
   const has = (name: string) => state.fields.some(f => f.name === name), value = (name: string) => state.values[name];
   const detection = { adminDatasetId: dataset.adminDatasetId, samples: state.selected, minDetectionPct: value('minDetectionPct'), detectionScope: value('detectionScope'), dropNonDetected: value('dropNonDetected') };
@@ -85,7 +85,9 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
   useEffect(() => {
     if (!detection.samples.length) { setPreview(null); return; }
     const controller = new AbortController();
-    const timer = setTimeout(() => void datasetPreview(detection, controller.signal).then(answer => { if (!controller.signal.aborted) setPreview(answer); }), 300);
+    // W4e review ASTR3: a refusal of the preparation itself (lab_prepares) is said in its sentence, not lost as "no counts".
+    const timer = setTimeout(() => void datasetPreview(detection, controller.signal).then(answer => { if (!controller.signal.aborted) { setPreview(answer); setRefused(''); } },
+      (e: unknown) => { if (!controller.signal.aborted) { setPreview(null); setRefused(e instanceof Error ? e.message : String(e)); } }), 300);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [detectionKey]);
   const seedChanged = /^\d+$/.test(seed) && seed !== teamSeed;
@@ -204,6 +206,7 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
       </section>
       <aside className="card side" aria-label={p.sideLabel}>
         <h2>{p.side}</h2>
+        {refused && <p className="msg bad" role="alert">{refused}</p>}
         {preview && <div className="hero" aria-live="polite"><b>{preview.kept}</b><span>{p.kept(preview.kept, preview.total)}</span></div>}
         {preview && preview.kept < 2 && <p className="msg bad" role="alert">{p.tooFew}</p>}
         {preview && histogram(preview)}

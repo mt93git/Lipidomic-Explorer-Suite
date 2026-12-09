@@ -3,6 +3,7 @@ import { demoClients } from "../demo";
 import { getEnvironment } from "../environment";
 import { stages } from "../models";
 import { demoLabStaff } from "../release-demo";
+import type { NexoSwitches } from "../release";
 import { DataError, stageFromDb } from "../samples";
 import { demoPeopleSeed, type PeopleState } from "../people";
 import { allows, labRoleKey } from "../roles";
@@ -244,6 +245,22 @@ export async function setClientMembersPrepare(input: { clientId: string; enabled
 
 // Read by the client portal for the client being viewed (a client member reads its own client row; RLS decides).
 // False whenever it cannot be read: no switch, no Open in Nexo.
+// Sample sync risks W4d (F1): both Nexo switches (nexo_access, members_prepare) of the given clients, by client id. The
+// Release page reads them for its client; the lab Home reads its task with listLabPrepares (review ASTR5: no read of
+// every client in one page, which PostgREST's row cap could cut).
+export async function clientNexoSwitches(clientIds: readonly string[]): Promise<Map<string, NexoSwitches>> {
+  const wanted = new Set(clientIds);
+  if (!live()) {
+    return new Map(((await readDemoClients()) ?? []).filter(client => wanted.has(client.id))
+      .map(client => [client.id, { nexoAccess: client.nexoAccess === true, membersPrepare: client.membersPrepare === true }]));
+  }
+  const ids = [...wanted].filter(id => uuid.test(id));
+  if (!ids.length) return new Map();
+  const { data, error } = await (await admin()).from("client").select("id, nexo_access, members_prepare").in("id", ids);
+  if (error) throw new DataError(`Clients could not be read: ${error.message}`);
+  return new Map(((data ?? []) as { id: string; nexo_access?: boolean; members_prepare?: boolean }[])
+    .map(row => [row.id, { nexoAccess: row.nexo_access === true, membersPrepare: row.members_prepare === true }]));
+}
 export async function clientNexoAccess(clientId: string): Promise<boolean> {
   if (!live()) return (await readDemoClients())?.find(client => client.id === clientId)?.nexoAccess === true;
   if (!uuid.test(clientId)) return false;

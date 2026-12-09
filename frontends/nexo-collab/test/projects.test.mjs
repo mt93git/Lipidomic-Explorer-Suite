@@ -40,12 +40,13 @@ test('reading a dataset project answers its preparation settings', async t => {
   const read = await request('GET', `/${projectId}`, undefined, 'member');
   assert.deepEqual(await read.json(), { projectId, workspace, origin, settings, createdBy: { userId: 'staff-id', displayName: 'Staff Example' } });
 });
+// W4e second review (ASTR11): outside the caller's scope answers as not found, as an id that does not exist.
 test('scope refused for creation and read', async t => {
   const request = await setup(t);
   const body = { workspace: 'other-workspace', origin };
-  assert.equal((await request('POST', '', body, 'member')).status, 403);
+  assert.equal((await request('POST', '', body, 'member')).status, 404);
   const { projectId } = await (await request('POST', '', body)).json();
-  assert.equal((await request('GET', `/${projectId}`, undefined, 'member')).status, 403);
+  assert.equal((await request('GET', `/${projectId}`, undefined, 'member')).status, 404);
 });
 test('same dataset twice concurrently returns one project', async t => {
   const request = await setup(t);

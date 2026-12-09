@@ -7,11 +7,14 @@ import { GateChecklist } from "./gate-checklist";
 import { GateActions } from "./gate-actions";
 import { RequestReview } from "./request-review";
 import type { Panel } from "@/lib/new-order";
-import { formatLabInstant } from "@/lib/lab-time";
+import { formatLabInstant, LAB_TIME_ZONE } from "@/lib/lab-time";
+import { closeSentence } from "@/lib/client-portal";
 
+// A plain day ("2026-11-07": Received and Target date, already the lab's day) reads as written; an instant (a withdrawal)
+// reads in the lab's time zone, as everywhere else in the app.
 const date = (value: string, missing = "Not set") => {
   const instant = new Date(value);
-  return value && !Number.isNaN(instant.getTime()) ? new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(instant) : missing;
+  return value && !Number.isNaN(instant.getTime()) ? new Intl.DateTimeFormat("en", { day: "numeric", month: "short", year: "numeric", timeZone: /^\d{4}-\d{2}-\d{2}$/.test(value) ? "UTC" : LAB_TIME_ZONE }).format(instant) : missing;
 };
 
 // Lab staff get the gate actions (links into their workflows); a client user reads the same record without them.
@@ -34,7 +37,7 @@ export function OrderDetail({ order, client, audience = "staff", example = true,
   const pill = retired ? { className: "fail", label: retired.status === "withdrawn" ? "Withdrawn" : "Superseded" }
     : { className: status, label: status === "fail" ? "Gate blocked" : status === "pending" ? "Checks pending" : "Checks complete" };
   const summary = retired
-    ? `Dataset v${retired.version} was ${retired.status} on ${date(retired.at)}${retired.reason ? `: ${retired.reason}` : ""}. No version of this order is available now.`
+    ? `${closeSentence(`Dataset v${retired.version} was ${retired.status} on ${date(retired.at)}${retired.reason ? `: ${retired.reason}` : ""}`)} No version of this order is available now.`
     : order.released ? `This ${example ? "example " : ""}version has two distinct reviewer signatures.` : "Every check must pass before this order moves forward.";
   const request = order.request;
   const facts = pending && request ? [
@@ -69,7 +72,7 @@ export function OrderDetail({ order, client, audience = "staff", example = true,
         </section>}
         {children}
         <section className="panel" aria-labelledby="history-title"><div className="eyebrow">Order record</div><h2 id="history-title">History</h2>
-          <ol className="history">{order.history.map(event => <li key={`${event.date}-${event.title}`}><time dateTime={event.date}>{date(event.date)} · {event.date.slice(11,16)} UTC</time>{event.title}<small>{event.actor}</small></li>)}</ol>
+          <ol className="history">{order.history.map(event => <li key={`${event.date}-${event.title}`}><time dateTime={event.date}>{formatLabInstant(event.date)}</time>{event.title}<small>{event.actor}</small></li>)}</ol>
         </section>
       </div>
       <section className="panel" aria-labelledby="facts-title"><div className="eyebrow">At a glance</div><h2 id="facts-title">Order facts</h2><dl className="facts">{facts.map(([label, value]) => <div className="fact-row" key={label}><dt>{label}</dt><dd className={label === "Order" ? "mono" : undefined}>{value}</dd></div>)}</dl>{study}<p className="notice">{example ? "Example data only. " : ""}Scientific values are never edited in Admin.</p></section>

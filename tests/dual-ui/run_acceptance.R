@@ -74,6 +74,10 @@ jobs <- unique(c(
 ))
 jobs <- jobs[file.exists(jobs)]
 
+source(file.path("tests", "dual-ui", "acceptance_status.R"))
+# Second review (ASTR8-E): the permission tests are always among the jobs.
+absent_required <- setdiff(acceptance_required, jobs)
+if (length(absent_required)) stop("Required acceptance tests are missing: ", paste(absent_required, collapse = ", "), call. = FALSE)
 rscript <- file.path(R.home("bin"), "Rscript")
 if (!file.exists(rscript)) stop("Rscript executable was not found", call. = FALSE)
 
@@ -110,7 +114,7 @@ for (i in seq_along(jobs)) {
   manifest[[i]] <- data.frame(
     sequence = i,
     test = job,
-    status = if (identical(status, 0L)) "PASS" else "FAIL",
+    status = acceptance_status(status, stdout_lines, stderr_lines, job),
     exit_code = status,
     seconds = round(elapsed, 3),
     log = basename(combined_path),
@@ -123,8 +127,8 @@ for (i in seq_along(jobs)) {
 
 results <- if (length(manifest)) do.call(rbind, manifest) else data.frame()
 write.csv(results, file.path(output_dir, "manifest.csv"), row.names = FALSE, na = "")
-failed <- if (nrow(results)) results[results$status != "PASS", , drop = FALSE] else results
+failed <- if (nrow(results)) results[results$status == "FAIL", , drop = FALSE] else results
 cat("Evidence directory:", output_dir, "\n")
-cat(sprintf("Acceptance jobs: %d passed, %d failed\n",
-            sum(results$status == "PASS"), nrow(failed)))
+cat(sprintf("Acceptance jobs: %d passed, %d skipped, %d failed\n",
+            sum(results$status == "PASS"), sum(results$status == "SKIP"), nrow(failed)))
 if (nrow(failed)) quit(save = "no", status = 1L)

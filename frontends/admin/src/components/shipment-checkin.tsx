@@ -5,7 +5,7 @@ import Link from "@/components/app-link";
 import { StatTiles } from "@/components/stat-tiles";
 import { checkInTubeAction, confirmReceiptAction, type CheckInState, type ConfirmState } from "@/app/(workspace)/receive-shipment/actions";
 import {
-  discrepancySummary, headerLine, noteRequired, STORAGE_TEMPERATURE, storageLabel, tally, tubeConditionNotes, tubeConditions, type CheckinView, type TubeCondition,
+  checkedInMessage, discrepancySummary, headerLine, noteRequired, STORAGE_TEMPERATURE, storageLabel, tally, tubeConditionNotes, tubeConditions, type CheckinView, type TubeCondition,
 } from "@/lib/shipment-checkin";
 import { formatLabInstant } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
@@ -71,7 +71,7 @@ export function ShipmentCheckin({ view, confirmed = false }: { view: CheckinView
               <ScanFields key={tubeState.seq ?? 0} state={tubeState} disabled={!view.tubes.length} pending={checking} />
             </form>}
           {tubeState.error && <p className={`${styles.message} ${styles.bad}`} id="scan-error" role="alert">{tubeState.error}</p>}
-          {!tubeState.error && tubeState.done && <p className={`${styles.message} ${styles.good}`} id="scan-done" role="status">{tubeState.done} checked in.</p>}
+          {!tubeState.error && tubeState.done && <p className={`${styles.message} ${styles.good}`} id="scan-done" role="status">{checkedInMessage(tubeState)}</p>}
           <div className={styles.tableScroll} role="region" aria-label="Tubes on the manifest (scrolls)" tabIndex={0}>
             <table className={styles.table} aria-label="Tubes on the manifest">
               <thead><tr><th scope="col">Tube</th><th scope="col">Client ID</th><th scope="col">Condition</th><th scope="col">Box · Position</th><th scope="col"><span className="sr-only">Checked in</span></th></tr></thead>

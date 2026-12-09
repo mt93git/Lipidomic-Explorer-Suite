@@ -40,7 +40,8 @@ api_handle <- function(res, expr) {
     # whose source R recorded; the answer names it so the sidecar can authorise the person for it.
     api_checkpoint_source = function(e) { body <- api_error(res, 409L, "checkpoint_source", conditionMessage(e)); body$source <- e$source; body },
     # The Admin caller lookup (datasets.R): 401 admin_auth_required, 503 when Admin cannot answer.
-    api_dataset_admin_error = function(e) api_error(res, e$status, e$error, e$error))
+    # W4e second review (ASTR11): a refusal with a sentence (lab_prepares) keeps it, as api_dataset_admin_answer says it.
+    api_dataset_admin_error = function(e) { body <- api_error(res, e$status, e$error, e$text %||% e$error); if (!is.null(e$text)) body$reason <- e$error; body })
 }
 api_busy <- FALSE
 api_exclusive <- function(res, expr, id = NULL) {
@@ -179,11 +180,15 @@ function(req, res) api_exclusive(res, {
   caller <- api_collab_open(req, body$collab)
   if (is.null(caller)) caller <- api_checkpoint_caller(req)
   s <- api_checkpoint_session(body$checkpointId, caller, body$workspace, body$collab)
-  list(sessionId = s$sessionId, workspace = s$workspace, generation = api_session_generation, engineRevision = s$engineRevision %||% 0L, checkpointSha256 = s$sha256, near_limit = api_project_records_near_limit(s$project_records),
+  c(list(sessionId = s$sessionId, workspace = s$workspace, generation = api_session_generation, engineRevision = s$engineRevision %||% 0L, checkpointSha256 = s$sha256, near_limit = api_project_records_near_limit(s$project_records),
     preparation = list(revision = s$revision, check = s$receipt), samples = s$samples, lipids = s$lipids,
     inputs = s$inputs, canvas = s$canvas, nexo = s$nexo, design = api_design_state(s), deState = api_de_state(s),
-    renderWorkers = length(api_pool_alive()))
+    renderWorkers = length(api_pool_alive())), api_session_sample_answer(s))
 })
+
+#* Whether an uploaded workbook exists in the service identity's workspace (the collaboration sidecar)
+#* @get /api/v1/uploads/<id>
+function(id, req, res) api_handle(res, api_upload_answer(id, api_service_caller(req)))
 
 #* Upload an extra Excel workbook
 #* @post /api/v1/datasets/upload
@@ -233,7 +238,9 @@ function(id, req, res) api_exclusive(res, id = id, {
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/design
 function(id, req, res) api_exclusive(res, id = id, {
-  s <- api_session_get(id, api_session_caller(req)); body <- api_body(req)
+  caller <- api_session_caller(req)
+  s <- api_session_get(id, caller); body <- api_body(req)
+  api_session_preparing(s, req, caller)
   api_mutation(s, req, res, api_design(s, body$unit, body$type, body$confirm, body$timepointOrder, body$followUp), handle = api_handle)
 })
 

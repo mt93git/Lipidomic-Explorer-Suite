@@ -177,6 +177,20 @@ export function createEngine({ apiUrl = process.env.NEXO_API_URL, secret = proce
         return typeof value?.source === 'string' && value.source ? value.source : null;
       } catch { return null; }
     },
+    /** W4e second review (ASTR12): whether R holds uploaded workbook `uploadId` in `workspace` (GET /uploads/<id> with a
+     *  service identity for that workspace and the project about to be made): true, false (R answers 404), or throws
+     *  engine_unavailable when R cannot answer. */
+    async uploadIn({ workspace, project, actor, uploadId }) {
+      let response;
+      try {
+        response = await fetch(`${base.href.replace(/\/$/, '')}/api/v1/uploads/${encodeURIComponent(uploadId)}`, {
+          signal: AbortSignal.timeout(10_000), headers: { 'X-Nexo-Service-Token': serviceToken({ workspace, project, actor, secret }) } });
+      } catch { throw Object.assign(new Error('engine_unavailable'), { status: 503, reason: 'engine_unavailable' }); }
+      if (response.status === 404) return false;
+      const value = response.ok ? await response.json().catch(() => null) : null;
+      if (!value) throw Object.assign(new Error('engine_unavailable'), { status: 503, reason: 'engine_unavailable' });
+      return value.uploadId === uploadId && value.workspace === workspace;
+    },
     /** `allowed(datasetId, workspace)`: whether the person connecting may have that Admin dataset on a board of that
      *  workspace; `key` names the connection (disconnect(project, key) forgets it); `staff()`: whether that person is lab
      *  staff now (Quick check 2: a rebuild of the board's dataset session for them uses the staff reopen read). */

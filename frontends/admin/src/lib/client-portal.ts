@@ -124,6 +124,12 @@ export function clientDay(value: string | null | undefined, withYear = false): s
   return (plain ? (withYear ? longPlain : shortPlain) : (withYear ? longDay : shortDay)).format(instant);
 }
 
+// One closing mark for a sentence that may end in the lab's own words: "…: wrong sample metadata." never "…metadata..".
+export function closeSentence(text: string): string {
+  const trimmed = text.trimEnd();
+  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 export const samplePhrase = (order: ClientOrder): string => {
   const count = (n: number) => `${n} sample${n === 1 ? "" : "s"}`;
   if (order.registeredSamples > 0) return count(order.registeredSamples);

@@ -19,6 +19,7 @@ import { nexoSource } from './pcaDesign';
 import { cardInstanceId } from './api/instance';
 import { withSession, liveSession } from './api/session';
 import { collab } from './collab/mode';
+import { readableRefusal } from './api/labPrepares';
 import type { IntentKind } from './collab/intents';
 import { mockPng } from './mock/png';
 import { confirmedMessage, unconfirmedMessage } from './groupComparison/fixture';
@@ -248,8 +249,12 @@ export const openDatasetSession = (adminDatasetId: string, settings?: DatasetSet
   sessions.set(value.sessionId, value); mockDatasetCounters.opened++; mockDatasetCounters.last = structuredClone(settings!);
   if (prefetchMock.workers) value.renderWorkers = prefetchMock.workers;
   useRenderWorkers(value); return { status: 'ready', session: value };
-}) : enqueue(() => { signal?.throwIfAborted(); return sendDataset(settings ? { adminDatasetId, settings } : { adminDatasetId }, signal); })
-  .then((result): DatasetOpen => result.status === 'ready' ? { status: 'ready', session: opened(result.session) } : result);
+}) : enqueue(() => {
+  signal?.throwIfAborted();
+  // F1: the API refuses a preparation to a client member whose client does not prepare (403 lab_prepares), said as
+  // Nexo's sentence. W4e review ASTR1: the page never claims a board; such a member joins one on its shared session.
+  return sendDataset({ adminDatasetId, ...(settings && { settings }) }, signal);
+}).then((result): DatasetOpen => result.status === 'ready' ? { status: 'ready', session: opened(result.session) } : result, (e: unknown) => { throw readableRefusal(e); });
 // NEXO-P6 item 3: the design gates Team's statistics (FLA significance brackets, p-values): every card redraws, as on an analysis change.
 /** timepointOrder: the follow-up's time points in order (Prepare, ui/followUp.ts), Team's time point order for its
  *  longitudinal designer (nexo-api POST /design timepointOrder); absent leaves the session's order as it is. */

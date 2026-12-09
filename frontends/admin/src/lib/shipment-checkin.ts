@@ -16,6 +16,12 @@ export const tubeConditionNotes: Record<TubeCondition, string> = {
   other: "Cracked, leaking, unreadable… describe it.",
 };
 // The lab stores received tubes at −80 °C; the temperature is recorded on the receipt.
+// The check-in's confirmation (W4d review ASTR6): the sample code the database matched, or the typed label with its
+// sample code not confirmed yet (the checked-in row could not be read back).
+export function checkedInMessage(state: { done?: string; unconfirmed?: boolean }): string {
+  if (!state.done) return "";
+  return state.unconfirmed ? `Tube ${state.done} checked in. Its sample code is not confirmed yet: reload the page to see it on the manifest.` : `${state.done} checked in.`;
+}
 export const STORAGE_TEMPERATURE = "−80 °C";
 
 // One tube on the manifest (a registered sample of the order) and its live check-in, if any.

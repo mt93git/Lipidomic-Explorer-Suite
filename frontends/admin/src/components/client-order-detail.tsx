@@ -1,5 +1,5 @@
 import Link from "@/components/app-link";
-import { clientDay, clientSteps, declined, stepOf, type ClientOrder } from "@/lib/client-portal";
+import { clientDay, clientSteps, closeSentence, declined, stepOf, type ClientOrder } from "@/lib/client-portal";
 import type { ClientDeliverable } from "@/lib/deliverables";
 import { metadataColumns, templateFileName, templateHref } from "@/lib/order-wizard";
 import { clientNexoLink } from "@/lib/release";
@@ -92,7 +92,7 @@ function NowPanel({ order, step, shipping, nexoAccess, fileCount, contact }: {
     text: <>The lab is checking the results. Two different lab reviewers sign the dataset before it is released to you. Nothing is needed from you.</>,
   } : release?.retired ? {
     title: `Released, then ${release.retired.status}`, tag: `Dataset v${release.version}`, waiting: true,
-    text: <>Dataset v{release.version} was {release.retired.status} on {clientDay(release.retired.at, true)}{release.retired.reason ? `: ${release.retired.reason}` : ""}. No version of this order is available now; the lab will tell you what comes next.</>,
+    text: <>{closeSentence(`Dataset v${release.version} was ${release.retired.status} on ${clientDay(release.retired.at, true)}${release.retired.reason ? `: ${release.retired.reason}` : ""}`)} No version of this order is available now; the lab will tell you what comes next.</>,
   } : {
     title: "Released", tag: release ? `Dataset v${release.version}${release.releasedAt ? ` · ${clientDay(release.releasedAt, true)}` : ""}` : null, waiting: false,
     text: <>Signed by two different lab reviewers.{nexo ? " Open it in Nexo to explore the results."

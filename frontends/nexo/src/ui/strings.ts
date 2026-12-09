@@ -231,3 +231,13 @@ export const inspectorStrings = {
   summaryShown: (n: number, of: number, outlines: boolean) => `${n} of ${of} shown${outlines ? ' · outlines' : ''}`, summarySaved: (n: number) => `${n} saved`,
   summaryAnnotations: (n: number) => n ? `${n} ${n === 1 ? 'item' : 'items'}` : 'none',
 };
+// F1 (sample sync risks): a client member whose client does not prepare, on a dataset the lab has not prepared yet
+// (the API's and the sidecar's 403 lab_prepares). Start's own "Waiting for the lab" goes with it (WaitingForLab.tsx).
+export const labPreparesStrings = {
+  sentence: 'The lab prepares this dataset first. It opens here once the lab has prepared it.',
+  start: 'Back to Start',
+  // W4e review ASTR4: the collaboration service could not say whether the lab's board exists (not a 404).
+  unavailable: 'Nexo could not check whether the lab has prepared this dataset. Try again in a moment.',
+  // W4e second review ASTR5-E: the board's preparation settings could not be saved, so the Canvas does not open.
+  notSaved: 'Nexo could not save this board’s preparation settings. Try again in a moment.',
+};

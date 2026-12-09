@@ -71,7 +71,7 @@ options(lipidomic.admin.http_fetcher = function(method, url, headers, payload = 
     token <- sub("^Bearer ", "", headers[["Authorization"]])
     who <- user_rows[[token]]
     rows <- if (token %in% c("token-a", "token-staff")) list(c(dataset_row,
-      list(caller = who[[1L]]$caller, caller_view = who[[1L]]$caller_view))) else list()
+      list(caller = who[[1L]]$caller, caller_view = who[[1L]]$caller_view, members_prepare = TRUE))) else list()
     return(list(status = 200L, body = charToRaw(jsonlite::toJSON(rows, auto_unbox = TRUE))))
   }
   stopifnot(method == "GET", headers[["Authorization"]] == "Bearer synthetic-reader")

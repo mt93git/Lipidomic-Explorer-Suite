@@ -19,6 +19,11 @@ export const collab = (): Collab | null => decision;
  *  lab staff (who keep their boards whatever their source became; the sidecar authorises the connection and rebuilds the
  *  session with the staff reopen read), and only for a source no longer released (dataset_not_found). A fresh load
  *  keeps the released-only check; a client member keeps the refusal (the sidecar would refuse them too). */
-export function opensOnSharedBoard({ board, view, error }: { board: Collab | null; view: string | null; error: unknown }): boolean {
-  return !!board && view === 'staff' && (error as { code?: unknown } | null)?.code === 'dataset_not_found';
+// W4e review ASTR1: a client member whose client does not prepare (the API's 403 lab_prepares, which no page's word can
+// lift) joins a board the lab prepared on that shared session too: the sidecar admits the person to the project only
+// for their own client's workspace and a source they may open. `prepared`: the board has its preparation settings
+// (one without them is still the lab's to prepare: the page waits for the lab).
+export function opensOnSharedBoard({ board, view, error, prepared = true }: { board: Collab | null; view: string | null; error: unknown; prepared?: boolean }): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return !!board && (view === 'staff' && code === 'dataset_not_found' || view === 'client' && code === 'lab_prepares' && prepared);
 }

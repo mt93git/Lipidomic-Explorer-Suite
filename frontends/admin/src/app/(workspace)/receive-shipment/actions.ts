@@ -36,7 +36,8 @@ export async function receiveShipmentAction(_previous: ReceiveShipmentState, for
 
 export type CheckInValues = { condition: string; box: string; position: string };
 // done: the tube just checked in; seq changes on every success so the form resets its fields to `values`.
-export type CheckInState = { error?: string; done?: string; seq?: number; values?: CheckInValues };
+// unconfirmed (W4d review ASTR6): `done` is the label as typed, because its sample code could not be read back.
+export type CheckInState = { error?: string; done?: string; unconfirmed?: true; seq?: number; values?: CheckInValues };
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
 
 // Marks one scanned or typed tube checked in. On success the box stays and the next position is suggested; a refusal
@@ -48,7 +49,7 @@ export async function checkInTubeAction(previous: CheckInState, form: FormData):
   const values: CheckInValues = { condition: text(form, "condition") || "intact", box: text(form, "box"), position: text(form, "position") };
   const condition = values.condition;
   if (!isTubeCondition(condition)) return { error: "Choose the tube's condition: intact, hemolyzed, thawed or other.", values };
-  let sampleCode: string;
+  let sampleCode: string | null;
   try {
     ({ sampleCode } = await checkInTube(text(form, "orderCode"), text(form, "shipmentId"), { label: text(form, "label"), condition, box: values.box, position: values.position, note: text(form, "note") }));
   } catch (error) {
@@ -57,7 +58,7 @@ export async function checkInTubeAction(previous: CheckInState, form: FormData):
   }
   revalidatePath("/receive-shipment");
   const box = values.box.trim();
-  return { done: sampleCode, seq: (previous.seq ?? 0) + 1, values: { condition: "intact", box, position: box ? nextPosition(normalPosition(values.position).toUpperCase()) : "" } };
+  return { ...(sampleCode ? { done: sampleCode } : { done: text(form, "label").trim(), unconfirmed: true as const }), seq: (previous.seq ?? 0) + 1, values: { condition: "intact", box, position: box ? nextPosition(normalPosition(values.position).toUpperCase()) : "" } };
 }
 
 export type ConfirmState = { error?: string; note?: string };

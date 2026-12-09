@@ -18,13 +18,14 @@ vi.mock('react', async importOriginal => ({
 vi.mock('react-dom/client', () => ({ createRoot: () => ({ render: (element: { type: () => unknown }) => { hooks.root = element.type; view(); } }) }));
 vi.mock('./state/readonly', () => ({ initReadOnly: vi.fn(), isReadOnly: () => edge.readOnly }));
 vi.mock('./state/serialize', () => ({ fromCanvasV1: (canvas: unknown) => canvas }));
-const screens = vi.hoisted(() => ({ App: vi.fn(() => null), SignInScreen: vi.fn(() => null), StartScreen: vi.fn(() => null), PrepareScreen: vi.fn(() => null), CheckScreen: vi.fn(() => null), BoardNotice: vi.fn(() => null), JoinCard: vi.fn(() => null) }));
+const screens = vi.hoisted(() => ({ App: vi.fn(() => null), SignInScreen: vi.fn(() => null), StartScreen: vi.fn(() => null), PrepareScreen: vi.fn(() => null), CheckScreen: vi.fn(() => null), BoardNotice: vi.fn(() => null), JoinCard: vi.fn(() => null), WaitingForLab: vi.fn(() => null) }));
 vi.mock('./ui/App', () => ({ App: screens.App }));
 vi.mock('./ui/entry/SignInScreen', () => ({ SignInScreen: screens.SignInScreen }));
 vi.mock('./ui/entry/StartScreen', () => ({ StartScreen: screens.StartScreen }));
 vi.mock('./ui/entry/PrepareScreen', () => ({ PrepareScreen: screens.PrepareScreen }));
 vi.mock('./ui/entry/CheckScreen', async importOriginal => ({ ...await importOriginal<object>(), CheckScreen: screens.CheckScreen }));
 vi.mock('./ui/entry/JoinCard', () => ({ JoinCard: screens.JoinCard }));
+vi.mock('./ui/entry/WaitingForLab', () => ({ WaitingForLab: screens.WaitingForLab }));
 vi.mock('./ui/entry/BoardNotice', async importOriginal => ({ ...await importOriginal<object>(), BoardNotice: screens.BoardNotice }));
 vi.mock('./api', () => ({
   openSession: edge.openSession, openDatasetSession: edge.openDatasetSession, confirmDesign: edge.confirmDesign, getCheckpoints: vi.fn(async () => []), uploadCheckpoint: vi.fn(), knownAdminView: () => edge.view,
@@ -663,4 +664,216 @@ test('a fresh load of a retired dataset keeps the released-only refusal, even fo
   expect(edge.openShared).not.toHaveBeenCalled();
   expect(shown(screens.App)).toBeUndefined();
   expect(posts()).toEqual([]);
+});
+
+// W4e review (Codex astra) of F1 "lab_prepares": a client member whose client does not prepare. The API refuses them any
+// preparation (403 lab_prepares, whatever the page claims); on a board the lab prepared they join the board's shared
+// session, which the sidecar verifies (ASTR1). A sidecar that cannot answer is not "nothing prepared" (ASTR4); refusals
+// while saving are said (ASTR5); a restored board keeps its sample map (ASTR6); Back to Start forgets the link (ASTR7).
+const labPrepares = () => Object.assign(new Error('The lab prepares this dataset first. It opens here once the lab has prepared it.'), { code: 'lab_prepares' });
+const labBoard = '0a000000-0000-4000-8000-000000000031';
+function clientOnLabBoard(settings: unknown = prepared) {
+  edge.view = 'client';
+  page(`?dataset=synthetic-dataset&project=${labBoard}`);
+  edge.fetch.mockImplementation(async () => new Response(JSON.stringify({ projectId: labBoard, workspace: 'nexo-client-synthetic',
+    origin: { kind: 'dataset', id: 'synthetic-dataset' }, ...(settings ? { settings } : {}), createdBy: { displayName: 'Lab Person' } }), { status: 200 }));
+  edge.openDatasetSession.mockRejectedValue(labPrepares());
+  edge.openShared.mockResolvedValue(structuredClone(sharedSession));
+  edge.listDatasets.mockResolvedValue([]);
+}
+
+test('ASTR1: a client who does not prepare joins a board the lab prepared on its shared session, never their own preparation', async () => {
+  clientOnLabBoard();
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(edge.openShared).toHaveBeenCalledWith({ url: 'wss://synthetic.invalid/collab', project: labBoard }, expect.any(AbortSignal));
+  expect(shown(screens.App)?.props.session.sessionId).toBe('synthetic-shared');
+  expect(shown(screens.BoardNotice)?.props).toMatchObject({ settings: prepared, projectId: labBoard, canDecide: false });
+  expect(posts()).toEqual([]);
+});
+
+test('ASTR1: a board the lab has not prepared yet (no settings) waits for the lab', async () => {
+  clientOnLabBoard(null);
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.WaitingForLab)).toBeDefined());
+  expect(edge.openShared).not.toHaveBeenCalled();
+});
+
+function clientBareLink(lookup: () => Promise<Response>) {
+  edge.view = 'client';
+  page('?dataset=synthetic-dataset');
+  edge.fetch.mockImplementation(lookup);
+  edge.openDatasetSession.mockRejectedValue(labPrepares());
+  edge.listDatasets.mockResolvedValue([]);
+}
+test('ASTR4: the sidecar says there is no project (404): waiting for the lab', async () => {
+  clientBareLink(async () => new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.WaitingForLab)).toBeDefined());
+});
+for (const [name, lookup] of [['503', async () => new Response(JSON.stringify({ error: 'admin_unavailable' }), { status: 503 })],
+  ['a network failure', async () => { throw new TypeError('Failed to fetch'); }]] as const) {
+  test(`ASTR4: the sidecar cannot answer (${name}): a transient error with Try again, never "Waiting for the lab"`, async () => {
+    clientBareLink(lookup);
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    await vi.waitFor(() => expect(view().some(e => e.props?.role === 'alert')).toBe(true));
+    expect(shown(screens.WaitingForLab)).toBeUndefined();
+    const alert = view().find(e => e.props?.role === 'alert')!;
+    expect(String(alert.props.children)).toMatch(/could not check whether the lab has prepared/);
+    expect(view().some(e => e.type === 'button' && e.props.children === 'Try again')).toBe(true);
+  });
+}
+
+test('ASTR5: the settings write refused with lab_prepares waits for the lab instead of opening the Canvas', async () => {
+  edge.view = 'client';
+  page('?project=0a000000-0000-4000-8000-000000000032&dataset=synthetic-dataset');
+  edge.fetch.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === 'PUT'
+    ? new Response(JSON.stringify({ error: 'lab_prepares' }), { status: 403 })
+    : new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000032', workspace: 'nexo-client-synthetic', origin: { kind: 'dataset', id: 'synthetic-dataset' } }), { status: 200 }));
+  edge.openDatasetSession.mockImplementation(async (_id: string, settings?: unknown) => settings ? { status: 'ready', session: preparedSession } : { status: 'choices', choices });
+  edge.listDatasets.mockResolvedValue([]);
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.PrepareScreen)).toBeDefined());
+  shown(screens.PrepareScreen)!.props.onPrepared(prepared, 'synthetic-prepared', preparedSession);
+  shown(screens.CheckScreen)!.props.onOpenCanvas([]);
+  await vi.waitFor(() => expect(shown(screens.WaitingForLab)).toBeDefined());
+  expect(shown(screens.App)).toBeUndefined();
+});
+
+test('ASTR6: a follow-up board restored from its checkpoint by a client who does not prepare keeps the Day and Patient lens from the session', async () => {
+  edge.view = 'client';
+  vi.stubEnv('VITE_COLLAB_URL', '');
+  vi.stubGlobal('location', new URL('https://synthetic.invalid/nexo/?checkpoint=saved'));
+  vi.stubGlobal('history', { replaceState: edge.replace });
+  vi.stubGlobal('document', { getElementById: () => ({}), documentElement: { classList: { toggle: vi.fn() } } });
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  vi.stubGlobal('fetch', edge.fetch);
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  const receipt = { adminDatasetId: 'synthetic-dataset', orderCode: 'ORD058', version: 1, settings: { samples: ['P1_BL', 'P1_D7'], design } };
+  edge.openSession.mockResolvedValue({ sessionId: 'reopened', nexo: { version: 1, nodes: {}, dataset: receipt, design }, canvas: { nodes: [] },
+    sampleFields: { PatientNumber: { P1_BL: 'P1', P1_D7: 'P1' }, TimePoint: { P1_BL: 'BL', P1_D7: 'D7' } } });
+  edge.openDatasetSession.mockRejectedValue(labPrepares());
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe('reopened'));
+  expect(edge.openDatasetSession).not.toHaveBeenCalled();
+  expect(shown(screens.App)!.props.followUp?.index).toMatchObject({ days: ['BL', 'D7', 'D28'], patients: ['P1'] });
+});
+
+test('ASTR7: Back to Start forgets the dataset link, so a reload opens Start, not the wait', async () => {
+  clientBareLink(async () => new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.WaitingForLab)).toBeDefined());
+  shown(screens.WaitingForLab)!.props.onStart();
+  await vi.waitFor(() => expect(shown(screens.StartScreen)).toBeDefined());
+  expect(new URL(location.href).searchParams.has('dataset')).toBe(false);
+  expect(new URL(location.href).searchParams.has('project')).toBe(false);
+  // The reload: the same page boots again from its link.
+  const reloaded = location.href;
+  vi.resetModules(); hooks.values = []; hooks.refs = []; hooks.ran = new Set(); edge.openDatasetSession.mockClear();
+  page(new URL(reloaded).search);
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.StartScreen)).toBeDefined());
+  expect(edge.openDatasetSession).not.toHaveBeenCalled();
+});
+
+// W4e second review (Codex astra). ASTR4-E: whether a project waits for its settings is the project just read, never
+// the previous one. ASTR5-E: the Canvas opens only once the settings write succeeded. ASTR6-E: a checkpoint saved
+// without a dataset receipt keeps the session's sample map, with only the samples its preparation applied (ASTR15).
+// ASTR14: a restored shared board whose session names no dataset still opens. ASTR16: a link whose project is of
+// another dataset never lends that project's settings or session.
+test('ASTR4-E: after waiting on an unprepared board, Start opens the next, prepared board on its shared session', async () => {
+  edge.view = 'client';
+  const next = '0a000000-0000-4000-8000-000000000041';
+  page(`?dataset=synthetic-dataset&project=${labBoard}`);
+  edge.fetch.mockImplementation(async (url: string) => new Response(JSON.stringify(String(url).includes(next)
+    ? { projectId: next, workspace: 'nexo-client-synthetic', origin: { kind: 'dataset', id: 'next-dataset' }, settings: prepared, createdBy: { displayName: 'Lab Person' } }
+    : { projectId: labBoard, workspace: 'nexo-client-synthetic', origin: { kind: 'dataset', id: 'synthetic-dataset' } }), { status: 200 }));
+  edge.openDatasetSession.mockRejectedValue(labPrepares());
+  edge.openShared.mockResolvedValue(structuredClone(sharedSession));
+  edge.listDatasets.mockResolvedValue([]);
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.WaitingForLab)).toBeDefined());
+  shown(screens.WaitingForLab)!.props.onStart();
+  await vi.waitFor(() => expect(shown(screens.StartScreen)).toBeDefined());
+  shown(screens.StartScreen)!.props.onOpenProject(next);
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(edge.openShared).toHaveBeenCalledWith({ url: 'wss://synthetic.invalid/collab', project: next }, expect.any(AbortSignal));
+});
+
+for (const [name, answer] of [['500', async () => new Response(JSON.stringify({ error: 'internal_error' }), { status: 500 })],
+  ['404', async () => new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 })],
+  ['a network failure', async () => { throw new TypeError('Failed to fetch'); }]] as const) {
+  test(`ASTR5-E: the settings write failing (${name}) does not open the Canvas, and the next open writes them again`, async () => {
+    page('?project=0a000000-0000-4000-8000-000000000042&dataset=synthetic-dataset');
+    edge.fetch.mockImplementation(async (_url: string, init?: RequestInit) => init?.method === 'PUT' ? answer()
+      : new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000042', workspace: 'nexo-client-synthetic', origin: { kind: 'dataset', id: 'synthetic-dataset' } }), { status: 200 }));
+    edge.openDatasetSession.mockImplementation(async (_id: string, settings?: unknown) => settings ? { status: 'ready', session: structuredClone(preparedSession) } : { status: 'choices', choices });
+    // @ts-expect-error Vitest resolves the explicit TSX entry.
+    await import('./main.tsx');
+    await vi.waitFor(() => expect(shown(screens.PrepareScreen)).toBeDefined());
+    shown(screens.PrepareScreen)!.props.onPrepared(prepared, 'synthetic-prepared', preparedSession);
+    shown(screens.CheckScreen)!.props.onOpenCanvas([]);
+    await vi.waitFor(() => expect(view().some(e => e.props?.role === 'alert')).toBe(true));
+    expect(shown(screens.App)).toBeUndefined();
+    const puts = () => edge.fetch.mock.calls.filter(([, init]) => init?.method === 'PUT').length;
+    expect(puts()).toBe(1);
+    view().find(e => e.type === 'button' && e.props.children === 'Try again')!.props.onClick();
+    await vi.waitFor(() => expect(shown(screens.PrepareScreen)).toBeDefined());
+    shown(screens.PrepareScreen)!.props.onPrepared(prepared, 'synthetic-prepared', preparedSession);
+    shown(screens.CheckScreen)!.props.onOpenCanvas([]);
+    await vi.waitFor(() => expect(puts()).toBe(2));
+  });
+}
+
+test('ASTR6-E, ASTR15: a checkpoint saved without a dataset receipt keeps the session\'s Day and Patient lens, of the applied samples only', async () => {
+  page('?checkpoint=old', false);
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  edge.openSession.mockResolvedValue({ sessionId: 'old-reopened', nexo: { version: 1, nodes: {}, design }, canvas: { nodes: [] },
+    sampleFields: { PatientNumber: { P1_BL: 'P1', P1_D7: 'P1', P2_BL: 'P2' }, TimePoint: { P1_BL: 'BL', P1_D7: 'D7', P2_BL: 'BL' } },
+    sampleGroups: { P1_BL: 'Case', P1_D7: 'Case' }, preparedSamples: ['P1_BL', 'P1_D7'] });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)?.props.session.sessionId).toBe('old-reopened'));
+  expect(edge.openDatasetSession).not.toHaveBeenCalled();
+  const index = shown(screens.App)!.props.followUp?.index;
+  expect(index).toMatchObject({ patients: ['P1'] });
+  expect([...index.samples.keys()].sort()).toEqual(['P1_BL', 'P1_D7']);
+  expect(index.samples.get('P1_BL')).toMatchObject({ patient: 'P1', group: 'Case' });
+});
+
+test('ASTR14: a restored paired board whose shared session names no dataset opens for a client who does not prepare', async () => {
+  const design = { unit: 'Human', type: 'paired', confirmed: true, followUp };
+  clientOnLabBoard({ samples: ['P1_BL', 'P1_D7'], design });
+  const { dataset: _none, ...restored } = structuredClone(sharedSession);
+  edge.openShared.mockResolvedValue({ ...restored, sampleFields: { PatientNumber: { P1_BL: 'P1', P1_D7: 'P1' }, TimePoint: { P1_BL: 'BL', P1_D7: 'D7' } }, preparedSamples: ['P1_BL', 'P1_D7'] });
+  edge.listDatasets.mockResolvedValue([{ adminDatasetId: 'synthetic-dataset', orderCode: 'ORD041', version: 3, membersPrepare: false }]);
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.App)).toBeDefined());
+  expect(shown(screens.App)!.props.followUp?.key).toBe(`nexo.follow-up:${labBoard}:3`);
+  expect(shown(screens.App)!.props.followUp?.index).toMatchObject({ patients: ['P1'] });
+});
+
+test('ASTR16: a link whose project belongs to another dataset neither takes its settings nor joins it', async () => {
+  page('?dataset=synthetic-dataset&project=0a000000-0000-4000-8000-000000000043');
+  edge.fetch.mockImplementation(async (url: string) => String(url).includes('0a000000-0000-4000-8000-000000000043')
+    ? new Response(JSON.stringify({ projectId: '0a000000-0000-4000-8000-000000000043', workspace: 'nexo-client-synthetic', origin: { kind: 'dataset', id: 'another-dataset' }, settings: prepared }), { status: 200 })
+    : new Response(JSON.stringify({ error: 'unknown_project' }), { status: 404 }));
+  edge.openDatasetSession.mockImplementation(async (_id: string, settings?: unknown) => settings ? { status: 'ready', session: structuredClone(preparedSession) } : { status: 'choices', choices });
+  // @ts-expect-error Vitest resolves the explicit TSX entry.
+  await import('./main.tsx');
+  await vi.waitFor(() => expect(shown(screens.PrepareScreen)).toBeDefined());
+  expect(edge.openDatasetSession).toHaveBeenCalledWith('synthetic-dataset', undefined, expect.any(AbortSignal));
+  expect(edge.openDatasetSession.mock.calls.every(([, settings]) => settings === undefined)).toBe(true);
+  expect(new URL(location.href).searchParams.has('project')).toBe(false);
+  expect(edge.fetch.mock.calls.some(([url]) => String(url).includes('dataset=synthetic-dataset'))).toBe(true);
 });

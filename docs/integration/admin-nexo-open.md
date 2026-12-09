@@ -51,6 +51,24 @@ the workbook are never copied into tables; the workbook the two people signed is
   `storage_path` from `admin-files`; **sha256 of the bytes must equal the row's sha256**, else 502
   `dataset_integrity_failed`; then exactly the existing path (Abundance only to Team's reader, Metadata
   mapping, Team preparation). Never log the token.
+- A person's open (F1, 2026-12-08), in this order and before the download: no row → 404 `dataset_not_found`; then the
+  dataset's kind (422 `kind_not_supported`, another campaign); then, for a client member whose client does not prepare
+  (`members_prepare` false or absent in `nexo_dataset_for_caller`), 403 `{ "error": "lab_prepares", "reason":
+  "lab_prepares", "message": "<sentence>" }` for the choices, an open with settings and `/datasets/preview`, and the same
+  for an Excel workbook uploaded to that client's workspace. W4e review (2026-12-08): no page's word lifts it (an old
+  page's `joinProject` is ignored); such a member joins a board the lab prepared on its shared Collab session, which the
+  sidecar admits only for their client's workspace and a source they may open. A joined or restored session names its
+  sample map (`sampleFields`) for the Day and Patient filters. The collab service's reads, lab staff and a client that
+  prepares are unchanged; the sidecar still decides who creates a project.
+- Admin's "Prepare in Nexo before the client opens it" (W4d review, 2026-12-08): the lab Home lists each version Nexo
+  opens to such a client (released, unwithdrawn, pseudonymised, order and client active, the order's current version;
+  `src/lib/data/lab-prepares.ts`) until Nexo Collab has a project for it, asked as Nexo's Start does: GET
+  `<NEXO_COLLAB_URL>/projects?dataset=<id>&workspace=nexo-client-<client>` with the staff member's token
+  (`src/lib/data/nexo-prepared.ts`); prepared means a project in the client's workspace with its preparation settings.
+  `NEXO_COLLAB_URL` is a server variable of Admin: the sidecar's absolute address as the Admin server reaches it, https
+  or http on loopback only (for example `http://127.0.0.1:<NEXO_COLLAB_PORT>/collab`); redirects are never followed with
+  the token. The whole read has one deadline and at most four requests at once. Unset, or a version Nexo could not
+  answer for: the version stays listed as not confirmed in Nexo.
 - Cache the verified bytes in the existing store under the sha256 so a second open does not download again
   (optional; only if it is a few lines).
 - Tests (testthat, `tests/dual-ui/`): inject the HTTP fetcher so tests run offline with the synthetic
@@ -62,6 +80,8 @@ the workbook are never copied into tables; the workbook the two people signed is
 - `?dataset=<uuid>` on load: call the API as above; render the **Prepare dataset** dialog from the 422
   body (`missing[]` with `kind`, `choices` or `min/max`, `teamControlDefault`; `availableSamples`), in
   Nexo's existing visual language; Cancel leaves an empty canvas. Show 404/502/503 as clear messages.
+- 403 `lab_prepares` (from the API or the sidecar's POST /projects): Start's "Waiting for the lab" for that dataset, never
+  the raw code (`src/ui/entry/WaitingForLab.tsx`).
 - On 200, load the session through the same code path a checkpoint open uses; window/project title
   `ORD041 · v1`.
 - Tests: vitest for mapping 422 → form state → settings body (defaults kept exactly, integer slider stays

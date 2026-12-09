@@ -149,15 +149,20 @@ export async function listAwaitingCheckin(): Promise<AwaitingCheckin[]> {
   }).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
 }
 
-// admin.check_in_tube(p_shipment_id, p_label, p_condition, p_box, p_position, p_note) returns uuid
-export async function checkInTube(orderCode: string, shipmentId: string, input: CheckInInput): Promise<{ sampleCode: string }> {
+// admin.check_in_tube(p_shipment_id, p_label, p_condition, p_box, p_position, p_note) returns uuid: the new
+// shipment_tube row. The label may be a client sample ID, so the sample code is the one the database matched, read
+// back through that row (RLS: shipment_tube_read). W4d review ASTR6: if that read fails the tube is still checked in,
+// but its sample code is not confirmed (null); the typed label, possibly a client alias, never stands in for it.
+export async function checkInTube(orderCode: string, shipmentId: string, input: CheckInInput): Promise<{ sampleCode: string | null }> {
   if (live()) {
     const db = await admin();
-    const { error } = await db.rpc("check_in_tube", {
+    const { data, error } = await db.rpc("check_in_tube", {
       p_shipment_id: shipmentId, p_label: input.label, p_condition: input.condition, p_box: input.box, p_position: input.position, p_note: input.note,
     });
     if (error) throw refusal(error);
-    return { sampleCode: input.label.trim().toUpperCase() };
+    const tube = typeof data === "string" ? await db.from("shipment_tube").select("sample:sample(sample_code)").eq("id", data).maybeSingle() : null;
+    const matched = tube && !tube.error ? one((tube.data as { sample: { sample_code: string } | { sample_code: string }[] | null } | null)?.sample ?? null)?.sample_code : null;
+    return { sampleCode: matched ?? null };
   }
   const { state, order } = await demoOrder(orderCode);
   const view = order ? demoView(order, state, shipmentId) : null;

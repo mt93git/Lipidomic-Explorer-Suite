@@ -1,8 +1,10 @@
+import type { LabPrepareVersion } from "./data/lab-prepares";
+import type { NexoPrepared } from "./data/nexo-prepared";
 import type { AwaitingCheckin } from "./data/shipment-checkin";
 import type { Client, Order } from "./models";
 import { requestNotice } from "./order-request";
 import { dayWithin, emptyFilters, focusCounts, receivedWithin, releasedWithin } from "./pipeline-filters";
-import { versionTurn, type DatasetStatus, type LabPerson, type ReleasePolicy, type SignatureLike } from "./release";
+import { labPrepareLink, versionTurn, type DatasetStatus, type LabPerson, type ReleasePolicy, type SignatureLike } from "./release";
 import { plural } from "./samples";
 import { dayPending } from "./study-intake";
 import { patientHref } from "./study-view";
@@ -25,15 +27,20 @@ export type SignatureWaiting = { id: string; orderCode: string; version: number;
 // Los envíos sin check-in son los de Receive shipment (data/shipment-checkin.ts; solo el tipo).
 export type CheckinWaiting = AwaitingCheckin;
 export type ClientTubes = { client: { id: string; name: string }; draws: { visitId: string; code: string; day: number | null; receivedOn: string | null }[] | null };
+// prepare (W4d, F1; review ASTR1): the versions a client opens only after the lab prepares them in Nexo (listLabPrepares)
+// and which of them Nexo Collab already has a project for (preparedInNexo: null when it could not answer); null when
+// the versions could not be read, absent when not asked for.
+export type LabPrepareRead = { versions: LabPrepareVersion[]; prepared: NexoPrepared | null };
 export type StaffHomeInput = {
   orders: Order[] | null; clients: Client[]; now: Date;
   checkins: CheckinWaiting[] | null; signatures: SignatureWaiting[] | null; tubes: ClientTubes[];
+  prepare?: LabPrepareRead | null;
 };
-export type WaitingLine = { key: "requests" | "checkin" | "signatures" | "day-pending" | "ready"; count: number; label: string; href: string; detail: string | null };
+export type WaitingLine = { key: "requests" | "checkin" | "signatures" | "prepare" | "day-pending" | "ready"; count: number; label: string; href: string; detail: string | null };
 export type WeekRow = { client: { id: string; name: string; color?: string }; received: number; tubes: number; released: number };
 export type StaffHomeData = { waiting: WaitingLine[]; week: WeekRow[]; unread: string[] };
 
-export function staffHome({ orders, clients, now, checkins, signatures, tubes }: StaffHomeInput): StaffHomeData {
+export function staffHome({ orders, clients, now, checkins, signatures, tubes, prepare }: StaffHomeInput): StaffHomeData {
   const clientName = (id: string) => clients.find(client => client.id === id)?.name ?? "Client";
   const waiting: WaitingLine[] = [];
   // Las mismas peticiones que el aviso del Pipeline, la más antigua primero.
@@ -54,6 +61,16 @@ export function staffHome({ orders, clients, now, checkins, signatures, tubes }:
     waiting.push({ key: "signatures", count: signatures.length, label: `${plural(signatures.length, "version")} waiting for your signature`,
       href: `/release/${encodeURIComponent(first.id)}`, detail: `${first.orderCode} v${first.version} · ${first.clientName}` });
   }
+  // W4d (F1), review ASTR1: each version a client opens only after the lab prepares it in Nexo, one line each to its
+  // Release page (with its Prepare in Nexo link), the longest waiting first, until Nexo Collab has prepared it for the
+  // client. Second review (ASTR1-D): a version Nexo could not answer for (no address configured, a failed or late
+  // answer) stays listed, however old, and says it is not confirmed.
+  const unknown = (id: string) => !(prepare?.prepared instanceof Map) || (prepare.prepared.get(id) ?? "unknown") === "unknown";
+  const toPrepare = (prepare?.versions ?? []).filter(item => labPrepareLink(item.datasetId, { nexoAccess: true, membersPrepare: false }) &&
+    !(prepare?.prepared instanceof Map && prepare.prepared.get(item.datasetId) === "prepared"))
+    .sort((a, b) => (a.releasedAt ?? "").localeCompare(b.releasedAt ?? ""));
+  for (const item of toPrepare) waiting.push({ key: "prepare", count: 1, label: `Prepare ${item.orderCode} v${item.version} in Nexo before the client opens it`,
+    href: `/release/${encodeURIComponent(item.datasetId)}`, detail: unknown(item.datasetId) ? `${item.clientName} · not confirmed in Nexo` : item.clientName });
   // La línea abre al paciente en ese tubo (#visit-<id>), como la página de la muestra. A3-18: el tubo de un donante no
   // tiene día y no cuenta como pendiente.
   const pending = tubes.flatMap(item => (item.draws ?? []).filter(draw => dayPending(draw.code, draw.day)).map(draw => ({ client: item.client, code: draw.code, visitId: draw.visitId })));
@@ -74,6 +91,7 @@ export function staffHome({ orders, clients, now, checkins, signatures, tubes }:
   })).filter(row => row.received || row.tubes || row.released);
 
   const unread = [orders === null ? "orders" : null, checkins === null ? "shipments to check in" : null, signatures === null ? "versions waiting for your signature" : null,
+    prepare === null ? "datasets to prepare in Nexo" : prepare && prepare.prepared !== "unconfigured" && toPrepare.some(item => unknown(item.datasetId)) ? "which datasets the lab already prepared in Nexo" : null,
     ...tubes.filter(item => item.draws === null).map(item => `tubes of ${item.client.name}`)]
     .filter((item): item is string => item !== null);
   return { waiting, week, unread };

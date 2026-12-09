@@ -249,10 +249,17 @@ api_dataset_session_response <- function(s) list(sessionId = s$sessionId, worksp
   dataset = s$dataset)
 
 # Small injectable boundary: failures use fixed messages so credentials cannot escape in errors.
-api_dataset_admin_fail <- function(status, error) {
-  stop(structure(list(message = error, call = NULL, status = status, error = error),
+api_dataset_admin_fail <- function(status, error, text = NULL) {
+  stop(structure(list(message = error, call = NULL, status = status, error = error, text = text),
     class = c("api_dataset_admin_error", "error", "condition")))
 }
+# F1 (sample sync risks): a client member whose client does not prepare (Admin 0024 members_prepare, effective with Nexo
+# access) waits for the lab, as the collab sidecar refuses their project (frontends/nexo-collab/src/projects.mjs).
+api_dataset_lab_prepares <- function() api_dataset_admin_fail(403L, "lab_prepares",
+  "The lab prepares this dataset first. It opens in Nexo once the lab has prepared it.")
+# The JSON body of a refusal: its code, and its sentence when it has one (`reason` with it, as collab's lab_prepares).
+api_dataset_admin_answer <- function(e)
+  if (is.null(e$text)) list(error = e$error, message = e$error) else list(error = e$error, reason = e$error, message = e$text)
 api_dataset_admin_http <- function(method, url, headers, body = NULL) {
   # libcurl rejects an excessive Content-Length before receiving the body. The
   # callback independently bounds actual (decoded) bytes, including chunked errors.
@@ -300,8 +307,11 @@ api_dataset_workbooks <- new.env(parent = emptyenv())
 # docs/admin/nexo-client-enable-checklist.md): the reader asks admin.nexo_dataset_reopen (Admin 0060), which answers any
 # version that was released only while the service identity's actor is lab staff, and opens its Storage read. A person's
 # own token, a fresh load, or an actor that is not a user id keep the released-only admin.nexo_dataset.
-api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE, reopen = FALSE) {
-  if (exists("api_upload_id", mode = "function") && api_upload_id(id)) return(api_upload_resolve(id, path, authorization, service, cache))
+# preparing: a person's open prepares the dataset (Prepare's choices and preview, any open with or without settings); the
+# collab service's read does not. A client member whose client does not prepare is refused a preparation; such a member
+# joins a board the lab prepared on its shared session, which the sidecar verifies (W4e review ASTR1).
+api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, cache = FALSE, reopen = FALSE, preparing = TRUE) {
+  if (exists("api_upload_id", mode = "function") && api_upload_id(id)) return(api_upload_resolve(id, path, authorization, service, cache, preparing))
   caller <- is.character(authorization) && length(authorization) == 1L && !is.na(authorization) &&
     grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)
   auth_required <- function() api_dataset_admin_fail(401L, "admin_auth_required")
@@ -373,6 +383,11 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
       if (tolower(row$client_id) != sub("^nexo-client-", "", workspace)) api_dataset_admin_fail(404L, "dataset_not_found")
     }
   }
+  # A person's refusals, in this order and before the workbook is downloaded, so a client never learns anything about
+  # a dataset that is not theirs: 1. no access (no row) answered 404 above; 2. the dataset's kind (422 kind_not_supported,
+  # campaign "Nexo for behaviour datasets") goes here; 3. a preparation by a client member whose client does not prepare.
+  if (caller && isTRUE(preparing) && identical(row$caller_view, "client") && !isTRUE(row$members_prepare))
+    api_dataset_lab_prepares()
   segments <- strsplit(row$storage_path, "/", fixed = TRUE)[[1L]]
   if (startsWith(row$storage_path, "/") || any(segments %in% c("", ".", ".."))) fail()
   encoded <- paste(vapply(segments, utils::URLencode, character(1), reserved = TRUE, repeated = TRUE), collapse = "/")
@@ -452,7 +467,9 @@ api_admin_dataset_allowed <- function(id, authorization, caller = NULL) {
   allowed
 }
 
-api_admin_caller <- function(authorization, required = identical(Sys.getenv("LIPIDOMIC_ADMIN_REQUIRE_USER"), "1")) {
+# fresh (W4e second review, ASTR2-E): Admin is asked again whatever the 60 s cache holds, before a preparation, so a
+# revoked members_prepare takes effect at once; the answer refreshes the cache.
+api_admin_caller <- function(authorization, required = identical(Sys.getenv("LIPIDOMIC_ADMIN_REQUIRE_USER"), "1"), fresh = FALSE) {
   if (!required) return(NULL)
   if (!is.character(authorization) || length(authorization) != 1L || is.na(authorization) ||
       !grepl("^Bearer [^[:space:]]+$", authorization, ignore.case = TRUE)) api_dataset_admin_fail(401L, "admin_auth_required")
@@ -460,7 +477,7 @@ api_admin_caller <- function(authorization, required = identical(Sys.getenv("LIP
   for (key in ls(api_admin_caller_cache))
     if (difftime(now, api_admin_caller_cache[[key]]$at, units = "secs") >= 60) rm(list = key, envir = api_admin_caller_cache)
   key <- digest::digest(authorization, algo = "sha256", serialize = FALSE)
-  if (!is.null(api_admin_caller_cache[[key]])) return(api_admin_caller_cache[[key]]$caller)
+  if (!isTRUE(fresh) && !is.null(api_admin_caller_cache[[key]])) return(api_admin_caller_cache[[key]]$caller)
   fail <- function() api_dataset_admin_fail(503L, "admin_datasets_unavailable")
   config <- Sys.getenv(c("LIPIDOMIC_ADMIN_SUPABASE_URL", "LIPIDOMIC_ADMIN_ANON_KEY"))
   if (any(!nzchar(trimws(config)))) fail()
@@ -527,8 +544,9 @@ api_dataset_route <- function(req, res) tryCatch({
           !(api_upload_id(id) || grepl("^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$", id)) ||
           !is.null(body$datasetId)) api_abort("api_bad_request", "Expected one adminDatasetId (uuid).")
       # A staff rebuild of an existing collab project (engine.mjs open, Quick check 2): the staff reopen read.
+      # W4e review ASTR1: a person's open is a preparation whatever the page claims (an old page's joinProject is ignored).
       admin <- api_dataset_admin(id, tmp, api_admin_authorization(req), collab_caller,
-        reopen = !is.null(collab_caller) && identical(collab$reopen, "staff"))
+        reopen = !is.null(collab_caller) && identical(collab$reopen, "staff"), preparing = is.null(collab_caller))
       name <- paste0(admin$orderCode, "-v", admin$version, ".xlsx")
     } else {
       if (is.null(collab_caller)) api_admin_staff_only(api_admin_authorization(req))
@@ -545,7 +563,7 @@ api_dataset_route <- function(req, res) tryCatch({
   response
 }, api_dataset_admin_error = function(e) {
   res$status <- e$status
-  list(error = e$error, message = e$error)
+  api_dataset_admin_answer(e)
 }, api_dataset_choices = function(e) {
   res$status <- 422L
   # A released dataset's 422 names it (Prepare's title), from the row just read; an upload has no order code.
@@ -625,7 +643,7 @@ api_dataset_preview_route <- function(req, res) tryCatch({
   required <- c("samples", "minDetectionPct", "detectionScope", "dropNonDetected")
   if (!all(required %in% names(body))) api_abort("api_bad_request", "Expected samples and detection settings.")
   api_dataset_preview(dataset, body)
-}, api_dataset_admin_error = function(e) { res$status <- e$status; list(error = e$error, message = e$error) })
+}, api_dataset_admin_error = function(e) { res$status <- e$status; api_dataset_admin_answer(e) })
 
 api_dataset_quality <- function(s) {
   result <- api_read(s, s$shared$pca_results())

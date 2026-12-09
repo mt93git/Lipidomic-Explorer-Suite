@@ -7,6 +7,7 @@
 import * as Y from 'yjs';
 import { can } from './roles.mjs';
 import { exceeded } from './admission.mjs';
+import { preparesIn } from './auth.mjs';
 
 const LAB_ONLY = new Set(['finish', 'editFigure', 'confirmBaseline']); // D2
 const NOT_HERE = new Set(['save', 'restore']); // the versions task registers them
@@ -233,16 +234,21 @@ const expired = token => {
 // Who the sender is now, right before its intent runs: the socket is open, the token unexpired and, with the server's
 // `auth` and `roles`, still within Admin scope (auth's 60 s cache) with the role roles.mjs gives it today.
 // Admin 0058: and still allowed the board's source version (`origin`, the live meta.origin), a restore included.
-async function current({ webSocket, context }, project, workspace, { auth, roles }, origin) {
+// W4e second review (ASTR9, ASTR2-E): `fresh` asks Admin again for an intent that changes the preparation, and the answer
+// says whether the sender prepares in this workspace (auth.mjs preparesIn); without `auth` (tests) nothing changes.
+async function current({ webSocket, context }, project, workspace, { auth, roles }, origin, fresh = false) {
   if (webSocket?.readyState >= 2) throw refusal('connection_closed'); // CLOSING or CLOSED
   if (expired(context.token)) throw refusal('token_expired');
   if (context.suspended) throw refusal('admin_unavailable'); // held until Admin answers again (expiry.mjs)
-  if (!auth) return context.identity;
-  const who = await auth.caller(context.token);
+  if (!auth) return { ...context.identity, prepares: true };
+  const who = await auth.caller(context.token, { fresh });
   auth.allow(who, workspace);
   if (!await auth.sourceAllowed(context.token, { project, workspace, origin })) throw refusal('dataset_not_found');
-  return { ...context.identity, role: roles.effectiveRole(project, who), kind: who.staff ? 'staff' : 'client' };
+  return { ...context.identity, role: roles.effectiveRole(project, who), kind: who.staff ? 'staff' : 'client', prepares: preparesIn(who, workspace) };
 }
+// Intents that can change the board's preparation (ASTR9): its design, and a restore of a version prepared differently
+// (versions.mjs compares it with the board's). Opening and reading the board are unchanged.
+const PREPARATION = new Set(['design', 'restore']);
 
 export function createCommits({ engine, auth, roles }) {
   // project + intentId → {at, revision} of each committed intent for R's 10-minute retry window: a repeat is answered
@@ -264,7 +270,9 @@ export function createCommits({ engine, auth, roles }) {
       if (!run) throw refusal(NOT_HERE.has(kind) ? 'not_here' : 'unknown_kind');
       const revision = await engine.run(document.getMap('meta').get('project'), async ({ doc, call, revision }) => {
         const meta = doc.getMap('meta');
-        permit(await current(connection, meta.get('project'), meta.get('workspace'), { auth, roles }, meta.get('origin')), kind);
+        const now = await current(connection, meta.get('project'), meta.get('workspace'), { auth, roles }, meta.get('origin'), PREPARATION.has(kind));
+        permit(now, kind);
+        if (kind === 'design' && !now.prepares) throw refusal('lab_prepares');
         const key = JSON.stringify([meta.get('project'), intentId]);
         for (const [k, { at }] of done) if (Date.now() - at >= 600_000) done.delete(k);
         if (done.has(key)) return done.get(key).revision;
@@ -283,7 +291,7 @@ export function createCommits({ engine, auth, roles }) {
         const instance = node ? cardInstanceId(nodeId, node) : undefined;
         // `engine` reaches R outside the session path (restore opens a new session), same intent and actor.
         const unscoped = (path, value, method) => call(path, value, method, { intent: intentId, actor: identity.userId });
-        const writes = await run({ doc, call: ask, engine: unscoped, nodeId, instance, payload: body, identity, baseRevision });
+        const writes = await run({ doc, call: ask, engine: unscoped, nodeId, instance, payload: body, identity, baseRevision, prepares: now.prepares });
         const n = revision();
         const before = node?.get('label')?.toString();
         doc.transact(() => {

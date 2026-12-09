@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto';
 import * as Y from 'yjs';
 import { can } from './roles.mjs';
 import { identity } from './admission.mjs';
+import { preparesIn } from './auth.mjs';
 import { logActivity, unapplyAll } from './commits.mjs';
 const fail = (status, reason) => { throw Object.assign(new Error(reason), { status, reason }); };
 const ROLES = ['owner', 'editor', 'commenter', 'viewer'];
 const CHOICES = ['keep', 'exclude', 'undecided'];
-// ENTRY-7: lab staff, or a member of the workspace's client when that client has members_prepare on.
-const prepares = (who, workspace) => who.staff || who.rows.some(row =>
-  row.caller_view === 'client' && workspace === `nexo-client-${row.client_id.toLowerCase()}` && row.members_prepare === true);
+// An Excel workbook uploaded into Nexo (frontends/nexo-api/dataset_upload.R api_upload_id).
+const UPLOAD = /^upload-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // ENTRY-8: `settings` with `sample` decided. Team's model is outlierTreatments (sample → "remove"; Team re-prepares with
 // it); outlierDecisions is the board's record of who decided what (C3), one row per sample.
 const removed = (settings, sample) => settings.outlierTreatments?.[sample] === 'remove';
@@ -89,15 +89,16 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
     try {
       const token = request.headers['x-nexo-admin-token'];
       const who = await auth.caller(token);
+      // ENTRY-7 (auth.mjs preparesIn), read again from Admin right before a preparation (W4e second review, ASTR2-E).
+      const prepares = async workspace => preparesIn(await auth.caller(token, { fresh: true }), workspace);
       const [id, members, userId, extra] = path.split('/');
       // Admin 0058 (second review of 2026-12-05, finding 3): a project whose source version the caller may not have (a
       // client and a version without pseudonyms) is not found, on every route, as a project outside the caller's scope.
       const visible = async row => { try { auth.allow(who, row.workspace); } catch { return false; } return auth.sourceAllowed(token, { project: row.id, workspace: row.workspace }); };
+      // W4e second review (ASTR11): a project of another client's workspace answers as one that does not exist.
       const project = async () => {
         const row = find.get(id);
-        if (!row) fail(404, 'unknown_project');
-        auth.allow(who, row.workspace);
-        if (!await auth.sourceAllowed(token, { project: row.id, workspace: row.workspace })) fail(404, 'unknown_project');
+        if (!row || !await visible(row)) fail(404, 'unknown_project');
         return row;
       };
       let value;
@@ -106,14 +107,17 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         if (typeof workspace !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(workspace) ||
             !['dataset', 'checkpoint'].includes(origin?.kind) || typeof origin.id !== 'string' || !origin.id || origin.id.length > 512 ||
             (settings !== undefined && (settings === null || typeof settings !== 'object' || Array.isArray(settings)))) fail(400, 'invalid_project');
-        auth.allow(who, workspace);
         // Before anything is said about the dataset, its project included: one answer for a dataset Admin does not
-        // know, one the caller may not open and one of another client than the workspace's.
+        // know, one the caller may not open, one of another client than the workspace's and (W4e second review, ASTR11)
+        // a workspace outside the caller's scope. ASTR12: an uploaded workbook only when R has it in that workspace.
+        try { auth.allow(who, workspace); } catch { fail(404, 'dataset_not_found'); }
         if (origin.kind === 'dataset' && !await auth.dataset(token, origin.id, workspace)) fail(404, 'dataset_not_found');
+        const projectId = randomUUID();
+        if (origin.kind === 'dataset' && UPLOAD.test(origin.id) && !(engine?.uploadIn &&
+            await engine.uploadIn({ workspace, project: projectId, actor: who.userId ?? 'unknown', uploadId: origin.id }))) fail(404, 'dataset_not_found');
         // A checkpoint a Collab project saved carries that project's source dataset (0058): asked the same way, and
         // recorded on the new project (meta.origin.sourceDatasetId) for every later open. Review U12, item 2: when the
         // version row that knew it is gone, the source R recorded next to the checkpoint (Review 2) is used instead.
-        const projectId = randomUUID();
         const source = origin.kind !== 'checkpoint' ? null : auth.checkpointSource(origin.id) ??
           (engine?.checkpointSource ? await engine.checkpointSource({ workspace, project: projectId, actor: who.userId ?? 'unknown', checkpointId: origin.id }) : null);
         // A saved version of a board: lab staff keep it whatever its source became (auth.mjs boardAllowed). One whose
@@ -124,7 +128,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
           response.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ projectId: existing.id }));
           return;
         }
-        if (origin.kind === 'dataset' && !prepares(who, workspace)) fail(403, 'lab_prepares');
+        if (origin.kind === 'dataset' && !await prepares(workspace)) fail(403, 'lab_prepares');
         // These synchronous SQLite operations cannot interleave; the unique index also protects other processes.
         const created = db.prepare("INSERT INTO projects (id, workspace, origin_kind, origin_id, created_by, created_by_name) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING")
           .run(projectId, workspace, origin.kind, origin.id, who.userId, identity(who, token).displayName).changes;
@@ -142,7 +146,8 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         value = { projectId: origin.kind === 'dataset' ? dataset.get(workspace, origin.id).id : projectId };
       } else if (request.method === 'GET' && !path) {
         // ?dataset=<Admin dataset id>: the newest of its projects this caller may open (FIX-G12: the bare Admin link
-        // joins the shared board). A row outside the caller's scope is never revealed: 404 as for none.
+        // joins the shared board). A row outside the caller's scope is never revealed: 404 as for none. &workspace=<w>
+        // (W4d second review, ASTR1-D: Admin's Home asks for the client's workspace): only that workspace's projects.
         const params = new URL(request.url, 'http://x').searchParams;
         if (!params.has('dataset') && !params.toString()) {
           const rows = [];
@@ -157,7 +162,8 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         } else {
         const origin = params.get('dataset');
         let row = null;
-        for (const candidate of origin ? byDataset.all(origin) : []) if (await visible(candidate)) { row = candidate; break; }
+        const only = params.get('workspace');
+        for (const candidate of origin ? byDataset.all(origin) : []) if ((!only || candidate.workspace === only) && await visible(candidate)) { row = candidate; break; }
         if (!row) fail(404, 'unknown_project');
         const settings = settingsOf(row.id);
         value = { projectId: row.id, workspace: row.workspace, ...(settings && { settings }), createdBy: await creator(row, who, token) };
@@ -191,7 +197,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         // a joined link, so the next open joins the board instead of asking again. Settings already there are kept.
         const row = await project();
         if (row.origin_kind !== 'dataset') fail(409, 'not_a_dataset_project');
-        if (!prepares(who, row.workspace)) fail(403, 'lab_prepares');
+        if (!await prepares(row.workspace)) fail(403, 'lab_prepares');
         const { settings } = await json(request, 'invalid_settings') ?? {};
         if (!settings || typeof settings !== 'object' || Array.isArray(settings) || !Array.isArray(settings.samples)) fail(400, 'invalid_settings');
         value = await edit(id, async doc => {
@@ -202,7 +208,7 @@ export function createProjects({ db, auth, roles, restUrl, anonKey, changed = ()
         });
       } else if (request.method === 'PUT' && id && members === 'decisions' && userId === undefined) {
         const row = await project();
-        if (!prepares(who, row.workspace)) fail(403, 'lab_prepares');
+        if (!await prepares(row.workspace)) fail(403, 'lab_prepares');
         if (!who.staff && !can(roles.effectiveRole(id, who), 'intent')) fail(403, 'forbidden_role');
         const { sample, choice, reason } = await json(request, 'invalid_decision') ?? {};
         if (!CHOICES.includes(choice) || (reason !== undefined && (typeof reason !== 'string' || reason.length > 500))) fail(400, 'invalid_decision');
