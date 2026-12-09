@@ -193,6 +193,11 @@ async function browserTests(pw, name, base) {
     assert.match(await stats.textContent(), /low sample/i);
     assert.match(await stats.textContent(), /Diagnosis pending: \d+ patients? counted apart/);
     assert.doesNotMatch(await stats.locator('table').textContent(), /All patients/);
+    // Nothing in the table is cut off (P5BNEON-4): group names and both ends of each range show whole.
+    const clipped = await stats.locator('th, td').evaluateAll(cells => cells.filter(c => c.scrollWidth > c.clientWidth + 1 || getComputedStyle(c).textOverflow === 'ellipsis' && getComputedStyle(c).whiteSpace === 'nowrap' && c.scrollWidth > c.clientWidth).map(c => c.textContent));
+    assert.deepEqual(clipped, [], 'no Stats cell is cut off');
+    const rightEdge = await stats.evaluate(el => el.getBoundingClientRect().right);
+    for (const box of await stats.locator('td').evaluateAll(cells => cells.map(c => c.getBoundingClientRect().right))) assert.ok(box <= rightEdge + 1, 'every cell inside the inspector');
     await inspector.getByRole('tab', { name: 'Export' }).click();
     // The CSV is downloaded, named for the card's title, with the rows the plot draws.
     const [download] = await Promise.all([page.waitForEvent('download'), inspector.getByRole('button', { name: 'Download rows (CSV)' }).click()]);
