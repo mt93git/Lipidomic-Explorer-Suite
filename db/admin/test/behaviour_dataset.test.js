@@ -634,7 +634,9 @@ describe('lipidomics untouched', () => {
   beforeEach(async () => {
     before = await freshDb({ seed: false, before: '0078' });
     await seedAll(before);
-    db = await freshDb();
+    // Across 0078 only: later migrations (0079-0081, W4c) change lipidomics on purpose (build_dataset, exclusion_read).
+    db = await freshDb({ seed: false, before: '0079' });
+    await seedAll(db);
   });
   afterEach(async () => { await before?.close(); before = undefined; });
 
