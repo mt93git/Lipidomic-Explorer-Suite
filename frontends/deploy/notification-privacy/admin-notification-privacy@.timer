@@ -1,0 +1,10 @@
+[Unit]
+Description=Pseudonymise the Admin email log's old addresses (%i) once a day
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

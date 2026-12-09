@@ -64,7 +64,7 @@ describe("Atlas status reader", () => {
     const before = readFileSync(path);
     const status = readAtlasStatus(draws);
     expect(status).toEqual({
-      readable: true, writtenAt: ago(5), registryReadAt: ago(10),
+      readable: true, writtenAt: ago(5), registryReadAt: ago(10), registryRevision: 1234,
       rows: { "T-7K3QF": { movies: 3, positions: 9, ready: 2, pending: 1, excluded: 0, sentBack: 0, toReview: 0 } },
     });
     expect(readFileSync(path)).toEqual(before);
@@ -90,6 +90,26 @@ describe("Atlas status reader", () => {
     expect(atlasTubeStatus(status, "T-7K3QF", now)).toBe("1 movie · 1 position");
     writeStatus({ written: ago(5), read: null }, []);
     expect(atlasRegistryNotice(readAtlasStatus(draws), now)).toBe("The Atlas has not read the registry since an unknown time");
+  });
+
+  // v1.8 (0075): the revision the Atlas last applied, read apart: a file without that column, or with a value that is not
+  // a whole number, is still read, with the revision unknown.
+  it("reads the registry revision the Atlas last applied, and still reads a file without it", () => {
+    writeStatus({ written: ago(5), read: ago(5) }, [["T-7K3QF", ISSUE_A, 2, 2, 1, 0, 1, 0, 0]]);
+    expect(readAtlasStatus(draws)).toMatchObject({ readable: true, registryRevision: 1234 });
+    expect(atlasTubeStatus(readAtlasStatus(draws), "T-7K3QF", now)).toBe("2 movies · 2 positions · 1 excluded in the Atlas");
+    for (const [schema, value] of [["registry_revision INTEGER", "NULL"], ["registry_revision TEXT", "'soon'"], ["registry_revision REAL", "1.5"], ["other INTEGER", "1"]]) {
+      rmSync(path, { force: true });
+      const db = new DatabaseSync(path);
+      db.exec(`CREATE TABLE tube_status (token TEXT PRIMARY KEY, issue TEXT, movies INTEGER, positions INTEGER, ready INTEGER,
+                 pending INTEGER, excluded INTEGER, sent_back INTEGER, to_review INTEGER);
+               CREATE TABLE meta (status_seq INTEGER, written_at TEXT, registry_read_at TEXT, ${schema});`);
+      db.prepare(`INSERT INTO meta VALUES (7, ?, ?, ${value})`).run(ago(5), ago(5));
+      db.prepare("INSERT INTO tube_status VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run("T-7K3QF", ISSUE_A, 1, 1, 1, 0, 0, 0, 0);
+      db.close();
+      expect(readAtlasStatus(draws), schema).toMatchObject({ readable: true, registryRevision: null });
+      expect(atlasTubeStatus(readAtlasStatus(draws), "T-7K3QF", now), schema).toBe("1 movie · 1 position");
+    }
   });
 
   it("is unavailable when the path is unset, the file is missing, not SQLite, or has no meta row", () => {

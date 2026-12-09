@@ -2,6 +2,7 @@ import "server-only";
 import { cleanNote, excludeDemoVisit, exclusionProblem, isExclusionReason, type AtlasExclusion, type ExclusionInput } from "../atlas-exclusion";
 import { atlasSkips, goesToAtlasByMatrix, type AtlasSkip } from "../atlas-matrix";
 import { clinicalComplete, correctionReasonProblem, readCorrection } from "../clinical-sheet";
+import type { AtlasRegistryLag } from "../atlas-status";
 import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, otherPatientCodes, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
 import { mergeDemoVisits, parseDay, reasonProblem, setDemoVisitDay, DAY_INVALID, MERGE_TRY_AGAIN } from "../visit-fix";
 import { isCalendarDate, RECORD_NUMBER_HIDDEN, shownPatientTerm, shownTerm } from "../atlas-file-name";
@@ -250,8 +251,8 @@ type VisitRow = {
 // 0054: a tube's comment, in the lab-only admin.visit_comment (never a column of admin.visit, which clients read).
 type CommentRow = { visit_id: string; comment: string | null; comment_by: string | null; comment_at: string | null };
 // 0055: a tube's exclusions from the Atlas, in the lab-only admin.visit_atlas_exclusion (same rule as the comment).
-type ExclusionRow = { visit_id: string; seq: number; excluded: boolean; reason: string | null; note: string; created_by: string | null; created_at: string };
-const EXCLUSION_COLUMNS = "visit_id, seq, excluded, reason, note, created_by, created_at";
+type ExclusionRow = { visit_id: string; seq: number; excluded: boolean; reason: string | null; note: string; created_by: string | null; created_at: string; note_for_atlas?: boolean | null };
+const EXCLUSION_COLUMNS = "visit_id, seq, excluded, reason, note, created_by, created_at, note_for_atlas";
 type SampleRow = { id: string; sample_code: string; order_id: string; matrix: string | null; visit_id: string | null; patient_term: string | null; time_point_term: string | null };
 type Db = Awaited<ReturnType<typeof admin>>;
 const SAMPLE_COLUMNS = "id, sample_code, order_id, matrix, visit_id, patient_term, time_point_term";
@@ -274,6 +275,8 @@ const toVisit = (row: VisitRow, orders: Map<string, OrderRef>): Visit => ({
 });
 const toExclusion = (row: ExclusionRow): AtlasExclusion => ({
   seq: row.seq, excluded: row.excluded, reason: isExclusionReason(row.reason) ? row.reason : null, note: row.note, by: row.created_by, at: row.created_at,
+  // 0076 (ASTR1): whether the Atlas gets this mark's note; left out when the row does not say.
+  ...(typeof row.note_for_atlas === "boolean" ? { noteForAtlas: row.note_for_atlas } : {}),
 });
 
 // The demo's samples the study pages can show: the synthetic studies', then this browser's registered ones.
@@ -370,6 +373,27 @@ export async function getStudyOverview(code: string): Promise<StudyOverview | nu
 
 // One patient of a client (by pseudonym, ignoring case): its tubes and every sample derived from them, with the studies
 // of those samples' orders. Null when the client has no such live patient.
+// The Admin's current Atlas registry revision and the first revision after the one the Atlas read (0076, review ASTR7:
+// admin.atlas_registry_lag, lab staff only), for the patient page's warning when the Atlas is behind. p_read: the
+// revision the Atlas's status file says it read (null when it does not say). Null in demo mode or when it cannot be
+// read: the page then shows no such warning (never a refusal: the rest of the page does not depend on it).
+const revisionOf = (value: unknown): number | null => {
+  const number = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof number === "number" && Number.isSafeInteger(number) && number >= 0 ? number : null;
+};
+export async function getAtlasRegistryLag(read: number | null): Promise<AtlasRegistryLag | null> {
+  if (!live()) return null;
+  try {
+    const { data, error } = await (await admin()).rpc("atlas_registry_lag", { p_read: read });
+    if (error || !data || typeof data !== "object") return null;
+    const answer = data as { revision?: unknown; first_pending?: unknown };
+    const revision = revisionOf(answer.revision);
+    return revision === null ? null : { revision, firstPending: revisionOf(answer.first_pending) };
+  } catch {
+    return null;
+  }
+}
+
 export async function getPatientOverview(client: { id: string; name: string }, pseudonym: string): Promise<PatientOverview | null> {
   if (!live()) return demoPatientOverview(await demoState(), client, pseudonym, await demoPool());
   const db = await admin();
@@ -563,18 +587,21 @@ export async function setTubeComment(clientId: string, patientCode: string, visi
 
 // Exclude a tube from the Atlas or include it again (0055, admin.set_visit_atlas_exclusion; the roles that receive
 // tubes): a reason from the list when excluding, a note of 10 to 280 characters, never a record-number-like text. A mark
-// in the Admin only: the token and what the Atlas reads stay. Only a visit of THAT patient of THAT client, as above.
+// (since 0075 the Atlas reads it as a warning; the token stays). Only a visit of THAT patient of THAT client, as above.
 // author: the signed-in user, for the demo (the database takes auth.uid()). Answers the row written.
 export async function setAtlasExclusion(clientId: string, patientCode: string, visitId: string, input: ExclusionInput, author: string): Promise<AtlasExclusion> {
   const problem = exclusionProblem(input);
   if (problem) throw new DataError(problem);
   if (live()) {
     const db = await liveVisitOf(clientId, patientCode, visitId);
-    const { data, error } = await db.rpc("set_visit_atlas_exclusion", { p_visit_id: visitId, p_excluded: input.excluded, p_reason: input.reason, p_note: input.note });
+    // 0077 (round 2, ASTR1): the five-argument call, whose note reaches the Atlas only when the person chose it.
+    const { data, error } = await db.rpc("set_visit_atlas_exclusion", { p_visit_id: visitId, p_excluded: input.excluded, p_reason: input.reason, p_note: input.note,
+      p_note_for_atlas: input.excluded && input.noteForAtlas === true });
     if (error) throw atlasRefusal(error);
     const saved = (data ?? {}) as Partial<ExclusionRow>;
     return toExclusion({ visit_id: visitId, seq: saved.seq ?? 0, excluded: saved.excluded === true, reason: saved.reason ?? null, note: saved.note ?? cleanNote(input.note),
-      created_by: saved.created_by ?? null, created_at: saved.created_at ?? new Date().toISOString() });
+      created_by: saved.created_by ?? null, created_at: saved.created_at ?? new Date().toISOString(),
+      note_for_atlas: typeof saved.note_for_atlas === "boolean" ? saved.note_for_atlas : input.excluded && input.noteForAtlas === true });
   }
   const state = await demoState();
   const { visit } = demoVisit(state, clientId, patientCode, visitId);

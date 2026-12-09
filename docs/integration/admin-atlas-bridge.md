@@ -1,4 +1,4 @@
-# Admin and Behaviour Atlas: the bridge (contract v1.6, Admin side)
+# Admin and Behaviour Atlas: the bridge (contract v1.8, Admin side)
 
 The Admin is the registry of clients, patients, visits and samples. The Behaviour Atlas (another app, another
 repository, an SQLite database) holds the neutrophil movies. This document is the part of the bridge contract that the
@@ -29,6 +29,16 @@ when that derived label differs from the stored code and another live patient of
 same derived label (ignoring case). The Atlas needs no change: its reader keeps any label that is a BRIDGE CODE with an
 optional `-D<day>` (`guardLabel` in the Atlas's `app/lib/core/registry.ts`), and it already credits a label whose
 letters are `Donor` as a donor tube.
+
+**v1.8 (migration 0075, 2026-12-08, project owner's decision): the Admin's exclusion is a warning.** A tube excluded
+from the Atlas on the Admin's patient page (0055, `admin.visit_atlas_exclusion`, a reason from a short list and a note)
+used to stay in the Admin. Since v1.8 every row of `admin.atlas_expectations()` carries `admin_exclusion`, and the
+Atlas shows the exclusion as a WARNING on that tube; it never excludes, withdraws or retires the tube by itself. The
+row's `state` and `reason` do not change (an excluded tube stays `expected`). Every new mark bumps the revision, so the
+Atlas reads it at its next pass. The Atlas has accepted and validated the key since its production commit `4418e4b`
+(`readAdminExclusion` in its `app/lib/core/registry.ts`; an unknown extra key is ignored, a malformed `admin_exclusion`
+refuses the whole answer). Version note: another change planned a v1.7 with a `conditions` key; this one is v1.8
+whichever merges first (the coordinator renames it if v1.7 is still free when this one merges).
 
 ## Contract
 1. **The token.** `admin.visit.tube_token text UNIQUE`, CHECK of its format: `T-` plus five characters from
@@ -61,16 +71,28 @@ letters are `Donor` as a donor tube.
    `nexo_reader` in 0009), no table access, EXECUTE on one function: `admin.atlas_expectations() RETURNS jsonb`,
    `LANGUAGE sql`, ONE statement (one snapshot), `SECURITY DEFINER`, pinned `search_path`, EXECUTE revoked from
    PUBLIC, `anon`, `authenticated` and `service_role`. It returns
-   `{"revision": r, "count": n, "rows": [{token, issue, label, received_on, state, reason}]}`.
+   `{"revision": r, "count": n, "rows": [{token, issue, label, received_on, state, reason, admin_exclusion}]}`.
    - `revision`: a one-row table `admin.atlas_registry_revision`, set by triggers to
      `greatest(revision + 1, Unix time in milliseconds)` in the same transaction as every insert, update or delete on
-     `admin.visit` and every change of a patient's code, client or archived state, or of a client's archived state.
-     Every such transaction locks that one row, so revisions follow commit order.
+     `admin.visit` and every change of a patient's code, client or archived state, or of a client's archived state,
+     and (v1.8) every new mark of `admin.visit_atlas_exclusion` (an exclusion or an inclusion again). Every such
+     transaction locks that one row, so revisions follow commit order.
    - `rows`: EVERY visit with a token, for ever. `state` is `expected` when `behaviour_atlas` is in `requested_for`
      and neither the patient nor the client is archived; otherwise `withdrawn`, with `reason` `archived` or
      `request_removed`. `received_on` is `YYYY-MM-DD`, never null.
    - `label`: `patient.code`, plus `'-D' || day` once the day is set (0 to 999). NULL when the code is not a BRIDGE
      CODE. Nothing else leaves the Admin: no client, no study, no clinical field, no other date.
+   - `admin_exclusion` (v1.8), on every row: `null` when the visit has no active exclusion (no mark, or its latest mark
+     includes it again); otherwise `{"reason": r, "note": n, "excluded_at": t}` from its latest mark: `reason` one of
+     `sample_not_usable`, `wrong_tube_or_label`, `protocol_not_followed`, `withdrawn`, `other`; `note` the lab's note
+     (text, cleaned, never record-number-like nor with an email address) or `null`: since 0077 (review round 2,
+     ASTR1) a note is sent only when the person who excluded the tube ticked "Show this note in the Atlas"
+     (`admin.visit_atlas_exclusion.note_for_atlas`, the five-argument `admin.set_visit_atlas_exclusion`; the
+     four-argument call of an older Admin never publishes), and only if it still passes both checks at export; any
+     other exclusion keeps its note in the Admin and the Atlas gets `"note": null` with the reason and the time (its
+     reader accepts `null`); `excluded_at` the time of
+     that mark, ISO 8601 in UTC with microseconds (`2099-03-01T14:05:09.123456Z`). It is a warning for the Atlas, never
+     an exclusion: `state` and `reason` are computed as above whatever it says.
 5. **What comes back (read by the Admin screens).** The Atlas writes a small SQLite file, alone in its own directory,
    replaced atomically: `tube_status (token PRIMARY KEY, issue, movies, positions, ready, pending, excluded, sent_back,
    to_review)` and `meta (status_seq, written_at, registry_read_at, registry_revision)` (times in ISO 8601 UTC). The
@@ -82,6 +104,12 @@ letters are `Donor` as a donor tube.
    `registry_read_at` is missing or older than 2 hours; "Not seen by the Atlas yet" for a token absent from a fresh
    file; "N files to review in the Atlas" when `to_review` is above 0; "No movie yet in the atlas" when `movies` is
    above 0 but `ready + pending` is 0; otherwise the movies and positions. A file to review is never shown as a movie.
+   Since v1.8 the tube's status also says "N excluded in the Atlas" and "N sent back by the Atlas" when the file's
+   `excluded` or `sent_back` count is above 0 (the Atlas's own decisions, shown as they are), and the patient page warns "The
+   Atlas has not read the latest registry since ..." when the `registry_revision` of a fresh file is lower than the
+   Admin's current revision (`admin.atlas_registry_revision_now()`, lab staff only) and that current revision is more
+   than 2 hours old (a revision is at least the Unix time in milliseconds of its change, so the warning never comes
+   before 2 hours). How the file is opened and the 2-hour rules above do not change.
 6. **The file name.** For a visit with a token, Receive a tube and the visit's page show
    `YYYYMMDD_<ID>_<assay>_<conditions>_<token>.nd2` (synthetic example:
    `20990301_P91_Behaviour_Vehicle_TL0259_T-7K3QF.nd2`) and the position names `<Condition>_<n>`. The date is

@@ -13,6 +13,7 @@ Units with the drop-in (systemd user units of the user that runs the services):
 | `lab-autodeploy@.service` (staging, production) | auto-deploy of Nexo and Admin |
 | `admin-clinical-sync@.service` (staging, production) | hourly clinical workbook sync |
 | `admin-results-check@.service` (staging, production) | hourly results check |
+| `admin-notification-privacy@.service` (staging, production) | daily pseudonymising of old email-log addresses (`../notification-privacy`) |
 | `admin-gateway-watch.service` | gateway reload when it lost its containers |
 | `lipidomic-admin-prod-backup.service`, `admin-backup-offsite.service`, `admin-backup-restore-test.service` | Admin backups (`../admin-backup`) |
 | `nexo-collab-backup.service` | Nexo collaboration backup |
@@ -27,7 +28,7 @@ mkdir -p ~/lab-deploy/bin ~/.config/lab-alerts
 cp unit-failed.sh ~/lab-deploy/bin/
 cp -n env.example ~/.config/lab-alerts/alerts.env && chmod 600 ~/.config/lab-alerts/alerts.env   # fill in
 cp lab-unit-failed@.service ~/.config/systemd/user/
-for u in lab-autodeploy@ admin-clinical-sync@ admin-results-check@ admin-gateway-watch lipidomic-admin-prod-backup \
+for u in lab-autodeploy@ admin-clinical-sync@ admin-results-check@ admin-notification-privacy@ admin-gateway-watch lipidomic-admin-prod-backup \
          admin-backup-offsite admin-backup-restore-test nexo-collab-backup lab-health-mail; do
   mkdir -p ~/.config/systemd/user/$u.service.d && cp onfailure.conf ~/.config/systemd/user/$u.service.d/lab-alerts.conf
 done

@@ -1,5 +1,6 @@
-// A tube excluded from the Atlas (0055, Admin UX sweep 2026-12-04, U3): a mark in the Admin only, decided by the project
-// owner. The token is kept and what the Atlas reads (admin.atlas_expectations) does not change. Each exclusion and each
+// A tube excluded from the Atlas (0055, Admin UX sweep 2026-12-04, U3), decided by the project owner. The token is kept;
+// since 0075 (2026-12-08, bridge contract v1.8) admin.atlas_expectations carries the current exclusion as admin_exclusion,
+// which the Atlas shows as a warning (it never excludes the tube by itself). Each exclusion and each
 // inclusion is a row of its own (never changed), numbered 1, 2, 3... per tube (seq): excluded, a reason from the list
 // (excluding only), a note, who and when. The current state is the row with the highest seq. Pure functions: the checks the page makes before the store, and the demo's
 // stand-in for admin.set_visit_atlas_exclusion with the same refusals, word for word.
@@ -16,8 +17,13 @@ export const exclusionReasonLabels: Record<ExclusionReason, string> = {
 export const isExclusionReason = (value: unknown): value is ExclusionReason => (EXCLUSION_REASONS as readonly unknown[]).includes(value);
 
 // seq: the mark's number for its tube (1, 2, 3...); by: a user id (null when it was not recorded); at: an ISO time.
-export type AtlasExclusion = { seq: number; excluded: boolean; reason: ExclusionReason | null; note: string; by: string | null; at: string };
-export type ExclusionInput = { excluded: boolean; reason: string | null; note: string };
+// noteForAtlas (0076, review ASTR1; 0077, round 2): whether the Atlas shows this mark's note. False unless the person
+// who excluded the tube chose to show it (every mark written before 0077, and every mark of an older Admin, is false):
+// the Atlas then gets the reason and the time only. Absent when not read.
+export type AtlasExclusion = { seq: number; excluded: boolean; reason: ExclusionReason | null; note: string; by: string | null; at: string; noteForAtlas?: boolean };
+export const NOTE_KEPT_IN_ADMIN = "The Atlas gets the reason and the time, not this note: it stays in the Admin.";
+// noteForAtlas: an exclusion's explicit choice to show its note in the Atlas (never for an inclusion); false when absent.
+export type ExclusionInput = { excluded: boolean; reason: string | null; note: string; noteForAtlas?: boolean };
 
 // admin.set_visit_atlas_exclusion's refusals.
 export const REASON_REQUIRED = "Choose a reason from the list";
@@ -25,9 +31,11 @@ export const INCLUDE_TAKES_NO_REASON = "Including a tube again takes a note, not
 export const NOTE_TOO_SHORT = "Write a note of at least 10 characters";
 export const NOTE_TOO_LONG = "A note is 280 characters at most";
 export const NOTE_RECORD_NUMBER = "A note must not contain a medical record number";
+export const NOTE_EMAIL = "A note must not contain an email address";
 export const NOT_REQUESTED = "Only a tube requested for the Atlas can be excluded from it";
 export const ALREADY_EXCLUDED = "This tube is already excluded from the Atlas";
 export const NOT_EXCLUDED = "This tube is not excluded from the Atlas";
+export const INCLUSION_NOTE_STAYS = "The note of an inclusion stays in the Admin";
 export const NOTE_MIN = 10;
 export const NOTE_MAX = 280;
 
@@ -45,18 +53,24 @@ const WHITESPACE = new RegExp(`[${WHITESPACE_CHARACTERS}]+`, "gu");
 // together.
 export const cleanNote = (text: string): string => text.replace(INVISIBLE, "").replace(WHITESPACE, " ").replace(/^ | $/g, "");
 
+// Something like an email address (a name, @, a domain with a dot and a letter), after NFKC so a full-width @ counts:
+// admin.looks_like_email_address (0076, review ASTR1). An exclusion's note is shown to the Atlas, so none carries one.
+export const looksLikeEmailAddress = (text: string): boolean => /[^\s@]@[^\s@.]+\.\p{L}/u.test(text.normalize("NFKC"));
+
 // The note's problem, never repeating it. Its length in characters (code points), as the database's char_length.
 export function exclusionNoteProblem(text: string): string | null {
   const clean = cleanNote(text);
   const length = [...clean].length;
   if (length < NOTE_MIN) return NOTE_TOO_SHORT;
   if (length > NOTE_MAX) return NOTE_TOO_LONG;
-  return looksLikeRecordNumber(clean) ? NOTE_RECORD_NUMBER : null;
+  if (looksLikeRecordNumber(clean)) return NOTE_RECORD_NUMBER;
+  return looksLikeEmailAddress(clean) ? NOTE_EMAIL : null;
 }
 // What is refused before the store, in the database's order: the reason, then the note.
 export function exclusionProblem(input: ExclusionInput): string | null {
   if (input.excluded && !isExclusionReason(input.reason)) return REASON_REQUIRED;
   if (!input.excluded && input.reason !== null) return INCLUDE_TAKES_NO_REASON;
+  if (!input.excluded && input.noteForAtlas === true) return INCLUSION_NOTE_STAYS;
   return exclusionNoteProblem(input.note);
 }
 
@@ -82,6 +96,6 @@ export function excludeDemoVisit(visit: Visit, input: ExclusionInput, author: st
     throw new DataError(NOT_EXCLUDED);
   }
   const saved: AtlasExclusion = { seq: (currentExclusion(history)?.seq ?? 0) + 1, excluded: input.excluded, reason: input.excluded ? input.reason as ExclusionReason : null,
-    note: cleanNote(input.note), by: author, at: now };
+    note: cleanNote(input.note), by: author, at: now, noteForAtlas: input.excluded && input.noteForAtlas === true };
   return { visit: { ...visit, atlasExclusions: [...history, saved] }, saved };
 }

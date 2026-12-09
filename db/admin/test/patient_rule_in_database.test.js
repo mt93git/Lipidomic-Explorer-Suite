@@ -289,7 +289,8 @@ test('atlas_expectations() is identical before and after 0061 on existing data, 
   const before = (await one('SELECT admin.atlas_expectations() AS r')).r;
   expect(before.count).toBe(4);
   const people = (await db.query('SELECT id, code, archived_at FROM admin.patient ORDER BY id')).rows;
-  await applyMigrations(db, '0061');
+  // Up to 0074: 0075 adds admin_exclusion to every row on purpose (contract v1.8, atlas_exclusion_audit_privacy.test.js).
+  await applyMigrations(db, '0061', '0075');
   expect((await one('SELECT admin.atlas_expectations() AS r')).r).toEqual(before);
   expect((await db.query('SELECT id, code, archived_at FROM admin.patient ORDER BY id')).rows).toEqual(people);
 });

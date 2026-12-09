@@ -325,9 +325,33 @@ const RESEND_URL = "https://api.resend.com/emails";
 export const SEND_TIMEOUT_MS = 5000;
 // Resend accepts 2 requests a second by default, so emails of one event go one after the other with this gap.
 export const SEND_GAP_MS = 600;
+// Every address in a text becomes "[address removed]" (review ASTR2, 0076; round 2, 0077): also a quoted local part
+// ("x"@example.test), a plus address, a non-ASCII one and a full-width or small at sign. The log keeps a subject and an
+// error longer than an address may be kept (12 months). The same pattern as admin.notification_text_clean (0077), which
+// also cleans every new row and the old ones.
+export const ADDRESS_REMOVED = "[address removed]";
+const ADDRESS = /(?:"[^"\r\n]*"|[^\s@＠﹫<>()",]+)[@＠﹫][^\s@＠﹫<>()",]+/gu;
+export const withoutAddresses = (text: string): string => text.replace(ADDRESS, ADDRESS_REMOVED);
+// A delivery error is one of these controlled texts (round 2, ASTR2): never a provider's or an exception's own words.
+export const SEND_TIMEOUT_ERROR = `No answer from Resend within ${SEND_TIMEOUT_MS / 1000} s`;
+export const SEND_FAILED = "Sending failed";
+export const ACTIVATION_LINK_FAILED = "The activation link could not be created";
+const CONTROLLED_ERRORS = new Set([OFF_REASON, DEMO_OFF_REASON, "Not on ADMIN_NOTIFY_ALLOW", "RESEND_API_KEY or ADMIN_MAIL_FROM is not set",
+  "Turned off by the recipient", SEND_TIMEOUT_ERROR, SEND_FAILED, ACTIVATION_LINK_FAILED, "ADMIN_PUBLIC_ORIGIN is not set, so the email would have no link"]);
+// The error as the log keeps it: a controlled text as it is, "Resend answered <status>" (without what followed), or
+// SEND_FAILED for anything else.
+export function loggedError(error: string): string {
+  if (CONTROLLED_ERRORS.has(error)) return error;
+  const resend = /^Resend answered ([1-5][0-9]{2})(?![0-9])/.exec(error);
+  if (resend) return `Resend answered ${resend[1]}`;
+  if (error.startsWith(`${ACTIVATION_LINK_FAILED}:`)) return ACTIVATION_LINK_FAILED;
+  return SEND_FAILED;
+}
+// The subject as the log keeps it: the subject of order_requested carries the client's free name (ASTR13).
+export const loggedSubject = (subject: string): string => withoutAddresses(subject).slice(0, 300);
 const reasonOf = (error: unknown) => {
-  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return `No answer from Resend within ${SEND_TIMEOUT_MS / 1000} s`;
-  return (error instanceof Error ? error.message : String(error)).slice(0, 1000) || "Unknown error";
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return SEND_TIMEOUT_ERROR;
+  return error instanceof Error ? loggedError(error.message) : SEND_FAILED;
 };
 
 // POST https://api.resend.com/emails with the API key; no SDK. fetchImpl is injected by tests.
@@ -339,9 +363,8 @@ export function resendTransport(apiKey: string, fetchImpl: typeof fetch = fetch,
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.ok) return;
-    let detail = "";
-    try { detail = String(((await response.json()) as { message?: unknown }).message ?? ""); } catch { /* no JSON body */ }
-    throw new Error(`Resend answered ${response.status}${detail ? `: ${detail}` : ""}`);
+    // The status only: Resend's own message often repeats the recipient (ASTR2).
+    throw new Error(`Resend answered ${response.status}`);
   };
 }
 

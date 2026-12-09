@@ -1,4 +1,4 @@
-// 0055: a tube excluded from the Atlas with a reason (a lab-only mark in the Admin), and a tube requested for Lipidomics.
+// 0055: a tube excluded from the Atlas with a reason (a lab-only mark in the Admin; since 0075 the Atlas reads it as a warning), and a tube requested for Lipidomics.
 // Synthetic data only.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { as, C, freshDb, id, U } from './helpers.js';
@@ -214,19 +214,28 @@ test('the exclusion is lab-only: lab staff read it, no member of the owning clie
   expect(grants).toEqual([{ privilege_type: 'SELECT' }]);
 });
 
-test('excluding and including again change nothing the Atlas reads: same rows, same revision, same visit', async () => {
+// 0075 (risk 5, decided 2026-12-08): the exclusion now reaches the Atlas as a warning, admin_exclusion, and moves the
+// revision; the rest of the row, the token and the visit stay as they were (db/admin/test/atlas_exclusion_audit_privacy.test.js).
+test('excluding and including again leave the visit and the rest of the Atlas row as they were; only admin_exclusion and the revision move', async () => {
   const tube = await atlasTube();
   const before = await registry();
   const visit = async () => { await as(db, null); return one('SELECT * FROM admin.visit WHERE id = $1', [tube.visit_id]); };
   const row = await visit();
+  const without = (answer) => answer.rows.map(({ admin_exclusion: _, ...rest }) => rest);
   await as(db, U.operator);
   await exclude(tube.visit_id, 'wrong_tube_or_label', 'Label of another draw');
-  expect(await registry()).toEqual(before);
+  const excluded = await registry();
+  expect(without(excluded)).toEqual(without(before));
+  expect(excluded.revision).toBeGreaterThan(before.revision);
+  // 0077 (ASTR1): the four-argument call, every Admin's before 0077, never shows its note to the Atlas.
+  expect(excluded.rows.find(item => item.token === tube.tube_token).admin_exclusion).toMatchObject({ reason: 'wrong_tube_or_label', note: null });
   expect(await visit()).toEqual(row);
   await as(db, U.operator);
   await include(tube.visit_id, 'Label checked again: right draw');
-  expect(await registry()).toEqual(before);
-  expect(before.rows.find(item => item.token === tube.tube_token)).toMatchObject({ state: 'expected', reason: null });
+  const included = await registry();
+  expect(included.rows).toEqual(before.rows);
+  expect(included.revision).toBeGreaterThan(excluded.revision);
+  expect(before.rows.find(item => item.token === tube.tube_token)).toMatchObject({ state: 'expected', reason: null, admin_exclusion: null });
 });
 
 test('the exclusion and the request are audited with their author', async () => {
@@ -298,7 +307,8 @@ test('the Lipidomics who and when are written by the database only, and the requ
 test('the functions are SECURITY DEFINER with a pinned search_path', async () => {
   const rows = (await db.query(`SELECT p.proname, p.prosecdef, p.proconfig FROM pg_proc p
      WHERE p.pronamespace = 'admin'::regnamespace AND p.proname IN ('set_visit_atlas_exclusion', 'request_visit_lipidomics') ORDER BY p.proname`)).rows;
-  expect(rows).toEqual(['request_visit_lipidomics', 'set_visit_atlas_exclusion'].map(proname =>
+  // 0077 (ASTR1): set_visit_atlas_exclusion has a four- and a five-argument form.
+  expect(rows).toEqual(['request_visit_lipidomics', 'set_visit_atlas_exclusion', 'set_visit_atlas_exclusion'].map(proname =>
     ({ proname, prosecdef: true, proconfig: ['search_path=pg_catalog, admin, pg_temp'] })));
 });
 

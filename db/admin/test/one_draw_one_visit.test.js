@@ -172,7 +172,7 @@ test('an archived visit is withdrawn for the Atlas, and the answer keeps its sha
   const shape = await registry();
   expect(Object.keys(shape).sort()).toEqual(['count', 'revision', 'rows']);
   const row = shape.rows.find(item => item.token === tube.tube_token);
-  expect(Object.keys(row).sort()).toEqual(['issue', 'label', 'reason', 'received_on', 'state', 'token']);
+  expect(Object.keys(row).sort()).toEqual(['admin_exclusion', 'issue', 'label', 'reason', 'received_on', 'state', 'token']);
   expect(row).toMatchObject({ state: 'expected', reason: null });
   await db.query("UPDATE admin.visit SET archived_at = now(), archived_reason = 'Synthetic archive' WHERE id = $1", [tube.visit_id]);
   const after = await registry();

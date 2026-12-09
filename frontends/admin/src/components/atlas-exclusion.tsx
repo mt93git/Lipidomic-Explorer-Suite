@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { saveAtlasExclusionAction, type ExclusionActionInput, type ExclusionState } from "@/app/(workspace)/patients/[pseudonym]/actions";
-import { currentExclusion, earlierExclusions, EXCLUSION_REASONS, exclusionProblem, exclusionReasonLabels, NOTE_MAX, type AtlasExclusion, type ExclusionReason } from "@/lib/atlas-exclusion";
+import { currentExclusion, earlierExclusions, EXCLUSION_REASONS, exclusionProblem, exclusionReasonLabels, NOTE_KEPT_IN_ADMIN, NOTE_MAX, type AtlasExclusion, type ExclusionReason } from "@/lib/atlas-exclusion";
 import { SAVE_NOT_CONFIRMED } from "@/lib/atlas-request";
 import { formatLabInstant } from "@/lib/lab-time";
 import styles from "./study.module.css";
@@ -25,8 +25,8 @@ type Step = "closed" | "note" | "confirm";
 
 const reasonLabel = (reason: ExclusionReason | null) => reason ? exclusionReasonLabels[reason] : "No reason recorded";
 
-// A tube's exclusion from the Atlas on the patient page (0055, U3): a mark in the Admin only (the token and what the
-// Atlas reads stay). "Exclude from the Atlas" asks for a reason and a note, then a second step to confirm; the tube then
+// A tube's exclusion from the Atlas on the patient page (0055, U3): the token stays, and since 0075 (bridge contract
+// v1.8) the Atlas reads the exclusion as a warning on that tube (admin_exclusion) and never excludes it by itself. "Exclude from the Atlas" asks for a reason and a note, then a second step to confirm; the tube then
 // shows the reason, the note, who and when, and "Include again" (a note, then confirm). Earlier marks are listed under it.
 // Focus follows each step (the first field, the question, the action after Cancel). Review fixes (2026-12-04): Confirm
 // sends once (a synchronous guard, as Receive a tube); an answer moves focus (to the result, or to the field after a
@@ -41,6 +41,8 @@ export function AtlasExclusionPanel({ client, patient, visit, heading, requested
   const [step, setStep] = useState<Step>("closed");
   const [reason, setReason] = useState<ExclusionReason | "">("");
   const [note, setNote] = useState("");
+  // 0077 (round 2, ASTR1): showing the note in the Atlas is an explicit choice, off until ticked.
+  const [noteForAtlas, setNoteForAtlas] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // One confirmation at a time: set before the call, so a second click in the same moment sends nothing.
@@ -68,10 +70,10 @@ export function AtlasExclusionPanel({ client, patient, visit, heading, requested
     setFocus(null);
   }, [focus]);
 
-  function open() { setStep("note"); setReason(""); setNote(""); setError(null); setSaid({ text: "", shown: false }); setFocus("field"); }
+  function open() { setStep("note"); setReason(""); setNote(""); setNoteForAtlas(false); setError(null); setSaid({ text: "", shown: false }); setFocus("field"); }
   function close() { setStep("closed"); setError(null); setFocus("action"); }
   function back() { setStep("note"); setFocus("field"); }
-  const input = (): ExclusionActionInput => ({ client, patient, visit, excluded: !excluded, reason: excluded ? null : reason || null, note });
+  const input = (): ExclusionActionInput => ({ client, patient, visit, excluded: !excluded, reason: excluded ? null : reason || null, note, noteForAtlas: !excluded && noteForAtlas });
 
   function next() {
     const problem = exclusionProblem(input());
@@ -102,7 +104,8 @@ export function AtlasExclusionPanel({ client, patient, visit, heading, requested
         return;
       }
       if (!answer.ok) { setError(answer.error); setStep("note"); reopen(); if (here) setFocus("field"); return; }
-      const saved: AtlasExclusion = { seq: answer.seq, excluded: answer.excluded, reason: answer.reason, note: answer.note, by: answer.by, at: answer.at };
+      const saved: AtlasExclusion = { seq: answer.seq, excluded: answer.excluded, reason: answer.reason, note: answer.note, by: answer.by, at: answer.at,
+        ...(typeof answer.noteForAtlas === "boolean" ? { noteForAtlas: answer.noteForAtlas } : {}) };
       setHistory(items => [...items, saved]);
       setStep("closed");
       if (here) setFocus("result");
@@ -127,6 +130,7 @@ export function AtlasExclusionPanel({ client, patient, visit, heading, requested
     {current && <div className={`notice${excluded ? " warning" : ""} ${styles.exclusionState}`}>
       <strong ref={result} tabIndex={-1}>{stateText(current)}</strong>
       <p>{current.note}</p>
+      {current.excluded && current.noteForAtlas === false && <p>{NOTE_KEPT_IN_ADMIN}</p>}
       <small>{who(current)}</small>
     </div>}
     {/* Always in the page (a live region announces what changes in it), as the comment's "Saved". */}
@@ -153,7 +157,11 @@ export function AtlasExclusionPanel({ client, patient, visit, heading, requested
         <label className="field-label" htmlFor={`${id}-note`}>Note</label>
         <textarea id={`${id}-note`} ref={excluded ? field : undefined} rows={2} maxLength={NOTE_MAX} value={note} aria-describedby={`${id}-hint`}
           onChange={event => { setNote(event.target.value); setError(null); }} />
-        <small id={`${id}-hint`}>At least 10 characters. No names or record numbers.</small>
+        <small id={`${id}-hint`}>At least 10 characters. No names, record numbers or email addresses.</small>
+        {!excluded && <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input type="checkbox" style={{ width: "auto" }} checked={noteForAtlas} onChange={event => { setNoteForAtlas(event.target.checked); setError(null); }} />
+          <span>Show this note in the Atlas</span>
+        </label>}
         <div className={styles.commentActions}>
           <button type="button" className="button" onClick={next}>Continue</button>
           <button type="button" className="button secondary" onClick={close}>Cancel</button>
@@ -162,7 +170,7 @@ export function AtlasExclusionPanel({ client, patient, visit, heading, requested
       {step === "confirm" && <div className={styles.exclusionForm} role="group" aria-label={`Confirm the ${excluded ? "inclusion" : "exclusion"} of ${heading}`}>
         <p ref={question} tabIndex={-1}>{excluded
           ? `Include ${heading} in the Atlas again?`
-          : `Exclude ${heading} from the Atlas? Reason: ${reasonLabel(reason || null)}. The token stays and the Atlas is not told.`}</p>
+          : `Exclude ${heading} from the Atlas? Reason: ${reasonLabel(reason || null)}. The token stays; the Atlas shows ${noteForAtlas ? "the reason and the note" : "the reason (the note stays in the Admin)"} as a warning on this tube and does not exclude it by itself.`}</p>
         {/* aria-disabled, not disabled, while saving: a disabled button would drop focus out of the panel. */}
         <div className={styles.commentActions}>
           <button type="button" className="button" aria-disabled={saving || undefined} onClick={() => { void submit(); }}>{excluded ? "Include again" : "Exclude"}</button>
