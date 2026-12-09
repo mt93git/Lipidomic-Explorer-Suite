@@ -18,6 +18,7 @@ import { requireWorkspace } from "@/lib/session";
 import { ActionForm } from "../action-form";
 import { releaseDatasetAction, signDatasetAction, supersedeDatasetAction, withdrawDatasetAction } from "../actions";
 import styles from "../release.module.css";
+import { publicReasonLabel } from "@/lib/qc-public-reason";
 
 export const metadata: Metadata = { title: "Release dataset" };
 type Params = { id: string };
@@ -63,7 +64,7 @@ function ExclusionList({ exclusions }: { exclusions: DatasetRecord["exclusions"]
     <p className="muted">Decisions recorded in QC review. They are not applied to the files: every sample&apos;s data is in this version.</p>
     <ul className={styles.signatures} aria-labelledby="exclusions-title">{exclusions.map(item => <li key={item.sampleCode}>
       <span className="check-status fail" aria-hidden="true">✕</span>
-      <span><strong className="mono">{item.sampleCode}</strong> · {item.reason}<small>{item.decidedBy ?? "Lab staff"} · {formatLabInstant(item.decidedAt)}</small></span>
+      <span><strong className="mono">{item.sampleCode}</strong> · {publicReasonLabel(item.publicReason)} <span className="muted">(the client sees this)</span> · {item.reason}<small>{item.decidedBy ?? "Lab staff"} · {formatLabInstant(item.decidedAt)}</small></span>
     </li>)}</ul>
   </>;
 }

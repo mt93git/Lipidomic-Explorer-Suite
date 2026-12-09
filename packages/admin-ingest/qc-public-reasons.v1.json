@@ -1,0 +1,12 @@
+{
+  "contract": "qc-public-reasons",
+  "version": 1,
+  "about": "The closed list of reasons a client may see for a sample the lab excluded at quality control (Admin exclusion.public_reason, Metadata qc_exclusion_reason). Codes are stored, labels are written into the workbook. Changing it is a new version: a migration, this file and every consumer tested against it (db/admin is_qc_public_reason, packages/admin-ingest, frontends/admin qc-public-reason.ts, frontends/nexo-api datasets.R, frontends/nexo prepareQc.ts).",
+  "reasons": [
+    { "code": "failed_qc", "label": "Failed quality control" },
+    { "code": "injection_failed", "label": "Injection failed" },
+    { "code": "haemolysed", "label": "Haemolysed sample" },
+    { "code": "insufficient_material", "label": "Insufficient material" },
+    { "code": "other", "label": "Other" }
+  ]
+}

@@ -76,15 +76,28 @@ async function rpc(token, fn, args) {
 // (admin.record_checked_workbook, EXECUTE to service_role only) for that order, version, digests and person. The run
 // records them the same way the server does (data/checked-workbook.ts), with the stack's service key, then builds with
 // the person's own token. A refusal to record fails the run here, not as a confusing build refusal later.
-async function recordChecked(user, args) {
-  const res = await fetch(`${rest}/rpc/record_checked_workbook`, {
+// 0081 (round-2 review ASTR15): as the server records it since 0080/0081, the attestation lists the samples the files
+// hold (here the order's live samples), the QC decisions written for them (their live exclusions, catalogue codes) and
+// the QC reasons catalogue contract (1). old: the call of an Admin server from before 0081 (no list, no contract).
+const orderQc = (order) => ({
+  samples: JSON.parse(sql(`select coalesce(jsonb_agg(id::text order by id::text), '[]'::jsonb) from admin.sample where order_id = '${order}' and archived_at is null`) || '[]'),
+  exclusions: JSON.parse(sql(`select coalesce(jsonb_agg(jsonb_build_object('sample_id', e.sample_id::text, 'reason', coalesce(e.public_reason, 'other')) order by e.sample_id::text), '[]'::jsonb)
+    from admin.exclusion e join admin.sample s on s.id = e.sample_id where s.order_id = '${order}' and s.archived_at is null and e.archived_at is null`) || '[]'),
+});
+async function recordCheckedCall(user, args, { old = false } = {}) {
+  const qc = old || !args.p_order_id ? null : orderQc(args.p_order_id);
+  return fetch(`${rest}/rpc/record_checked_workbook`, {
     method: 'POST',
     headers: { apikey: env.SERVICE_KEY, Authorization: `Bearer ${env.SERVICE_KEY}`, 'Content-Profile': 'admin', 'Accept-Profile': 'admin', 'Content-Type': 'application/json' },
     body: JSON.stringify({ p_user: user.id, p_order_id: args.p_order_id ?? null, p_study_id: null, p_version: args.p_expected_version,
       p_sha256: args.p_sha256, p_analysis_sha256: args.p_analysis_sha256, p_companion_sha256: args.p_companion_sha256,
       p_pseudonyms: args.pseudonyms ?? [], // 0059: the pseudonyms the files carry (none in this run's synthetic files)
-      p_result_file_id: args.p_result_file_id ?? null }), // 0073: the results file the files were built from (build_dataset's)
+      p_result_file_id: args.p_result_file_id ?? null, // 0073: the results file the files were built from (build_dataset's)
+      ...(old ? {} : { p_qc_exclusions: qc ? qc.exclusions : null, p_qc_samples: qc ? qc.samples : null, p_qc_contract: 1 }) }),
   });
+}
+async function recordChecked(user, args) {
+  const res = await recordCheckedCall(user, args);
   if (!res.ok) throw new Error(`record_checked_workbook: ${res.status} ${await res.text()}`);
 }
 const checkedBuild = async (token, user, args) => { await recordChecked(user, args); return rpc(token, 'build_dataset', args); };
@@ -94,7 +107,8 @@ const checkedBuild = async (token, user, args) => { await recordChecked(user, ar
 // the review with the stack's service key (the SHA-256 and checks it computed from those bytes, the batch shown), and the
 // person accepts it with their own token. An order this run created but did not register is set to Registered first,
 // as the database owner (setup only).
-async function acceptChecked(token, user, order, summary = { analytes: 3, checks: [] }) {
+// 0081 (ASTR5): the server pairs each injection with its sample at review (samplePairs; none in this run's synthetic TXT).
+async function acceptChecked(token, user, order, summary = { analytes: 3, checks: [], samplePairs: [] }) {
   if (!order?.id) return { ok: false, status: 0, body: 'no order' };
   sql(`update admin."order" set stage = 'registered' where id = '${order.id}' and stage in ('request', 'received');`);
   const bytes = Buffer.from(`Sample Name\tComponent Name\tArea\n${run}_${order.code}\tSynthetic lipid 1\t1000\n`);
@@ -280,6 +294,12 @@ const buildFor = (order, file, version, sha) => ({ p_order_id: order?.id, p_resu
   p_storage_path: `${clientA}/${order?.code}/datasets/${sha}/dataset-v1.xlsx`, p_sha256: sha, ...manifest });
 const directInsert = await api(operatorToken, 'dataset', { method: 'POST', body: JSON.stringify({ client_id: clientA, order_id: w2Order?.id, result_file_id: rf.body, version: 1, storage_path: `${run}/dataset.xlsx`, sha256: hex('b'),
   analysis_sha256: hex('9'), analysis_size_bytes: 1234, companion_sha256: hex('7'), companion_size_bytes: 99 }) });
+// 0081 (ASTR15): an older caller's attestation (no samples, no decisions, no contract) is refused with no exclusion
+// either, and nothing is built from it.
+const oldCaller = await recordCheckedCall(operator, buildFor(w2Order, rf.body, 1, hex('b')), { old: true });
+const oldCallerBuild = await rpc(operatorToken, 'build_dataset', buildFor(w2Order, rf.body, 1, hex('b')));
+check('0081 (ASTR15): an older caller\'s attestation without exclusions is refused too, and nothing is built from it',
+  oldCaller.status === 400 && !oldCallerBuild.ok, `${oldCaller.status} | ${oldCallerBuild.status} ${JSON.stringify(oldCallerBuild.body)?.slice(0, 120)}`);
 const dsBuilt = await checkedBuild(operatorToken, operator, buildFor(w2Order, rf.body, 1, hex('b')));
 const dataset = dsBuilt.ok ? { id: dsBuilt.body } : null;
 const contentSwap = await api(operatorToken, `dataset?id=eq.${dataset?.id}`, { method: 'PATCH', body: JSON.stringify({ storage_path: `${run}/elsewhere.xlsx`, analysis_sha256: hex('c') }) });
@@ -1490,7 +1510,14 @@ try {
     pgRefused(qcMarkByRequester) && qcMark.ok && qcMarked === 'qc_checked' && qcMarkTwice.body?.code === '55000',
     [qcMarkByRequester, qcMark, qcMarkTwice].map(show).join(' | '));
 
-  const qcBuilt = await checkedBuild(operatorToken, operator, buildFor(qcOrder, qcFile.body, 1, uniqueHex()));
+  // 0081 (ASTR15): an older caller (no samples, no decisions, no contract) is refused, with and without a live
+  // exclusion, and nothing is built from it; the current attestation lists the live exclusion and builds.
+  const qcBuildArgs = buildFor(qcOrder, qcFile.body, 1, uniqueHex());
+  const qcOldWith = await recordCheckedCall(operator, qcBuildArgs, { old: true });
+  const qcOldBuild = await rpc(operatorToken, 'build_dataset', qcBuildArgs);
+  check('0081 (ASTR15): an older caller\'s attestation is refused while an exclusion is live, and nothing is built from it',
+    qcOldWith.status === 400 && !qcOldBuild.ok && qcStage() === 'qc_checked', `${qcOldWith.status} | ${show(qcOldBuild)}`);
+  const qcBuilt = await checkedBuild(operatorToken, operator, qcBuildArgs);
   const qcKept = sql(`select (select count(*) from admin.sample where order_id = '${qcOrder?.id}' and archived_at is null) || ',' ||
     (select count(*) from admin.exclusion where sample_id = '${qcSample?.id}' and archived_at is null)`);
   const qcLate = await qcAdd(operatorToken, `${run} too late`);

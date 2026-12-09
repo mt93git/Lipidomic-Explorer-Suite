@@ -34,9 +34,9 @@ export const CLIENT_TABLES = {
 // visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's; 0056 patient and
 // visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
 // and dataset_privacy, likewise; 0067 sample_link_refusal, why the lab's link of a sample was refused; 0075
-// audit_redaction, the columns whose values the audit trail leaves out).
+// audit_redaction, the columns whose values the audit trail leaves out; 0080 exclusion, whose note is the lab's).
 export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
-  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal', 'result_review', 'audit_redaction',
+  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal', 'result_review', 'audit_redaction', 'exclusion',
   // 0078: behaviour datasets are lab-only rows; client members reach a signed version only through the Nexo lookups.
   'checked_behaviour_workbook', 'behaviour_dataset', 'behaviour_draw', 'behaviour_change', 'behaviour_signature', 'checked_behaviour_bytes'];
 
@@ -221,6 +221,10 @@ export async function seedAll(db) {
   [id(402), id(403), id(404), id(401), C.A, id(105), C.B, id(205)]);
   await q("INSERT INTO admin.injection(id, batch_version_id, seq, sample_type, sample_name, client_id, aliquot_id) VALUES ($1, $2, 1, 'Unknown', 'B2026-002_001_ORD002-S001', $3, $4)", [id(412), id(411), C.B, id(205)]);
   await q("INSERT INTO admin.result_file(id, batch_id, batch_version_id, sha256, storage_path, status) VALUES ($1, $2, $3, $4, 'results/b1.txt', 'parsed')", [id(405), id(400), id(401), 'a'.repeat(64)]);
+  // 0081 (ASTR5): the server's review pairs each injection with its sample (summary samplePairs), as a file reviewed now.
+  if ((await q("SELECT to_regprocedure('admin.sample_pairs_problem(uuid, jsonb, uuid)') IS NOT NULL AS present")).rows[0].present) {
+    await q(`UPDATE admin.result_file SET summary = coalesce(summary, '{}'::jsonb) || '{"samplePairs": []}'::jsonb WHERE id = $1`, [id(405)]);
+  }
 
   // Released dataset per client (with its analysis/companion manifest), signed by the two people the
   // default policy allows (a lab owner and a lab admin).
@@ -242,9 +246,11 @@ export async function seedAll(db) {
       // 0059 (Review 1): checked under the current identifier scan (a database stopped before 0059 has no such column).
       const scan = (await q("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'identifier_scan') AS present")).rows[0].present ? 1 : null;
       const scanned = scan ? ', identifier_scan' : '';
-      await q(`INSERT INTO admin.checked_workbook(id, client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for${scanned}) VALUES ($1, $2, $3, 1, $4, $5, $6, $7${scan ? ', 1' : ''})`,
+      // 0081 (round 2): written with the QC reasons catalogue (contract 1); the order's lists none (no sample in its files).
+      const round2 = (await q("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'qc_contract') AS present")).rows[0].present;
+      await q(`INSERT INTO admin.checked_workbook(id, client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for${scanned}${round2 ? ', qc_exclusions, qc_samples, qc_contract' : ''}) VALUES ($1, $2, $3, 1, $4, $5, $6, $7${scan ? ', 1' : ''}${round2 ? ", '[]', '[]', 1" : ''})`,
         [id(b + 25), c, id(b + 1), 'b'.repeat(64), '9'.repeat(64), '7'.repeat(64), U.operator]);
-      await q(`INSERT INTO admin.checked_workbook(id, client_id, study_id, version, sha256, checked_for${scanned}) VALUES ($1, $2, $3, 1, $4, $5${scan ? ', 1' : ''})`, [id(b + 26), c, id(b + 15), String(k + 2).repeat(64), U.operator]);
+      await q(`INSERT INTO admin.checked_workbook(id, client_id, study_id, version, sha256, checked_for${scanned}${round2 ? ', qc_contract' : ''}) VALUES ($1, $2, $3, 1, $4, $5${scan ? ', 1' : ''}${round2 ? ', 1' : ''})`, [id(b + 26), c, id(b + 15), String(k + 2).repeat(64), U.operator]);
       await q('INSERT INTO admin.dataset_privacy(id, client_id, dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 27), c, id(b + 9)]);
       await q('INSERT INTO admin.dataset_privacy(id, client_id, study_dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 28), c, id(b + 21)]);
     }
@@ -305,6 +311,15 @@ export async function seedAll(db) {
   }
 }
 
+// 0080: the order's live exclusions as the Admin server lists them in its attestation ({sample_id, reason}, catalogue
+// codes; an exclusion without one publishes "other"). Read as the migration owner; the caller restores its role.
+// 0081: held, the sample ids the workbook holds (only their exclusions are written and listed).
+export async function liveQc(db, order, held) {
+  return (await db.query(`SELECT e.sample_id::text AS sample_id, coalesce(e.public_reason, 'other') AS reason
+    FROM admin.exclusion e JOIN admin.sample s ON s.id = e.sample_id
+    WHERE s.order_id = $1 AND s.archived_at IS NULL AND e.archived_at IS NULL AND ($2::jsonb IS NULL OR $2::jsonb @> to_jsonb(e.sample_id::text))
+    ORDER BY e.sample_id::text`, [order, held ? JSON.stringify(held) : null])).rows;
+}
 // 0058: what the Admin server records with the service role after it built a workbook with pseudonyms and checked it,
 // before admin.build_dataset (order: its three digests) or admin.publish_study_dataset (study: one digest) accept it.
 // user: the lab writer it is for (default: the current JWT subject). Restores the current role and subject. A refusal
@@ -312,16 +327,28 @@ export async function seedAll(db) {
 // pseudonyms: the ones the workbook carries (0059: rechecked against the client's codes and terms; none by default).
 // resultFile (0073, ASTR6): the results file an order's workbook was built from; by default the order's live accepted one.
 // A database stopped before 0073 has the eight-argument form only.
-export async function recordChecked(db, { user = null, order = null, study = null, version, sha256, analysis = null, companion = null, pseudonyms = [], resultFile }) {
+// 0081 (round 2, ASTR4): an order's attestation also lists the samples its workbook holds (samples: by default the
+// order's live samples) and every attestation names the catalogue contract (contract: 1 by default; null for an older
+// caller); qc defaults to the live exclusions of those samples.
+export async function recordChecked(db, { user = null, order = null, study = null, version, sha256, analysis = null, companion = null, pseudonyms = [], resultFile, qc, samples, contract = 1 }) {
   const now = (await db.query("SELECT current_user AS role, current_setting('request.jwt.claim.sub', true) AS sub")).rows[0];
   await db.exec('RESET ROLE');
-  const withFile = (await db.query("SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'record_checked_workbook' AND pronamespace = 'admin'::regnamespace AND pronargs = 9) AS present")).rows[0].present;
+  const nargs = (await db.query("SELECT max(pronargs) AS n FROM pg_proc WHERE proname = 'record_checked_workbook' AND pronamespace = 'admin'::regnamespace")).rows[0].n;
+  const withFile = nargs >= 9, withQc = nargs >= 10, withRound2 = nargs >= 12;
   const file = resultFile !== undefined || !order || !withFile ? resultFile ?? null
     : (await db.query("SELECT id FROM admin.result_file WHERE order_id = $1 AND status = 'accepted' AND archived_at IS NULL", [order])).rows[0]?.id ?? null;
+  // 0080 (ASTR4): an order's attestation lists the live exclusions written into the workbook; by default the order's
+  // live ones at this moment, as the Admin server reads them (qc: a list of its own, or null for none).
+  const held = samples !== undefined || !order || !withRound2 ? samples ?? null
+    : (await db.query('SELECT coalesce(jsonb_agg(id::text ORDER BY id::text), \'[]\'::jsonb) AS s FROM admin.sample WHERE order_id = $1 AND archived_at IS NULL', [order])).rows[0].s;
+  const list = qc !== undefined || !order || !withQc ? qc ?? null : await liveQc(db, order, withRound2 ? held : undefined);
   await db.exec('SET ROLE service_role');
   try {
     const args = [user ?? (now.sub || null), order, study, version, sha256, analysis, companion, pseudonyms];
-    if (withFile) await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9)', [...args, file]);
+    if (withRound2) await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10::jsonb, $11::jsonb, $12::int)',
+      [...args, file, list === null ? null : JSON.stringify(list), held === null ? null : JSON.stringify(held), contract]);
+    else if (withQc) await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, $10::jsonb)', [...args, file, list === null ? null : JSON.stringify(list)]);
+    else if (withFile) await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9)', [...args, file]);
     else await db.query('SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[])', args);
   } catch { /* the build or publish refuses by itself */ }
   await db.exec('RESET ROLE');
@@ -353,10 +380,13 @@ export async function recordReview(db, { user = U.operator, order, batch, path, 
     const seen = (await db.query('SELECT admin.order_result_batches($1) AS b', [order])).rows[0].b ?? [];
     bid = seen.length === 1 ? seen[0] : null;
   }
+  // 0081 (ASTR5): the server pairs each injection with its sample at review (summary samplePairs); none by default.
+  const pairs = (await db.query("SELECT to_regprocedure('admin.sample_pairs_problem(uuid, jsonb, uuid)') IS NOT NULL AS present")).rows[0].present;
+  const body = pairs && summary && typeof summary === 'object' && !('samplePairs' in summary) ? { ...summary, samplePairs: [] } : summary;
   await db.exec('SET ROLE service_role');
   try {
     return (await db.query("SELECT admin.record_result_review($1, $2, $3, $4, $5, $6, '3.4.5', 'Global v1', $7::jsonb) AS id",
-      [user, order, bid, path, sha, fileName, JSON.stringify(summary)])).rows[0].id;
+      [user, order, bid, path, sha, fileName, JSON.stringify(body)])).rows[0].id;
   } finally { await as(db, user); }
 }
 // 0058: a dataset or study version written directly by a test (as the migration owner), marked as built with
@@ -378,8 +408,15 @@ export async function markPrivacy(db, { dataset = null, studyDataset = null, pse
       && (await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'identifier_scan') AS present")).rows[0].present) {
     // 0073/0074 (ASTR20): the attestation names the results file the version was built from, as a build records it.
     const withFile = (await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'result_file_id') AS present")).rows[0].present;
-    await db.query(`INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan${withFile ? ', result_file_id' : ''})
-      SELECT d.client_id, d.order_id, d.version, d.sha256, d.analysis_sha256, d.companion_sha256, $2, 1${withFile ? ', d.result_file_id' : ''} FROM admin.dataset d WHERE d.id = $1
+    // 0080 (ASTR4): and the order's live exclusions written into the workbook, as a build through Admin lists them.
+    const withQc = (await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'qc_exclusions') AS present")).rows[0].present;
+    const qc = withQc ? `, (SELECT coalesce(jsonb_agg(jsonb_build_object('sample_id', e.sample_id::text, 'reason', coalesce(e.public_reason, 'other'))), '[]'::jsonb)
+        FROM admin.exclusion e JOIN admin.sample s ON s.id = e.sample_id WHERE s.order_id = d.order_id AND s.archived_at IS NULL AND e.archived_at IS NULL)` : '';
+    // 0081 (ASTR4): the samples the workbook holds (the order's live ones) and the catalogue contract.
+    const withRound2 = (await db.query("SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'checked_workbook' AND column_name = 'qc_contract') AS present")).rows[0].present;
+    const round2 = withRound2 ? `, (SELECT coalesce(jsonb_agg(s.id::text), '[]'::jsonb) FROM admin.sample s WHERE s.order_id = d.order_id AND s.archived_at IS NULL), 1` : '';
+    await db.query(`INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan${withFile ? ', result_file_id' : ''}${withQc ? ', qc_exclusions' : ''}${withRound2 ? ', qc_samples, qc_contract' : ''})
+      SELECT d.client_id, d.order_id, d.version, d.sha256, d.analysis_sha256, d.companion_sha256, $2, 1${withFile ? ', d.result_file_id' : ''}${qc}${round2} FROM admin.dataset d WHERE d.id = $1
          AND d.analysis_sha256 IS NOT NULL AND d.companion_sha256 IS NOT NULL
          AND NOT EXISTS (SELECT 1 FROM admin.checked_workbook w WHERE w.order_id = d.order_id AND w.version = d.version AND w.sha256 = d.sha256 AND w.identifier_scan IS NOT NULL)`, [dataset, U.operator]);
   }

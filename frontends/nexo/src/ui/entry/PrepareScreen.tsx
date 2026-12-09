@@ -3,12 +3,13 @@ import { useEffect, useId, useState } from 'react';
 import { openDatasetSession, confirmDesign, AdminSignInRequired, adminSignInUrl, type DatasetSession, type DatasetSettings, type PreparationChoices } from '../../api';
 import { datasetPreview } from '../../api/datasetSession';
 import type { DatasetPreview } from '../../api/types';
-import { prepareState, setSample, setSamples, setValue, settingsBody, canConfirm, changeCount, sampleGroups } from '../datasetPrepare';
+import { prepareState, setSample, setSamples, setValue, settingsBody, canConfirm, changeCount, sampleGroups, type PrepareState } from '../datasetPrepare';
 import { deduceDesign, PATIENT_FIELD, initialFollowUp, patientFields, patientStats, coverage, undated, setDay, timepointOrder, settingsFollowUp, withVisitSamples, type SampleFields } from '../followUp';
 import { validateSavedDesign, type FollowUp } from '../../state/nexo';
 import { datasetStrings as d } from '../strings';
 import { prepareStrings as p } from './strings';
 import { relationshipLabel } from '../designLabels';
+import { qcExclusionsOf, qcStrings as qc, signersLine, withQcExclusions } from './prepareQc';
 import './entry.css';
 import './PrepareScreen.css';
 // Team's imputation seed (R/utils_preparation.R); the 422 does not ask it, so it is sent only when changed.
@@ -56,6 +57,21 @@ function histogram(preview: DatasetPreview) {
 /** A typed day: a whole or decimal number of days in ±100 years; blank is no day; anything else is refused (undefined). */
 const typedDay = (text: string): number | null | undefined => { const t = text.trim(); if (!t) return null; const n = Number(t); return Number.isFinite(n) && Math.abs(n) <= 36500 ? n : undefined; };
 
+/** What this Prepare confirmed (back from the check): its samples, then each setting of the form it sent. */
+function fromSaved(choices: PreparationChoices, saved: DatasetSettings): PrepareState {
+  let state = prepareState(choices);
+  if (Array.isArray(saved.samples)) state = setSamples(state, saved.samples as string[]);
+  for (const field of state.fields) {
+    const value = (saved as Record<string, unknown>)[field.name];
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') state = setValue(state, field.name, value);
+  }
+  return state;
+}
+const savedSeed = (saved: DatasetSettings | undefined) => {
+  const value = (saved as Record<string, unknown> | undefined)?.imputationSeed;
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? String(value) : teamSeed;
+};
+
 /** Scene 3 · Prepare the data (nexo-entry-build.md C6): the 422's samples by group and Team's settings with Team's defaults, the
  *  live preview (C3; without it the settings alone, never blocking), and "Prepare and check", which opens the prepared session,
  *  confirms the study design when both answers are given, and hands the session on (the third argument; the contract names two).
@@ -66,7 +82,11 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
   onPrepared: (settings: DatasetSettings, sessionId: string, session: DatasetSession) => void; onCancel: () => void;
 }) {
   const id = useId();
-  const [state, setState] = useState(() => prepareState(choices)), [seed, setSeed] = useState(teamSeed);
+  // W4c: the lab's QC exclusions start unticked (the person may tick them again); Reset comes back to them. Review ASTR11:
+  // back from the check, the samples this Prepare confirmed (saved.samples) are ticked again, not the lab's choice.
+  const excluded = qcExclusionsOf(choices), initial = () => withQcExclusions(prepareState(choices), excluded);
+  // Round-2 review ASTR19: and the preparation values and seed it confirmed; Team's defaults come back only with Reset.
+  const [state, setState] = useState(() => saved ? fromSaved(choices, saved) : initial()), [seed, setSeed] = useState(() => savedSeed(saved));
   const savedDesign = validateSavedDesign(saved?.design), fields: SampleFields = choices.sampleFields ?? {};
   const [unit, setUnit] = useState(savedDesign?.unit ?? ''), [chosenRelationship, setRelationship] = useState<string | undefined>(savedDesign?.type);
   // The follow-up over every sample of the dataset (coverage counts the ticked ones); null without two time points.
@@ -94,7 +114,10 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
   const settings = (): DatasetSettings => ({ ...settingsBody(state), ...(seedChanged && { imputationSeed: Number(seed) }) });
   const changes = changeCount(state) + (seedChanged ? 1 : 0);
   const moreChanges = ['dropNonDetected', 'imputeZerosPerFile', 'imputeRemainingNAtoZero'].filter(name => state.fields.some(f => f.name === name && state.values[name] !== f.default)).length + (seedChanged ? 1 : 0);
-  const reset = () => { setState(prepareState(choices)); setSeed(teamSeed); };
+  const reset = () => { setState(initial()); setSeed(teamSeed); };
+  // ASTR11: Reset shows whenever the form is not where it starts (the lab's QC choice and Team's defaults), even when the
+  // count is 0 (the excluded sample ticked again: Team's default, not the lab's).
+  const start = initial(), differs = seedChanged || state.selected.join('\u0000') !== start.selected.join('\u0000') || state.fields.some(f => state.values[f.name] !== start.values[f.name]);
   async function prepare() {
     if (!canConfirm(state)) return;
     const body = settings();
@@ -122,7 +145,7 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
       <button key={choice} type="button" aria-pressed={value(name) === choice} onClick={() => setState(prev => setValue(prev, name, choice))}>{words[choice] ?? choice}</button>)}</div>;
   };
   const check = (name: keyof typeof p & string) => has(name) && <label className="ck" key={name}><input type="checkbox" checked={!!value(name)} onChange={e => setState(prev => setValue(prev, name, e.target.checked))}/><span>{p[name] as string}</span></label>;
-  const changed = (className: string) => <p className={className}>{changes ? <>{p.changes(changes)}<button type="button" className="link" onClick={reset}>{p.reset}</button></> : p.defaults}</p>;
+  const changed = (className: string) => <p className={className}>{changes ? p.changes(changes) : p.defaults}{differs && <button type="button" className="link" onClick={reset}>{p.reset}</button>}</p>;
   // Confirming the follow-up sets the relationship to paired (undo puts back the one before); choosing independent undoes it.
   const confirmFollowUp = (on: boolean) => { setFollowConfirmed(on); if (on) { setBefore(relationship); setRelationship('paired'); } else setRelationship(before); };
   const chooseRelationship = (value: string) => { setRelationship(value); if (value !== 'paired') setFollowConfirmed(false); };
@@ -145,20 +168,23 @@ export function PrepareScreen({ dataset, choices, saved, onPrepared, onCancel }:
     ...cover ? [[p.factFollowUp, followConfirmed ? p.coverage(cover.patients, cover.timepoints, cover.missing) : p.followUpNotSet] as [string, string]] : []
   ];
   const name = dataset.orderCode && dataset.version !== undefined ? d.projectTitle(dataset.orderCode, dataset.version) : null;
+  const signed = signersLine(choices.signers), qcNote = (sample: string) => `${id}-qc-${state.samples.indexOf(sample)}`;
   return <div className="entry entry-step">
     <div className="prep">
       <section className="sheet form" aria-labelledby={`${id}-title`}>
         <button type="button" className="crumb" onClick={onCancel}><Icon name="left"/>{p.start}</button>
         <h1 id={`${id}-title`}>{name ? p.title(name) : p.untitled}</h1>
+        {signed && <p className="signers">{signed}</p>}
         <p className="lede">{p.lede(preview?.total ?? null, state.samples.length)}</p>
         <form id={`${id}-form`} noValidate onSubmit={e => { e.preventDefault(); if (!busy) return prepare(); }}>
           <fieldset disabled={busy}>
             <div className="frow" role="group" aria-labelledby={`${id}-samples`}><div><h2 id={`${id}-samples`}>{p.samples}</h2><p>{p.samplesHelp}</p></div><div className="ctl">
               {groups.map(([group, names], i) => <div className="grp" role="group" aria-label={group} key={group}><b><i className="dot" style={{ background: groupColour(i) }}/>{group}</b>
-                <div className="chips">{names.map(sample => <label className="chipck" key={sample}><input type="checkbox" checked={ticked(sample)} onChange={e => setState(prev => setSample(prev, sample, e.target.checked))}/>{sample}</label>)}</div></div>)}
+                <div className="chips">{names.map(sample => <label className={excluded.has(sample) ? 'chipck qcx' : 'chipck'} key={sample} title={excluded.has(sample) ? qc.note(sample, excluded.get(sample)!) : undefined}><input type="checkbox" checked={ticked(sample)} aria-describedby={excluded.has(sample) ? qcNote(sample) : undefined} onChange={e => setState(prev => setSample(prev, sample, e.target.checked))}/>{sample}</label>)}</div></div>)}
               <div className="sampletools"><span aria-live="polite">{p.selected(state.selected.length, state.samples.length)}</span>
                 <button type="button" className="link" onClick={() => setState(prev => setSamples(prev, prev.samples))}>{p.selectAll}</button>
                 <button type="button" className="link" onClick={() => setState(prev => setSamples(prev, []))}>{p.clear}</button></div>
+              {excluded.size > 0 && <ul className="qcnotes" aria-label={qc.notesLabel}>{[...excluded].map(([sample, why]) => <li key={sample} id={qcNote(sample)}>{qc.note(sample, why)}</li>)}</ul>}
               {!state.selected.length && <p className="err" role="alert"><span>{p.noSamples}</span></p>}
             </div></div>
             {has('minDetectionPct') && <div className="frow" role="group" aria-labelledby={`${id}-detection`}><div><h2 id={`${id}-detection`}>{p.detection}</h2><p>{p.detectionHelp}</p></div><div className="ctl">

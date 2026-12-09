@@ -31,8 +31,8 @@ const xlsx = await buildDatasetV1(classified, {
     datasetVersion: '1',
     sciexOsVersion: 'provided by operator',
     processingMethod: 'provided by operator',
-    signatures: [],              // supplied audit data; no signing performed here
   },
+  qcExclusions: [],              // optional: the lab's QC decisions ({ sampleName, reason }; reason is a code of the closed catalogue, qc-public-reasons.v1.json), written in Metadata as its label
 }); // Node Buffer; the caller decides where to save it
 ```
 
@@ -78,10 +78,10 @@ threshold is an exported constant, not a calibrated scientific acceptance limit.
 | Sheet (in order) | Contents |
 | --- | --- |
 | Abundance | `Lipid`, then Unknown sample columns; numeric values or empty cells |
-| Metadata | Exactly `FullName, Group1Term, Group2Term, ReplicateTerm, PatientTerm, TimePointTerm` |
+| Metadata | `FullName, Group1Term, Group2Term, ReplicateTerm, PatientTerm, TimePointTerm`; with `qcExclusions`, then `qc_excluded` (TRUE/FALSE) and `qc_exclusion_reason` (empty when not excluded) |
 | Internal_Standards | IS rows, same sample columns as Abundance |
 | QC_Injections | `Lipid`, then original Blank/QC headers; retained lipid and IS rows |
-| Provenance | `Key, Value` rows; format 1, version, SHA-256, OS/method, raw peak area, filters, exclusions, signatures, header mapping, QC types |
+| Provenance | `Key, Value` rows; format 1, version, SHA-256, OS/method, raw peak area, filters, dropped_rows (lipid rows dropped by the drop list), header mapping, QC types |
 
 Metadata input is an array keyed by `sampleName`, with `FullName` and optional
 other metadata fields (strings/numbers/null). Rows are aligned to sample order.
@@ -91,8 +91,13 @@ original names even when metadata is supplied. Metadata's FullName column always
 matches exported sample headers. Without metadata, other metadata cells are empty.
 Blank/QC headers are never renamed. Lipid names, zeros, and doubles stay unchanged;
 null cells are empty, never zero. The SHA-256 hashes the exact UTF-8 source text,
-not normalized text. Missing optional provenance fields say `not provided`;
-signatures default to `[]`. The builder does not enforce review/signature policy.
+not normalized text. Missing optional provenance fields say `not provided`.
+The builder records no signatures and does not enforce review/signature policy
+(Admin keeps signatures; Nexo reads them from Admin). `qcExclusions` records the
+lab's decisions only: every sample stays in Abundance, values untouched; a sample
+not in the export, a duplicate or a reason that is not a code of the catalogue
+(`qc-public-reasons.v1.json`, version 1: failed_qc, injection_failed, haemolysed,
+insufficient_material, other) fails. The cell carries the code's label, never other text.
 
 Only synthetic data is checked in: five injections and 40 analytes, including six
 IS rows across all kit categories, one exact drop row, empty/N/A cells, and zero.

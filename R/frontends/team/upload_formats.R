@@ -157,6 +157,26 @@ team_upload_delimited_to_csv <- function(path, filename, out, numbers = FALSE) {
   list(path = out, delimiter = team_upload_delimiter_names[[chosen$delimiter]], columns = chosen$cells)
 }
 
+# W4c review ASTR8/ASTR9: an Admin dataset workbook's Metadata carries the lab's QC decisions after the six columns
+# (qc_excluded, qc_exclusion_reason). They are never sample labels: kept out of the label table, its id column and the
+# design mappings. qc: both columns (aligned with meta's rows) when the table has both, else NULL.
+team_qc_metadata_columns <- c("qc_excluded", "qc_exclusion_reason")
+# Round-2 review ASTR9: an Admin dataset workbook's Metadata starts with the six dataset v1 columns; the two columns right
+# after them are the QC pair by position, whatever they were renamed to (a renamed reason must never become a label).
+# Half a pair there is refused. Another table keeps the rule by name (both columns kept as the pair, one alone dropped).
+team_dataset_metadata_columns <- c("FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm")
+team_split_qc_columns <- function(meta) {
+  columns <- names(meta)
+  if (length(columns) > 6L && identical(columns[1:6], team_dataset_metadata_columns)) {
+    if (length(columns) < 8L) stop("This Metadata sheet of an Admin dataset workbook has only one of its two QC columns ",
+      "(qc_excluded, qc_exclusion_reason) after the six dataset columns. Load the workbook as the Admin released it.", call. = FALSE)
+    qc <- meta[7:8]; names(qc) <- team_qc_metadata_columns
+    return(list(meta = meta[-(7:8)], qc = qc))
+  }
+  both <- all(team_qc_metadata_columns %in% columns)
+  list(meta = meta[setdiff(columns, team_qc_metadata_columns)], qc = if (both) meta[team_qc_metadata_columns] else NULL)
+}
+
 # Sample metadata (Team module): .txt/.tsv are converted to .csv and then read by the
 # existing metadata reader, unchanged.
 team_read_sample_metadata_file <- function(path, filename) {

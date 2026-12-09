@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
-import { buildDatasetV1, classify, parseSciexTxt, type SampleMetadata } from "@lipidomic/admin-ingest";
+import { buildDatasetV1, classify, parseSciexTxt, type QcExclusion, type SampleMetadata } from "@lipidomic/admin-ingest";
 import type { HeaderMode, SampleCodeRecord } from "./release";
 
 // The server-side build step. From the accepted SCIEX OS results TXT, @lipidomic/admin-ingest builds the
@@ -21,6 +21,9 @@ export type BuildInput = {
   sourceSha256?: string;
   // The sample code each matched injection was paired with (matchSamples), written as Provenance sample_codes.
   sampleCodes?: SampleCodeRecord[];
+  // W4c: the lab's QC exclusions in force for this version (0027), by injection name; written as Metadata qc_excluded /
+  // qc_exclusion_reason. Decisions only: no sample's data is dropped or altered.
+  qcExclusions?: QcExclusion[];
 };
 export type BuildCounts = { samples: number; lipids: number; internalStandards: number; qcInjections: number; dropped: number };
 export type BuildOutput = { full: BuiltFile; analysis: BuiltFile; companion: BuiltFile; counts: BuildCounts; sampleNames: string[] };
@@ -72,7 +75,7 @@ export async function buildDatasetFiles(input: BuildInput): Promise<BuildOutput>
     ...(input.processingMethod ? { processingMethod: input.processingMethod } : {}),
     ...(input.sampleCodes ? { extra: [["sample_codes", JSON.stringify(input.sampleCodes)] as const] } : {}),
   };
-  const full = await buildDatasetV1(classified, { headerMode: input.headerMode, metadata: input.metadata, provenance });
+  const full = await buildDatasetV1(classified, { headerMode: input.headerMode, metadata: input.metadata, provenance, ...(input.qcExclusions && { qcExclusions: input.qcExclusions }) });
   const { analysis, companion } = await splitDatasetV1(full);
   return {
     full: file(full, DATASET_SHEETS), analysis: file(analysis, ANALYSIS_SHEETS), companion: file(companion, COMPANION_SHEETS),

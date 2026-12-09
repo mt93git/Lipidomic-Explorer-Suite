@@ -4,6 +4,17 @@ source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("js
 # selection, Prepare) with explicit settings; nothing here computes or defaults science.
 api_dataset_sheets <- c("Abundance", "Metadata", "Internal_Standards", "QC_Injections", "Provenance")
 api_dataset_metadata_columns <- c("FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm")
+# W4c: the lab's QC decisions (Admin 0027), after the six in a version built since; never handed to Team (not a design column).
+api_dataset_qc_columns <- c("qc_excluded", "qc_exclusion_reason")
+# W4c review ASTR1: the reasons the client may see, the closed list of Admin 0080 (frontends/admin src/lib/qc-public-reason.ts);
+# the lab's own note never reaches the workbook.
+api_dataset_qc_reasons <- c("Failed quality control", "Injection failed", "Haemolysed sample", "Insufficient material", "Other")
+# ASTR10: each sample's flag is TRUE or FALSE; TRUE carries a reason of the list, FALSE none. The samples that break it.
+api_dataset_qc_bad <- function(ids, flags, reasons) {
+  flag <- toupper(trimws(as.character(flags))); flag[is.na(flag)] <- ""
+  reason <- trimws(as.character(reasons)); reason[is.na(reason)] <- ""
+  ids[!((flag == "TRUE" & reason %in% api_dataset_qc_reasons) | (flag == "FALSE" & !nzchar(reason)))]
+}
 # Fixed by the format (docs/01_input_data_specification.md); Team's import module asks for this mapping.
 api_dataset_mappings <- c(Group1 = "Group1Term", Group2 = "Group2Term", Replicate = "ReplicateTerm",
   PatientNumber = "PatientTerm", TimePoint = "TimePointTerm")
@@ -46,9 +57,9 @@ api_dataset_read <- function(path, name = basename(path)) {
     api_dataset_fail("dataset_invalid", "Abundance sample columns must have unique, nonempty headers.")
   meta <- as.data.frame(readxl::read_excel(path, sheet = "Metadata", col_types = "text", .name_repair = "minimal"),
     stringsAsFactors = FALSE)
-  if (!identical(names(meta), api_dataset_metadata_columns))
+  if (!identical(names(meta), api_dataset_metadata_columns) && !identical(names(meta), c(api_dataset_metadata_columns, api_dataset_qc_columns)))
     api_dataset_fail("dataset_invalid", paste("The Metadata sheet must have exactly the columns",
-      paste(api_dataset_metadata_columns, collapse = ", "), "."))
+      paste(api_dataset_metadata_columns, collapse = ", "), "(then optionally qc_excluded, qc_exclusion_reason)."))
   if (!nrow(meta))
     api_dataset_fail("metadata_required", paste("This dataset has no sample metadata. Team would ask",
       "for sample labels interactively; open it in Team, or release it with a Metadata sheet."))
@@ -57,6 +68,16 @@ api_dataset_read <- function(path, name = basename(path)) {
     api_dataset_fail("dataset_invalid", "Metadata FullName must list each Abundance sample column exactly once.",
       missingInMetadata = I(setdiff(ids, meta$FullName)), extraInMetadata = I(setdiff(meta$FullName, ids)))
   meta <- meta[match(ids, meta$FullName), , drop = FALSE]; rownames(meta) <- NULL
+  # W4c: the excluded samples with the lab's reason, by sample; the columns themselves stay out of Team's snapshot.
+  # Review ASTR10: a flag other than TRUE/FALSE, TRUE without a reason of the list or FALSE with one is invalid.
+  if ("qc_excluded" %in% names(meta)) {
+    bad <- api_dataset_qc_bad(ids, meta$qc_excluded, meta$qc_exclusion_reason)
+    if (length(bad)) api_dataset_fail("dataset_invalid", paste("Metadata qc_excluded must be TRUE or FALSE for every sample:",
+      "TRUE with a reason from the list (", paste(api_dataset_qc_reasons, collapse = ", "), "), FALSE without one."), samples = I(bad))
+  }
+  excluded <- if ("qc_excluded" %in% names(meta)) toupper(trimws(meta$qc_excluded)) == "TRUE" else rep(FALSE, length(ids))
+  qc <- lapply(which(excluded), function(i) list(sample = ids[[i]], reason = trimws(meta$qc_exclusion_reason[[i]])))
+  meta <- meta[api_dataset_metadata_columns]
   mappings <- character()
   for (field in names(api_dataset_mappings)) {
     column <- api_dataset_mappings[[field]]; blank <- api_dataset_blank(meta[[column]])
@@ -72,7 +93,7 @@ api_dataset_read <- function(path, name = basename(path)) {
   for (sheet in setdiff(names(wb), "Abundance")) openxlsx::removeWorksheet(wb, sheet)
   openxlsx::saveWorkbook(wb, abundance, overwrite = TRUE)
   list(name = name, sha256 = digest::digest(file = path, algo = "sha256"), samples = ids, abundance = abundance,
-    snapshot = list(data = meta, mappings = mappings, id_column = "FullName"))
+    snapshot = list(data = meta, mappings = mappings, id_column = "FullName"), qc = qc)
 }
 
 # The explicit choices, or a typed 422 listing the missing ones; invalid values get Team's message.
@@ -95,9 +116,10 @@ api_dataset_choices <- function(dataset, settings) {
     fields <- setdiff(names(dataset$snapshot$mappings), "Group1")
     if (length(fields)) groups$sampleFields <- stats::setNames(lapply(fields, function(f)
       as.list(stats::setNames(as.character(dataset$snapshot$data[[dataset$snapshot$mappings[[f]]]]), dataset$samples))), fields)
+    # W4c: the lab's QC exclusions (Prepare starts those samples unticked, with the reason shown); [] when none.
     do.call(api_dataset_fail, c(list("preparation_choices_required", paste("Team asks for these preparation choices:",
       paste(vapply(missing, `[[`, character(1), "name"), collapse = ", ")),
-      missing = missing, availableSamples = I(dataset$samples)), groups))
+      missing = missing, availableSamples = I(dataset$samples), qcExclusions = dataset$qc %||% list()), groups))
   }
   samples <- settings$samples
   if (is.list(samples)) samples <- unlist(samples, use.names = FALSE)
@@ -483,6 +505,26 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ca
   provenance
 }
 
+# W4c: who signed this version, for Prepare's header (the 422 only): Admin 0079 admin.nexo_dataset_signers with the
+# person's own token (the same access rule as the dataset row), camelCase; list() when unsigned. An answer Admin cannot
+# give, or a malformed one, leaves the signers out (NULL) rather than claiming an unsigned version; the choices still answer.
+api_dataset_signers <- function(id, authorization) tryCatch({
+  config <- Sys.getenv(c("LIPIDOMIC_ADMIN_SUPABASE_URL", "LIPIDOMIC_ADMIN_ANON_KEY"))
+  if (any(!nzchar(trimws(config))) || is.null(authorization)) return(NULL)
+  headers <- c(apikey = config[[2L]], Authorization = authorization, `Content-Profile` = "admin",
+    `Accept-Profile` = "admin", `Content-Type` = "application/json")
+  fetch <- getOption("lipidomic.admin.http_fetcher", api_dataset_admin_http)
+  response <- fetch("POST", paste0(sub("/+$", "", config[[1L]]), "/rest/v1/rpc/nexo_dataset_signers"), headers,
+    jsonlite::toJSON(list(p_dataset_id = id), auto_unbox = TRUE))
+  if (!is.list(response) || !identical(as.integer(response$status), 200L) || !is.raw(response$body) ||
+      length(response$body) > 64 * 1024) return(NULL)
+  rows <- jsonlite::fromJSON(rawToChar(response$body), simplifyVector = FALSE)
+  text <- function(x) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)
+  if (!is.list(rows) || !all(vapply(rows, function(r) is.list(r) && text(r$display_name) &&
+      text(r$role) && r$role %in% c("prepared", "reviewed", "approved") && text(r$signed_at), logical(1)))) NULL
+  else lapply(rows, function(r) list(displayName = r$display_name, role = r$role, signedAt = r$signed_at))
+}, error = function(e) NULL)
+
 # Who calls a checkpoint route (docs/integration/nexo-store-scope.md). NULL while LIPIDOMIC_ADMIN_REQUIRE_USER is not
 # "1": the shared workspace, as before. On, list(staff, clients) from admin.nexo_caller() with the user's token; no rows
 # is a caller without any scope. Answers are kept 60 s in memory, keyed by a digest: the token itself is never kept.
@@ -595,7 +637,11 @@ api_dataset_route <- function(req, res) {
   }, api_dataset_choices = function(e) {
     res$status <- 422L
     # A released dataset's 422 names it (Prepare's title), from the row just read; an upload has no order code.
-    if (is.list(admin) && !api_upload_id(admin$adminDatasetId)) c(e$payload, admin[c("orderCode", "version")]) else e$payload
+    if (!is.list(admin) || api_upload_id(admin$adminDatasetId)) return(e$payload)
+    named <- admin[c("orderCode", "version")]
+    # W4c: and, opened by a person, its signers (Prepare's header) when Admin answers them.
+    if (!is.null(admin$openedBy)) named$signers <- api_dataset_signers(admin$adminDatasetId, api_admin_authorization(req))
+    c(e$payload, named)
   })
   # A behaviour open read by a background reader (behaviour_job.R) answers later, with the same handling at every step.
   pending <- function(out) {

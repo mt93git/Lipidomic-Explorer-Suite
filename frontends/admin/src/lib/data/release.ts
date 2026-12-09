@@ -6,7 +6,7 @@ import { demoClients, demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import { stages } from "../models";
 import {
-  clientNexoLink, datasetPaths, defaultPolicy, describeHeaders, isLabStaff, matchSamples, ownSamplesProblem,
+  clientNexoLink, datasetPaths, defaultPolicy, describeHeaders, isLabStaff, matchSamples, ownSamplesProblem, pinnedPairs,
   type DatasetStatus, type LabPerson, type LabRole, type ReleasePolicy, type RegistryEntry, type SampleMatch, type SignerRole,
 } from "../release";
 import { ANALYSIS_SHEETS, COMPANION_SHEETS, DATASET_SHEETS, buildDatasetFiles, digest, sourceTextOf, unknownSampleNames, type BuiltFile } from "../release-build";
@@ -27,6 +27,9 @@ import { notify, requesterOf } from "./notifications";
 import { assignLivePseudonyms, demoClientPseudonyms, visitPatients } from "./pseudonyms";
 import { recordCheckedWorkbook } from "./checked-workbook";
 import { identifierHits, identifierProblem } from "../identifier-check";
+import { storedWorkbookQcProblem } from "../qc-exclusion-reason";
+import { isQcPublicReason, publicReasonOf } from "../qc-public-reason";
+import type { QcExclusion } from "@lipidomic/admin-ingest";
 import { demoStudyState, readPaged } from "./study-intake";
 import { waitingForSignature, type SignatureWaiting } from "../staff-home";
 
@@ -128,8 +131,8 @@ async function demoWrite<T>(action: (state: DemoState, actor: LabPerson) => { st
 type DbError = { code?: string; message: string };
 type OrderRow = { id: string; code: string; title: string | null; stage: string; client_id: string };
 type ClientRow = { id: string; name: string };
-type ResultFileRow = { id: string; order_id: string; status: string; sha256: string; storage_path: string; sciex_os_version: string | null; processing_method: string | null; accepted_at: string | null; archived_at?: string | null };
-type SampleRow = { sample_code: string; full_name: string; group1_term: string | null; group2_term: string | null; replicate_term: string | null; patient_term: string | null; time_point_term: string | null; visit_id?: string | null };
+type ResultFileRow = { id: string; order_id: string; status: string; sha256: string; storage_path: string; sciex_os_version: string | null; processing_method: string | null; accepted_at: string | null; archived_at?: string | null; summary?: unknown };
+type SampleRow = { id?: string; sample_code: string; full_name: string; group1_term: string | null; group2_term: string | null; replicate_term: string | null; patient_term: string | null; time_point_term: string | null; visit_id?: string | null };
 type DatasetRow = {
   id: string; order_id: string; client_id: string; result_file_id: string | null; version: number; status: DatasetStatus; storage_path: string; sha256: string;
   analysis_sha256: string | null; analysis_size_bytes: number | string | null; companion_sha256: string | null; companion_size_bytes: number | string | null;
@@ -137,7 +140,7 @@ type DatasetRow = {
   sample_count?: number | null; lipid_count?: number | null;
 };
 type SignatureRow = { id: string; dataset_id: string; user_id: string; role: SignerRole; signed_at: string };
-type ExclusionRow = { id: string; sample_id: string; reason: string; decided_by: string | null; created_at: string; archived_at: string | null; archived_reason: string | null;
+type ExclusionRow = { id: string; sample_id: string; reason: string; public_reason?: string | null; decided_by: string | null; created_at: string; archived_at: string | null; archived_reason: string | null;
   sample: { order_id: string; sample_code: string } | { order_id: string; sample_code: string }[] | null };
 type StaffRow = { user_id: string; display_name: string | null; role: LabRole };
 type PolicyRow = { eligible_signers: string[] | null; required_signatures: number; set_by: string | null; created_at: string };
@@ -145,7 +148,7 @@ const orderSelect = "id, code, title, stage, client_id";
 const datasetSelect = "id, order_id, client_id, result_file_id, version, status, storage_path, sha256, analysis_sha256, analysis_size_bytes, companion_sha256, companion_size_bytes, project_id, companion_path, released_at, archived_at, archived_reason, created_at, sample_count, lipid_count";
 const BUILD_STAGES = ["processed", "qc_checked", "excel_built", "released"];
 const BUILD_ATTEMPTS = 3;
-class StaleVersion extends Error {} // build_dataset's PT409: another build took the version; build again
+class StaleVersion extends Error {} // build_dataset's PT409: another build took the version, or (0080) the QC exclusions changed; build again
 
 async function client() {
   const supabase = await createAdminClient();
@@ -199,7 +202,7 @@ async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["sc
     // 0059 (Review 9): the note column is not readable with the API role; lab staff read notes below.
     pagedIn<SignatureRow>(ids, chunk => db.from("signature").select("id, dataset_id, user_id, role, signed_at").in("dataset_id", chunk).is("archived_at", null).order("signed_at").order("id")),
     // The QC review's decisions on these clients' samples (withdrawn ones too: what was in force at each build counts).
-    pagedIn<ExclusionRow>(unique(rows.map(row => row.client_id)), chunk => db.from("exclusion").select("id, sample_id, reason, decided_by, created_at, archived_at, archived_reason, sample:sample(order_id, sample_code)").in("client_id", chunk).order("id")),
+    pagedIn<ExclusionRow>(unique(rows.map(row => row.client_id)), chunk => db.from("exclusion").select("id, sample_id, reason, public_reason, decided_by, created_at, archived_at, archived_reason, sample:sample(order_id, sample_code)").in("client_id", chunk).order("id")),
   ]);
   const builders = new Map<string, string>();
   try {
@@ -218,7 +221,7 @@ async function liveRecords(db: ReturnType<Awaited<ReturnType<typeof client>>["sc
     const sample = Array.isArray(item.sample) ? item.sample[0] : item.sample;
     if (!sample) return [];
     const decided: Exclusion & { orderId: string } = {
-      id: item.id, orderId: sample.order_id, sampleId: item.sample_id, sampleCode: sample.sample_code, reason: item.reason, decidedAt: item.created_at,
+      id: item.id, orderId: sample.order_id, sampleId: item.sample_id, sampleCode: sample.sample_code, reason: item.reason, publicReason: isQcPublicReason(item.public_reason) ? item.public_reason : null, decidedAt: item.created_at,
       decidedBy: item.decided_by ? people.find(person => person.userId === item.decided_by)?.name ?? shortId(item.decided_by) : null,
       withdrawnAt: item.archived_at, withdrawnReason: item.archived_reason,
     };
@@ -367,12 +370,12 @@ export async function listReleaseOrders(): Promise<ReleaseOrder[]> {
 
 // The registry with each held sample's PatientTerm replaced by its person's client pseudonym (lib/pseudonym.ts): asks
 // assign for the people of the samples the export holds. A refusal of ours is the build's refusal.
-async function pseudonymised(names: string[], people: OrderRegistryEntry[], assign: (request: PseudonymRequest) => Map<string, string> | Promise<Map<string, string>>): Promise<RegistryEntry[]> {
+async function pseudonymised(names: string[], people: OrderRegistryEntry[], assign: (request: PseudonymRequest) => Map<string, string> | Promise<Map<string, string>>, pinned?: ReadonlyMap<string, string> | null): Promise<RegistryEntry[]> {
   const ours = (error: unknown) => error instanceof DataError ? error : new DataError(error instanceof Error ? error.message : "The pseudonyms could not be given; nothing was built.");
   let request: PseudonymRequest;
-  try { request = orderPseudonymRequest(names, people); } catch (error) { throw ours(error); }
+  try { request = orderPseudonymRequest(names, people, pinned); } catch (error) { throw ours(error); }
   const pseudonyms = await assign(request);
-  try { return withPseudonyms(names, people, pseudonyms); } catch (error) { throw ours(error); }
+  try { return withPseudonyms(names, people, pseudonyms, pinned); } catch (error) { throw ours(error); }
 }
 
 // The pre-attestation check of the pseudonyms a build writes (third review of 2026-12-05, finding 6): none may be
@@ -393,6 +396,36 @@ async function refuseIdentifiers(bytes: Buffer, orderCode: string, codesAndTerms
     "change it where it comes from (the order's sample registry or the results file) and build again.");
   if (problem) throw new DataError(`Not built: ${problem}`);
 }
+// W4c (risk 25): the lab's QC exclusions in force for the version being built (live ones; an order's exclusions are
+// closed once it is built, 0027), by the injection name of their sample in this export: what Metadata qc_excluded /
+// qc_exclusion_reason carry. An excluded sample the export does not hold has no row to mark. Recorded decisions only:
+// no sample's data is dropped or altered. 0080 (ASTR1): the reason written is the label of the list (qc-public-reason.ts),
+// never the lab's note; an exclusion without a code of the list publishes "Other".
+type LiveQc = { sampleCode: string; publicReason: string | null | undefined };
+// Round 2 (ASTR1): the writer takes the catalogue code and writes its label; it refuses anything else.
+function qcExclusionsOf(match: SampleMatch, exclusions: LiveQc[]): QcExclusion[] {
+  const byCode = new Map(exclusions.map(item => [item.sampleCode, publicReasonOf(item.publicReason)]));
+  return match.sampleCodes.filter(item => byCode.has(item.sampleCode)).map(item => ({ sampleName: item.sampleName, reason: byCode.get(item.sampleCode)! }));
+}
+// The built workbook checked like a stored one before anything is uploaded (only labels of the list, TRUE/FALSE).
+async function refuseBuiltQc(bytes: Buffer) {
+  const problem = await storedWorkbookQcProblem(bytes);
+  if (problem) throw new DataError(`Not built: ${problem}`);
+}
+// The same check at sign time on the stored workbook itself (live: its bytes must match the digest recorded at the build).
+// 0080 (ASTR13): a missing workbook, or one without its Metadata sheet, is not a version from before W4c: it is refused.
+async function refuseStoredQc(version: number, bytes: Buffer | Uint8Array | null | undefined) {
+  const problem = await storedWorkbookQcProblem(bytes);
+  if (problem) throw new DataError(`Dataset v${version} cannot be signed: ${problem} Build a new version, then sign that one.`);
+}
+// The demo client's patient codes and its orders' patient terms (what the demo build checks against).
+async function demoCodesAndTerms(state: DemoState, clientId: string) {
+  const studies = await demoStudyState();
+  const clientOrders = applyDemoState(demoOrders, state).filter(item => item.clientId === clientId);
+  return [...studies.patients.filter(patient => patient.clientId === clientId).map(patient => patient.code),
+    ...clientOrders.flatMap(item => demoOrderSamples(item, state).map(sample => sample.patient_term))];
+}
+
 // Every patient code and sample patient term of the client (lab staff read both), page by page.
 async function liveCodesAndTerms(db: Parameters<typeof visitPatients>[0], clientId: string) {
   const codes = await readPaged<{ id: string; code: string }>(() => db.from("patient").select("id, code").eq("client_id", clientId).order("id"));
@@ -426,14 +459,14 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
     const people: OrderRegistryEntry[] = registry.map(entry => ({ ...entry, patient_id: visitPatient(entry.code) }));
     const pseudonyms = demoClientPseudonyms(studies, order.clientId);
     const match = matchSamples(names, await pseudonymised(names, people, pseudonyms.assign));
-    const clientOrders = applyDemoState(demoOrders, state).filter(item => item.clientId === order.clientId);
-    const codesAndTerms = [...studies.patients.filter(patient => patient.clientId === order.clientId).map(patient => patient.code),
-      ...clientOrders.flatMap(item => demoOrderSamples(item, state).map(sample => sample.patient_term))];
+    const codesAndTerms = await demoCodesAndTerms(state, order.clientId);
     refuseCollisions(match, codesAndTerms);
+    const qcExclusions = qcExclusionsOf(match, (state.exclusions ?? []).filter(item => item.orderCode === order.code && !item.withdrawnAt));
     const version = (state.datasets ?? []).filter(dataset => dataset.orderCode === order.code).reduce((max, dataset) => Math.max(max, dataset.version), 0) + 1;
     const sciexOsVersion = "3.4.5 (example)";
     const processingMethod = "Example processing method";
-    const built = await buildDatasetFiles({ sourceText, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version), sciexOsVersion, processingMethod, sampleCodes: match.sampleCodes });
+    const built = await buildDatasetFiles({ sourceText, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version), sciexOsVersion, processingMethod, sampleCodes: match.sampleCodes, qcExclusions });
+    await refuseBuiltQc(built.full.bytes);
     await refuseIdentifiers(built.full.bytes, order.code, codesAndTerms);
     const strip = (file: BuiltFile) => ({ sha256: file.sha256, sizeBytes: file.sizeBytes, sheets: file.sheets });
     const result = recordBuild(state, {
@@ -454,27 +487,51 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
   if (order.error) throw refusal(order.error);
   const row = order.data as unknown as OrderRow | null;
   if (!row) throw new DataError("That order was not found.");
-  const file = await db.from("result_file").select("id, order_id, status, sha256, storage_path, sciex_os_version, processing_method, accepted_at")
+  const file = await db.from("result_file").select("id, order_id, status, sha256, storage_path, sciex_os_version, processing_method, accepted_at, summary")
     .eq("order_id", row.id).eq("status", "accepted").is("archived_at", null).order("accepted_at", { ascending: false }).order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (file.error) throw refusal(file.error);
   const accepted = file.data as unknown as ResultFileRow | null;
   if (!accepted) throw new DataError(`${row.code} has no accepted results file yet. Accept one in Ingest results first.`);
   // Page by page by a stable key (sample_number, then id): an order may hold more samples than PostgREST's max-rows.
-  const sampleRows = await readPaged<SampleRow>(() => db.from("sample").select("sample_code, full_name, group1_term, group2_term, replicate_term, patient_term, time_point_term, visit_id")
+  const sampleRows = await readPaged<SampleRow>(() => db.from("sample").select("id, sample_code, full_name, group1_term, group2_term, replicate_term, patient_term, time_point_term, visit_id")
     .eq("order_id", row.id).is("archived_at", null).order("sample_number").order("id"));
   const bytes = await download("admin-files", accepted.storage_path);
   if (digest(bytes) !== accepted.sha256) throw new DataError("The stored results file does not match the digest recorded when it was accepted; nothing was built.");
   const sourceText = sourceTextOf(bytes);
   const registry: RegistryEntry[] = sampleRows.map(sample => ({ code: sample.sample_code, full_name: sample.full_name, group1_term: sample.group1_term, group2_term: sample.group2_term, replicate_term: sample.replicate_term, patient_term: sample.patient_term, time_point_term: sample.time_point_term }));
   const names = unknownSampleNames(sourceText);
-  const foreign = ownSamplesProblem(row.code, matchSamples(names, registry));
+  // W4c review ASTR5: the pairs fixed when this file was reviewed. Round 2: a file accepted before they were kept is not
+  // paired by today's FullNames (which may have been swapped since): it is reviewed and accepted again first.
+  const pinned = pinnedPairs(accepted.summary);
+  if (!pinned) throw new DataError(`${row.code}'s accepted results file was accepted before each injection was paired with its sample at review, so it cannot be built: a FullName may have changed since. Upload and accept the results file again in Ingest results, then build.`);
+  const foreign = ownSamplesProblem(row.code, matchSamples(names, registry, pinned));
   if (foreign) throw new DataError(foreign);
   // 0058: PatientTerm is each person's client pseudonym: a sample with a visit names its patient (admin.visit, lab staff),
   // one without names the client's own term. Given (or read back) by admin.assign_client_pseudonyms before the build.
   const patientOf = await visitPatients(db, sampleRows.flatMap(sample => sample.visit_id ? [sample.visit_id] : []));
   const people: OrderRegistryEntry[] = registry.map((entry, i) => ({ ...entry, patient_id: patientOf.get(sampleRows[i].visit_id ?? "") ?? null }));
-  const named = await pseudonymised(names, people, request => assignLivePseudonyms(db, row.client_id, request, refusal));
-  const match = matchSamples(names, named);
+  const named = await pseudonymised(names, people, request => assignLivePseudonyms(db, row.client_id, request, refusal), pinned);
+  const match = matchSamples(names, named, pinned);
+  // W4c: the order's live exclusions (the client's live ones, page by page, kept for this order's live samples). 0080
+  // (ASTR4): read again on every attempt, and listed in the server's attestation (sample id and code of the list), which
+  // build_dataset compares with the live ones under the order lock (PT409: built again with them read again).
+  // Round 2 (ASTR4): the attestation is exactly what the workbook carries: the samples it holds (qc_samples) and the
+  // exclusions written for them (an exclusion of a sample the TXT does not hold has no row and is not attested), and
+  // build_dataset compares it under the lock with the live exclusions of those same samples.
+  const idOfCode = new Map(sampleRows.map(sample => [sample.sample_code, sample.id]));
+  const workbookSamples = match.sampleCodes.map(item => idOfCode.get(item.sampleCode)!).sort();
+  const orderSamples = new Map(sampleRows.map(sample => [sample.id, sample.sample_code]));
+  const readQc = async () => {
+    const rows = await readPaged<{ id: string; sample_id: string; public_reason: string | null }>(() => db.from("exclusion").select("id, sample_id, public_reason")
+      .eq("client_id", row.client_id).is("archived_at", null).order("id"));
+    const mine = rows.filter(item => orderSamples.has(item.sample_id));
+    const workbook = qcExclusionsOf(match, mine.map(item => ({ sampleCode: orderSamples.get(item.sample_id)!, publicReason: item.public_reason })));
+    const codeOfName = new Map(match.sampleCodes.map(item => [item.sampleName, item.sampleCode]));
+    return {
+      workbook,
+      attested: workbook.map(item => ({ sample_id: idOfCode.get(codeOfName.get(item.sampleName)!)!, reason: item.reason })).sort((a, b) => a.sample_id.localeCompare(b.sample_id)),
+    };
+  };
 
   // The version is written into the files, so it is fixed before they are built: build_dataset refuses the files
   // under the order lock (PT409) when another build took that version meanwhile, and they are built again.
@@ -482,10 +539,12 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
     const latest = await db.from("dataset").select("version").eq("order_id", row.id).order("version", { ascending: false }).limit(1).maybeSingle();
     if (latest.error) throw refusal(latest.error);
     const version = num((latest.data as unknown as { version: number } | null)?.version) + 1;
+    const qc = await readQc();
     const built = await buildDatasetFiles({
       sourceText, sourceSha256: accepted.sha256, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(version),
-      sciexOsVersion: accepted.sciex_os_version, processingMethod: accepted.processing_method, sampleCodes: match.sampleCodes,
+      sciexOsVersion: accepted.sciex_os_version, processingMethod: accepted.processing_method, sampleCodes: match.sampleCodes, qcExclusions: qc.workbook,
     });
+    await refuseBuiltQc(built.full.bytes);
     // 0059 (Quick check 5, Review 1): the client's codes and terms read again on every attempt (intake never waits for a
     // build), then the pseudonyms and every client-readable cell checked against them, before anything is uploaded.
     const codesAndTerms = await liveCodesAndTerms(db, row.client_id);
@@ -498,7 +557,10 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
       // 0058: the server's record of the three files it built with pseudonyms, once Storage holds exactly them at their
       // canonical paths; build_dataset refuses any others.
       await verifyStored("admin-files", files);
-      await recordCheckedWorkbook({ userId: session.userId, orderId: row.id, version, sha256: built.full.sha256, analysisSha256: built.analysis.sha256, companionSha256: built.companion.sha256, pseudonyms: pseudonymsOf(match), resultFileId: accepted.id });
+      await recordCheckedWorkbook({ userId: session.userId, orderId: row.id, version, sha256: built.full.sha256, analysisSha256: built.analysis.sha256, companionSha256: built.companion.sha256, pseudonyms: pseudonymsOf(match), resultFileId: accepted.id, qcExclusions: qc.attested, qcSamples: workbookSamples });
+      // Round 2 (ASTR17): the attestation now protects these digests from another attempt's clean-up (0081
+      // is_referenced_admin_file); read them back once more, so a file removed just before that is noticed here.
+      await verifyStored("admin-files", files);
       const { data, error } = await db.rpc("build_dataset", {
         p_order_id: row.id, p_result_file_id: accepted.id, p_expected_version: version, p_storage_path: paths.full, p_sha256: built.full.sha256,
         p_analysis_sha256: built.analysis.sha256, p_analysis_size_bytes: built.analysis.sizeBytes,
@@ -515,7 +577,7 @@ export async function buildDataset(input: { orderId: string; actorId?: string })
       try { await db.rpc("record_dataset_counts", { p_dataset_id: datasetId, p_samples: built.counts.samples, p_lipids: built.counts.lipids }); } catch { /* the list shows a dash */ }
       return { datasetId, version };
     }
-    if (attempt >= BUILD_ATTEMPTS) throw new DataError(`Other builds of ${row.code} kept taking the next version; nothing was recorded. Try again.`);
+    if (attempt >= BUILD_ATTEMPTS) throw new DataError(`Other builds of ${row.code} kept taking the next version, or its QC exclusions kept changing; nothing was recorded. Try again.`);
   }
 }
 
@@ -616,9 +678,28 @@ async function refuseUnpseudonymised(db: ReturnType<Awaited<ReturnType<typeof cl
 // admin.sign_dataset(p_dataset_id, p_role, p_note) returns uuid
 export async function signDataset(input: { datasetId: string; role: SignerRole; note: string | null; actorId?: string }): Promise<void> {
   const note = input.note?.trim() || null;
-  if (!live()) return demoWrite((state, actor) => ({ state: recordSignature(state, { datasetId: input.datasetId, actor, role: input.role, note, now: new Date(), id: randomUUID() }), result: undefined }), input.actorId);
+  if (!live()) {
+    const state = await readDemoState();
+    const dataset = (state.datasets ?? []).find(item => item.id === input.datasetId);
+    // The demo keeps workbooks in this server's memory only: one gone with a restart cannot be checked, so it is not signed
+    // (0080, ASTR13: a missing workbook is not a version from before W4c).
+    if (dataset) await refuseStoredQc(dataset.version, readDemoWorkbook(dataset.full.sha256));
+    return demoWrite((state, actor) => ({ state: recordSignature(state, { datasetId: input.datasetId, actor, role: input.role, note, now: new Date(), id: randomUUID() }), result: undefined }), input.actorId);
+  }
   await staffSession();
-  await refuseUnpseudonymised((await client()).schema("admin"), input.datasetId);
+  const db = (await client()).schema("admin");
+  await refuseUnpseudonymised(db, input.datasetId);
+  // W4c: the QC decisions of the stored workbook, checked again before the signature (the database checks the attested
+  // codes, 0080; it cannot read the workbook). ASTR13: a version without its stored workbook is not signed.
+  const found = await db.from("dataset").select("id, version, client_id, storage_path, sha256").eq("id", input.datasetId).maybeSingle();
+  if (found.error) throw refusal(found.error);
+  const stored = found.data as unknown as { version: number; client_id: string; storage_path: string | null; sha256: string } | null;
+  if (stored) {
+    if (!stored.storage_path) throw new DataError(`Dataset v${stored.version} cannot be signed: it has no stored workbook on record. Build a new version, then sign that one.`);
+    const bytes = await download("admin-files", stored.storage_path);
+    if (digest(bytes) !== stored.sha256) throw new DataError(`Dataset v${stored.version} cannot be signed: its stored workbook does not match the digest recorded when it was built.`);
+    await refuseStoredQc(stored.version, bytes);
+  }
   await rpc("sign_dataset", { p_dataset_id: input.datasetId, p_role: input.role, p_note: note });
 }
 // admin.release_dataset(p_dataset_id, p_companion_path) (0030): the signed version becomes released. Nexo opens

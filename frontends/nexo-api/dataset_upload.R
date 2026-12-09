@@ -16,6 +16,28 @@ api_upload_standard <- function(options, standard) {
   hit <- options[tolower(trimws(options)) %in% tolower(standard)]
   if (length(hit) == 1L) hit[[1L]] else NULL
 }
+# Round-2 review ASTR8/ASTR9: whether the workbook is an Admin dataset workbook (its first sheets are the dataset v1
+# sheets in order), and the QC pair of its own Metadata sheet by Abundance column (NULL: none), read by FullName whatever
+# label source the person chooses, and validated (ASTR10's rule) before anything is saved.
+api_upload_is_dataset_book <- function(sheets) identical(utils::head(sheets, length(api_dataset_sheets)), api_dataset_sheets)
+api_upload_admin_qc <- function(path, ids) {
+  meta <- as.data.frame(readxl::read_excel(path, sheet = "Metadata", col_types = "text", .name_repair = "minimal"), stringsAsFactors = FALSE)
+  qc <- team_split_qc_columns(meta)$qc
+  if (is.null(qc)) return(NULL)
+  names_in <- as.character(meta[[1L]]); names_in[is.na(names_in)] <- ""
+  if (anyDuplicated(names_in) || !setequal(names_in, ids) || length(names_in) != length(ids))
+    stop("The workbook's Metadata sheet must list each Abundance sample column exactly once with its QC decision ",
+      "(twice or missing: ", paste(utils::head(c(names_in[duplicated(names_in)], setdiff(ids, names_in), setdiff(names_in, ids)), 5L), collapse = ", "), ").")
+  at <- match(ids, names_in)
+  kept <- data.frame(qc_excluded = as.character(qc[[1L]][at]), qc_exclusion_reason = as.character(qc[[2L]][at]), stringsAsFactors = FALSE)
+  kept[is.na(kept)] <- ""
+  kept$qc_excluded <- toupper(trimws(kept$qc_excluded))
+  bad <- api_dataset_qc_bad(ids, kept$qc_excluded, kept$qc_exclusion_reason)
+  if (length(bad)) stop("The QC decision of ", paste(utils::head(bad, 5L), collapse = ", "), " is not TRUE with a reason from the list (",
+    paste(api_dataset_qc_reasons, collapse = ", "), ") or FALSE without one.")
+  kept$qc_exclusion_reason <- trimws(kept$qc_exclusion_reason)
+  kept
+}
 api_upload_read <- function(path, name, choices, metadata_file = NULL) {
   # A choice the caller did not send is read from its standard name when there is one (`detected`) and
   # asked otherwise. One 422 returns both, so a standard workbook is confirmed in one step, not asked.
@@ -27,11 +49,15 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
   settle <- function() if (length(asked)) api_dataset_fail("upload_choices_required", "Choose how to read this workbook.", missing = asked)
   tryCatch({
     sheets <- team_sheet_list(path, name)
+    # ASTR9: an Admin dataset workbook is read from its Abundance sheet, never as all sheets combined (its Metadata
+    # columns, the QC pair included, would become sample columns).
+    dataset_book <- api_upload_is_dataset_book(sheets)
     sheet <- choices$sheet
     if (is.null(sheet)) {
-      sheet <- if (length(sheets) > 1L) ask("sheet", "Abundance worksheet", c(sheets, "__all__"), api_upload_standard(sheets, "Abundance")) else sheets[[1L]]
+      sheet <- if (length(sheets) > 1L) ask("sheet", "Abundance worksheet", c(sheets, if (!dataset_book) "__all__"), api_upload_standard(sheets, "Abundance")) else sheets[[1L]]
       if (is.null(sheet)) settle()
     }
+    if (dataset_book && identical(sheet, "__all__")) stop("This is an Admin dataset workbook: choose its Abundance sheet, not all sheets combined.")
     if (!sheet %in% c(sheets, "__all__")) stop("Choose an existing worksheet.")
     input <- path; input_name <- name
     if (sheet != "__all__") {
@@ -48,6 +74,9 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
     ids <- setdiff(names(abundance), "Lipid_Name")
     metadata <- data.frame(FullName = ids, stringsAsFactors = FALSE)
     mappings <- character()
+    qc <- NULL
+    # ASTR8: the QC pair of an Admin dataset workbook comes from its own Metadata by FullName, whatever labels are chosen.
+    qc_kept <- if (dataset_book) api_upload_admin_qc(path, ids)
     meta_sheet <- choices$metadataSheet
     if (!is.null(metadata_file)) meta_sheet <- "__file__"
     if (is.null(meta_sheet)) {
@@ -63,6 +92,9 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
         openxlsx::saveWorkbook(wb, meta_path, overwrite = TRUE)
         meta <- team_read_sample_metadata_file(meta_path, "labels.xlsx")
       } else meta <- team_read_sample_metadata_file(metadata_file$path, metadata_file$name)
+      # W4c review ASTR8: the QC pair of an Admin dataset workbook is kept per sample and never offered as the id column
+      # or a design field (qc_excluded mapped to PatientNumber would make a flag a person).
+      split <- team_split_qc_columns(meta); meta <- split$meta; qc <- split$qc
       id_column <- choices$idColumn
       if (is.null(id_column)) {
         guess <- api_upload_standard(names(meta), "FullName")
@@ -73,6 +105,11 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
       p <- preview_sample_metadata_match(meta, id_column, ids)
       if (!p$valid) stop("Resolve duplicate, blank, and unmatched sample identifiers before confirming.")
       metadata <- p$matched
+      # Another workbook's own pair (not an Admin dataset workbook) is kept by its label rows, as before (checked at open).
+      if (!dataset_book && !is.null(qc)) {
+        at <- match(ids, as.character(meta[[id_column]]))
+        qc_kept <- data.frame(qc_excluded = as.character(qc$qc_excluded[at]), qc_exclusion_reason = as.character(qc$qc_exclusion_reason[at]), stringsAsFactors = FALSE)
+      }
       mappings <- unlist(choices$mappings %||% list(), use.names = TRUE)
       if (is.null(choices$mappings)) {
         labels <- c(Group1 = "Condition / Group 1", Group2 = "Tissue / Group 2", Replicate = "Replicate",
@@ -92,11 +129,14 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
           value <- given[[field]]
           if (is.null(value)) value <- if (is.null(guess[[field]]) && !length(left)) "__none__" else
             ask(paste0("map", field), labels[[field]], c("__none__", free), as.vector(guess[[field]]))
+          # ASTR8: a design field maps to a label column only (never the id column nor a QC column).
+          if (!is.null(value) && !value %in% c("__none__", free)) stop("Choose a metadata column for each design field.")
           if (!is.null(value) && value != "__none__") mappings[[field]] <- value
         }
       }
       settle()
       if (anyDuplicated(unname(mappings))) stop("A metadata column can map to only one design field.")
+      if (!all(unname(mappings) %in% setdiff(names(meta), id_column))) stop("Choose a metadata column for each design field.")
       merge_confirmed_sample_metadata(data.frame(FullName = ids), metadata, mappings)
     }
     settle()
@@ -105,6 +145,14 @@ api_upload_read <- function(path, name, choices, metadata_file = NULL) {
     canonical <- data.frame(FullName = ids, stringsAsFactors = FALSE)
     for (field in names(api_dataset_mappings)) canonical[[api_dataset_mappings[[field]]]] <-
       if (field %in% names(mappings)) metadata[[mappings[[field]]]] else rep("", length(ids))
+    # ASTR8: each sample's QC pair after the six, as the Admin wrote it (checked above, and again by api_dataset_read).
+    if (!is.null(qc_kept)) {
+      # Round 2 (ASTR8): whatever its source, the pair is valid before anything is saved (not only when it is opened).
+      bad <- api_dataset_qc_bad(ids, qc_kept$qc_excluded, qc_kept$qc_exclusion_reason)
+      if (length(bad)) stop("The QC decision of ", paste(utils::head(bad, 5L), collapse = ", "), " is not TRUE with a reason from the list (",
+        paste(api_dataset_qc_reasons, collapse = ", "), ") or FALSE without one.")
+      canonical <- cbind(canonical, qc_kept)
+    }
     names(abundance)[1L] <- "Lipid"
     out <- tempfile(fileext = ".xlsx")
     wb <- openxlsx::createWorkbook()

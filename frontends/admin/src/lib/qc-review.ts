@@ -5,19 +5,21 @@
 // admin.withdraw_exclusion and admin.mark_qc_checked.
 import { stages, type Order } from "./models";
 import { DataError } from "./samples";
+import { isQcPublicReason, PUBLIC_REASON_REQUIRED, type QcPublicReason } from "./qc-public-reason";
 
 export const PROCESSED = 7;
 export const QC_REVIEWED = 8;
 // Exclusions change only while an order is Processed or QC reviewed; only a Processed order is marked QC reviewed.
 export const qcOpen = (stage: number) => stage === PROCESSED || stage === QC_REVIEWED;
 
-// One exclusion as recorded (withdrawn ones keep their record: archived_at / archived_reason).
+// One exclusion as recorded (withdrawn ones keep their record: archived_at / archived_reason). reason: the lab's note,
+// which stays in the Admin; publicReason (0080): the code of the list the client sees (null: recorded before, "Other").
 export type Exclusion = {
-  id: string; sampleId: string; sampleCode: string; reason: string; decidedBy: string | null; decidedAt: string;
+  id: string; sampleId: string; sampleCode: string; reason: string; publicReason: QcPublicReason | null; decidedBy: string | null; decidedAt: string;
   withdrawnAt: string | null; withdrawnReason: string | null;
 };
 // What a dataset's processing record lists: the exclusions live when the version was built.
-export type RecordedExclusion = { sampleCode: string; reason: string; decidedBy: string | null; decidedAt: string };
+export type RecordedExclusion = { sampleCode: string; reason: string; publicReason: QcPublicReason | null; decidedBy: string | null; decidedAt: string };
 
 export type QcOrder = {
   id: string; code: string; clientId: string; clientName: string; title: string; stage: number;
@@ -29,6 +31,8 @@ export type QcSample = { id: string; code: string; fullName: string; exclusion: 
 export type QcDetail = { order: QcOrder; samples: QcSample[]; reviewed: { at: string; by: string | null } | null };
 
 export const reasonProblem = (reason: string, what: string) => reason.trim() ? null : `Give the reason for ${what}.`;
+// 0080 (ASTR1): an exclusion names the reason the client sees from the list (admin.add_exclusion's refusal).
+export const publicReasonProblem = (value: string | null | undefined) => isQcPublicReason(value) ? null : PUBLIC_REASON_REQUIRED;
 export const exclusionsClosedProblem = (code: string, stage: number) =>
   qcOpen(stage) ? null : `${code} is ${stages[stage] ?? "Released"}; exclusions are recorded only while an order is Processed or QC reviewed.`;
 export const markProblem = (code: string, stage: number) =>
@@ -40,7 +44,7 @@ export function exclusionsAt(exclusions: Exclusion[], at: string): RecordedExclu
   return exclusions
     .filter(item => Date.parse(item.decidedAt) <= instant && (!item.withdrawnAt || Date.parse(item.withdrawnAt) > instant))
     .sort((a, b) => a.sampleCode.localeCompare(b.sampleCode))
-    .map(item => ({ sampleCode: item.sampleCode, reason: item.reason, decidedBy: item.decidedBy, decidedAt: item.decidedAt }));
+    .map(item => ({ sampleCode: item.sampleCode, reason: item.reason, publicReason: item.publicReason ?? null, decidedBy: item.decidedBy, decidedAt: item.decidedAt }));
 }
 
 // ---------------------------------------------------------------- demo records
@@ -52,12 +56,12 @@ export type DemoQcState = { exclusions?: DemoExclusion[]; qcReviews?: DemoQcRevi
 type Target = Pick<Order, "code" | "stage">;
 const live = (state: DemoQcState) => (state.exclusions ?? []).filter(item => !item.withdrawnAt);
 
-export function recordExclusion<S extends DemoQcState>(state: S, { order, sample, reason, actor, now, id }:
-  { order: Target; sample: { id: string; code: string }; reason: string; actor: string; now: Date; id: string }): S {
-  const problem = reasonProblem(reason, "excluding this sample") ?? exclusionsClosedProblem(order.code, order.stage);
+export function recordExclusion<S extends DemoQcState>(state: S, { order, sample, reason, publicReason, actor, now, id }:
+  { order: Target; sample: { id: string; code: string }; reason: string; publicReason: string | null; actor: string; now: Date; id: string }): S {
+  const problem = reasonProblem(reason, "excluding this sample") ?? publicReasonProblem(publicReason) ?? exclusionsClosedProblem(order.code, order.stage);
   if (problem) throw new DataError(problem);
   if (live(state).some(item => item.sampleId === sample.id)) throw new DataError(`${sample.code} is already excluded; withdraw that exclusion first.`);
-  const record: DemoExclusion = { id, orderCode: order.code, sampleId: sample.id, sampleCode: sample.code, reason: reason.trim(), decidedBy: actor, decidedAt: now.toISOString(), withdrawnAt: null, withdrawnReason: null };
+  const record: DemoExclusion = { id, orderCode: order.code, sampleId: sample.id, sampleCode: sample.code, reason: reason.trim(), publicReason: publicReason as QcPublicReason, decidedBy: actor, decidedAt: now.toISOString(), withdrawnAt: null, withdrawnReason: null };
   return { ...state, exclusions: [...(state.exclusions ?? []), record] };
 }
 

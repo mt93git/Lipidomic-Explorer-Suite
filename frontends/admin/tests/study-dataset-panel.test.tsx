@@ -135,8 +135,10 @@ describe("Study dataset panel (demo STD001)", () => {
     const { names, rows } = await workbookRows(file.bytes);
     expect(names).toEqual(["Abundance", "Metadata", "Internal_Standards", "QC_Injections", "Provenance"]);
     const metadata = rows("Metadata");
-    expect(metadata[0]).toEqual(["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm"]);
+    // W4c round 2: the study carries its sources' QC decisions (none excluded in the demo's examples).
+    expect(metadata[0]).toEqual(["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm", "qc_excluded", "qc_exclusion_reason"]);
     expect(metadata).toHaveLength(25);
+    expect(metadata.slice(1).every(row => row[6] === false)).toBe(true);
     // 0058: PatientTerm is the patient's pseudonym in STD001 (SYN-001 → PX-01 ... SYN-004 → PX-04), the day as it is.
     const byName = Object.fromEntries(metadata.slice(1).map(row => [row[0], [row[4], row[5]]]));
     expect(byName["ORD044-S001_plasma"]).toEqual(["PX-01", "D0"]);
@@ -146,7 +148,7 @@ describe("Study dataset panel (demo STD001)", () => {
     expect(await cellsWithCodes(file.bytes)).toEqual([]);
     // v1 (rebuilt from its sources) names the same people the same way: SYN-001 is PX-01 in both versions.
     const v1 = await workbookRows((await readStudyDatasetWorkbook("STD001", 1))!.bytes);
-    expect(v1.rows("Metadata").slice(1).find(row => row[0] === "ORD044-S001_plasma")?.slice(4)).toEqual(["PX-01", "D0"]);
+    expect(v1.rows("Metadata").slice(1).find(row => row[0] === "ORD044-S001_plasma")?.slice(4, 6)).toEqual(["PX-01", "D0"]);
     const provenance = Object.fromEntries(rows("Provenance").slice(1).map(([key, value]) => [key, value]));
     expect(JSON.parse(String(provenance.study_sources)).map((item: { orderCode: string }) => item.orderCode)).toEqual(["ORD044", "ORD057"]);
     // Batch: Admin's batch when the order has one (ORD057 ran in B2026-032), else the order code.

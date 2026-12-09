@@ -7,6 +7,7 @@ import {
   exclusionsClosedProblem, markProblem, qcOpen, recordExclusion, recordExclusionWithdrawal, recordQcReviewed,
   type Exclusion, type QcDetail, type QcOrder, type QcSample,
 } from "../qc-review";
+import { isQcPublicReason } from "../qc-public-reason";
 import { allows, labRoleKey } from "../roles";
 import { DataError, stageFromDb } from "../samples";
 import { applyDemoState, demoOrderSamples, type DemoState } from "../samples-demo";
@@ -34,7 +35,7 @@ async function writer() {
 
 type DbError = { code?: string; message: string };
 type Many<T> = T[] | null;
-type ExclusionRow = { id: string; reason: string; decided_by: string | null; created_at: string; archived_at: string | null; archived_reason: string | null };
+type ExclusionRow = { id: string; reason: string; public_reason?: string | null; decided_by: string | null; created_at: string; archived_at: string | null; archived_reason: string | null };
 type SampleRow = { id: string; sample_code?: string; full_name?: string; sample_number?: number; archived_at: string | null; exclusion: Many<ExclusionRow> };
 type ResultRow = { sha256: string; status: string; accepted_at: string | null; archived_at: string | null };
 type OrderRow = {
@@ -43,7 +44,7 @@ type OrderRow = {
 };
 const QC_STAGES = ["processed", "qc_checked"];
 const listSelect = "id, code, title, stage, client_id, client:client(name), sample(id, archived_at, exclusion(id, archived_at)), result_file(sha256, status, accepted_at, archived_at)";
-const detailSelect = "id, code, title, stage, client_id, client:client(name), sample(id, sample_code, full_name, sample_number, archived_at, exclusion(id, reason, decided_by, created_at, archived_at, archived_reason)), result_file(sha256, status, accepted_at, archived_at)";
+const detailSelect = "id, code, title, stage, client_id, client:client(name), sample(id, sample_code, full_name, sample_number, archived_at, exclusion(id, reason, public_reason, decided_by, created_at, archived_at, archived_reason)), result_file(sha256, status, accepted_at, archived_at)";
 
 async function admin() {
   const client = await createAdminClient();
@@ -101,7 +102,7 @@ async function liveDetail(code: string): Promise<QcDetail | null> {
   const samples = liveSamples(row).sort((a, b) => (a.sample_number ?? 0) - (b.sample_number ?? 0)).map((sample): QcSample => {
     const found = liveExclusion(sample);
     const exclusion: Exclusion | null = found ? {
-      id: found.id, sampleId: sample.id, sampleCode: sample.sample_code ?? "", reason: found.reason, decidedBy: name(found.decided_by), decidedAt: found.created_at, withdrawnAt: null, withdrawnReason: null,
+      id: found.id, sampleId: sample.id, sampleCode: sample.sample_code ?? "", reason: found.reason, publicReason: isQcPublicReason(found.public_reason) ? found.public_reason : null, decidedBy: name(found.decided_by), decidedAt: found.created_at, withdrawnAt: null, withdrawnReason: null,
     } : null;
     return { id: sample.id, code: sample.sample_code ?? "", fullName: sample.full_name ?? "", exclusion };
   });
@@ -177,17 +178,18 @@ export async function getQcOrder(code: string): Promise<QcDetail | null> {
   return { order: demoOrder(order, state), samples, reviewed: review ? { at: review.at, by: review.by } : null };
 }
 
-// admin.add_exclusion(p_sample_id, p_reason) returns uuid
-export async function addExclusion(input: { orderCode: string; sampleId: string; reason: string }): Promise<void> {
+// admin.add_exclusion(p_sample_id, p_reason, p_public_reason) returns uuid (0080): the lab's note and the code of the
+// reason the client sees.
+export async function addExclusion(input: { orderCode: string; sampleId: string; reason: string; publicReason: string }): Promise<void> {
   if (live()) {
     await writer();
-    await liveRpc("add_exclusion", { p_sample_id: input.sampleId, p_reason: input.reason.trim() });
+    await liveRpc("add_exclusion", { p_sample_id: input.sampleId, p_reason: input.reason.trim(), p_public_reason: input.publicReason });
     return;
   }
   return demoWrite(input.orderCode, (state, order, actor) => {
     const sample = demoOrderSamples(order, state).find(item => item.id === input.sampleId);
     if (!sample) throw new DataError("That sample was not found. Reload the page.");
-    return recordExclusion(state, { order, sample, reason: input.reason, actor, now: new Date(), id: randomUUID() });
+    return recordExclusion(state, { order, sample, reason: input.reason, publicReason: input.publicReason, actor, now: new Date(), id: randomUUID() });
   });
 }
 

@@ -22,6 +22,92 @@ local({
  cat("PASS Team workbook is staged for normal preparation\n")
 })
 local({
+ # W4c review ASTR8: an Admin analysis workbook with the QC pair after the six. The pair is never a choice (id column or
+ # design field) and is kept per sample: the staged workbook carries it, so Prepare starts Treated_2 unticked.
+ wb <- openxlsx::loadWorkbook(fixture)
+ meta <- openxlsx::read.xlsx(wb, "Metadata")
+ meta$qc_excluded <- meta$FullName == "Treated_2"
+ meta$qc_exclusion_reason <- ifelse(meta$qc_excluded, "Injection failed", NA_character_)
+ openxlsx::removeWorksheet(wb, "Metadata"); openxlsx::addWorksheet(wb, "Metadata"); openxlsx::writeData(wb, "Metadata", meta, keepNA = FALSE)
+ openxlsx::worksheetOrder(wb) <- match(c("Abundance", "Metadata", "Internal_Standards", "QC_Injections", "Provenance"), names(wb))
+ book <- tempfile(fileext = ".xlsx"); openxlsx::saveWorkbook(wb, book); on.exit(unlink(book))
+ e <- expect_choices(api_upload_read(book, "analysis.xlsx", list()))
+ offered <- unlist(lapply(e$missing, function(m) if (m$name != "sheet" && m$name != "metadataSheet") unlist(m$choices)))
+ stopifnot(!any(c("qc_excluded", "qc_exclusion_reason") %in% offered))
+ detected <- vapply(e$missing, function(m) m$detected %||% NA_character_, character(1)); names(detected) <- vapply(e$missing, `[[`, character(1), "name")
+ d <- api_upload_read(book, "analysis.xlsx", as.list(detected)); on.exit(unlink(d), add = TRUE)
+ parsed <- api_dataset_read(d); on.exit(unlink(parsed$abundance), add = TRUE)
+ stopifnot(identical(parsed$qc, list(list(sample = "Treated_2", reason = "Injection failed"))),
+   identical(names(parsed$snapshot$data), api_dataset_metadata_columns))
+ asked <- as.list(detected); asked$mapPatientNumber <- "qc_excluded"
+ bad <- tryCatch(api_upload_read(book, "analysis.xlsx", asked), api_dataset_choices = function(e) e$payload)
+ stopifnot(identical(bad$reason, "upload_invalid"))
+ cat("PASS an uploaded analysis workbook keeps its QC pair per sample and never offers it as a choice\n")
+})
+# Round-2 review ASTR8/ASTR9: an Admin dataset workbook with the QC pair (Treated_2 excluded), written as the Admin does.
+admin_book <- function(edit = NULL) {
+ wb <- openxlsx::loadWorkbook(fixture)
+ meta <- openxlsx::read.xlsx(wb, "Metadata")
+ meta$qc_excluded <- meta$FullName == "Treated_2"
+ meta$qc_exclusion_reason <- ifelse(meta$qc_excluded, "Injection failed", NA_character_)
+ if (!is.null(edit)) meta <- edit(meta)
+ openxlsx::removeWorksheet(wb, "Metadata"); openxlsx::addWorksheet(wb, "Metadata"); openxlsx::writeData(wb, "Metadata", meta, keepNA = FALSE)
+ openxlsx::worksheetOrder(wb) <- match(c("Abundance", "Metadata", "Internal_Standards", "QC_Injections", "Provenance"), names(wb))
+ book <- tempfile(fileext = ".xlsx"); openxlsx::saveWorkbook(wb, book); book
+}
+upload_fails <- function(expr, pattern) {
+ e <- tryCatch({expr; NULL}, api_dataset_choices = function(e) e$payload)
+ stopifnot(!is.null(e), identical(e$reason, "upload_invalid"), grepl(pattern, e$message))
+}
+local({
+ # ASTR8: labels from another file, or none: the QC pair is still read from the workbook's own Metadata, by FullName.
+ book <- admin_book(); on.exit(unlink(book))
+ labels <- tempfile(fileext = ".csv"); on.exit(unlink(labels), add = TRUE)
+ ids <- names(openxlsx::read.xlsx(book, "Abundance"))[-1]
+ utils::write.csv(data.frame(Sample = ids, Condition = sub("_.*", "", ids)), labels, row.names = FALSE)
+ for (staged in list(
+   api_upload_read(book, "analysis.xlsx", list(sheet = "Abundance", idColumn = "Sample", mappings = list(Group1 = "Condition")), list(path = labels, name = "labels.csv")),
+   api_upload_read(book, "analysis.xlsx", list(sheet = "Abundance", metadataSheet = "__none__")))) {
+  parsed <- api_dataset_read(staged)
+  stopifnot(identical(parsed$qc, list(list(sample = "Treated_2", reason = "Injection failed"))))
+  unlink(c(staged, parsed$abundance))
+ }
+ cat("PASS round 2 ASTR8: with external labels or none, the QC pair is read from the workbook's Metadata by FullName\n")
+ # A reason outside the list, a flag that is not TRUE/FALSE, a sample twice or missing: refused before anything is saved.
+ bad_reason <- admin_book(function(m) { m$qc_exclusion_reason[m$qc_excluded] <- "Patient 12 bled"; m }); on.exit(unlink(bad_reason), add = TRUE)
+ upload_fails(api_upload_read(bad_reason, "analysis.xlsx", list(sheet = "Abundance", metadataSheet = "__none__")), "Treated_2")
+ upload_fails(api_upload_read(bad_reason, "analysis.xlsx", list(sheet = "Abundance", idColumn = "Sample", mappings = list(Group1 = "Condition")), list(path = labels, name = "labels.csv")), "Treated_2")
+ twice <- admin_book(function(m) { extra <- m[m$FullName == "Treated_2", ]; extra$qc_excluded <- FALSE; extra$qc_exclusion_reason <- NA; rbind(m, extra) }); on.exit(unlink(twice), add = TRUE)
+ upload_fails(api_upload_read(twice, "analysis.xlsx", list(sheet = "Abundance", metadataSheet = "__none__")), "exactly once")
+ missing <- admin_book(function(m) m[m$FullName != "Treated_2", ]); on.exit(unlink(missing), add = TRUE)
+ upload_fails(api_upload_read(missing, "analysis.xlsx", list(sheet = "Abundance", metadataSheet = "__none__")), "exactly once")
+ # Another workbook (not an Admin dataset workbook) whose label sheet carries the pair by name: checked before saving too.
+ other <- tempfile(fileext = ".xlsx"); on.exit(unlink(other), add = TRUE)
+ ab <- openxlsx::read.xlsx(fixture, "Abundance")
+ openxlsx::write.xlsx(list(Values = ab, Labels = data.frame(Sample = names(ab)[-1], qc_excluded = "TRUE", qc_exclusion_reason = "Seen on 2026-12-09")), other)
+ upload_fails(api_upload_read(other, "other.xlsx", list(sheet = "Values", metadataSheet = "Labels", idColumn = "Sample", mappings = list())), "is not TRUE with a reason from the list")
+ cat("PASS round 2 ASTR8: a QC pair that is not valid, or a sample twice or missing, is refused before anything is saved\n")
+})
+local({
+ # ASTR9: a renamed QC column never becomes a label: the pair is taken by position after the six dataset columns.
+ renamed <- admin_book(function(m) { names(m)[names(m) == "qc_exclusion_reason"] <- "Comentario"; m }); on.exit(unlink(renamed))
+ e <- expect_choices(api_upload_read(renamed, "analysis.xlsx", list(sheet = "Abundance")))
+ offered <- unlist(lapply(e$missing, function(m) if (!m$name %in% c("sheet", "metadataSheet")) unlist(m$choices)))
+ stopifnot(!any(c("qc_excluded", "Comentario") %in% offered))
+ detected <- vapply(e$missing, function(m) m$detected %||% NA_character_, character(1)); names(detected) <- vapply(e$missing, `[[`, character(1), "name")
+ d <- api_upload_read(renamed, "analysis.xlsx", c(list(sheet = "Abundance"), as.list(detected))); on.exit(unlink(d), add = TRUE)
+ parsed <- api_dataset_read(d); on.exit(unlink(parsed$abundance), add = TRUE)
+ stopifnot(identical(parsed$qc, list(list(sample = "Treated_2", reason = "Injection failed"))), !"Comentario" %in% unlist(parsed$snapshot))
+ # Half a pair in an Admin workbook is refused; "All sheets combined" is not offered nor accepted for one.
+ half <- admin_book(function(m) m[setdiff(names(m), "qc_exclusion_reason")]); on.exit(unlink(half), add = TRUE)
+ upload_fails(api_upload_read(half, "analysis.xlsx", list(sheet = "Abundance", metadataSheet = "Metadata")), "QC columns")
+ upload_fails(api_upload_read(half, "analysis.xlsx", list(sheet = "Abundance", metadataSheet = "__none__")), "QC columns")
+ e <- expect_choices(api_upload_read(renamed, "analysis.xlsx", list()))
+ stopifnot(!"__all__" %in% unlist(Filter(function(m) m$name == "sheet", e$missing)[[1]]$choices))
+ upload_fails(api_upload_read(renamed, "analysis.xlsx", list(sheet = "__all__", metadataSheet = "__none__")), "Abundance sheet")
+ cat("PASS round 2 ASTR9: a renamed QC column is no label, half a pair is refused, an Admin workbook is never read as all sheets combined\n")
+})
+local({
  # A workbook in the standard Admin/Team format: every choice is read from its standard name, in one round.
  e <- expect_choices(api_upload_read(fixture, "synthetic.xlsx", list()))
  detected <- vapply(e$missing, function(m) m$detected %||% NA_character_, character(1))

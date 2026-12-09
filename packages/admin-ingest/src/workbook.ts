@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import type { Analyte, BuildDatasetOptions, ClassifiedSciex, SampleMetadata } from './types.js';
 import { matrixProblems } from './validation.js';
+import { isQcPublicReason, QC_PUBLIC_REASONS, QC_PUBLIC_REASON_LABELS } from './qc-reasons.js';
 
 export const METADATA_COLUMNS = ['FullName', 'Group1Term', 'Group2Term', 'ReplicateTerm', 'PatientTerm', 'TimePointTerm'] as const;
+/** W4c: the lab's QC decisions, after the six columns, when the caller gives them (options.qcExclusions, catalogue codes). */
+export const QC_METADATA_COLUMNS = ['qc_excluded', 'qc_exclusion_reason'] as const;
 
 function unique(values: readonly string[], label: string): void {
   const seen = new Set<string>();
@@ -34,6 +37,15 @@ export async function buildDatasetV1(classified: ClassifiedSciex, options: Build
     }
     unique(metadata.map(m => m.FullName ?? ''), 'metadata FullName');
   }
+  const qcExclusions = options.qcExclusions;
+  const excluded = new Map<string, string>();
+  for (const item of qcExclusions ?? []) {
+    if (!classified.samples.some(s => s.name === item.sampleName)) throw new Error(`QC exclusion of "${item.sampleName}", which is not a sample of this export.`);
+    if (excluded.has(item.sampleName)) throw new Error(`Duplicated QC exclusion of "${item.sampleName}".`);
+    // Round-2 review ASTR1: a code of the closed catalogue, written as its label; any other text is refused.
+    if (!isQcPublicReason(item.reason)) throw new Error(`QC exclusion of "${item.sampleName}" has no reason from the list (${QC_PUBLIC_REASONS.join(', ')}).`);
+    excluded.set(item.sampleName, QC_PUBLIC_REASON_LABELS[item.reason]);
+  }
   const headers = classified.samples.map(s => options.headerMode === 'fullName' ? bySample.get(s.name)!.FullName : s.name);
   unique(headers, 'Abundance header');
   const workbook = new ExcelJS.Workbook();
@@ -44,10 +56,11 @@ export async function buildDatasetV1(classified: ClassifiedSciex, options: Build
   };
   writeMatrix('Abundance', headers, classified.lipids);
   const metadataSheet = workbook.addWorksheet('Metadata');
-  metadataSheet.addRow([...METADATA_COLUMNS]);
+  metadataSheet.addRow([...METADATA_COLUMNS, ...(qcExclusions ? QC_METADATA_COLUMNS : [])]);
   classified.samples.forEach((sample, index) => {
     const row = bySample.get(sample.name);
-    metadataSheet.addRow([headers[index]!, ...METADATA_COLUMNS.slice(1).map(key => row?.[key] ?? null)]);
+    const qc = qcExclusions ? [excluded.has(sample.name), excluded.get(sample.name) ?? null] : [];
+    metadataSheet.addRow([headers[index]!, ...METADATA_COLUMNS.slice(1).map(key => row?.[key] ?? null), ...qc]);
   });
   writeMatrix('Internal_Standards', headers, classified.internalStandards);
   writeMatrix('QC_Injections', classified.qcInjections.samples.map(s => s.name), classified.qcInjections.analytes);
@@ -61,8 +74,8 @@ export async function buildDatasetV1(classified: ClassifiedSciex, options: Build
     ['processing_method', options.provenance.processingMethod ?? 'not provided'],
     ['value_type', 'raw peak area'],
     ['filters', JSON.stringify({ abundanceSampleType: 'Unknown', internalStandards: 'separate sheet', qcSampleTypes: ['Blank', 'Quality Control'], dropList: classified.rules.dropList })],
-    ['exclusions', JSON.stringify(classified.droppedRows)],
-    ['signatures', JSON.stringify(options.provenance.signatures ?? [])],
+    // The lipid rows the classifier dropped (classify dropList), never the lab's sample exclusions (Metadata qc_excluded).
+    ['dropped_rows', JSON.stringify(classified.droppedRows)],
     ['header_mode', options.headerMode],
     ['sample_header_mapping', JSON.stringify(classified.samples.map((s,i) => ({ sampleName: s.name, header: headers[i] })))],
     ['qc_injection_types', JSON.stringify(classified.qcInjections.samples)],

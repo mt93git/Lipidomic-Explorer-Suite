@@ -67,7 +67,11 @@ export interface PreparationChoice { name: string; label: string; kind: 'samples
 export interface PreparationChoices { error: string; reason: 'preparation_choices_required'; message: string; missing: PreparationChoice[]; availableSamples: string[];
   /** Each sample's condition group from the Metadata sheet (nexo-entry-build.md C3); absent without one. */ sampleGroups?: Record<string, string>;
   /** Each other mapped Metadata field by sample (PatientNumber, TimePoint, Group2, Replicate): Prepare's patient follow-up. */ sampleFields?: Record<string, Record<string, string>>;
-  /** A released dataset's order code and version (Prepare's title); absent for an upload. */ orderCode?: string; version?: number }
+  /** A released dataset's order code and version (Prepare's title); absent for an upload. */ orderCode?: string; version?: number;
+  /** W4c: the samples the lab's quality control excluded, with its reason (Metadata qc_excluded / qc_exclusion_reason). */ qcExclusions?: { sample: string; reason: string }[];
+  /** W4c: who signed this version in Admin, in signing order ([] unsigned); absent for an upload or when Admin could not answer. */ signers?: DatasetSigner[] }
+/** One signature of an Admin dataset version (frontends/nexo-api/datasets.R, Admin 0079). */
+export interface DatasetSigner { displayName: string; role: 'prepared' | 'reviewed' | 'approved' | string; signedAt: string }
 /** A decision on a sample the quality check flagged (C3): it travels in the project's settings as outlierDecisions. */
 export interface OutlierDecision { sample: string; choice: 'keep' | 'exclude' | 'undecided'; reason?: string; by?: string }
 /** POST /datasets/preview (C3): the samples and detection settings Team's detection rule needs. */

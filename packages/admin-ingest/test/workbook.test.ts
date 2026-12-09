@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { buildDatasetV1, classify, parseSciexTxt } from '../src/index.js';
 const sourceText = readFileSync(new URL('./fixtures/sciex-synthetic.txt', import.meta.url), 'utf8');
 const classified = () => classify(parseSciexTxt(sourceText));
-const provenance = { sourceText, datasetVersion: 'synthetic-v1', sciexOsVersion: 'synthetic', processingMethod: 'Synthetic method', signatures: ['Synthetic signer A', 'Synthetic signer B'] };
+const provenance = { sourceText, datasetVersion: 'synthetic-v1', sciexOsVersion: 'synthetic', processingMethod: 'Synthetic method' };
 const metadata = ['S1','S2','S3'].map((sampleName,i) => ({ sampleName, FullName: `Group_${i+1}`, Group1Term: 'Group', Group2Term: 'Cohort', ReplicateTerm: i+1, PatientTerm: `P${i+1}`, TimePointTerm: '0h' }));
 async function read(buffer: Buffer) {
   const book = new ExcelJS.Workbook();
@@ -49,9 +49,45 @@ describe('buildDatasetV1', () => {
     expect(values.sciex_os_version).toBe('synthetic');
     expect(values.processing_method).toBe('Synthetic method');
     expect(values.value_type).toBe('raw peak area');
-    expect(JSON.parse(String(values.exclusions))).toEqual(['DAG(20:0_20:4)+NH4 b']);
+    // W4c: the lipid rows the classifier dropped are "dropped_rows" (never the lab's sample exclusions); no signatures row.
+    expect(JSON.parse(String(values.dropped_rows))).toEqual(['DAG(20:0_20:4)+NH4 b']);
     expect(String(values.filters)).toContain('Unknown');
-    expect(JSON.parse(String(values.signatures))).toEqual(provenance.signatures);
+    expect(values).not.toHaveProperty('exclusions');
+    expect(values).not.toHaveProperty('signatures');
+  });
+  it('W4c: with qcExclusions, Metadata gains qc_excluded and qc_exclusion_reason, one row per sample', async () => {
+    const book = await read(await buildDatasetV1(classified(), { metadata, headerMode: 'fullName', provenance, qcExclusions: [{ sampleName: 'S2', reason: 'haemolysed' }] }));
+    const sheet = book.getWorksheet('Metadata')!;
+    expect(sheet.getRow(1).values).toEqual([,'FullName','Group1Term','Group2Term','ReplicateTerm','PatientTerm','TimePointTerm','qc_excluded','qc_exclusion_reason']);
+    expect(sheet.getRow(2).values).toEqual([,'Group_1','Group','Cohort',1,'P1','0h',false]);
+    expect(sheet.getRow(3).values).toEqual([,'Group_2','Group','Cohort',2,'P2','0h',true,'Haemolysed sample']);
+    expect(sheet.getRow(4).values).toEqual([,'Group_3','Group','Cohort',3,'P3','0h',false]);
+    expect(sheet.getCell('G2').value).toBe(false);
+    expect(sheet.getCell('H2').value).toBeNull();
+    expect(sheet.rowCount).toBe(4);
+  });
+  it('W4c: an empty qcExclusions still writes both columns (nothing excluded); without it Metadata keeps six columns', async () => {
+    const none = await read(await buildDatasetV1(classified(), { headerMode: 'sampleName', provenance, qcExclusions: [] }));
+    expect(none.getWorksheet('Metadata')!.getRow(1).values).toEqual([,'FullName','Group1Term','Group2Term','ReplicateTerm','PatientTerm','TimePointTerm','qc_excluded','qc_exclusion_reason']);
+    expect([2, 3, 4].map(r => none.getWorksheet('Metadata')!.getCell(r, 7).value)).toEqual([false, false, false]);
+    const plain = await read(await buildDatasetV1(classified(), { headerMode: 'sampleName', provenance }));
+    expect(plain.getWorksheet('Metadata')!.columnCount).toBe(6);
+  });
+  it('W4c: refuses a QC exclusion of a sample not in the export, a duplicate, or a blank reason', async () => {
+    for (const bad of [[{ sampleName: 'S9', reason: 'other' }], [{ sampleName: 'S1', reason: 'other' }, { sampleName: 'S1', reason: 'haemolysed' }], [{ sampleName: 'S1', reason: '  ' }]]) {
+      await expect(buildDatasetV1(classified(), { headerMode: 'sampleName', provenance, qcExclusions: bad as never })).rejects.toThrow(/QC exclusion/);
+    }
+  });
+  // Round-2 review ASTR1: the shared writer takes catalogue codes only; the lab's own words (or a label passed as if it
+  // were a code) never reach a cell.
+  it('refuses any reason that is not a code of the catalogue, and writes each code as its label', async () => {
+    for (const reason of ['Patient 12 bled on arrival', 'Haemolysed sample', 'HAEMOLYSED', ' haemolysed']) {
+      await expect(buildDatasetV1(classified(), { headerMode: 'sampleName', provenance, qcExclusions: [{ sampleName: 'S1', reason: reason as never }] }))
+        .rejects.toThrow(/no reason from the list/);
+    }
+    const codes = ['failed_qc', 'injection_failed', 'insufficient_material'] as const;
+    const book = await read(await buildDatasetV1(classified(), { headerMode: 'sampleName', provenance, qcExclusions: codes.map((reason, i) => ({ sampleName: `S${i + 1}`, reason })) }));
+    expect([2, 3, 4].map(r => book.getWorksheet('Metadata')!.getCell(r, 8).value)).toEqual(['Failed quality control', 'Injection failed', 'Insufficient material']);
   });
   it('appends extra Provenance rows after the standard ones and refuses one that reuses a standard key', async () => {
     const extra: [string, string | number][] = [['study_code', 'STD001'], ['study_version', 2], ['study_sources', JSON.stringify([{ orderCode: 'ORD044' }])]];

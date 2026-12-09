@@ -58,7 +58,7 @@ const fromDemo = (record: DemoStudyDataset): StudyDatasetVersion => ({
   sources: record.sourceIds.map(id => demoRef(id) ?? { id, orderCode: "?", version: 0, releasedAt: null }), samples: record.samples, lipids: record.lipids,
 });
 
-// An order's released demo workbook: its STD001 samples (each draw with a day; ORD057's Crisis draw was not in it),
+// An order's released demo workbook (built as today, with its QC columns): its STD001 samples (each draw with a day; ORD057's Crisis draw was not in it),
 // injected as <batch>_<n>_<code> like the demo release builds them, registered with a FullName that names no patient
 // (<sample code>_<matrix>) and the patient code as PatientTerm, as a lab types it.
 async function demoSourceWorkbook(ref: OrderDatasetRef, state: DemoStudyState): Promise<StudySource> {
@@ -70,7 +70,9 @@ async function demoSourceWorkbook(ref: OrderDatasetRef, state: DemoStudyState): 
     replicate_term: null, patient_term: sample.patient_term, time_point_term: sample.time_point_term,
   }));
   const match = matchSamples(names, registry);
-  const built = await buildDatasetFiles({ sourceText: demoSourceText(ref.orderCode, names), metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(ref.version), sampleCodes: match.sampleCodes });
+  const built = await buildDatasetFiles({ sourceText: demoSourceText(ref.orderCode, names), metadata: match.metadata, headerMode: match.headerMode, datasetVersion: String(ref.version), sampleCodes: match.sampleCodes,
+    // W4c round 2: an order version built today carries the lab's QC decisions (the demo's released examples exclude none).
+    qcExclusions: [] });
   const links: StudySourceSample[] = registry.map(entry => {
     const visit = state.visits.find(item => item.id === state.sampleVisit[entry.code]);
     return { code: entry.code, fullName: entry.full_name, patientId: visit?.patientId ?? null, day: visit?.day ?? null, batch };

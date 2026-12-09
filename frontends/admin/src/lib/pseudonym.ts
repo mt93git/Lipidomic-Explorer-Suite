@@ -151,8 +151,8 @@ export type OrderRegistryEntry = RegistryEntry & { patient_id?: string | null };
 
 // The people of the samples an export holds (the registry rule of matchSamples), to ask their pseudonyms. Throws when a
 // term is too long to be a key (the lab shortens it in the registry).
-export function orderPseudonymRequest(sciexNames: string[], registry: OrderRegistryEntry[]): PseudonymRequest {
-  const entries = [...new Set(sciexNames.flatMap(name => registryEntryFor(name, registry) ?? []))];
+export function orderPseudonymRequest(sciexNames: string[], registry: OrderRegistryEntry[], pinned?: ReadonlyMap<string, string> | null): PseudonymRequest {
+  const entries = [...new Set(sciexNames.flatMap(name => registryEntryFor(name, registry, pinned) ?? []))];
   const long = entries.filter(entry => !entry.patient_id && (termKeyOf(entry.patient_term)?.length ?? 0) > TERM_KEY_MAX).map(entry => entry.code);
   if (long.length) throw new Error(`The PatientTerm of ${long.slice(0, 5).join(", ")}${long.length > 5 ? ` and ${long.length - 5} more` : ""} is longer than ${TERM_KEY_MAX} characters; shorten it in the sample registry. Nothing was built.`);
   return { ...requestOf(entries.map(orderPersonOf)), patientTerms: patientTermsOf(entries.map(entry => ({ patientId: entry.patient_id ?? null, term: entry.patient_term }))) };
@@ -173,8 +173,8 @@ export function patientTermsOf(samples: { patientId: string | null; term: string
 // no person keeps its PatientTerm: empty stays empty, NA stays NA); FullName, TimePointTerm and the other columns as
 // registered (FullName is the client's own sample name, how it matches results to its samples). Throws when a sample of
 // the export has a person without a pseudonym, so a patient term can never go out by mistake.
-export function withPseudonyms(sciexNames: string[], registry: OrderRegistryEntry[], pseudonyms: Map<string, string>): RegistryEntry[] {
-  const held = new Set(sciexNames.flatMap(name => registryEntryFor(name, registry) ?? []));
+export function withPseudonyms(sciexNames: string[], registry: OrderRegistryEntry[], pseudonyms: Map<string, string>, pinned?: ReadonlyMap<string, string> | null): RegistryEntry[] {
+  const held = new Set(sciexNames.flatMap(name => registryEntryFor(name, registry, pinned) ?? []));
   const missing: string[] = [];
   const out = registry.map(original => {
     const { patient_id: _visitPatient, ...entry } = original;

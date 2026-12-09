@@ -144,7 +144,8 @@ test("0027 row: any lab writer records QC decisions; client roles and a lab memb
   expect(guardedBody("add_exclusion")).toMatch(/o\.stage NOT IN \('processed', 'qc_checked'\)/);
   expect(guardedBody("withdraw_exclusion")).toMatch(/o\.stage NOT IN \('processed', 'qc_checked'\)/);
   expect(latestBody("mark_qc_checked")).toMatch(/IF o\.stage <> 'processed' THEN/);
-  expect(guardedBody("build_dataset")).not.toMatch(/exclusion/);
+  // 0080 (ASTR4): build_dataset reads the live exclusions under the order lock only to compare them; it never writes one.
+  expect(guardedBody("build_dataset")).not.toMatch(/(INSERT INTO|UPDATE|DELETE FROM)\s+admin\.exclusion/i);
   expect(row.note).toMatch(/keeps every sample's data/);
 });
 

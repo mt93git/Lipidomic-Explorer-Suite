@@ -13,6 +13,9 @@ import { proposeCleanName } from "@lipidomic/admin-ingest";
 import { parseNameList, resultChoice, resultCounts, type ResultCounts } from "@/lib/ingest-review";
 import { applyDemoState, recordResultFile } from "@/lib/samples-demo";
 import { readDemoState, writeDemoState } from "./demo-store";
+import { samplePairsOf } from "@/lib/release";
+import { unknownSampleNames } from "@/lib/release-build";
+import { readPaged } from "./study-intake";
 
 // The order choice of the form (lib/ingest-review.ts, a module client components may import: this one reaches the
 // service-role client).
@@ -141,6 +144,12 @@ export async function parseResultFile(form: FormData) {
     // The bytes go to storage first, under the order (the same object is the accepted file later); the review row
     // records them. If the row is refused, the upload is removed.
     const client = (await createAdminClient())!;
+    // W4c review ASTR5: each Unknown injection's sample, paired now (a FullName included) and kept with the review and
+    // the accepted file (summary samplePairs): a build pairs exactly so, whatever FullName the client gives a sample later.
+    const registry = await readPaged<{ sample_code: string; full_name: string }>(() => client.schema("admin").from("sample").select("sample_code, full_name")
+      .eq("order_id", order.id).is("archived_at", null).order("sample_number").order("id"));
+    const samplePairs = samplePairsOf(unknownSampleNames(new TextDecoder("utf-8").decode(bytes)),
+      registry.map(row => ({ code: row.sample_code, full_name: row.full_name, group1_term: null, group2_term: null, replicate_term: null, patient_term: null, time_point_term: null })));
     const storage = client.storage.from("admin-files");
     const path = `${order.client_id}/${order.code}/${randomUUID()}/${randomUUID()}-${sha256}.txt`;
     id = String(await uploadThenRecord([{ path, bytes }], async item => {
@@ -150,7 +159,7 @@ export async function parseResultFile(form: FormData) {
     }, paths => storage.remove(paths), async () => {
       const { data, error } = await service!.rpc("record_result_review", {
         p_user: state.userId, p_order_id: order.id, p_storage_path: path, p_sha256: sha256, p_file_name: file.name.slice(0, 255),
-        p_sciex_os_version: sciexOsVersion, p_processing_method: processingMethod, p_summary: summary,
+        p_sciex_os_version: sciexOsVersion, p_processing_method: processingMethod, p_summary: { ...summary, samplePairs },
         // 0074 (ASTR5): the batch the TXT came from, whenever the order is in one; null only for a manual import.
         p_batch_id: order.batchId ?? null,
       });

@@ -1,10 +1,11 @@
 import "server-only";
 import ExcelJS from "exceljs";
-import { buildDatasetV1, internalStandardKit, METADATA_COLUMNS, type Analyte, type ClassifiedSciex, type SampleMetadata } from "@lipidomic/admin-ingest";
+import { buildDatasetV1, internalStandardKit, METADATA_COLUMNS, QC_METADATA_COLUMNS, type Analyte, type ClassifiedSciex, type SampleMetadata } from "@lipidomic/admin-ingest";
 import { DATASET_SHEETS, digest } from "./release-build";
 import { identifierHits, identifierProblem, keysOf, carriesCode, sampleCodePattern } from "./identifier-check";
 import { collisionProblem, patientTermsOf, pseudonymCollisions } from "./pseudonym";
 import { timePointOf } from "./study-dataset";
+import { QC_PUBLIC_REASONS, qcPublicReasonLabels, type QcPublicReason } from "./qc-public-reason";
 
 // The study dataset build (0048). From the released order workbooks a study version combines, ONE workbook in the
 // dataset v1 format Nexo's API already reads (frontends/nexo-api/datasets.R api_dataset_read), written by the same
@@ -45,6 +46,9 @@ type Cell = string | number | null;
 type Parsed = {
   headers: string[]; lipids: Analyte[]; standards: Analyte[]; qc: { names: string[]; types: string[]; rows: Analyte[] };
   metadata: Map<string, Record<string, Cell>>; provenance: Record<string, Cell>;
+  // W4c review ASTR7: each sample column's frozen QC decision (Metadata qc_excluded / qc_exclusion_reason), when the
+  // source version carries them (null: a version built before W4c).
+  qcDecisions: Map<string, { excluded: boolean; reason: QcPublicReason | null }> | null;
 };
 
 function plain(value: ExcelJS.CellValue): Cell {
@@ -88,11 +92,39 @@ async function readSource(source: StudySource): Promise<Parsed> {
   const standards = matrix(sheetRows(book, "Internal_Standards"), label);
   const qc = matrix(sheetRows(book, "QC_Injections"), label);
   const [metaHeader = [], ...metaRows] = sheetRows(book, "Metadata");
-  if (metaHeader.join("|") !== METADATA_COLUMNS.join("|")) throw new Error(`${label}: the Metadata sheet does not have the six dataset v1 columns.`);
+  // W4c: an order workbook built since carries the lab's QC decisions after the six (qc_excluded, qc_exclusion_reason).
+  // Review ASTR7: the study carries each sample's decision from its source version (a reason only from the list: any
+  // other text, which no version since 0080 holds, goes out as "Other"; a flag that is not TRUE/FALSE is refused).
+  const withQc = metaHeader.join("|") === [...METADATA_COLUMNS, ...QC_METADATA_COLUMNS].join("|");
+  if (metaHeader.join("|") !== METADATA_COLUMNS.join("|") && !withQc) {
+    throw new Error(`${label}: the Metadata sheet does not have the six dataset v1 columns.`);
+  }
+  // Round-2 review ASTR7: exactly one Metadata row per Abundance column (as Nexo's reader, datasets.R): a missing row or
+  // a FullName twice (the first excluding, the second including) is an error, never an inclusion.
+  const metaNames = metaRows.map(row => String(row[0] ?? ""));
+  const twice = [...new Set(metaNames.filter((name, i) => metaNames.indexOf(name) !== i))];
+  const missing = abundance.columns.filter(name => !metaNames.includes(name));
+  const extra = metaNames.filter(name => !abundance.columns.includes(name));
+  if (twice.length || missing.length || extra.length) {
+    throw new Error(`${label}: the Metadata sheet must hold exactly one row for each Abundance sample column (${[
+      twice.length ? `twice: ${shown(twice)}` : "", missing.length ? `missing: ${shown(missing)}` : "", extra.length ? `not in Abundance: ${shown(extra)}` : "",
+    ].filter(Boolean).join("; ")}); nothing was built.`);
+  }
   const metadata = new Map(metaRows.map(row => [String(row[0]), Object.fromEntries(METADATA_COLUMNS.map((column, i) => [column, row[i] ?? null]))]));
+  // Round 2: a reason is a label of the catalogue, read back as its code; anything else is refused (no version built
+  // since W4c's second round can hold it), as is a flag that is not TRUE/FALSE or FALSE with a reason.
+  const qcDecisions = withQc ? new Map(metaRows.map(row => {
+    // plain() reads an Excel boolean as "true" / "false".
+    const flag = row[6] === "true" ? true : row[6] === "false" ? false : null, reason = row[7] === null || row[7] === undefined ? "" : String(row[7]).trim();
+    const code = QC_PUBLIC_REASONS.find(item => qcPublicReasonLabels[item] === reason);
+    if (flag === null || (flag && !code) || (!flag && reason)) {
+      throw new Error(`${label}: the QC decision of "${String(row[0])}" is not TRUE with a reason from the list or FALSE without one; nothing was built.`);
+    }
+    return [String(row[0]), { excluded: flag, reason: flag ? code! : null }] as const;
+  })) : null;
   const qcTypes = JSON.parse(String(provenance.qc_injection_types ?? "[]")) as { name: string; type: string }[];
   return {
-    headers: abundance.columns, lipids: abundance.rows, standards: standards.rows, metadata, provenance,
+    headers: abundance.columns, lipids: abundance.rows, standards: standards.rows, metadata, provenance, qcDecisions,
     qc: { names: qc.columns, types: qc.columns.map(name => qcTypes.find(item => item.name === name)?.type ?? "Quality Control"), rows: qc.rows },
   };
 }
@@ -234,7 +266,8 @@ export async function buildStudyWorkbook(input: {
     lipids,
     internalStandards: standards.map(row => ({ ...row, kit: internalStandardKit(row.name) ?? "other" })),
     qcInjections: { samples: qcNames.map((name, i) => ({ name, type: qcTypes[i] })), analytes: union(parsed.map(book => ({ rows: book.qc.rows, width: book.qc.names.length }))) },
-    droppedRows: [...new Set(parsed.flatMap(book => parse<string[]>(book.provenance.exclusions, [])))],
+    // The sources' dropped lipid rows: Provenance dropped_rows (W4c), or exclusions in a version built before.
+    droppedRows: [...new Set(parsed.flatMap(book => parse<string[]>(book.provenance.dropped_rows ?? book.provenance.exclusions, [])))],
     rules: { dropList: [...new Set(parsed.flatMap(book => parse<{ dropList?: string[] }>(book.provenance.filters, {}).dropList ?? []))] },
     counts: {} as ClassifiedSciex["counts"], // not written by the writer
   } satisfies ClassifiedSciex;
@@ -242,13 +275,19 @@ export async function buildStudyWorkbook(input: {
     sampleName: row.FullName, FullName: row.FullName, Group1Term: metas[i].Group1Term, Group2Term: metas[i].Group2Term,
     ReplicateTerm: metas[i].ReplicateTerm, PatientTerm: metas[i].PatientTerm, TimePointTerm: metas[i].TimePointTerm,
   }));
+  // ASTR7: the sources' frozen QC decisions (catalogue codes), by the study's sample column. Round 2: a source built
+  // before W4c holds no decisions, so it cannot stand for "none excluded": it blocks the study until it is rebuilt.
+  const qcExclusions = matched.flatMap(({ header, book }) => {
+    const decision = book.qcDecisions?.get(header);
+    return decision?.excluded && decision.reason ? [{ sampleName: header, reason: decision.reason }] : [];
+  });
   const studySources = JSON.stringify(input.sources.map((source, s) => ({
     orderCode: source.orderCode, datasetId: source.datasetId, version: source.version, sha256: source.sha256,
     samples: parsed[s].headers.length, replaces: source.replaces ?? null,
   })));
   const distinct = (key: string) => [...new Set(parsed.map(book => book.provenance[key]).filter(value => value !== null && value !== "not provided").map(String))].join("; ") || undefined;
   const bytes = await buildDatasetV1(classified, {
-    headerMode: "sampleName", metadata,
+    headerMode: "sampleName", metadata, qcExclusions,
     provenance: {
       sourceText: studySources, datasetVersion: `${input.studyCode} v${input.version}`,
       sciexOsVersion: distinct("sciex_os_version"), processingMethod: distinct("processing_method"),
@@ -261,6 +300,8 @@ export async function buildStudyWorkbook(input: {
   const legacy = new Set([...byFullName.values()].flat());
   const unpaired = matched.flatMap(item => item.sample || legacy.has(item.header) ? [] : [item.id]);
   const rebuild = [...byFullName].map(([source, headers]) => `${source.orderCode} v${source.version} does not record which sample each of its ${headers.length} sample columns is (${shown(headers)}); it was built before order builds recorded sample codes, and a FullName or injection name may have been changed or reused since. Rebuild the order dataset of ${source.orderCode} first (Release: build a new version and release it), then publish the study again.`);
+  const withoutQc = input.sources.filter((_, s) => !parsed[s].qcDecisions).map(source => `${source.orderCode} v${source.version} was built before the lab's QC decisions were written into its workbook, so the study cannot tell which of its samples the lab excluded. Rebuild the order dataset of ${source.orderCode} first (Release: build a new version and release it), then publish the study again.`);
+  rebuild.push(...withoutQc);
   const collision = collisionProblem(pseudonymCollisions(rows.flatMap(row => row.PatientNumber ? [row.PatientNumber] : []), [...input.patientCodes, ...input.clientTerms ?? []]));
   const blockers = [...rebuild, ...(collision ? [collision] : []), ...blockersOf(rows, metas, unpaired), ...await codeBlockers(bytes, rows, matched.map(item => item.id), input.patientCodes, input.clientTerms ?? [], input.sources.map(source => source.orderCode))];
   return { bytes, sha256: digest(bytes), sizeBytes: bytes.byteLength, samples: rows.length, lipids: lipids.length, rows, blockers };

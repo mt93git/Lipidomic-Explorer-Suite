@@ -32,7 +32,7 @@ beforeEach(() => {
 
 describe("pure rules", () => {
   const exclusion = (code: string, decidedAt: string, withdrawnAt: string | null = null): Exclusion =>
-    ({ id: code, sampleId: code, sampleCode: code, reason: `${code} reason`, decidedBy: "Example Operator", decidedAt, withdrawnAt, withdrawnReason: withdrawnAt ? "reversed" : null });
+    ({ id: code, sampleId: code, sampleCode: code, reason: `${code} reason`, publicReason: null, decidedBy: "Example Operator", decidedAt, withdrawnAt, withdrawnReason: withdrawnAt ? "reversed" : null });
   it("a version lists the exclusions in force at its build: decided by then, not withdrawn by then", () => {
     const all = [
       exclusion("ORD1-S003", "2026-11-10T10:00:00Z"),
@@ -41,18 +41,28 @@ describe("pure rules", () => {
       exclusion("ORD1-S004", "2026-11-10T12:30:00Z"), // decided after the build
     ];
     expect(exclusionsAt(all, "2026-11-10T12:00:00Z").map(item => item.sampleCode)).toEqual(["ORD1-S001", "ORD1-S003"]);
-    expect(exclusionsAt(all, "2026-11-10T12:00:00Z")[0]).toEqual({ sampleCode: "ORD1-S001", reason: "ORD1-S001 reason", decidedBy: "Example Operator", decidedAt: "2026-11-10T09:00:00Z" });
+    expect(exclusionsAt(all, "2026-11-10T12:00:00Z")[0]).toEqual({ sampleCode: "ORD1-S001", reason: "ORD1-S001 reason", publicReason: null, decidedBy: "Example Operator", decidedAt: "2026-11-10T09:00:00Z" });
+  });
+  it("0080 (ASTR1): an exclusion names the reason the client sees from the list, as admin.add_exclusion refuses otherwise", () => {
+    const state: Parameters<typeof recordExclusion>[0] = {};
+    const sample = { id: "s-1", code: "ORD1-S001" };
+    const order = { code: "ORD1", stage: 7 };
+    for (const bad of [null, "", "Haemolysed sample", "P-01 thawed 2026-12-09"]) {
+      expect(() => recordExclusion(state, { order, sample, reason: "lab note", publicReason: bad, actor: "A", now: new Date(), id: "e-1" }), String(bad)).toThrow("Choose the reason the client sees from the list.");
+    }
+    expect(recordExclusion(state, { order, sample, reason: "lab note", publicReason: "injection_failed", actor: "A", now: new Date(), id: "e-1" }).exclusions?.[0])
+      .toMatchObject({ reason: "lab note", publicReason: "injection_failed" });
   });
   it("the demo rules use the database's refusals", () => {
     const state = emptyDemoState();
     const at = (stage: number) => ({ code: "ORD1", stage });
     const sample = { id: "s-1", code: "ORD1-S001" };
     const now = new Date("2026-11-10T12:00:00Z");
-    expect(() => recordExclusion(state, { order: at(7), sample, reason: "  ", actor: "A", now, id: "e-1" })).toThrow("Give the reason for excluding this sample.");
-    expect(() => recordExclusion(state, { order: at(9), sample, reason: "x", actor: "A", now, id: "e-1" })).toThrow("ORD1 is Excel built; exclusions are recorded only while an order is Processed or QC reviewed.");
-    const once = recordExclusion(state, { order: at(8), sample, reason: " haemolysed ", actor: "A", now, id: "e-1" });
-    expect(once.exclusions).toEqual([{ id: "e-1", orderCode: "ORD1", sampleId: "s-1", sampleCode: "ORD1-S001", reason: "haemolysed", decidedBy: "A", decidedAt: now.toISOString(), withdrawnAt: null, withdrawnReason: null }]);
-    expect(() => recordExclusion(once, { order: at(7), sample, reason: "x", actor: "A", now, id: "e-2" })).toThrow("ORD1-S001 is already excluded; withdraw that exclusion first.");
+    expect(() => recordExclusion(state, { order: at(7), sample, reason: "  ", publicReason: "haemolysed", actor: "A", now, id: "e-1" })).toThrow("Give the reason for excluding this sample.");
+    expect(() => recordExclusion(state, { order: at(9), sample, reason: "x", publicReason: "haemolysed", actor: "A", now, id: "e-1" })).toThrow("ORD1 is Excel built; exclusions are recorded only while an order is Processed or QC reviewed.");
+    const once = recordExclusion(state, { order: at(8), sample, reason: " haemolysed ", publicReason: "haemolysed", actor: "A", now, id: "e-1" });
+    expect(once.exclusions).toEqual([{ id: "e-1", orderCode: "ORD1", sampleId: "s-1", sampleCode: "ORD1-S001", reason: "haemolysed", publicReason: "haemolysed", decidedBy: "A", decidedAt: now.toISOString(), withdrawnAt: null, withdrawnReason: null }]);
+    expect(() => recordExclusion(once, { order: at(7), sample, reason: "x", publicReason: "haemolysed", actor: "A", now, id: "e-2" })).toThrow("ORD1-S001 is already excluded; withdraw that exclusion first.");
     expect(() => recordQcReviewed(state, { order: at(8), actor: "A", now })).toThrow("ORD1 is QC reviewed; only a Processed order can be marked QC reviewed.");
     expect(() => recordQcReviewed(state, { order: at(6), actor: "A", now })).toThrow("ORD1 is Acquired; only a Processed order can be marked QC reviewed.");
   });
@@ -69,16 +79,16 @@ describe("demo seam", () => {
     expect(before.samples[1]).toEqual({ id: "ORD048-S002", code: "ORD048-S002", fullName: "Sample_002", exclusion: null });
     expect(before.reviewed).toBeNull();
 
-    await addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S002", reason: "pooled QC drift" });
-    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S002", reason: "again" })).rejects.toThrow("ORD048-S002 is already excluded");
-    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S999", reason: "x" })).rejects.toThrow("That sample was not found");
-    await expect(addExclusion({ orderCode: "ORD050", sampleId: "ORD050-S001", reason: "x" })).rejects.toThrow("ORD050 is Excel built; exclusions are recorded only");
+    await addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S002", reason: "pooled QC drift", publicReason: "haemolysed" });
+    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S002", reason: "again", publicReason: "haemolysed" })).rejects.toThrow("ORD048-S002 is already excluded");
+    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S999", reason: "x", publicReason: "haemolysed" })).rejects.toThrow("That sample was not found");
+    await expect(addExclusion({ orderCode: "ORD050", sampleId: "ORD050-S001", reason: "x", publicReason: "haemolysed" })).rejects.toThrow("ORD050 is Excel built; exclusions are recorded only");
     const first = (await getQcOrder("ORD048"))!.samples[1].exclusion!;
     expect(first).toMatchObject({ sampleCode: "ORD048-S002", reason: "pooled QC drift", decidedBy: "Demo Operator", withdrawnAt: null });
     await withdrawExclusion({ orderCode: "ORD048", exclusionId: first.id, reason: "re-read the QC" });
     await expect(withdrawExclusion({ orderCode: "ORD048", exclusionId: first.id, reason: "again" })).rejects.toThrow("already withdrawn");
     expect((await getQcOrder("ORD048"))!.samples[1].exclusion).toBeNull();
-    await addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S002", reason: "haemolysed tube" });
+    await addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S002", reason: "haemolysed tube", publicReason: "haemolysed" });
     expect((await listQcOrders()).find(order => order.code === "ORD048")?.exclusionCount).toBe(1);
 
     await markQcReviewed({ orderCode: "ORD048", orderId: "ORD048" });
@@ -94,10 +104,10 @@ describe("demo seam", () => {
     const built = await buildDataset({ orderId: "ORD048" });
     const view = (await getDataset(built.datasetId))!;
     expect(view.dataset.provenance.headers).toBe("FullName from the registry (40 of 40 samples matched)");
-    expect(view.dataset.exclusions).toEqual([{ sampleCode: "ORD048-S002", reason: "haemolysed tube", decidedBy: "Demo Operator", decidedAt: expect.any(String) }]);
+    expect(view.dataset.exclusions).toEqual([{ sampleCode: "ORD048-S002", reason: "haemolysed tube", publicReason: "haemolysed", decidedBy: "Demo Operator", decidedAt: expect.any(String) }]);
     expect((await listDatasets()).find(dataset => dataset.id === built.datasetId)?.exclusions).toHaveLength(1);
     expect((await listQcOrders()).map(order => order.code)).not.toContain("ORD048");
-    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S003", reason: "late" })).rejects.toThrow("ORD048 is Excel built");
+    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S003", reason: "late", publicReason: "haemolysed" })).rejects.toThrow("ORD048 is Excel built");
 
     // Without the step: ORD053 builds from Processed with no exclusion listed.
     const plain = await buildDataset({ orderId: "ORD053" });
@@ -105,7 +115,7 @@ describe("demo seam", () => {
   });
   it("refuses a non-writer before touching the records", async () => {
     session = { ...session, role: "Viewer" };
-    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S001", reason: "x" })).rejects.toThrow("Lab Operator access is required to record QC decisions.");
+    await expect(addExclusion({ orderCode: "ORD048", sampleId: "ORD048-S001", reason: "x", publicReason: "haemolysed" })).rejects.toThrow("Lab Operator access is required to record QC decisions.");
     await expect(markQcReviewed({ orderCode: "ORD048", orderId: "ORD048" })).rejects.toThrow("Lab Operator access is required");
     expect(jar.size).toBe(0);
   });
@@ -157,8 +167,8 @@ describe("live seam", () => {
   });
   it("calls the 0027 functions with the contract's argument names, the reasons trimmed", async () => {
     rpc.mockResolvedValue({ data: "e-new", error: null });
-    await addExclusion({ orderCode: "ORD048", sampleId: "s-1", reason: "  carry-over  " });
-    expect(rpc).toHaveBeenLastCalledWith("add_exclusion", { p_sample_id: "s-1", p_reason: "carry-over" });
+    await addExclusion({ orderCode: "ORD048", sampleId: "s-1", reason: "  carry-over  ", publicReason: "haemolysed" });
+    expect(rpc).toHaveBeenLastCalledWith("add_exclusion", { p_sample_id: "s-1", p_reason: "carry-over", p_public_reason: "haemolysed" });
     await withdrawExclusion({ orderCode: "ORD048", exclusionId: "e-live", reason: " ruled out " });
     expect(rpc).toHaveBeenLastCalledWith("withdraw_exclusion", { p_exclusion_id: "e-live", p_reason: "ruled out" });
     await markQcReviewed({ orderCode: "ORD048", orderId: "order-uuid" });
@@ -166,13 +176,13 @@ describe("live seam", () => {
   });
   it("puts the functions' refusals in the pipeline's words", async () => {
     rpc.mockResolvedValueOnce({ data: null, error: { code: "55000", message: "ORD048 is at stage excel_built; exclusions are recorded only while an order is processed or QC reviewed" } });
-    await expect(addExclusion({ orderCode: "ORD048", sampleId: "s-1", reason: "x" })).rejects.toThrow("ORD048 is Excel built; exclusions are recorded only while an order is Processed or QC reviewed. Reload the page to see the order as it is now.");
+    await expect(addExclusion({ orderCode: "ORD048", sampleId: "s-1", reason: "x", publicReason: "haemolysed" })).rejects.toThrow("ORD048 is Excel built; exclusions are recorded only while an order is Processed or QC reviewed. Reload the page to see the order as it is now.");
     rpc.mockResolvedValueOnce({ data: null, error: { code: "55000", message: "ORD048 is at stage qc_checked; only a processed order can be marked QC reviewed" } });
     await expect(markQcReviewed({ orderCode: "ORD048", orderId: "order-uuid" })).rejects.toThrow("ORD048 is QC reviewed; only a Processed order can be marked QC reviewed.");
     rpc.mockResolvedValueOnce({ data: null, error: { code: "23505", message: "ORD048-S002 is already excluded; withdraw that exclusion first" } });
-    await expect(addExclusion({ orderCode: "ORD048", sampleId: "s-2", reason: "x" })).rejects.toThrow("ORD048-S002 is already excluded; withdraw that exclusion first");
+    await expect(addExclusion({ orderCode: "ORD048", sampleId: "s-2", reason: "x", publicReason: "haemolysed" })).rejects.toThrow("ORD048-S002 is already excluded; withdraw that exclusion first");
     rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "only lab staff (owner, admin, operator) may exclude samples" } });
-    await expect(addExclusion({ orderCode: "ORD048", sampleId: "s-2", reason: "x" })).rejects.toThrow("You do not have permission to do this.");
+    await expect(addExclusion({ orderCode: "ORD048", sampleId: "s-2", reason: "x", publicReason: "haemolysed" })).rejects.toThrow("You do not have permission to do this.");
   });
   it("reads the order's live samples by number, each with its live exclusion, the newest accepted file and who marked it", async () => {
     const detail = (await getQcOrder("ORD048"))!;
@@ -187,6 +197,6 @@ describe("live seam", () => {
   it("a dataset version lists the exclusions in force at its build, with the decider's name", async () => {
     rpc.mockResolvedValue({ data: [], error: null }); // admin.signature_notes (0059): no notes
     const [record] = await listDatasets();
-    expect(record.exclusions).toEqual([{ sampleCode: "ORD048-S002", reason: "ORD048-S002 reason", decidedBy: "Lab Operator", decidedAt: "2026-11-10T11:00:00Z" }]);
+    expect(record.exclusions).toEqual([{ sampleCode: "ORD048-S002", reason: "ORD048-S002 reason", publicReason: null, decidedBy: "Lab Operator", decidedAt: "2026-11-10T11:00:00Z" }]);
   });
 });

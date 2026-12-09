@@ -48,12 +48,17 @@ export interface DatasetProvenance {
   datasetVersion: string;
   sciexOsVersion?: string;
   processingMethod?: string;
-  signatures?: readonly JsonValue[];
   /** More Key/Value rows after the standard ones (e.g. a study dataset's sources); a standard key is refused. */
   extra?: readonly (readonly [string, string | number])[];
 }
+/** A lab QC decision (Admin 0027): the sample, by its exact SCIEX Sample Name (the metadata join key), is excluded, for a
+ * reason of the closed catalogue (a code of qc-reasons.ts; the workbook carries its label, never other text). */
+export interface QcExclusion { sampleName: string; reason: import('./qc-reasons.js').QcPublicReason }
 export interface BuildDatasetOptions {
   metadata?: readonly SampleMetadata[];
+  /** Given (even empty): Metadata gains qc_excluded (TRUE/FALSE) and qc_exclusion_reason (empty when not excluded).
+   * Recorded decisions only: no sample's data is dropped or altered. */
+  qcExclusions?: readonly QcExclusion[];
   headerMode: 'sampleName' | 'fullName';
   provenance: DatasetProvenance;
 }

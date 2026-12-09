@@ -13,6 +13,8 @@ import {
 import { demoDefaultPolicy } from "@/lib/release-demo";
 import { fakePostgrest } from "./helpers/fake-postgrest";
 import { recordCheckedWorkbook } from "@/lib/data/checked-workbook";
+import { samplePairsOf } from "@/lib/release";
+import { unknownSampleNames } from "@/lib/release-build";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
@@ -189,10 +191,14 @@ describe("live seam: the release contract through rpc and storage", () => {
     return rows;
   }
   // The accepted TXT on record: its bytes in admin-files and its digest on the results file row.
+  // The review pairs each injection with its sample (ASTR5, data/results.ts samplePairsOf) and the file keeps the pairs.
+  const reviewed = (text: string) => ({ checks: [], samplePairs: samplePairsOf(unknownSampleNames(text),
+    tables.sample.map(row => ({ code: row.sample_code, full_name: row.full_name, group1_term: null, group2_term: null, replicate_term: null, patient_term: null, time_point_term: null }))) });
   function accepted(bytes: Buffer, samples?: { code: string; full_name: string }[]) {
     tables.result_file[0].sha256 = sha(bytes);
     buckets["admin-files"].set("client-uuid/ORD048/review-1/results.txt", bytes);
     if (samples) tables.sample = samples.map((sample, i) => ({ id: `s-${i}`, client_id: "client-uuid", order_id: "order-uuid", sample_code: sample.code, sample_number: i + 1, full_name: sample.full_name, group1_term: "G", group2_term: null, replicate_term: String(i + 1), patient_term: null, time_point_term: null, archived_at: null }));
+    (tables.result_file[0] as Record<string, unknown>).summary = reviewed(bytes.toString("utf8").replace(/^\uFEFF/, ""));
   }
   const rows = () => ({
     order: [{ id: "order-uuid", code: "ORD048", title: "Example processing review", stage: "processed", client_id: "client-uuid", archived_at: null, order_number: 48 }],
@@ -226,6 +232,7 @@ describe("live seam: the release contract through rpc and storage", () => {
     vi.mocked(getEnvironment).mockReturnValue(live);
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc, from: db.from }), storage } as never);
     (buckets["admin-files"] ??= new Map()).set("client-uuid/ORD048/review-1/results.txt", Buffer.from(sourceText));
+    (tables.result_file[0] as Record<string, unknown>).summary = reviewed(sourceText);
   });
   it("signs, withdraws, supersedes and sets the policy with the contract's function and argument names", async () => {
     rpc.mockResolvedValue({ data: null, error: null });
@@ -239,6 +246,60 @@ describe("live seam: the release contract through rpc and storage", () => {
     expect(rpc).toHaveBeenLastCalledWith("set_release_policy", { p_eligible_signers: ["u-owner", "u-admin"], p_required_signatures: 2 });
     rpc.mockResolvedValueOnce({ data: null, error: { code: "42501", message: "you are not an eligible release signer under the current policy" } });
     await expect(signDataset({ datasetId: "ds-uuid", role: "reviewed", note: null })).rejects.toThrow(/not an eligible release signer/);
+  });
+  // W4c (risk 25): the order's live QC exclusions go into Metadata (qc_excluded / qc_exclusion_reason), read by client and
+  // kept for this order's samples; a withdrawn one and another order's are not written. 0080 (ASTR1): the reason written
+  // is the label of the list, never the lab's note; an exclusion without a code of the list publishes "Other".
+  async function cells(bytes: Buffer): Promise<string[]> {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(bytes as unknown as Parameters<typeof book.xlsx.load>[0]);
+    const out: string[] = [];
+    book.eachSheet(sheet => sheet.eachRow(row => row.eachCell(cell => { out.push(String(cell.value)); })));
+    return out;
+  }
+  const qcRows = () => [
+    { id: "e-1", client_id: "client-uuid", sample_id: "s-1", reason: "Pink plasma, synthetic P-31 thawed 2026-12-09", public_reason: "haemolysed", archived_at: null },
+    { id: "e-2", client_id: "client-uuid", sample_id: "s-0", reason: "first look", public_reason: "failed_qc", archived_at: "2026-11-07T16:00:00Z" },
+    { id: "e-3", client_id: "client-uuid", sample_id: "another-order-sample", reason: "elsewhere", public_reason: "other", archived_at: null },
+    { id: "e-4", client_id: "client-uuid", sample_id: "s-2", reason: "recorded before the list", public_reason: null, archived_at: null },
+  ];
+  it("W4c / 0080: writes the label of the list for the order's live exclusions, never the lab's note, and attests them", async () => {
+    rpc.mockImplementation(databaseBuild);
+    (tables as unknown as Record<string, unknown[]>).exclusion = qcRows();
+    await buildDataset({ orderId: "order-uuid" });
+    const [full, analysis, companion] = uploads;
+    for (const file of [full, analysis]) {
+      const metadata = await sheetRows(file.bytes, "Metadata");
+      expect(metadata[0].slice(6)).toEqual(["qc_excluded", "qc_exclusion_reason"]);
+      expect(metadata.slice(1).map(row => row.slice(6))).toEqual([[false], [true, "Haemolysed sample"], [true, "Other"]]);
+    }
+    for (const file of [full, analysis, companion]) {
+      expect((await cells(file.bytes)).filter(cell => /Pink plasma|2026-12-09|recorded before|first look|elsewhere/.test(cell))).toEqual([]);
+    }
+    expect(vi.mocked(recordCheckedWorkbook)).toHaveBeenLastCalledWith(expect.objectContaining({
+      qcExclusions: [{ sample_id: "s-1", reason: "haemolysed" }, { sample_id: "s-2", reason: "other" }],
+    }));
+  });
+  // 0080 (ASTR4): build_dataset compares the attested exclusions with the live ones under the order lock; a change
+  // answers PT409, and the next attempt reads them again: the version written and attested is the one in force.
+  it("0080: an exclusion withdrawn while the files were built: PT409, read again, the next attempt writes and attests it", async () => {
+    const exclusions = qcRows();
+    (tables as unknown as Record<string, unknown[]>).exclusion = exclusions;
+    let first = true;
+    rpc.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name === "build_dataset" && first) {
+        first = false;
+        exclusions[0].archived_at = "2026-12-09T10:00:00Z"; // withdrawn meanwhile (before the lock)
+        return { data: null, error: { code: "PT409", message: "the QC exclusions of ORD048 changed while these files were built; build them again" } };
+      }
+      return databaseBuild(name, args);
+    });
+    expect(await buildDataset({ orderId: "order-uuid" })).toEqual({ datasetId: "ds-v1", version: 1 });
+    expect(uploads).toHaveLength(6);
+    const full = uploads[3];
+    expect((await sheetRows(full.bytes, "Metadata")).slice(1).map(row => row.slice(6))).toEqual([[false], [false], [true, "Other"]]);
+    expect(vi.mocked(recordCheckedWorkbook)).toHaveBeenLastCalledWith(expect.objectContaining({ qcExclusions: [{ sample_id: "s-2", reason: "other" }] }));
+    expect(tables.dataset.map(row => row.sha256)).toEqual([sha(full.bytes)]);
   });
   it("builds: downloads the accepted TXT, uploads the three files under the order, records their digests through build_dataset", async () => {
     rpc.mockResolvedValueOnce({ data: "ds-uuid", error: null });
@@ -302,6 +363,61 @@ describe("live seam: the release contract through rpc and storage", () => {
     ["PC(16:0_18:1)+AcO", ...columns.map(c => c[2])], ["PE(18:0_20:4)-H", ...columns.map(() => "250")], ["PC(15:0_18:1)_SPLASH.IS", ...columns.map(() => "77")],
   ].map(line => line.join("\t")).join("\n") + "\n");
   const ownSamples = [{ code: "ORD048-S001", full_name: "Ctrl_1" }, { code: "ORD048-S002", full_name: "Trt_1" }];
+  // W4c review ASTR5: a manual TXT names its injections by FullName only. The pairs are fixed when the TXT is reviewed
+  // (the accepted file's summary samplePairs); the client then swaps the two FullNames. The build pairs as reviewed, so
+  // the exclusion of ORD048-S002 stays on the injection that was ORD048-S002 (its value 112), and no FullName pairs.
+  it("ASTR5: pairs by the pairs fixed at review, not by FullNames swapped since; the exclusion stays on its injection", async () => {
+    rpc.mockImplementation(databaseBuild);
+    accepted(shared([["Ctrl_1", "Unknown", "111"], ["Trt_1", "Unknown", "112"]]), ownSamples);
+    (tables.result_file[0] as Record<string, unknown>).summary = { checks: [], samplePairs: [{ sampleName: "Ctrl_1", sampleCode: "ORD048-S001" }, { sampleName: "Trt_1", sampleCode: "ORD048-S002" }] };
+    Object.assign(tables.sample[0], { full_name: "Trt_1" });
+    Object.assign(tables.sample[1], { full_name: "Ctrl_1" });
+    (tables as unknown as Record<string, unknown[]>).exclusion = [{ id: "e-1", client_id: "client-uuid", sample_id: "s-1", reason: "synthetic note", public_reason: "injection_failed", archived_at: null }];
+    await buildDataset({ orderId: "order-uuid" });
+    const [full] = uploads;
+    const codes = (await provenance(full.bytes)).sample_codes;
+    expect(JSON.parse(String(codes))).toEqual([{ sampleName: "Ctrl_1", sampleCode: "ORD048-S001" }, { sampleName: "Trt_1", sampleCode: "ORD048-S002" }]);
+    const abundance = await sheetRows(full.bytes, "Abundance");
+    const metadata = await sheetRows(full.bytes, "Metadata");
+    // Headers are the FullNames as registered now; the column holding 112 (the injection Trt_1, sample S002) is excluded.
+    const column = abundance[0].indexOf(abundance[0][abundance[1].indexOf(112)]);
+    expect(metadata[column]).toEqual(["Ctrl_1", "G", undefined, "2", undefined, undefined, true, "Injection failed"]);
+    expect(metadata[3 - column]).toEqual(["Trt_1", "G", undefined, "1", undefined, undefined, false]);
+  });
+  // Round-2 review ASTR5: a file accepted before the pairs were kept is never paired by today's FullNames: not built.
+  it("round 2 ASTR5: a results file accepted without its pairs is not built (accept it again)", async () => {
+    rpc.mockImplementation(databaseBuild);
+    accepted(shared([["Ctrl_1", "Unknown", "111"], ["Trt_1", "Unknown", "112"]]), ownSamples);
+    (tables.result_file[0] as Record<string, unknown>).summary = { checks: [] };
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/accepted before each injection was paired with its sample at review.*accept the results file again/);
+    expect(uploads).toEqual([]);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+  // Round-2 review ASTR4: an order with A and B, a TXT holding only A, B excluded: nothing is written for B and nothing
+  // is attested for it; the attestation names the samples the workbook holds (A only).
+  it("round 2 ASTR4: attests exactly the decisions written, for the samples in the workbook", async () => {
+    rpc.mockImplementation(databaseBuild);
+    accepted(shared([["B2026-031_001_ORD048-S001", "Unknown", "111"]]), ownSamples);
+    (tables as unknown as Record<string, unknown[]>).exclusion = [{ id: "e-1", client_id: "client-uuid", sample_id: "s-1", reason: "synthetic note", public_reason: "haemolysed", archived_at: null }];
+    await buildDataset({ orderId: "order-uuid" });
+    expect(vi.mocked(recordCheckedWorkbook)).toHaveBeenLastCalledWith(expect.objectContaining({ qcExclusions: [], qcSamples: ["s-0"] }));
+    expect((await sheetRows(uploads[0].bytes, "Metadata")).slice(1).map(row => row.slice(6))).toEqual([[false]]);
+  });
+  // Round-2 review ASTR17: the files are read back again once the attestation protects them; one removed meanwhile (by
+  // another attempt's clean-up) stops the build before build_dataset.
+  it("round 2 ASTR17: a file removed between the first read-back and the attestation stops the build before build_dataset", async () => {
+    rpc.mockImplementation(databaseBuild);
+    vi.mocked(recordCheckedWorkbook).mockImplementationOnce(async () => { buckets["admin-files"].delete(uploads[2].path); });
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/could not be read|does not hold the bytes/);
+    expect(rpc.mock.calls.map(([name]) => name)).not.toContain("build_dataset");
+  });
+  it("ASTR5: with pairs fixed at review, an injection not paired then never pairs by a FullName added since", async () => {
+    rpc.mockImplementation(databaseBuild);
+    accepted(shared([["Ctrl_1", "Unknown", "111"], ["Late_1", "Unknown", "112"]]), [...ownSamples, { code: "ORD048-S003", full_name: "Late_1" }]);
+    (tables.result_file[0] as Record<string, unknown>).summary = { checks: [], samplePairs: [{ sampleName: "Ctrl_1", sampleCode: "ORD048-S001" }] };
+    await expect(buildDataset({ orderId: "order-uuid" })).rejects.toThrow(/1 Unknown injection is not a registered sample of ORD048: Late_1/);
+    expect(uploads).toEqual([]);
+  });
   it("refuses to build when an Unknown injection of the accepted TXT is not a registered sample of this order: nothing uploaded, nothing recorded", async () => {
     rpc.mockImplementation(databaseBuild);
     accepted(shared([["B2026-031_001_ORD048-S001", "Unknown", "111"], ["B2026-031_002_ORD049-S001", "Unknown", "999"], ["B2026-031_003_ORD048-S002", "Unknown", "112"],
@@ -347,12 +463,13 @@ describe("live seam: the release contract through rpc and storage", () => {
     expect(rpc.mock.calls.map(([name]) => name)).toEqual(["assign_client_pseudonyms", "build_dataset", "record_dataset_counts"]);
     const [full, analysis, companion] = uploads;
     // The server's record of the three files it built, stored and read back, made before build_dataset (which requires it).
-    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-admin", orderId: "order-uuid", version: 1, sha256: sha(full.bytes), analysisSha256: sha(analysis.bytes), companionSha256: sha(companion.bytes), pseudonyms: ["PX-07", "PX-04"], resultFileId: "rf-uuid" });
+    expect(recordCheckedWorkbook).toHaveBeenCalledWith({ userId: "u-admin", orderId: "order-uuid", version: 1, sha256: sha(full.bytes), analysisSha256: sha(analysis.bytes), companionSha256: sha(companion.bytes), pseudonyms: ["PX-07", "PX-04"], resultFileId: "rf-uuid", qcExclusions: [], qcSamples: tables.sample.map(row => String(row.id)).sort() });
     expect(vi.mocked(recordCheckedWorkbook).mock.invocationCallOrder[0]).toBeLessThan(rpc.mock.invocationCallOrder[1]);
     for (const file of [full, analysis]) {
       expect(await sheetRows(file.bytes, "Metadata")).toEqual([
-        ["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm"],
-        ["P-31_D0", "G", undefined, "1", "PX-07", "D0"], ["P-31_D7", "G", undefined, "2", "PX-07", "D7"], ["SYN_baseline", "G", undefined, "3", "PX-04", "Baseline"], ["Pool", "G", undefined, "4"],
+        // W4c: the lab's QC decisions after the six (none excluded here: every sample FALSE, no reason).
+        ["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm", "qc_excluded", "qc_exclusion_reason"],
+        ["P-31_D0", "G", undefined, "1", "PX-07", "D0", false], ["P-31_D7", "G", undefined, "2", "PX-07", "D7", false], ["SYN_baseline", "G", undefined, "3", "PX-04", "Baseline", false], ["Pool", "G", undefined, "4", undefined, undefined, false],
       ]);
     }
     // Third review of 2026-12-05, finding 4: each matched column's immutable sample code is recorded (the study builder pairs by it).
@@ -496,20 +613,42 @@ describe("live seam: the release contract through rpc and storage", () => {
   // Review 5: a version built before 0058 (no pseudonyms) is refused before signing, before release and before any notice.
   it("refuses to sign or release a version built before client pseudonyms, before calling the database", async () => {
     rpc.mockResolvedValue({ data: null, error: null });
-    tables.dataset.push({ id: "ds-old", order_id: "order-uuid", client_id: "client-uuid", version: 3, status: "built", storage_path: "x", sha256: "a".repeat(64), analysis_sha256: "b".repeat(64), companion_sha256: "c".repeat(64), created_at: "2026-11-08T12:00:00Z" });
+    // W4c: signing reads the stored workbook (its QC decisions): a version built before carries the six Metadata columns
+    // only (0080, ASTR13: recognised by that header, never by a missing sheet).
+    // Round 2 (ASTR13): checked as Nexo reads it; here a complete W4c workbook (the six-column one of a version built
+    // before W4c is refused at the end).
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet("Abundance").addRows([["Lipid", "A_1"], ["PC 16:0_18:1", 1]]);
+    book.addWorksheet("Metadata").addRows([["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm", "qc_excluded", "qc_exclusion_reason"], ["A_1", "G", null, null, null, null, false, null]]);
+    book.addWorksheet("Internal_Standards").addRow(["Lipid", "A_1"]);
+    book.addWorksheet("QC_Injections").addRow(["Lipid"]);
+    book.addWorksheet("Provenance").addRows([["Key", "Value"], ["dataset_format", 1]]);
+    const oldBook = Buffer.from(await book.xlsx.writeBuffer());
+    (buckets["admin-files"] ??= new Map()).set("x", oldBook);
+    const oldSha = sha(oldBook);
+    tables.dataset.push({ id: "ds-old", order_id: "order-uuid", client_id: "client-uuid", version: 3, status: "built", storage_path: "x", sha256: oldSha, analysis_sha256: "b".repeat(64), companion_sha256: "c".repeat(64), created_at: "2026-11-08T12:00:00Z" });
     tables.dataset_privacy.push({ dataset_id: "ds-old", pseudonymised: false });
     await expect(signDataset({ datasetId: "ds-old", role: "prepared", note: null })).rejects.toThrow(/Dataset v3 was built before client pseudonyms.*Build a new version first/);
     await expect(releaseDataset({ datasetId: "ds-old" })).rejects.toThrow(/Dataset v3 was built before client pseudonyms.*Build a new version first/);
     expect(rpc).not.toHaveBeenCalled();
     tables.dataset_privacy[0].pseudonymised = true;
     // 0059 Review 1 follow-up: with pseudonyms, but its attestation predates the current identifier scan (0058's record).
-    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: "a".repeat(64), identifier_scan: null });
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: oldSha, identifier_scan: null });
     await expect(signDataset({ datasetId: "ds-old", role: "prepared", note: null })).rejects.toThrow(/Dataset v3 was checked before the current identifier check.*Build a new version first/);
     await expect(releaseDataset({ datasetId: "ds-old" })).rejects.toThrow(/Dataset v3 was checked before the current identifier check.*Build a new version first/);
     expect(rpc).not.toHaveBeenCalled();
-    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: "a".repeat(64), identifier_scan: 1 });
+    tables.checked_workbook.push({ order_id: "order-uuid", version: 3, sha256: oldSha, identifier_scan: 1 });
     await signDataset({ datasetId: "ds-old", role: "prepared", note: null });
     expect(rpc).toHaveBeenLastCalledWith("sign_dataset", { p_dataset_id: "ds-old", p_role: "prepared", p_note: null });
+    // Round 2 (ASTR13): a version built before W4c (six Metadata columns) is refused, not taken as "nothing excluded".
+    rpc.mockClear();
+    book.getWorksheet("Metadata")!.spliceColumns(7, 2);
+    const sixColumns = Buffer.from(await book.xlsx.writeBuffer());
+    buckets["admin-files"].set("x", sixColumns);
+    tables.dataset[0].sha256 = sha(sixColumns);
+    for (const row of tables.checked_workbook) row.sha256 = sha(sixColumns);
+    await expect(signDataset({ datasetId: "ds-old", role: "prepared", note: null })).rejects.toThrow(/Dataset v3 cannot be signed: it was built before the lab's QC decisions were written into its workbook\. Build a new version/);
+    expect(rpc).not.toHaveBeenCalled();
   });
   // Review 9 (0059): the API role reads no signature note from admin.signature; lab staff read them through
   // admin.signature_notes, and the release page shows them as before.

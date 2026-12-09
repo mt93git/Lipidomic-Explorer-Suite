@@ -206,21 +206,38 @@ export type SampleMatch = { metadata: SampleMetadata[]; matched: number; headerM
 // could be two samples pairs none (second review of 2026-12-05, finding 4), never the first of several. Abundance
 // headers become FullNames only when every sample matched; otherwise the SCIEX names stay and the matched metadata is
 // still written. `unmatched` lists the injections that are not a sample of the registry given (see ownSamplesProblem).
-export function registryEntryFor<T extends RegistryEntry>(name: string, registry: T[]): T | undefined {
+// W4c review ASTR5: pinned, the pairs fixed when the TXT was reviewed (samplePairsOf, the results summary's samplePairs):
+// a pinned injection is its pinned sample (by its immutable code) and nothing else, and an injection not pinned then
+// pairs by its code only, never by a FullName, which the client may change or swap after the TXT was accepted.
+export function registryEntryFor<T extends RegistryEntry>(name: string, registry: T[], pinned?: ReadonlyMap<string, string> | null): T | undefined {
+  if (pinned?.has(name)) return registry.find(sample => sample.code === pinned.get(name));
   const exact = registry.find(sample => sample.code === name);
   if (exact) return exact;
   const one = (found: T[]) => found.length === 1 ? found[0] : undefined;
   const byCode = registry.filter(sample => name.endsWith(`_${sample.code}`));
   if (byCode.length) return one(byCode);
+  if (pinned) return undefined;
   return one(registry.filter(sample => sample.full_name === name));
 }
 
-export function matchSamples(sciexNames: string[], registry: RegistryEntry[]): SampleMatch {
+// ASTR5: the sample each Unknown injection of a TXT pairs with when the TXT is reviewed (by the rule above, a FullName
+// included), kept with the review and the accepted file (summary samplePairs) so a build pairs exactly so.
+export type SamplePair = { sampleName: string; sampleCode: string };
+export const samplePairsOf = (sciexNames: string[], registry: RegistryEntry[]): SamplePair[] =>
+  sciexNames.flatMap(name => { const entry = registryEntryFor(name, registry); return entry ? [{ sampleName: name, sampleCode: entry.code }] : []; });
+// The pinned pairs of an accepted file's summary; null for a file accepted before they were kept (paired as before).
+export function pinnedPairs(summary: unknown): Map<string, string> | null {
+  const pairs = (summary as { samplePairs?: unknown } | null | undefined)?.samplePairs;
+  if (!Array.isArray(pairs)) return null;
+  return new Map(pairs.flatMap(item => item && typeof item.sampleName === "string" && typeof item.sampleCode === "string" ? [[item.sampleName, item.sampleCode] as const] : []));
+}
+
+export function matchSamples(sciexNames: string[], registry: RegistryEntry[], pinned?: ReadonlyMap<string, string> | null): SampleMatch {
   const metadata: SampleMetadata[] = [];
   const unmatched: string[] = [];
   const sampleCodes: SampleCodeRecord[] = [];
   for (const name of sciexNames) {
-    const entry = registryEntryFor(name, registry);
+    const entry = registryEntryFor(name, registry, pinned);
     if (!entry) { unmatched.push(name); continue; }
     sampleCodes.push({ sampleName: name, sampleCode: entry.code });
     metadata.push({
