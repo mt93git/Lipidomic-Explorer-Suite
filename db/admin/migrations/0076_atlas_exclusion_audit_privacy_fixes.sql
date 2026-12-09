@@ -282,7 +282,9 @@ END $$;
 
 -- 0075's body, by batches. The membership and CREATE on the schema are lent to the migration owner and the role only
 -- for the change of owner, and taken back right after (PostgreSQL asks for both).
-GRANT admin_notification_pseudonymiser TO CURRENT_USER;
+-- By name through format(), never the keyword CURRENT_USER: on Supabase's image (supabase/postgres 17.6.1.136, its
+-- supautils) a role grant naming CURRENT_USER crashes the server (staging, 2026-12-09).
+DO $lend$ BEGIN EXECUTE format('GRANT admin_notification_pseudonymiser TO %I', current_user); END $lend$;
 GRANT CREATE ON SCHEMA admin TO admin_notification_pseudonymiser;
 DROP FUNCTION IF EXISTS admin.pseudonymise_notification_addresses();
 CREATE OR REPLACE FUNCTION admin.pseudonymise_notification_addresses(p_limit integer DEFAULT 500) RETURNS integer
@@ -317,6 +319,6 @@ REVOKE EXECUTE ON FUNCTION admin.pseudonymise_notification_addresses(integer) FR
 GRANT EXECUTE ON FUNCTION admin.pseudonymise_notification_addresses(integer) TO service_role;
 ALTER FUNCTION admin.pseudonymise_notification_addresses(integer) OWNER TO admin_notification_pseudonymiser;
 REVOKE CREATE ON SCHEMA admin FROM admin_notification_pseudonymiser;
-REVOKE admin_notification_pseudonymiser FROM CURRENT_USER;
+DO $back$ BEGIN EXECUTE format('REVOKE admin_notification_pseudonymiser FROM %I', current_user); END $back$;
 
 NOTIFY pgrst, 'reload schema';

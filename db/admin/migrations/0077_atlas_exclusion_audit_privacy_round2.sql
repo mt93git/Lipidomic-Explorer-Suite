@@ -340,7 +340,10 @@ CREATE OR REPLACE TRIGGER clean_text BEFORE INSERT ON admin.notification_log
 -- ---------------------------------------------------------------- 6. the pseudonymiser holds only what it needs (ASTR3, ASTR8)
 
 -- Its memberships, both ways, are stripped (whoever granted them); every privilege it holds in admin is revoked and the
--- needed ones granted again below.
+-- needed ones granted again below. One membership stays: the ADMIN-only grant (no INHERIT, no SET) that PostgreSQL 16+
+-- gives a creator without SUPERUSER, from the bootstrap superuser, which that creator cannot revoke. It is the case on
+-- Supabase, where the migration owner (postgres) is not a superuser (staging, 2026-12-09). That owner already owns the
+-- salt's table and notification_log, so the grant gives it nothing it does not have.
 DO $do$
 DECLARE m record;
 BEGIN
@@ -350,11 +353,21 @@ BEGIN
   END IF;
   FOR m IN SELECT a.roleid::regrole::text AS granted, a.member::regrole::text AS member, a.grantor::regrole::text AS grantor
              FROM pg_auth_members a
-            WHERE a.roleid = 'admin_notification_pseudonymiser'::regrole OR a.member = 'admin_notification_pseudonymiser'::regrole LOOP
+            WHERE (a.roleid = 'admin_notification_pseudonymiser'::regrole OR a.member = 'admin_notification_pseudonymiser'::regrole)
+              AND NOT (a.roleid = 'admin_notification_pseudonymiser'::regrole AND a.member = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                    AND a.admin_option AND NOT coalesce((to_jsonb(a) ->> 'inherit_option')::boolean, true)
+                    AND NOT coalesce((to_jsonb(a) ->> 'set_option')::boolean, true)
+                    AND (SELECT rolsuper FROM pg_roles WHERE oid = a.grantor)
+                    AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)) LOOP
     EXECUTE format('REVOKE %s FROM %s GRANTED BY %s CASCADE', m.granted, m.member, m.grantor);
   END LOOP;
   IF EXISTS (SELECT FROM pg_auth_members a
-              WHERE a.roleid = 'admin_notification_pseudonymiser'::regrole OR a.member = 'admin_notification_pseudonymiser'::regrole) THEN
+              WHERE (a.roleid = 'admin_notification_pseudonymiser'::regrole OR a.member = 'admin_notification_pseudonymiser'::regrole)
+                AND NOT (a.roleid = 'admin_notification_pseudonymiser'::regrole AND a.member = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                    AND a.admin_option AND NOT coalesce((to_jsonb(a) ->> 'inherit_option')::boolean, true)
+                    AND NOT coalesce((to_jsonb(a) ->> 'set_option')::boolean, true)
+                    AND (SELECT rolsuper FROM pg_roles WHERE oid = a.grantor)
+                    AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user))) THEN
     RAISE EXCEPTION 'role admin_notification_pseudonymiser still has a membership; fix it by hand before 0077';
   END IF;
 END $do$;
@@ -386,7 +399,9 @@ END $$;
 
 -- The two functions are owned by the role; the membership and CREATE on the schema are lent to the migration owner and
 -- the role only to replace them, and taken back right after (as in 0076).
-GRANT admin_notification_pseudonymiser TO CURRENT_USER;
+-- By name through format(), never the keyword CURRENT_USER: on Supabase's image (supabase/postgres 17.6.1.136, its
+-- supautils) a role grant naming CURRENT_USER crashes the server (staging, 2026-12-09).
+DO $lend$ BEGIN EXECUTE format('GRANT admin_notification_pseudonymiser TO %I', current_user); END $lend$;
 GRANT CREATE ON SCHEMA admin TO admin_notification_pseudonymiser;
 
 -- 0076's body, plus: only a caller acting as service_role; the subject is cleaned too.
@@ -441,16 +456,20 @@ GRANT EXECUTE ON FUNCTION admin.pseudonymise_notification_addresses(integer), ad
 ALTER FUNCTION admin.pseudonymise_notification_addresses(integer) OWNER TO admin_notification_pseudonymiser;
 ALTER FUNCTION admin.notification_addresses_due() OWNER TO admin_notification_pseudonymiser;
 REVOKE CREATE ON SCHEMA admin FROM admin_notification_pseudonymiser;
-REVOKE admin_notification_pseudonymiser FROM CURRENT_USER;
+DO $back$ BEGIN EXECUTE format('REVOKE admin_notification_pseudonymiser FROM %I', current_user); END $back$;
 
 -- Nothing else: no membership, and in this database only its two functions, its policies and the grants above.
 DO $do$
 DECLARE r oid := 'admin_notification_pseudonymiser'::regrole; found text;
 BEGIN
   SELECT string_agg(DISTINCT what, ', ') INTO found FROM (
-    SELECT 'member of ' || roleid::regrole::text AS what FROM pg_auth_members WHERE member = r
+    SELECT 'member of ' || a.roleid::regrole::text AS what FROM pg_auth_members a WHERE a.member = r
     UNION ALL
-    SELECT 'granted to ' || member::regrole::text FROM pg_auth_members WHERE roleid = r
+    SELECT 'granted to ' || a.member::regrole::text FROM pg_auth_members a WHERE a.roleid = r AND NOT (a.roleid = 'admin_notification_pseudonymiser'::regrole AND a.member = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                                                                                               AND a.admin_option AND NOT coalesce((to_jsonb(a) ->> 'inherit_option')::boolean, true)
+                                                                                               AND NOT coalesce((to_jsonb(a) ->> 'set_option')::boolean, true)
+                                                                                               AND (SELECT rolsuper FROM pg_roles WHERE oid = a.grantor)
+                                                                                               AND NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user))
     UNION ALL
     SELECT CASE d.deptype WHEN 'o' THEN 'owner of ' WHEN 'r' THEN 'named in a policy on ' ELSE 'privileges on ' END
            || coalesce(pg_describe_object(d.classid, d.objid, d.objsubid), d.classid::regclass::text)
