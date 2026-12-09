@@ -93,3 +93,13 @@ describe('tips and branding (P5BNEON-12)', () => {
     expect(renderToStaticMarkup(createElement(EntryBar, { step: 'review' }))).toContain(s.app);
   });
 });
+
+describe('the status band of a behaviour board (G7.3)', () => {
+  it('never points to the Figure page, and a lipid board keeps its Draft hint', async () => {
+    const { StatusBand } = await import('./StatusBand');
+    const behaviour = within(handleFor('behaviour'), createElement(StatusBand, { summary: '6,708 cells · 84 samples · 20 subjects', behaviour: true } as never));
+    expect(behaviour).not.toMatch(/figure page|Finish a plot/i);
+    expect(behaviour).toContain(s.behaviourHint);
+    expect(within(handleFor(), createElement(StatusBand, { summary: '76 lipids · 5 samples' }))).toContain(s.hint);
+  });
+});

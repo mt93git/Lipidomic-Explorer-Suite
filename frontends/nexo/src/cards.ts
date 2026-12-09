@@ -211,7 +211,10 @@ export class Card {
       menu.style.translate = `${placement.shiftX / scale}px 0`;
       menu.querySelector('button')?.focus();
     };
-    for (const [label, action] of [['Finish plot','finish'],['Duplicate','duplicate'],['Data & settings','data'],['Copy settings','copyplot'],['Copy to tab…','copy'],['Move to tab…','move'],['Remove','remove']] as const) if (action !== 'copyplot' || node.kind === 'plot') menu.append(button(label, action));
+    // A behaviour card has no Figure page to be finished for (G7.3): no Finish plot in its menu.
+    const behaviourCardMenu = !!behaviourKind(node.instance?.source);
+    for (const [label, action] of [['Finish plot','finish'],['Duplicate','duplicate'],['Data & settings','data'],['Copy settings','copyplot'],['Copy to tab…','copy'],['Move to tab…','move'],['Remove','remove']] as const)
+      if ((action !== 'copyplot' || node.kind === 'plot') && !(action === 'finish' && behaviourCardMenu)) menu.append(button(label, action));
     if (node.id.endsWith('-plot_heat') || node.instance?.source === 'results_dashboard-plot_heat') menu.append(button(s.enlargePlot, 'enlarge'));
     menu.addEventListener('click', () => { close(); if (this.el.isConnected && menu.contains(document.activeElement)) toggle.focus(); });
     wrap.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); e.stopPropagation(); close(); toggle.focus(); } });
@@ -481,7 +484,8 @@ export class Card {
     if(!this.node.finished)this.setStatus('current');
     this.el.classList.toggle('card-finished',!!this.node.finished);
     if (this.node.finished) this.showFollowUpNote(!!this.followUpSelection.day && this.node.kind==='plot');
-    const finish=this.el.querySelector<HTMLButtonElement>('.card-menu button');
+    // The menu's first entry is Finish plot, except on a behaviour card, which has none (its first entry is Duplicate).
+    const finish=behaviourKind(this.node.instance?.source)?null:this.el.querySelector<HTMLButtonElement>('.card-menu button');
     if(finish)finish.textContent=this.node.kind==='illustration'?'Edit illustration':this.node.finished?'Edit figure':'Finish plot';
     this.syncStatus();if(current)this.setTier(current);
   }

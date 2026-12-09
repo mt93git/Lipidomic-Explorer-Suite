@@ -168,6 +168,13 @@ async function browserTests(pw, name, base) {
     assert.equal(t[id('cells')].includes('Cells per sample'), true);
     assert.match(t[id('group-dots')], /B1 by group · Control/);
     assert.match(t[id('trajectories')], /B1 over visits · Control/);
+    // No Figure page workflow on a behaviour board (G7.3): no Finish plot in a card's menu, no Figure page in the band.
+    for (const n of placed) {
+      const menu = await page.locator(`.card[data-id="${n.id}"] .card-menu`).evaluate(el => [...el.querySelectorAll('button')].map(b => b.textContent));
+      assert.ok(menu.includes('Duplicate') && menu.includes('Remove'), `the menu of ${n.source} keeps its entries`);
+      assert.ok(!menu.some(t => /Finish|Edit figure/.test(t)), `no Finish plot on ${n.source}`);
+    }
+    assert.doesNotMatch(await band.textContent(), /figure page|Finish a plot/i);
     console.log(`PASS behaviour ${name} cards-each-level`);
 
     // 6. Inspector: Data changes the behaviour; Stats is the API's median and range, never a test; Export has the rows.
