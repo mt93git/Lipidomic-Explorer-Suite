@@ -174,7 +174,8 @@ cluster. Sessions are paced with `pg_sleep` and row locks (about 20 seconds in a
 
 ## Apply to Supabase (staging)
 
-Apply `migrations/*.sql` in filename order with `psql -v ON_ERROR_STOP=1` as the migration owner. On staging,
+Apply `migrations/*.sql` in filename order with `psql -v ON_ERROR_STOP=1` as the migration owner (0069 and later: one
+transaction per run, `psql -1 -v ON_ERROR_STOP=1`; outside one, 0069 installs nothing and leaves the session read-only). On staging,
 0001-0006 are already applied: apply `0007_release.sql` then `0008_wave2b_fixes.sql` (0008 drops the 0007
 `build_dataset` signature, so deploy the app that passes `p_expected_version` with it; built, unsigned datasets
 made before 0008 keep their old single-folder file layout, which the app no longer reads: archive them and build

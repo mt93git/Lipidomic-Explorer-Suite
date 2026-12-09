@@ -172,7 +172,8 @@ test('an archived visit is withdrawn for the Atlas, and the answer keeps its sha
   const shape = await registry();
   expect(Object.keys(shape).sort()).toEqual(['count', 'revision', 'rows']);
   const row = shape.rows.find(item => item.token === tube.tube_token);
-  expect(Object.keys(row).sort()).toEqual(['issue', 'label', 'reason', 'received_on', 'state', 'token']);
+  // 0069 adds the key conditions (F2) and keeps every key and rule of 0066 (G5.1).
+  expect(Object.keys(row).sort()).toEqual(['conditions', 'issue', 'label', 'reason', 'received_on', 'state', 'token']);
   expect(row).toMatchObject({ state: 'expected', reason: null });
   await db.query("UPDATE admin.visit SET archived_at = now(), archived_reason = 'Synthetic archive' WHERE id = $1", [tube.visit_id]);
   const after = await registry();
@@ -477,7 +478,7 @@ test('ASTR13: the migration bumps the Atlas revision only when an archived visit
       await db.query("UPDATE admin.visit SET archived_at = now(), archived_reason = 'Synthetic archive' WHERE id = $1", [tube.visit_id]);
     }
     const before = await revision();
-    await applyMigrations(db, '0066');
+    await applyMigrations(db, '0066', '0069'); // 0069 advances the revision on its own, as it installs the conditions key
     const after = await revision();
     if (archived) expect(BigInt(after) > BigInt(before), 'bumped').toBe(true);
     else expect(after, 'unchanged').toBe(before);

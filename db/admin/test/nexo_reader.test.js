@@ -99,8 +99,10 @@ describe('0009: nexo_reader', () => {
     expect(sequences).toEqual([]);
     const functions = (await db.query(`SELECT p.oid::regprocedure::text AS f FROM pg_proc p
       WHERE p.pronamespace IN ('admin'::regnamespace, 'public'::regnamespace) AND has_function_privilege('nexo_reader', p.oid, 'EXECUTE') ORDER BY 1`)).rows.map((r) => r.f);
-    // 0060 adds the staff reopen read and its storage helper (test/nexo_staff_reopen.test.js).
-    expect(functions).toEqual(['admin.is_nexo_object(text)', 'admin.is_nexo_reopen_object(text)', 'admin.nexo_dataset(uuid)', 'admin.nexo_dataset_reopen(uuid,uuid)']);
+    // 0060 adds the staff reopen read and its storage helper (test/nexo_staff_reopen.test.js); 0069 the behaviour
+    // lookup, reopen and their two storage helpers (test/behaviour_dataset.test.js), beside the unchanged lipid ones.
+    expect(functions).toEqual(['admin.is_nexo_behaviour_object(text)', 'admin.is_nexo_behaviour_reopen_object(text)', 'admin.is_nexo_object(text)', 'admin.is_nexo_reopen_object(text)',
+      'admin.nexo_behaviour_dataset(uuid)', 'admin.nexo_behaviour_dataset_reopen(uuid,uuid)', 'admin.nexo_dataset(uuid)', 'admin.nexo_dataset_reopen(uuid,uuid)']);
     const helper = (await db.query("SELECT prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS app FROM pg_proc WHERE oid = 'admin.is_nexo_object(text)'::regprocedure")).rows[0];
     expect(helper.prosecdef).toBe(true);
     expect(helper.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);

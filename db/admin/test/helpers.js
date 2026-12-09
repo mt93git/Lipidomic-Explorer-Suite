@@ -27,13 +27,17 @@ export const CLIENT_TABLES = {
   job: 'client_id', audit_event: 'client_id', deliverable: 'client_id', shipment_tube: 'client_id',
   study: 'client_id', patient: 'client_id', visit: 'client_id', sample_destination: 'client_id', clinical_workbook: 'client_id',
   client_pseudonym: 'client_id', checked_workbook: 'client_id', dataset_privacy: 'client_id', sample_link_refusal: 'client_id',
+  checked_behaviour_workbook: 'client_id', behaviour_dataset: 'client_id', behaviour_draw: 'client_id', behaviour_change: 'client_id',
+  behaviour_signature: 'client_id', checked_behaviour_bytes: 'client_id',
 };
 // Lab-only tables: no client member reads a row of them, not even of its own client (0004 instrument, 0054
 // visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's; 0056 patient and
 // visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
 // and dataset_privacy, likewise; 0067 sample_link_refusal, why the lab's link of a sample was refused).
 export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
-  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal'];
+  'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal',
+  // 0069: behaviour datasets are lab-only rows; client members reach a signed version only through the Nexo lookups.
+  'checked_behaviour_workbook', 'behaviour_dataset', 'behaviour_draw', 'behaviour_change', 'behaviour_signature', 'checked_behaviour_bytes'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -43,6 +47,7 @@ export const ALL_TABLES = [
   'freezer', 'freezer_rack', 'storage_box_location', 'study', 'patient', 'visit', 'sample_destination', 'clinical_workbook', 'clinical_workbook_sync',
   'client_clinical_source', 'client_clinical_sync', 'study_dataset', 'atlas_registry_revision', 'visit_comment', 'visit_atlas_exclusion',
   'client_pseudonym', 'checked_workbook', 'dataset_privacy', 'reception_request', 'visit_condition', 'sample_link_refusal', 'lipidomics_request_move',
+  'checked_behaviour_workbook', 'behaviour_dataset', 'behaviour_draw', 'behaviour_change', 'behaviour_signature', 'checked_behaviour_bytes',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -226,6 +231,38 @@ export async function seedAll(db) {
       await q(`INSERT INTO admin.checked_workbook(id, client_id, study_id, version, sha256, checked_for${scanned}) VALUES ($1, $2, $3, 1, $4, $5${scan ? ', 1' : ''})`, [id(b + 26), c, id(b + 15), String(k + 2).repeat(64), U.operator]);
       await q('INSERT INTO admin.dataset_privacy(id, client_id, dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 27), c, id(b + 9)]);
       await q('INSERT INTO admin.dataset_privacy(id, client_id, study_dataset_id, pseudonymised) VALUES ($1, $2, $3, true)', [id(b + 28), c, id(b + 21)]);
+    }
+    // 0069: a behaviour version of the same study (ids k31..k38, lab-only), written directly as the migration owner (the
+    // app goes through admin.record_checked_behaviour_workbook, publish_behaviour_dataset and sign_behaviour_dataset):
+    // its attestation, the version (signed and released), its one manifest row (the baseline visit k17), one change
+    // row, the read-back of its bytes and its signature. A database stopped before 0069 has none of these tables.
+    if ((await q("SELECT to_regclass('admin.behaviour_dataset') IS NOT NULL AS present")).rows[0].present) {
+      const manifest = [{ draw_id: 'DR001', visit_id: id(b + 17), tube_issue: id(b + 36), patient_id: id(b + 16), pseudonym: 'PX-01', day: 0,
+        received_on: '2099-01-05', draw_order: 1, status: 'nothing', group: null, conditions: [], values_sha256: 'e'.repeat(64) }];
+      // The P3 fix binds the Storage object's id (object_id; synthetic id k38) and records the read-back before a
+      // signature (admin.checked_behaviour_bytes); an earlier copy of the file has neither.
+      const fixed = (await q("SELECT to_regclass('admin.checked_behaviour_bytes') IS NOT NULL AS present")).rows[0].present;
+      await q(`INSERT INTO admin.checked_behaviour_workbook(id, client_id, study_id, version, sha256, size_bytes, manifest, manifest_sha256, draw_count,
+          sample_count, bridge_publication_id, bridge_written_at, atlas_version, bridge_registry_revision, admin_registry_revision, checked_for${fixed ? ', object_id' : ''})
+        VALUES ($1, $2, $3, 1, $4, 1000, $5::jsonb, admin.behaviour_manifest_sha256($5::jsonb), 1, 1, $6, '2099-01-31T12:00:00.000Z', 3, 10, 9, $7${fixed ? ', $8' : ''})`,
+      [id(b + 31), c, id(b + 15), String(k + 4).repeat(64), JSON.stringify(manifest), 'ab'.repeat(16), U.operator, ...(fixed ? [id(b + 38)] : [])]);
+      await q(`INSERT INTO admin.behaviour_dataset(id, client_id, study_id, version, storage_path, sha256, size_bytes, draw_count, sample_count,
+          attestation_id, manifest_sha256, bridge_publication_id, bridge_written_at, atlas_version, bridge_registry_revision, admin_registry_revision, built_by)
+        SELECT $1, w.client_id, w.study_id, 1, admin.behaviour_dataset_path(w.client_id, s.code, w.sha256, 1), w.sha256, w.size_bytes, 1, 1, w.id,
+               w.manifest_sha256, w.bridge_publication_id, w.bridge_written_at, w.atlas_version, w.bridge_registry_revision, w.admin_registry_revision, $3
+          FROM admin.checked_behaviour_workbook w JOIN admin.study s ON s.id = w.study_id WHERE w.id = $2`, [id(b + 32), id(b + 31), U.operator]);
+      await q(`INSERT INTO admin.behaviour_draw(id, client_id, behaviour_dataset_id, draw_id, visit_id, tube_issue, patient_id, pseudonym, day, received_on,
+          draw_order, status, "group", conditions, values_sha256) VALUES ($1, $2, $3, 'DR001', $4, $5, $6, 'PX-01', 0, '2099-01-05', 1, 'nothing', NULL, '{}', $7)`,
+      [id(b + 33), c, id(b + 32), id(b + 17), id(b + 36), id(b + 16), 'e'.repeat(64)]);
+      await q("INSERT INTO admin.behaviour_change(id, client_id, behaviour_dataset_id, change, draw_id) VALUES ($1, $2, $3, 'added', 'DR001')", [id(b + 34), c, id(b + 32)]);
+      // 0069 (P3 fix): the server's read-back of the stored bytes before the signature (id k37; object id k38, synthetic).
+      if (fixed) {
+        await q('INSERT INTO admin.checked_behaviour_bytes(id, client_id, behaviour_dataset_id, object_id, sha256, checked_for) SELECT $1, client_id, id, $3, sha256, $4 FROM admin.behaviour_dataset WHERE id = $2',
+          [id(b + 37), id(b + 32), id(b + 38), U.owner]);
+      }
+      await q('INSERT INTO admin.behaviour_signature(id, client_id, behaviour_dataset_id, user_id, version, sha256, manifest_sha256) SELECT $1, client_id, id, $3, 1, sha256, manifest_sha256 FROM admin.behaviour_dataset WHERE id = $2',
+        [id(b + 35), id(b + 32), U.owner]);
+      await q("UPDATE admin.behaviour_dataset SET status = 'released', released_at = now(), released_by = $2 WHERE id = $1", [id(b + 32), U.owner]);
     }
     // 0059: the report attached to that version was confirmed by a lab writer to carry no patient codes (a file on a
     // version reaches the client only then). A database stopped before 0059 has no such column.

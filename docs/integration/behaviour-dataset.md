@@ -77,7 +77,7 @@ or clears a value to make it fit (ASTRA3-7). A value outside its Atlas 2.0 forma
 | `publication_id` (`behaviour_meta`, export `meta`) | `Provenance.bridge_publication_id`, copied: 32 lower-case hexadecimal characters, no dashes. |
 | `written_at` (export `meta`; equal to the status file's) | `Provenance.bridge_written_at`, copied. |
 | `atlas_version` (`behaviour_meta`, export `meta`) | `Provenance.atlas_version`, copied. |
-| `min_cells` (`behaviour_meta`) | `Provenance.min_cells`, copied (1 to 1,000, F6). A NULL comes only with a `failure`, which blocks the build (Atlas 2.1, F8). |
+| `min_cells` (`behaviour_meta`) | `Provenance.min_cells`, copied (1 to 10,000, G2; F6 said 1 to 1,000). A NULL comes only with a `failure`, which blocks the build (Atlas 2.1, F8). |
 | `cells_cap`, `background_cap` (export `meta`) | `Provenance.cells_per_sample_cap` (400) and `Provenance.background_cap` (2000), copied. |
 | `background_status` (export `meta`) | `Provenance.background_status`, copied (F7; section 3.7). |
 | `window_frames` (export `meta`) | `Provenance.window_frames`, copied. |
@@ -108,7 +108,7 @@ always `dataset_kind` and `dataset_format`, so any future format can be recognis
 | `atlas_version` | integer | >= 1 | Section 3.0: the Atlas's integer id of the active atlas version (decision 19); never a label. |
 | `bridge_publication_id` | text | `^[0-9a-f]{32}$` | Section 3.0: which bridge publication this version was built from (decision 8). Not a UUID. |
 | `bridge_written_at` | text | `YYYY-MM-DDTHH:MM:SS.sssZ` | Section 3.0: the pair's `written_at`, ISO 8601 UTC with milliseconds (decision 8), copied, never the clock. |
-| `min_cells` | integer | 1 to 1,000 | Section 3.0: the Atlas's low threshold (setting `followup.min_cells`, default 30): below it a sample is "low", marked and never dropped. Compared with uncapped `cells`, so it may exceed the cap of 400. |
+| `min_cells` | integer | 1 to 10,000 (G2) | Section 3.0: the Atlas's low threshold (setting `followup.min_cells`, default 30): below it a sample is "low", marked and never dropped. Compared with uncapped `cells`, so it may exceed the cap of 400. |
 | `cells_per_sample_cap` | integer | `400` | The most Cells rows one sample has (CONTEXT.md decision of 2026-12-08). Any other value is a format change. |
 | `background_cap` | integer | `2000` | The most Background rows (P0-ANSWERS round 1, atlas background). |
 | `background_status` | text | `ok`, `none`, `withheld` | Section 3.0 and 3.7 (F7): `ok` with 1 to 2,000 Background rows; `none` (the atlas has no background population) and `withheld` (the Atlas refused it because an atlas cell had a behaviour outside B1..B5) with none. |
@@ -289,7 +289,7 @@ the row's kind, which it cannot see), and `check-mutations.mjs` shows 31 broken 
 | `package_part`, `metadata` | Only the parts of section 2; no defined names, merged cells, validation, links, drawings or print headers and footers; the document metadata of section 2, every text element of both property parts included. |
 | `sheets`, `header`, `extra_column`, `blank_row` | The seven sheets in order, none hidden; each header exactly as section 3; nothing right of the last column; no blank row. |
 | `cell_type` | Only numbers, trimmed non-empty texts and empty cells; no formula, rich text, date, boolean or error. |
-| `provenance_value` | Each Provenance value of the type and values of 3.1 (32-hex publication id, a real millisecond instant, `min_cells` 1 to 1,000, caps 400 and 2000, odd `window_frames` 3 to 15, `smoothing` `on` or `off`, `missing_measures` names in order). |
+| `provenance_value` | Each Provenance value of the type and values of 3.1 (32-hex publication id, a real millisecond instant, `min_cells` 1 to 10,000 (G2), caps 400 and 2000, odd `window_frames` 3 to 15, `smoothing` `on` or `off`, `missing_measures` names in order). |
 | `draw_id`, `draw_id_duplicate`, `status`, `group`, `day`, `patient` | Draws: shape and uniqueness; `exported`, `withheld` or `nothing`; one of the seven groups when exported, else empty; 0..999 or empty; pseudonym shape. |
 | `draw_order`, `day_duplicate` | Draws: 1..k per patient, numbered days rising with it, undated after; one draw per patient and numbered day. |
 | `conditions_filmed`, `conditions_exported` | Draws: 0..99; 0..filmed, >= 1 exactly when exported, equal to the draw's Samples rows. |
@@ -534,7 +534,7 @@ counts of section 11).
 | NEON-16 | Accepted: identifier checks only on free-text cells (conditions) and metadata, never on fixed-vocabulary columns (section 6). |
 | NEON-17 | Accepted: `draw_order` breaks the tie (day, reception date, token); patient order is numeric, conditions by code point (section 8). |
 | NEON-18 | Accepted: one rule, the Atlas's selection copied by `seq` (3.6), the background copied with its status (3.7). |
-| NEON-19 | Accepted: `min_cells` 1 to 1,000 and `cells_per_sample_cap = 400` on both sides (3.1, F6). |
+| NEON-19 | Accepted: `min_cells` 1 to 10,000 (G2; 1 to 1,000 before) and `cells_per_sample_cap = 400` on both sides (3.1, F6). |
 | ASTRA-1 | Accepted in `behaviour-admin.md` section 3 (study inclusion); Draws has one row per eligible visit (3.2). |
 | ASTRA-2 | Accepted in `behaviour-admin.md` section 4 (own signature function, bound to version, sha256 and manifest). |
 | ASTRA-3 | Accepted in `behaviour-admin.md` sections 3 and 4 (own attestation row; privacy re-checked at publish and sign). |
@@ -554,7 +554,7 @@ counts of section 11).
 | ASTRA-17 | Accepted: undated donors count once by `draw_order`; pairs use the first draw with both (section 4). |
 | ASTRA-18 | Accepted: section 11 defines shares, median, range, response and change from D0, transition row shares, the missing-baseline result and the patient counts. |
 | ASTRA-19 | Accepted: minutes empty with their code (3.3); the computation is Atlas contract. |
-| ASTRA-20 | Accepted: integer `atlas_version`, millisecond instant copied, cap fixed at 400, `min_cells` 1 to 1,000 (3.1). |
+| ASTRA-20 | Accepted: integer `atlas_version`, millisecond instant copied, cap fixed at 400, `min_cells` 1 to 10,000 (3.1; G2). |
 | ASTRA-21 | Accepted: under 80 MiB (section 9). |
 | ASTRA-22 | Accepted: grammar, guards on every unit and the client's codes and terms on conditions (section 6). |
 | ASTRA-23 | Accepted: package parts and every metadata text element fixed and checked (section 2, 5). |
@@ -584,7 +584,7 @@ settles it (here, or in the document named).
 | NEON3-3 | 3.0 and 3.1: `window_frames` copied; `smoothing` 0/1 mapped to `off`/`on`; `missing_measures` parsed from JSON and written in `MEASURE_INFO` order; `registry_revision` kept out of the file. |
 | NEON3-4 | 3.1 `background_status`; 3.7 (rows per status, what Nexo shows, `withheld` never shown as `none`); section 5 `background_rows`. |
 | NEON3-5, NEON3-6 | Section 6: registered spelling (F2), a letter in every part, guards on every unit and every part. |
-| NEON3-7, ASTRA3-7 | 3.0 (copied, never clamped or cleared); 3.1 `min_cells` 1 to 1,000; 3.2 `conditions_filmed` 0 to 99; 3.6 both coordinates or neither. |
+| NEON3-7, ASTRA3-7 | 3.0 (copied, never clamped or cleared); 3.1 `min_cells` 1 to 10,000 (G2, which replaces F6's 1 to 1,000); 3.2 `conditions_filmed` 0 to 99; 3.6 both coordinates or neither. |
 | NEON3-8, NEON3-9, ASTRA3-1, ASTRA3-2, ASTRA3-3 | `behaviour-admin.md` sections 3 and 4 (F9); section 6 item 2 here. |
 | ASTRA3-4 | 3.2 (the Draws sheet, every eligible visit with its status and losses); section 4 and 11 (how Nexo shows draws not exported). |
 | ASTRA3-5 | 3.1 and 3.5 (window settings per token: every `ok` matrix uses the Provenance settings; the others are `missing` with their code). |
