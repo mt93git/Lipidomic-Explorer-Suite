@@ -1,3 +1,6 @@
+# Untrusted JSON is parsed as text only (json_text.R; P4R2ASTRA-4: never a file name or URL).
+if (!exists("api_json_text", mode = "function"))
+  source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("json_text.R")) "." else "frontends/nexo-api", "json_text.R"))
 # Nexo's own checkpoint member. Team's canvas validator (team_canvas_object,
 # R/frontends/team/canvas_state.R) rejects any key it does not know, so styling that goes
 # beyond Team (axis ranges, log scales, weights, reference lines...) is kept here instead,
@@ -43,7 +46,7 @@ api_nexo_read <- function(zip) tryCatch({
   size <- entries$uncompressed_size[match(api_nexo_member, entries$filename)]
   if (!is.finite(size) || size > api_nexo_limit) return(NULL)
   con <- unz(zip, api_nexo_member); on.exit(close(con))
-  api_nexo_check(jsonlite::fromJSON(paste(readLines(con, warn = FALSE), collapse = "\n"), simplifyVector = FALSE))
+  api_nexo_check(api_json_text(paste(readLines(con, warn = FALSE), collapse = "\n")))
 }, error = function(e) NULL)
 
 # Cards only Nexo draws. Team's canvas table does not list their source (today the longitudinal Significance Ledger,

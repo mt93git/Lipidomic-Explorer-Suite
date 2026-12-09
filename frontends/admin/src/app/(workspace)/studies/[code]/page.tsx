@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "@/components/app-link";
-import { StudyDatasetPanel } from "@/components/study-dataset-panel";
+import { BehaviourDatasetPanel, StudyDatasetPanel } from "@/components/study-dataset-panel";
 import { StudyMatrix } from "@/components/study-matrix";
 import styles from "@/components/study.module.css";
 import { atlasStatuses } from "@/lib/atlas-status";
 import { readAtlasStatus } from "@/lib/data/atlas-status";
+import { getBehaviourDatasets } from "@/lib/data/behaviour-datasets";
 import { getStudyDatasets } from "@/lib/data/study-datasets";
 import { getStudyOverview } from "@/lib/data/studies";
 import { requireWorkspace } from "@/lib/session";
@@ -30,6 +31,7 @@ export default async function StudyPage({ params, searchParams }: Props) {
   const overview = CODE.test(code) ? await getStudyOverview(code) : null;
   if (!overview) notFound();
   const datasets = await getStudyDatasets(overview.study.code);
+  const behaviour = await getBehaviourDatasets(overview.study.code);
   const orders = [...new Set(overview.samples.map(item => item.orderCode).filter(Boolean))].sort();
   // 0051: each Atlas code with its visit's token and the Atlas's status of it (read from its status file, this request only).
   const atlasDraws = atlasOnly ? studyAtlasDraws(overview) : [];
@@ -65,5 +67,6 @@ export default async function StudyPage({ params, searchParams }: Props) {
         : <StudyMatrix overview={overview} />}
     </section>
     {datasets && <StudyDatasetPanel view={datasets} />}
+    {behaviour && <BehaviourDatasetPanel view={behaviour} />}
   </>;
 }

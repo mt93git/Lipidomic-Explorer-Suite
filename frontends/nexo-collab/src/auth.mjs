@@ -20,7 +20,12 @@ const upload = /^upload-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // from a checkpoint of one).
 export const originSource = origin => origin?.adminDatasetId ?? origin?.sourceDatasetId ?? null;
 
-export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
+// Decision G8.2 (CANDASTRA-17): the one behaviour switch, read exactly as the Nexo API reads it (frontends/nexo-api/
+// datasets.R api_dataset_lookups_registry): LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS=1, off by default. Off, the behaviour lookup is
+// never asked and every board, project and admission is as before behaviour existed.
+export const behaviourEnabled = (env = process.env) => env.LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS === '1';
+
+export function createAuth({ restUrl, anonKey, db, log = console.warn, behaviour = behaviourEnabled() }) {
   const cache = new Map();
   const answers = new Map(); // dataset() per token, dataset and workspace, 60 s at most, as caller()
   let admin = 'unknown';
@@ -114,41 +119,63 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     const key = createHash('sha256').update(`${token}\n${id}\n${workspace}`).digest('hex');
     const cached = answers.get(key);
     if (cached && cached.userId === who.userId && cached.view === view) return cached.allowed;
+    // Behaviour off (G8.2): the lipid lookup alone, its answer cached as before.
     let exp = Infinity;
     try { const { exp: s } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); if (Number.isFinite(s)) exp = s * 1000; } catch { /* not a JWT */ }
-    const { allowed, matches } = await ask(token, id, workspace, who, view);
-    if (matches) answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view });
+    // P4 (docs/integration/nexo-behaviour/P0-ANSWERS.md, notes for P4): a behaviour dataset is answered by its own
+    // lookup (admin.nexo_behaviour_dataset_for_caller, behaviour-admin.md section 6), asked only when the lipid one
+    // answers no row, as R asks them (datasets.R, decision G1); the lipid request and its answer are as before.
+    let { allowed, matches, row } = await ask(token, id, workspace, who, view, 'nexo_dataset_for_caller');
+    // A behaviour lookup that cannot answer is admin_unavailable (fail closed, decision G6.6), marked `behaviour` so a
+    // listing can leave that one board out and keep the others (projects.mjs; P4R2ASTRA-8).
+    let fromBehaviour = false;
+    if (!row && behaviour) ({ allowed, matches, row: fromBehaviour } = await ask(token, id, workspace, who, view, 'nexo_behaviour_dataset_for_caller')
+      .catch(e => { throw e.reason === 'admin_unavailable' ? Object.assign(e, { behaviour: true }) : e; }));
+    // Decision G8.3 (CANDASTRA-2): a behaviour version's allow is never kept: every admission, revalidation and listing asks
+    // Admin again, so a withdrawn, unsigned or unpublished version is refused at that moment.
+    if (matches && !(fromBehaviour && allowed)) answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view });
     return allowed;
   }
   // An allow names the dataset asked about and the person the token belongs to (third review of 2026-12-05, finding
   // 3); a row naming anything else is no answer (admin_unavailable), never cached. Review U12, item 8: a row whose view
   // (staff or client) or client is not the current caller's (a 'staff' row for a client caller, a client the caller is
   // not a member of) is a denial, not cached (`matches` false); no row is a denial kept for this caller's scope.
-  async function ask(token, id, workspace, who, view) {
+  // `row`: whether the lookup answered a row. The behaviour lookup exists only from Admin's phase P3: until then
+  // PostgREST answers 404 (PGRST202, no such function), which is no row, never an Admin failure.
+  async function ask(token, id, workspace, who, view, lookup) {
     let response;
     try {
-      response = await fetch(`${restUrl.replace(/\/+$/, '')}/rpc/nexo_dataset_for_caller`, {
+      response = await fetch(`${restUrl.replace(/\/+$/, '')}/rpc/${lookup}`, {
         method: 'POST', body: JSON.stringify({ p_dataset_id: id }), signal: AbortSignal.timeout(10_000),
         headers: { apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Profile': 'admin',
           'Accept-Profile': 'admin', 'Content-Type': 'application/json' },
       });
     } catch { throw refused('admin_unavailable'); }
     if (response.status === 401) throw refused('admin_auth_required');
+    // Decision G6.6 (P4R2ASTRA-19): PostgREST's "no such function" (404, PGRST202: the behaviour lookup before Admin's
+    // P3) is no row, a denial that is never cached (the function may appear); any other 404 (a gateway, a route) is no
+    // answer: admin_unavailable.
+    if (response.status === 404 && lookup === 'nexo_behaviour_dataset_for_caller') {
+      const body = await response.json().catch(() => null);
+      if (body?.code === 'PGRST202') return { allowed: false, matches: false, row: false };
+      throw refused('admin_unavailable');
+    }
     const rows = response.ok ? await response.json().catch(() => null) : null;
     if (!Array.isArray(rows)) throw refused('admin_unavailable');
     const client = /^nexo-client-(.+)$/.exec(workspace)?.[1];
     if (rows.length && (rows.length !== 1 || typeof rows[0]?.dataset_id !== 'string' || rows[0].dataset_id.toLowerCase() !== id.toLowerCase() ||
         !who.userId || rows[0].caller !== who.userId || !['staff', 'client'].includes(rows[0].caller_view))) throw refused('admin_unavailable');
-    if (!rows.length) return { allowed: false, matches: true };
+    if (!rows.length) return { allowed: false, matches: true, row: false };
     const answered = typeof rows[0].client_id === 'string' ? rows[0].client_id.toLowerCase() : null;
-    if (rows[0].caller_view !== view || (view === 'client' && !who.clients.includes(answered))) return { allowed: false, matches: false };
-    return { matches: true, allowed: !!answered && (client ? answered === client : view === 'staff') };
+    if (rows[0].caller_view !== view || (view === 'client' && !who.clients.includes(answered))) return { allowed: false, matches: false, row: true };
+    return { matches: true, row: true, allowed: !!answered && (client ? answered === client : view === 'staff') };
   }
 
   // Whether the token's person may keep an EXISTING board (or saved version) of this source dataset in its workspace.
   // Lab staff (admin.nexo_caller's staff row: admin.is_lab_staff) keep every board they have, whatever happened to the
   // source version since (superseded, withdrawn, built before pseudonyms; third review of 2026-12-05, finding 8); a
-  // client member only while admin.nexo_dataset_for_caller answers the version (released, with pseudonyms, Admin 0058).
+  // client member only while admin.nexo_dataset_for_caller answers the version (released, with pseudonyms, Admin 0058),
+  // or, for a behaviour dataset, admin.nexo_behaviour_dataset_for_caller (dataset() asks both).
   // A fresh dataset load asks dataset() itself. No known source (`id` null: a checkpoint saved outside Collab, or one
   // whose Collab version row was pruned; Review 2 of docs/admin/nexo-client-enable-checklist.md): lab staff only.
   // Throws as caller() does when Admin cannot answer.

@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import type { Session } from '../api';
-const test = vi.hoisted(() => ({ readers: [] as ((listener: () => void) => () => void)[], effects: [] as (() => void | (() => void))[], setters: [] as ReturnType<typeof vi.fn>[], handle: null as any, status: null as any, refs: 0, cursor: 0, values: [] as unknown[] }));
+const test = vi.hoisted(() => ({ readers: [] as ((listener: () => void) => () => void)[], effects: [] as (() => void | (() => void))[], setters: [] as ReturnType<typeof vi.fn>[], handle: null as any, status: null as any, provider: undefined as undefined | { destroy: ReturnType<typeof vi.fn> }, refs: 0, cursor: 0, values: [] as unknown[] }));
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(),
   useEffect: (effect: () => void) => { test.effects.push(effect); },
   useState: (initial: unknown) => {
@@ -13,7 +13,7 @@ vi.mock('react', async original => ({ ...await original<typeof import('react')>(
   useSyncExternalStore: (subscribe: (listener: () => void) => () => void, get: () => unknown) => { test.readers.push(subscribe); return get(); },
 }));
 vi.mock('../canvas', () => ({ mountCanvas: vi.fn() }));
-vi.mock('../collab/provider', () => ({ getProvider: () => undefined, subscribeBoardStatus: (listener: unknown) => { test.status = listener; return vi.fn(); } }));
+vi.mock('../collab/provider', () => ({ getProvider: () => test.provider, subscribeBoardStatus: (listener: unknown) => { test.status = listener; return vi.fn(); } }));
 vi.mock('./sessionRecovery', () => ({ reopenSession: vi.fn(async () => 'reopened') }));
 import { App } from './App';
 import { initCollab } from '../collab/mode';
@@ -27,7 +27,7 @@ import { followSession } from '../collab/session';
 import { onRefused } from '../collab/refused';
 const cleanups: (() => void)[] = [];
 beforeEach(() => {
-  test.readers = []; test.refs = 0; test.cursor = 0; test.values = []; test.effects = []; test.setters = []; test.status = null;
+  test.readers = []; test.refs = 0; test.cursor = 0; test.values = []; test.effects = []; test.setters = []; test.status = null; test.provider = undefined;
   vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget());
   vi.stubGlobal('location', { href: 'http://localhost/nexo/' });
   const canvas = { nodes: [], tabs: store.get().tabs };
@@ -151,4 +151,27 @@ it('the first role message notifies the shell to render its read-only controls',
   const render = vi.fn(), off = test.readers.map(subscribe => subscribe(render));
   try { onRole(JSON.stringify({ type: 'role', role: 'viewer', canShare: false })); expect(render).toHaveBeenCalled(); }
   finally { off.forEach(unsubscribe => unsubscribe()); setRoleReadOnly(false); }
+});
+
+// P5b review fix (P5BSOL-6, P5BSOL-17, decision G7.5): a shared project R refused (meta engineStatus 'unsupported') shows
+// its plain message alone. The canvas, its toolbar, tabs, rail and inspector leave the page and the page leaves the shared
+// document, so nothing behind the message can change the board.
+it('an unsupported shared board unmounts the canvas and leaves the shared document', async () => {
+  const { UNSUPPORTED_TITLE, UNSUPPORTED_MESSAGE } = await import('../behaviour/shell');
+  test.provider = { destroy: vi.fn() };
+  const doc = meta({ engineStatus: 'ready' }); await mount(true);
+  const render = () => { test.cursor = 0; return App({ session: { sessionId: 'synthetic', design: {} } as Session }); };
+  const all = (node: any, out: any[] = []): any[] => { if (Array.isArray(node)) node.forEach(n => all(n, out)); else if (node?.props) { out.push(node); all(node.props.children, out); } return out; };
+  const named = (tree: any) => all(tree).map(n => typeof n.type === 'string' ? n.props.id ?? n.props.className ?? n.type : n.type?.name);
+  expect(named(render())).toContain('canvas-host');
+  doc.getMap('meta').set('engineStatus', 'unsupported');
+  await vi.dynamicImportSettled();
+  const tree = render(), names = named(tree), text = JSON.stringify(all(tree).map(n => typeof n.props.children === 'string' ? n.props.children : ''));
+  for (const gone of ['canvas-host', 'Toolbar', 'TabsBar', 'Rail', 'Inspector', 'ZoomPill', 'EmptyCanvas', 'Library']) expect(names, gone).not.toContain(gone);
+  expect(text).toContain(UNSUPPORTED_TITLE); expect(text).toContain(UNSUPPORTED_MESSAGE);
+  expect(all(tree).some(n => n.props.role === 'alert')).toBe(true);
+  expect(test.provider.destroy).toHaveBeenCalledOnce();
+  // A later status never brings the canvas back on this page: the person opens the board again from Start or the Admin.
+  doc.getMap('meta').set('engineStatus', 'ready');
+  expect(named(render())).not.toContain('canvas-host');
 });

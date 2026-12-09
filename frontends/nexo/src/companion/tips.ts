@@ -12,4 +12,15 @@ export const tips: Record<Screen, { title: string; text: string }> = {
   canvas: { title: 'Arrange your plots', text: 'Select a card to style it, read its data, or ask me to explain it. Finished plots go into the figure page.' },
   inspector: { title: 'Statistics', text: 'Choose PC1, the groups and the test, then Plot on canvas to add the PCA score figure with its group table.' },
 };
+/** The tips of a behaviour dataset's screens (decision G7.3): what its Prepare, quality check, canvas and Stats tab do,
+ *  with nothing about lipids or statistical tests. Start is shared by both kinds and keeps its tip. */
+export const behaviourTips: Record<Screen, { title: string; text: string }> = {
+  start: tips.start,
+  data: { title: 'Check the behaviour dataset', text: 'Groups come from the Atlas diagnosis rule and each patient counts once in a condition. Draws without behaviour are listed with their reasons.' },
+  review: { title: 'Check cells and minutes', text: 'Samples with few cells are marked low and kept in every median. The table lists every flagged sample.' },
+  canvas: { title: 'Arrange your plots', text: 'Select a card to choose its behaviour, condition or patient, read its median and range, or export its data.' },
+  inspector: { title: 'Median and range', text: 'Stats lists each group or day with its n, median and range (min to max), and what is counted apart.' },
+};
+/** The tips of a screen's dataset kind; a lipid screen keeps Team's. */
+export const tipsFor = (behaviour: boolean) => behaviour ? behaviourTips : tips;
 export const welcome = { title: "Hi, I'm your lab guide", text: "Open a saved board or upload a matrix to start. I'll stay nearby; click me any time." };

@@ -73,7 +73,7 @@ const cases = [
   // Final fix: the Atlas contract 1.7 formats (F1), conditions (F2), Draws (F4), bounds (F6), background (F7).
   ["provenance_value", "0f1e2d3c-4b5a-4968-8776-655443322110", () => edit(setProvenance("bridge_publication_id", "0f1e2d3c-4b5a-4968-8776-655443322110"))],
   ["provenance_value", null, () => edit(setProvenance("smoothing", 1))],
-  ["provenance_value", null, () => edit(setProvenance("min_cells", 1001))],
+  ["provenance_value", null, () => edit(setProvenance("min_cells", 10001))], // G2: 1 to 10,000
   ["provenance_value", null, () => edit(setProvenance("window_frames", 4))],
   ["background_rows", null, () => edit(setProvenance("background_status", "withheld"))],
   ["conditions_filmed", null, () => edit(setDraw(d => d.status === "exported", "conditions_filmed", 100))],

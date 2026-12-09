@@ -33,7 +33,7 @@ export const strings = {
   nexoSolid:'Solid',nexoDotted:'Dotted',nexoDashed:'Dashed',nexoLongDash:'Long dash',nexoDashDot:'Dash dot',nexoLongDashDot:'Long dash dot',
   nexoSeries:'Series style', nexoLegendOrder:'Legend order', nexoReversed:'Reversed', nexoGrouped:'Grouped', nexoGroupedReversed:'Grouped, reversed', nexoDash:'Line dash', nexoDataCoordinates:'Positions use data coordinates on the primary axes.', nexoReferenceLine:'Reference line', nexoBand:'Shaded band', nexoReference:'Reference', nexoXStart:'x start', nexoXEnd:'x end', nexoYStart:'y start', nexoYEnd:'y end', nexoColor:'Colour', nexoLineWidth:'Line width', nexoOpacity:'Opacity', nexoRemove:'Remove', nexoAnnotation:'Annotation', nexoArrowAnnotation:'Arrow annotation', nexoText:'Text', nexoXCoordinate:'x coordinate', nexoYCoordinate:'y coordinate', nexoArrowX:'Arrow x (px)', nexoArrowY:'Arrow y (px)', nexoFontSize:'Font size', 
   nexoBadge:'Nexo style', nexoTeamView:'Show as Team draws it', nexoAuto:'auto', nexoScale:'Scale', nexoLinear:'Linear', nexoLog:'Log', nexoMin:'Minimum', nexoMax:'Maximum', nexoTickFormat:'Tick format', nexoTickSpacing:'Tick spacing', nexoTickCount:'Tick count', nexoBold:'Bold', nexoNormal:'Normal', nexoTitle:'Title weight', nexoAxisTitles:'Axis title weight', nexoLegend:'Legend weight', nexoMargin:'Margin', nexoLeft:'left', nexoRight:'right', nexoTop:'top', nexoBottom:'bottom', nexoPadding:'padding', 
-  app: 'Lipidomic Explorer', yourBoard: 'your board', logo: 'Libreros Lab', project: 'Checkpoints', checkpointsTitle: 'Open or save a checkpoint', accountLabel: 'Account', data: 'Data', review: 'Review', canvas: 'Canvas', diagnostics: 'Diagnostics',
+  app: 'Lipidomic Explorer', behaviourApp: 'Nexo', yourBoard: 'your board', logo: 'Libreros Lab', project: 'Checkpoints', checkpointsTitle: 'Open or save a checkpoint', accountLabel: 'Account', data: 'Data', review: 'Review', canvas: 'Canvas', diagnostics: 'Diagnostics',
   steps: 'Analysis steps', ready: 'Autosave ready', dirty: 'Unsaved changes · Autosave on',
   viewOnly: 'View only', viewOnlyDevice: 'View only on this device. Open Nexo on a computer to edit.',
   viewOnlyLink: 'View only link. Open Nexo without ?mode=view to edit.', dismissViewOnly: 'Dismiss view-only notice',
@@ -42,7 +42,7 @@ export const strings = {
   showInspector: 'Show inspector', closeLibrary: 'Hide library', add: '+ Add plot', tidy: 'Tidy up', currentCheckpoint: 'Current', finishShort: 'Finish', arrangeSelected: 'Arrange selected cards', alignLeft: 'Align left edges', alignRight: 'Align right edges', alignTop: 'Align top edges', alignBottom: 'Align bottom edges', distributeX: 'Distribute horizontally', distributeY: 'Distribute vertically', undo: 'Undo', redo: 'Redo',
   undoTool: 'Undo', redoTool: 'Redo', draft: 'Draft', figure: 'Figure page', export: 'Export figure',
   pageSvg: 'Figure page · SVG', pagePdf: 'Figure page · PDF', pagePrint: 'Print figure page', figure1InPdf: 'Figure 1 on page 1 of the PDF (A4)', more: '⋯', paste: 'Paste plot', fitShortcut: 'Fit all (Shift+1)', resetZoomShortcut: 'Zoom to 100% (Shift+0)', hundred: '100%', pasteEmpty: 'Copy a card’s plot settings first (card ⋯ menu).', failPaste: 'paste the plot', removeAll: 'Remove all',
-  help: 'Canvas help', hint: 'Draft: edit live plots. Finish a plot to place it on the figure page.', figureHint: 'Figure page: arrange finished plots, add text and shapes. Go back to Draft to edit plots.',
+  help: 'Canvas help', hint: 'Draft: edit live plots. Finish a plot to place it on the figure page.', behaviourHint: 'Change a card from its Data tab; download its picture or rows from its Export tab.', figureHint: 'Figure page: arrange finished plots, add text and shapes. Go back to Draft to edit plots.',
   tabs: 'Canvas tabs', addTab: 'Add canvas tab', tabActions: 'Tab actions', allTabs: 'All tabs', rename: 'Rename…', duplicate: 'Duplicate tab',
   left: 'Move tab left', right: 'Move tab right', delete: 'Delete tab…', deleteTab: 'Delete tab', moveCards: 'Move the cards to',
   removeCards: 'Remove the cards too', cancel: 'Cancel', confirm: 'Confirm', close: '×', dismiss: 'Dismiss', plus: '+', minus: '−',
@@ -232,3 +232,6 @@ export const inspectorStrings = {
   summaryShown: (n: number, of: number, outlines: boolean) => `${n} of ${of} shown${outlines ? ' · outlines' : ''}`, summarySaved: (n: number) => `${n} saved`,
   summaryAnnotations: (n: number) => n ? `${n} ${n === 1 ? 'item' : 'items'}` : 'none',
 };
+
+/** The app's name in the top bar: a behaviour dataset's screens never say "Lipidomic" (decision G7.3). */
+export const appName = (behaviour: boolean) => behaviour ? strings.behaviourApp : strings.app;

@@ -270,3 +270,214 @@ guard that plain psql skips, a database-first rollback that breaks lipid lists).
 - P3: in `GET /datasets`, a failing behaviour list must not hide the lipid list: skip the failing non-lipid list, keep
   the lipid rows, and report the gap; a failing lipid list fails the route as today. The API's internal 422 message
   ("not a lipidomics dataset") is never shown to people (Nexo shows its own plain sentence); leave it or neutralise it in P4.
+
+# G2: the minimum-cells bound follows the Atlas setting (coordinator, 2026-12-08, after the P2 review)
+
+Lowering the Atlas setting `followup.min_cells` to a maximum of 1,000 would invalidate stored and frozen settings that
+are valid today (up to 10,000; Astra P2ASTRA-11). So: the Atlas setting schema stays as it is (revert that change in
+P2), and `min_cells` is 1 to 10,000 on both sides: the Atlas contract's DDL and section 2.0, and the workbook contract
+and its checker. This replaces the "1 to 1,000" of F6 and the P2 instruction to lower the setting. Contract number: the
+behaviour amendment becomes **1.8** if the other campaign's bridge change (W3, `admin_exclusion`) lands first as 1.7.
+- G2 consequence for LES: the workbook contract (`behaviour-dataset.md`), its checker (`check.mjs`), the P3 build and
+  the P4 reader accept `min_cells` 1 to 10,000. To be applied in the next LES fix round of each phase.
+
+# G3: the Nexo API must read the largest allowed workbook within its memory budget (coordinator, 2026-12-08)
+
+A valid 160-sample workbook took 3.5 GiB in the P4 reader (P4ASTRA-7); the contract allows 1,000 samples. The reader
+must stream the sheets into typed column vectors (never dense character matrices), check row and size limits before
+allocating, and load the Cells and Background sheets lazily, only when a cell route is first called. Target: the
+largest workbook the contract allows stays under 1.5 GiB resident in the API process. If that cannot be met at 1,000
+samples, the P4 fix reports the largest sample count that meets it; the coordinator then lowers the workbook limit in
+`behaviour-dataset.md` (and the Admin build refuses above it).
+
+# G4: P2 decisions after the second Sol and Astra reviews (coordinator, 2026-12-08)
+
+Round 2 of P2 (fix commits 4f4ba41, 1b68c38, 685bd1d): Sol 25 closed, 8 partly, 10 new BLOCKING; Astra 19 closed,
+14 partly, 17 new BLOCKING (`reviews/p2/round2/`). These decisions answer the fix report's open questions and close
+the design points the reviewers disagreed on. They bind the P2 fix 3 and the contract text.
+
+1. **Code guard, fail-closed at every length (question a).** No minimum code length. A registered condition is
+   withheld when, after Unicode case folding, it contains a known subject or sample code as a literal substring, OR
+   its zero-normalised form contains the zero-normalised code. Check both forms; normalise both sides the same way
+   (Astra round 2: `P0` inside `SerumP01` escaped because stripping zeros erased the literal match). The same rule in
+   the writer, the validator and the cross-check.
+2. **Tokens the Admin stops sending (question b).** Follow R7 and make the contract tell the cases apart:
+   (i) a visit the Admin marks withdrawn is still sent and keeps exporting Control and its registered conditions at
+   its revision; (ii) a token sent without registered conditions exports eligible Control only; (iii) a live token
+   omitted from an answer rejects the answer (`missing_token`) and keeps the previous revision and rows; (iv) an
+   audited reset retires it. A condition list is used only when its stored revision equals the applied revision; two
+   missing revisions (NULL and NULL) never authorise a list.
+3. **Migration (question c).** Keep `0028_registry_conditions_revision.sql` as written (the runner records applied
+   file names, so editing 0027 would skip the column on a database that already ran it). Section 10 names both
+   migrations.
+4. **Validation order (question d).** Validate the export completely BEFORE renaming it into place: every invariant
+   of `assertPublication`, condition eligibility and the privacy guards on every value that will be serialised. A
+   failed export validation publishes the legacy status with `behaviour_failed` and leaves no new export readable.
+   The status validation and R5's failure check stay. Sections 2.2, 4.4 and 4.6 are rewritten so they agree.
+5. **Rollback that the previous tree cannot tolerate (question e): quarantine, never FAILED_APP_KEPT.**
+   - `rollback.sh` and the automatic rollback in `deploy.sh` first take the publication lock (or stop every unit that
+     can publish: timer, app, watcher actions) and hold it until the swap is done, so nothing publishes between the
+     check and the swap.
+   - If the previous tree does not tolerate the export, the export artefacts are MOVED into a dated quarantine folder
+     next to them (mode 700), then the rollback proceeds normally, so today's Admin keeps a fresh legacy status.
+     Artefacts are only: files whose full SQLite header carries the BAEX application_id, plus their exact journal,
+     -wal, -shm and temporary names. Never the configured status file. Nothing is deleted; the RUNBOOK says where the
+     quarantine folder is and when it may be removed. `FAILED_APP_KEPT` and the "keep the failed tree live" path go.
+   - A status path whose name equals an export name, journal, -wal, -shm or temporary (Unicode case folding,
+     including aliases such as the long s) is refused when a unit starts and by the guard.
+   - The guard resolves paths exactly like the units do (quoted values, relative to each unit's working directory,
+     last assignment wins, atlas.env then watcher.env) and checks the directories of both the outgoing and the
+     incoming tree.
+   - A failed app move during deploy never writes a deployment record that names a tree not present in `app/`.
+6. **Cross-check script.** It stays a rollout aid the coordinator runs on a copy. It prints fixed codes only (also for
+   malformed counts and SQLite exceptions), leaves nothing on disk after a FAIL except a mode-600 detail file of fixed
+   codes and pseudo-keys (no condition text), covers its checksum sidecar with the same identity check as the
+   database, treats old backups (0024 to 0026 layouts) as "nothing registered", never invents pseudo-tokens when all
+   stored tokens are retired, and fails when pseudo-token coverage falls to zero.
+7. **Timing.** The reported behaviour time includes the status commit and fsync done under the lock. Informational.
+
+Contract number: stays **1.7**. The other bridge change (`admin_exclusion`, Atlas PR 6, migration 0026) is on main
+without renumbering the contract, which still says v1.5.
+
+# G5: P3 decisions after the Sol and Astra reviews (coordinator, 2026-12-08)
+
+P3 review (`reviews/p3/`): Sol 28 findings (14 BLOCKING), Astra 24 (15 BLOCKING). These decisions bind the P3 fix.
+
+1. **Base and number.** The fix works on `nexo-behaviour/p3-1610`: lab/main 8082b4352 (with the other campaign's
+   migrations 0066 to 0068, one draw one visit, and the one-transaction deploy) merged under the campaign, and P3
+   merged on top with its migration renamed `0069_behaviour_dataset.sql`. Every reference to the behaviour migration
+   as "0066" in the P3 tests and comments becomes 0069; lab/main's own 0066 to 0068 keep theirs.
+   `admin.atlas_expectations()` in 0069 starts from lab/main 0066's definition and adds only the `conditions` key
+   (decision F2); every key it already has stays. `admin.set_visit_conditions` starts from 0065.
+2. **Scope.** db/admin, frontends/admin, docs/integration/behaviour-admin.md, docs/integration/behaviour-dataset.md
+   and tests/fixtures/behaviour-dataset-v1 (G2 only). Review items in frontends/nexo-api (the behaviour lookups in
+   datasets.R, listing isolation, checkpoint authorisation) and frontends/nexo (StartScreen labels) belong to P4 and
+   P5; leave them and list them in the report.
+3. **G2 everywhere on this side.** `min_cells` 1 to 10,000 in the build, behaviour-dataset.md (sections 3.1 and 17)
+   and check.mjs; the fixture bytes do not change. The "empty" check stays until the P4 round 2 review says otherwise.
+4. **Signing.** One lab release signer. The builder may sign (F11 default, pending Gerardo). Who may sign is exactly
+   the release policy's eligibility (Operators it authorises included), checked in the database function and in the
+   server action alike. Signing re-checks the stored bytes (sha256 of the Storage object) against the attested
+   manifest, and the client-wide pseudonym collision check, client privacy changes, study archive and signer
+   revocation are serialised with signing (lock the rows they read).
+5. **Attestation.** The full patient-identifier scan runs fresh at attestation and again at signature; it is not
+   optional. Pseudonyms come from the same rule as the lipid side, including linked sample terms: one person never
+   gets a second pseudonym.
+6. **Links and withdrawal.** No link, bearer or otherwise, to an unsigned, unpublished or withdrawn version. The panel
+   gets a Withdraw action for staff who may sign. Visits of archived patients appear in the R7 list as "patient
+   archived". R8 says nothing when the Atlas supplies no current group for a draw.
+7. **Replay safety.** Applying 0069 twice stays safe: CREATE OR REPLACE and DROP POLICY IF EXISTS are allowed only for
+   the objects 0069 itself creates (G1 still forbids replacing, dropping or altering any lipid object); behaviour-
+   admin.md says so instead of "CREATE only". 0069 runs inside one transaction (lab/main's deploy now applies a
+   deploy's migrations in one transaction); no privileged function is ever exposed half-installed. Installing the
+   conditions projection advances the registry revision so the Atlas re-reads the answer.
+8. **Build integrity.** Duplicate conditions, cells that disagree with the Behaviours sheet, missing or duplicate draw
+   records, a token-wide window-settings loss with an accepted matrix, malformed conditions and malformed registry
+   revisions are blockers. The package and its metadata are checked before Storage. Build errors shown to staff use
+   fixed codes, never Atlas text or Storage paths.
+9. **Memory (G3 applies to the build).** The build of the largest allowed workbook (1,000 samples, 400 cells each)
+   stays within 1.5 GiB resident; measure and report it. The Atlas export reader rejects a stale, foreign or oversized
+   SQLite file before reading it into memory, and compares file identity, not path spelling.
+10. **Lipid page safe.** A failing behaviour query never takes down the lipid study page.
+
+# G6: P4 decisions after the second Sol and Astra reviews (coordinator, 2026-12-08)
+
+Round 2 of P4 (fix 2: c204046d6 to 2f4717c03): Sol 27 closed, 9 partly, 15 findings (5 alta); Astra 24 closed,
+12 partly, 24 findings (17 BLOCKING) (`reviews/p4/round2/`). This is the LAST fix round for P4 (Gerardo's campaign
+rule: at most two Astra rounds per branch; only serious findings block, the rest goes to a list he decides on).
+
+1. **Scope.** Fix every finding of severity "alta" and every "media" finding that puts data, privacy, access control,
+   unsaved work or a correct number at risk, plus the "partly" round 1 findings in those categories. List every other
+   finding in `docs/integration/nexo-behaviour/FOLLOWUPS-P4.md`, one line each (id, what, why it can wait, effort
+   S/M/L).
+2. **Opening a workbook never blocks the API.** Validation of an uploaded or Admin workbook and the first load of Cells
+   and Background run outside the shared request lock, in a separate bounded R process when the production
+   environment has a package for it (check `callr` or `processx` in the image the API runs on, and say which). The
+   lock is taken only to install the ready session. One open at a time per user; a second open while one runs answers a
+   fixed 503 "busy, retry". If no background-process package is available in production, stop and report: do not
+   lower the 1,000-sample limit on your own.
+3. **Memory guard.** The soft eviction after a request never discards a dirty or leased session, lipid or behaviour,
+   including after a refused open (the same protection as the strict admission).
+4. **Exact integers on the wire.** Counts are integers in the workbook contract: serialise them exactly (no 15
+   significant digit rounding) in every route; singleton transition cells are arrays, never scalars.
+5. **Errors.** Malformed JSON syntax answers a fixed 400; a decoded value that fails validation a fixed 422; no parser
+   diagnostic or workbook text ever reaches a log, including from UTF-16 or other encodings and unhandled errors.
+6. **Listings.** A failing behaviour lookup or listing never hides or fails the lipid list (R and sidecar alike). A
+   sidecar 5xx from the behaviour lookup stays "Admin unavailable" (fail closed); a 404 is not cached as a definitive
+   denial. Client checkpoint authorisation also asks the behaviour lookup (P3 review P3SOL-6), behind the same
+   setting.
+7. **Workbook conformance.** A workbook with no sample is valid under the workbook contract (the "at least one sample"
+   rule is the P3 publication gate). Remove the reader's empty check if any remains; the coordinator aligns
+   `check.mjs` and `behaviour-dataset.md` (G2 and the empty check) in one place, so do not edit those two files.
+   Ceilings implied by sections 3.4 and 3.5 answer their own row codes (`behaviours_rows`, `transitions_rows`), not
+   `size`.
+8. **Tests.** The repository's static dependency check must pass: every optional package used by a test is guarded
+   (`requireNamespace` with SKIP and `quit(status = 0)`), including plumber in the new behaviour tests. Every fixed
+   failure gets a test that fails before the fix.
+
+# G7: P5b decisions after the Sol and Neon reviews (coordinator, 2026-12-08)
+
+P5b review (`reviews/p5b/`): Sol 18 findings (5 alta), Neon 21 (8 alta). One fix round for P5b (interface phase;
+Gerardo's campaign rule: only serious findings block, the rest goes to a list he decides on). Scope: frontends/nexo
+only. Items in frontends/nexo-api (behaviour lookups off by default, client checkpoint authorisation, referenceGroup
+in the summary) are handled by P4 fix 3 and at integration; leave them and list them in the report.
+
+1. **Scope.** Fix every "alta" finding and every "media" finding that misleads a reader, shows a wrong number, mixes
+   the two dataset kinds, exposes a lipid or Team workflow on a behaviour board, or loses work. List every other
+   finding in `docs/integration/nexo-behaviour/FOLLOWUPS-P5.md`, one line each (id, what, why it can wait, effort
+   S/M/L).
+2. **Which draw a group uses (the agent's question 1).** As `behaviour-dataset.md` section 11 says (lines 264 to 275):
+   every group plot takes, for each patient, the first exported draw with the selected condition; that draw's group
+   is the patient's group in that plot. Prepare shows unique patient counts per group for a named condition with the
+   same selection, so a patient is counted once; a whole-dataset inventory across draws may show labels per draw only
+   if it says plainly that those counts overlap. Diagnosis pending is counted and shown (as "n pending, not in groups")
+   in every group plot and in Prepare.
+3. **A behaviour board shows no lipid or Team workflow.** No Style controls that recolour B1 to B5 or add ellipses; no
+   lipid Export menu entries, Export dialog modes, Figure page, Report or publication export; copying or duplicating
+   cards never calls Team's catalogue; tips and branding say nothing about lipids or statistical tests.
+4. **Honest statistics.** A null median or range stays empty with "not enough data", never 0 %. No pooled "All
+   patients" median across groups. The Stats tab shows n, low samples, Diagnosis pending and the "units not
+   confirmed" note where the API gives it. Change from D0 leaves out Diagnosis pending pairs from groups and its n
+   matches what is drawn.
+5. **Kinds never mix.** Checkpoint save and reopen refuse cards of the other dataset kind. The unsupported shared-board
+   status unmounts the canvas (nothing interactive behind the message). An evicted behaviour session recovers
+   without lipid settings.
+6. **Start screen.** Behaviour versions are marked as behaviour; an unsigned version is never labelled released.
+7. **Small screens and keyboard.** At 390 px the canvas opens at a readable zoom (text at least 11 px); the quality
+   check is keyboard-reachable and lists the flagged samples (low cells, missing minutes).
+8. **Screenshots.** Do not commit PNGs (the hook refuses them). The coordinator regenerates the six screens at six
+   widths with `tests/dual-ui/capture_nexo_behaviour.cjs` after the fix; keep that script working.
+
+# G8: integration decisions after the Astra review of the whole candidate (coordinator, 2026-12-08)
+
+Candidate `nexo-behaviour/candidate` (60dd8ff2d = lab/main 8082b4352 + P1 + P3 final + P4 + P5b). Its one Astra
+review of the whole (`reviews/candidate/`) found 19 seam findings, 17 BLOCKING (4 alta). The full suite of the
+candidate is green apart from the known environment failure `test_api_dataset_http`. This is the one integration fix;
+after it the coordinator re-runs the full suite once and there is no further review round (Gerardo's campaign rule).
+
+1. **Scope.** Fix every BLOCKING finding (each is alta, or media with risk to data, privacy, access control, a correct
+   number or a lipid user). List the two IMPLEMENTATION findings in `docs/integration/nexo-behaviour/FOLLOWUPS-CANDIDATE.md`
+   unless the fix of a BLOCKING one closes them anyway.
+2. **One switch.** The API and the sidecar read the same setting to decide whether behaviour is enabled
+   (`LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS`), with the same default (off). With it off, nothing behaviour-related is
+   reachable and every lipid path is exactly as on lab/main. Turning it on is only valid once 0069 is applied; say so in
+   the deploy notes.
+3. **Signed, published and not withdrawn, at every open.** Listing, opening, reopening a checkpoint (shared mode and
+   staff included) and the end of an in-flight background open all re-check the Admin lookup: a withdrawn, unsigned or
+   unpublished version is refused to clients at that moment, whatever a cache or a stored checkpoint says. Staff-only
+   checkpoints are never offered in shared mode.
+4. **Lab preparation.** A client whose datasets the lab prepares (`members_prepare`) gets the same handoff as on the
+   lipid side: the client opens the board the lab prepared; there is no dead end. Follow the lipid behaviour exactly.
+5. **Privacy at the seams.** No patient code, sample code, reception or draw date, upload file name or token reaches
+   an Admin build error, an API response, a checkpoint export or a log. Registered conditions are re-checked against
+   the current patient identifiers at signing (a newly assigned identifier embedded in a condition blocks signing).
+6. **Numbers end to end.** Change from D0 never counts a Diagnosis pending patient in a named group; transition
+   exports carry the right patient count and keep singleton observations; missing measurements stay missing from the
+   workbook to the canvas (never zero, never dropped); the Admin refuses a workbook whose dataset-wide cell count
+   exceeds 2^53 - 1; the Admin build and the Nexo reader apply the same draw-wide window-settings loss rule.
+7. **Lipid users never pay for behaviour.** A failing, slow or missing behaviour lookup or download never hides lipid
+   checkpoints, never blocks a staff lipid reopen, never evicts a lipid session and never stalls a lipid request.
+8. **0069.** It is committed in the candidate and the migration hook refuses changes to committed migrations. Do not
+   use LAB_ALLOW_MIGRATION or --no-verify: commit any 0069 change as the patch file
+   `docs/integration/nexo-behaviour/patches/0069-fix-2.patch` (git diff of that file against HEAD), restore 0069 to
+   HEAD before your last commit; the coordinator folds it in.

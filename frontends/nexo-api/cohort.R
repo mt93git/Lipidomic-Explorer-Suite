@@ -1,3 +1,6 @@
+# Untrusted JSON is parsed as text only (json_text.R; P4R2ASTRA-4: never a file name or URL).
+if (!exists("api_json_text", mode = "function"))
+  source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("json_text.R")) "." else "frontends/nexo-api", "json_text.R"))
 # Team's targeted lipid cohort ("Single Lipid Analysis Mode", R/modules/utils_targeted_lipids.R).
 # Its modal lists the imported lipids and, on Apply, calls shared_data$set_targeted_lipids()
 # and set_targeted_mode(); every module then isolates those lipids. The API does the same.
@@ -65,7 +68,7 @@ api_cohort_read <- function(zip) {
   size <- entries$uncompressed_size[match(api_cohort_member, entries$filename)]
   if (!is.finite(size) || size > 4 * 1024^2) return(character())
   con <- unz(zip, api_cohort_member); on.exit(close(con))
-  value <- tryCatch(jsonlite::fromJSON(paste(readLines(con, warn = FALSE), collapse = "\n")), error = function(e) NULL)
+  value <- tryCatch(api_json_text(paste(readLines(con, warn = FALSE), collapse = "\n"), simplify = TRUE), error = function(e) NULL)
   lipids <- value$lipids
   if (!is.character(lipids)) character() else unique(lipids[!is.na(lipids) & nzchar(lipids)])
 }

@@ -6,6 +6,8 @@ import { withSession, liveSession } from './session';
 import { analysisGeneration } from '../analysisGeneration';
 import type { Session } from './types';
 import { mockFollowUpChange, mockFollowUpInfo, mockFollowUpTrajectories } from '../mock/followUp';
+import { isBehaviourSession } from '../behaviour/session';
+import { behaviourEntries } from '../behaviour/catalog';
 
 export type Level = 'category' | 'class' | 'subclass' | 'lipid';
 export type Test = 't' | 'wilcoxon';
@@ -82,8 +84,10 @@ export async function followUpTrajectories(session: Session, level: Level, featu
   return {info, trajectories};
 }
 
-/** The Library's catalog with the Follow-up group when this session has a confirmed follow-up. */
+/** The Library's catalog with the Follow-up group when this session has a confirmed follow-up. A behaviour session
+ *  (phase P5b) has the behaviour catalogue alone: it never asks Team's catalog, and no lipid group is offered. */
 export async function sessionCatalog(session: Session) {
+  if (isBehaviourSession(session)) return {version: 'behaviour-v1', outputs: behaviourEntries};
   const [catalog,info] = await Promise.all([getCatalog(),followUpInfo(session).catch(() => undefined)]);
   return info?.available ? {...catalog,outputs:[...catalog.outputs,...entries]} : catalog;
 }

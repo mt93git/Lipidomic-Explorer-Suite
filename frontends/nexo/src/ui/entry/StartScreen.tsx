@@ -25,6 +25,8 @@ export const startStrings = {
   emptyStaff: 'When a dataset is released in Admin, it shows up on this page, ready to prepare.', emptyAsk: 'Expecting one already? Ask your lab contact.',
   preparedBy: (who: string, when: string) => `Prepared by ${who} · ${when}`, onBoard: (names: string[]) => `${names.join(', ')} on the board now`,
   edited: (when: string) => `edited ${when}`, releasedWhen: (when: string) => `Released ${when}`, theLab: 'the lab', you: 'you', checkpoint: 'Team checkpoint', dataset: 'Released dataset',
+  // Behaviour versions (phase P5b, G7.6): marked as behaviour; a version not signed yet (staff only) never reads "Released".
+  behaviour: 'Behaviour', notSigned: 'Not signed', behaviourStep: 'opens after a check of its samples',
 };
 const s = startStrings;
 /** What Start loaded: null = that route failed or is not there (projects without collab). each route can fail independently. */
@@ -35,7 +37,7 @@ export async function loadStart(deps: { listProjects: () => Promise<ProjectRow[]
   return { projects, datasets, checkpoints: checkpoints && checkpoints.filter(c => !c.version) };
 }
 export interface ProjectItem { projectId: string; name: string; client?: string; clientId?: string; by: string; createdAt: string; updatedAt: string; online: string[] }
-export interface ReleasedItem { adminDatasetId: string; name: string; client: string; releasedAt: string; canPrepare: boolean }
+export interface ReleasedItem { adminDatasetId: string; name: string; client: string; releasedAt: string | null; canPrepare: boolean; behaviour: boolean; signed: boolean }
 const clientOf = (workspace: string) => /^nexo-client-(.+)$/.exec(workspace)?.[1];
 const order = (d: ReleasedDataset) => `${d.orderCode} · v${d.version}`;
 /** The rows Start shows: projects named by their dataset or checkpoint (as the board's top bar), released datasets without a project, the clients to filter by. */
@@ -50,7 +52,9 @@ export function startLists(view: AdminView | null, data: StartData, filter: stri
       by: me && p.createdBy.userId === me ? s.you : p.createdBy.displayName ?? s.theLab, createdAt: p.createdAt, updatedAt: p.updatedAt, online: p.online.map(o => o.displayName ?? '').filter(Boolean) };
   }).filter(p => keep(p.clientId));
   const released: ReleasedItem[] = datasets.filter(d => !prepared.has(d.adminDatasetId) && keep(d.clientId))
-    .map(d => ({ adminDatasetId: d.adminDatasetId, name: order(d), client: d.clientName, releasedAt: d.releasedAt, canPrepare: view !== 'client' || d.membersPrepare }));
+    .map(d => ({ adminDatasetId: d.adminDatasetId, name: order(d), client: d.clientName, releasedAt: d.releasedAt, canPrepare: view !== 'client' || d.membersPrepare,
+      // An unsigned behaviour version has no release date (released_at null): it is "Not signed", never dated 1 January 1970.
+      behaviour: d.datasetKind === 'behaviour', signed: typeof d.releasedAt === 'string' && !Number.isNaN(new Date(d.releasedAt).getTime()) }));
   return { projects, released, clients };
 }
 /** "today", "yesterday" or the day ("9 Nov"). */
@@ -103,8 +107,8 @@ export function StartView({ view, data, filter, now, canImport, canUpload, readO
         })}</section>}
       <section className="start-sec" aria-labelledby="start-released"><header><h2 id="start-released">{s.released} {data.datasets && <span>{s.notPrepared(lists.released.length)}</span>}</h2></header>
         <ul className="start-rows">{data.datasets === null ? <li><div className="start-sub">{s.releasedFailed}</div></li> : lists.released.length ? lists.released.map(d => <li key={d.adminDatasetId}>
-          <div><div className="start-name">{d.name} <span className="start-tag">{s.newTag}</span></div><div className="start-sub">{client ? s.fromLab : d.client}</div></div>
-          <div className="start-state">{s.releasedWhen(when(d.releasedAt, now))} · {d.canPrepare ? s.oneStep : s.labFirst}</div>
+          <div><div className="start-name">{d.name} <span className="start-tag">{s.newTag}</span>{d.behaviour && <> <span className="start-tag start-tag-behaviour">{s.behaviour}</span></>}</div><div className="start-sub">{client ? s.fromLab : d.client}</div></div>
+          <div className="start-state">{d.signed ? s.releasedWhen(when(d.releasedAt!, now)) : s.notSigned} · {d.canPrepare ? d.behaviour ? s.behaviourStep : s.oneStep : s.labFirst}</div>
           {d.canPrepare && readOnly ? <span className="start-waiting">{s.prepareElsewhere}</span> : d.canPrepare ? <button type="button" className="start-btn secondary small" aria-label={`${s.prepare} ${d.name}`} onClick={() => onPrepareDataset(d.adminDatasetId)}>{s.prepare}</button>
             : <span className="start-waiting">{s.waiting}</span>}</li>) : <li><div className="start-sub">{s.nothingWaiting}</div></li>}</ul></section>
       {uploadLine}{importLine}</>}

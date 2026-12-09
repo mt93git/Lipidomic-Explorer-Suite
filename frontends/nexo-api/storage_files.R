@@ -109,6 +109,10 @@ api_store_files <- function(root) {
         jsonlite::write_json(x, tmp, auto_unbox = TRUE, digits = NA))
       x
     }), load = load_record,
+    # The stored ZIP of a committed record, unread and unhashed (NULL when there is none): only its member names are looked
+    # at (storage.R api_checkpoint_kind), never its bytes.
+    path = function(project, id) api_storage_io(if (is.null(record(project, id))) NULL else
+      file.path(project_dir(project), paste0(id, ".zip"))),
     delete = function(project, id) api_storage_io({
       if (is.null(record(project, id))) api_abort("api_not_found", "Unknown checkpoint.")
       dir <- project_dir(project)

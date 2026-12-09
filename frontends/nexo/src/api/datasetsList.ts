@@ -1,8 +1,9 @@
 import { adminHeaders, AdminSignInRequired } from './adminToken';
 import { mockMembersPrepare, mockReleased } from '../mock/entry';
 import type { DatasetKind, ListedDatasetKind } from './types';
-/** A dataset released to the caller (C2, GET /api/v1/datasets). datasetKind: absent from an API before phase 1 (lipidomics). */
-export interface ReleasedDataset { adminDatasetId: string; orderCode: string; version: number; clientId: string; clientName: string; releasedAt: string; membersPrepare: boolean; datasetKind?: ListedDatasetKind }
+/** A dataset released to the caller (C2, GET /api/v1/datasets). datasetKind: absent from an API before phase 1 (lipidomics).
+ *  releasedAt is null for a behaviour version built but not signed yet (lab staff only, behaviour-admin.md section 6). */
+export interface ReleasedDataset { adminDatasetId: string; orderCode: string; version: number; clientId: string; clientName: string; releasedAt: string | null; membersPrepare: boolean; datasetKind?: ListedDatasetKind }
 const knownKinds: readonly unknown[] = ['lipidomics', 'behaviour'] satisfies DatasetKind[];
 /** The wire datasetKind as Nexo reads it: a kind it knows as it is, anything else (another string, null, a number) 'other'. */
 export const listedKind = (value: unknown): ListedDatasetKind => knownKinds.includes(value) ? value as DatasetKind : 'other';

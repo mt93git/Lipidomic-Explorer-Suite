@@ -141,6 +141,7 @@ if (process.argv[1] === import.meta.filename) {
   const missing = ['COLLAB_PORT', 'COLLAB_DB', 'ADMIN_REST_URL', 'ADMIN_ANON_KEY'].filter(k => !env[k]);
   if (missing.length) { console.error(`nexo-collab: missing ${missing.join(', ')}`); process.exit(1); }
   if (!env.NEXO_API_URL || !env.NEXO_SERVICE_SECRET) console.warn('nexo-collab: NEXO_API_URL or NEXO_SERVICE_SECRET unset; R sessions are not opened');
+  if (env.LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS === '1') console.log('nexo-collab: behaviour datasets on (LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS=1)');
   start({ port: Number(env.COLLAB_PORT), dbPath: env.COLLAB_DB, restUrl: env.ADMIN_REST_URL, anonKey: env.ADMIN_ANON_KEY,
     path: env.COLLAB_PATH || undefined, apiUrl: env.NEXO_API_URL, serviceSecret: env.NEXO_SERVICE_SECRET })
     .then(collab => {

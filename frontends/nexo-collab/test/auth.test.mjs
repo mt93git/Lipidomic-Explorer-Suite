@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakePostgrest } from './fake-postgrest.mjs';
 import { openDatabase } from '../src/db.mjs';
-import { createAuth } from '../src/auth.mjs';
+import { behaviourEnabled, createAuth } from '../src/auth.mjs';
 
 // Synthetic identities (the rows admin.nexo_caller() returns, docs/integration/nexo-store-scope.md).
 const clientA = 'aaaaaaaa-0000-4000-8000-00000000000a';
@@ -175,4 +175,85 @@ test('a fresh staff row for a client caller, or a row of another client, is a de
   tamper = rows => rows;
   assert.equal(await checker.dataset('token-a', dataset, workspace), true); // the denials above were not cached
   assert.equal(fake.calls.filter(c => c.url === '/rpc/nexo_dataset_for_caller').length, 4);
+});
+
+// P4 (P4SOL-13, P4ASTRA-14; docs/integration/nexo-behaviour/P0-ANSWERS.md, notes for P4): a behaviour dataset is
+// answered by its own lookup, admin.nexo_behaviour_dataset_for_caller (behaviour-admin.md section 6), asked only when
+// the lipid lookup answers no row, as R does (datasets.R, decision G1). An allow from it admits, with the lipid rules
+// (a client's workspace holds only that client's datasets), and keeps admitting the board afterwards (boardAllowed).
+const behaviourRow = { dataset_id: 'be000000-0000-4000-8000-0000000000b1', order_code: 'SYNB01', version: 1, client_id: clientA,
+  storage_path: 'behaviour/x.xlsx', sha256: '0'.repeat(64), members_prepare: true };
+test('a behaviour dataset answered by its own lookup is allowed as a lipid one, a fresh load and an existing board alike', async t => {
+  const fake = await fakePostgrest(callers, { behaviour: [behaviourRow] });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {}, behaviour: true });
+  const id = behaviourRow.dataset_id, workspace = `nexo-client-${clientA}`, origin = { adminDatasetId: id };
+  assert.equal(await checker.dataset('token-staff', id, workspace), true);
+  assert.equal(await checker.dataset('token-a', id, workspace), true);
+  assert.equal(await checker.dataset('token-a', id, `nexo-client-${clientB}`), false); // another client's workspace
+  assert.equal(await checker.sourceAllowed('token-a', { project: projectA, workspace, origin }), true); // revalidation
+  const asked = fake.calls.filter(c => c.url.includes('dataset_for_caller'));
+  assert.deepEqual(asked.slice(0, 2).map(c => [c.url, JSON.parse(c.body)]),
+    [['/rpc/nexo_dataset_for_caller', { p_dataset_id: id }], ['/rpc/nexo_behaviour_dataset_for_caller', { p_dataset_id: id }]]);
+});
+test('a lipid allow never asks the behaviour lookup', async t => {
+  const fake = await fakePostgrest(callers, { datasets: [{ ...behaviourRow, dataset_id: 'd1000000-0000-4000-8000-0000000000d1' }], behaviour: 500 });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {}, behaviour: true });
+  assert.equal(await checker.dataset('token-a', 'd1000000-0000-4000-8000-0000000000d1', `nexo-client-${clientA}`), true);
+  assert.equal(fake.calls.some(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller'), false);
+});
+// Until Admin's phase P3 the behaviour lookup does not exist: PostgREST answers 404 PGRST202. That is no row (the
+// dataset is not found, as today), never an Admin failure; any other failure of it is one, as for the lipid lookup.
+test('an Admin without the behaviour lookup answers dataset not found, not unavailable', async t => {
+  const fake = await fakePostgrest(callers);
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {}, behaviour: true });
+  const unknown = 'e0000000-0000-4000-8000-0000000000e0', workspace = `nexo-client-${clientA}`;
+  assert.equal(await checker.dataset('token-staff', unknown, workspace), false);
+  assert.equal(await checker.boardAllowed('token-a', unknown, workspace), false);
+  assert.ok(fake.calls.some(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller'));
+  const failing = await fakePostgrest(callers, { behaviour: 500 });
+  t.after(() => failing.close());
+  const down = createAuth({ restUrl: failing.url, anonKey: 'anon-test', db, log: () => {}, behaviour: true });
+  await assert.rejects(down.dataset('token-staff', unknown, workspace), { reason: 'admin_unavailable' });
+});
+
+// Decision G6.6 (P4R2ASTRA-19): only PostgREST's "no such function" (404 PGRST202) is no row, and that denial is asked again
+// next time (never cached: the function may appear); any other 404 from the behaviour lookup is Admin unavailable.
+test('a behaviour lookup 404 is never a cached denial', async t => {
+  const unknown = 'e0000000-0000-4000-8000-0000000000e1', workspace = `nexo-client-${clientA}`;
+  const missing = await fakePostgrest(callers);
+  t.after(() => missing.close());
+  const before = createAuth({ restUrl: missing.url, anonKey: 'anon-test', db, log: () => {}, behaviour: true });
+  assert.equal(await before.dataset('token-staff', unknown, workspace), false);
+  assert.equal(await before.dataset('token-staff', unknown, workspace), false);
+  assert.equal(missing.calls.filter(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller').length, 2);
+  const gateway = await fakePostgrest(callers, { behaviour: 404 });
+  t.after(() => gateway.close());
+  const routed = createAuth({ restUrl: gateway.url, anonKey: 'anon-test', db, log: () => {}, behaviour: true });
+  await assert.rejects(routed.dataset('token-staff', unknown, workspace), { reason: 'admin_unavailable' });
+  await assert.rejects(routed.dataset('token-staff', unknown, workspace), { reason: 'admin_unavailable' });
+  assert.equal(gateway.calls.filter(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller').length, 2);
+});
+// Decision G8.2 (CANDASTRA-17): the sidecar reads the API's one switch, off by default: off, the behaviour lookup is never
+// asked, so no project, admission or listing can exist for a dataset the API does not open.
+test('with the behaviour switch off the behaviour lookup is never asked', async t => {
+  const fake = await fakePostgrest(callers, { behaviour: [behaviourRow] });
+  t.after(() => fake.close());
+  assert.equal(behaviourEnabled({}), false);
+  assert.equal(behaviourEnabled({ LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS: '1' }), true);
+  const off = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {}, behaviour: false });
+  assert.equal(await off.dataset('token-staff', behaviourRow.dataset_id, `nexo-client-${clientA}`), false);
+  assert.equal(fake.calls.some(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller'), false);
+});
+// Decision G8.3 (CANDASTRA-2): a behaviour allow is never cached; a withdrawal is refused at the next admission.
+test('a behaviour allow is asked again at every admission', async t => {
+  const fake = await fakePostgrest(callers, { behaviour: [behaviourRow] });
+  t.after(() => fake.close());
+  const checker = createAuth({ restUrl: fake.url, anonKey: 'anon-test', db, log: () => {}, behaviour: true });
+  const workspace = `nexo-client-${clientA}`;
+  assert.equal(await checker.dataset('token-a', behaviourRow.dataset_id, workspace), true);
+  assert.equal(await checker.dataset('token-a', behaviourRow.dataset_id, workspace), true);
+  assert.equal(fake.calls.filter(c => c.url === '/rpc/nexo_behaviour_dataset_for_caller').length, 2);
 });
