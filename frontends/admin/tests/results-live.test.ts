@@ -51,6 +51,12 @@ describe("live lab-wide name dictionary", () => {
 describe("live results review: stored in the database (risk 18)", () => {
   beforeEach(() => request.cookies.clear());
   // record_result_review writes a review row (pre-shaped order embed); accept_result_review is the test's to answer.
+  // The order's registry: S1 by its FullName, S2 by its code; S3 is not registered; an archived sample never pairs.
+  const samples = [
+    { id: "s-1", order_id: "order-uuid", sample_code: "ORD101-S001", full_name: "S1", sample_number: 1, archived_at: null },
+    { id: "s-2", order_id: "order-uuid", sample_code: "S2", full_name: "Second", sample_number: 2, archived_at: null },
+    { id: "s-3", order_id: "order-uuid", sample_code: "ORD101-S003", full_name: "S3", sample_number: 3, archived_at: "2026-12-01T00:00:00Z" },
+  ];
   async function setup({ recordError = null as { message: string } | null, removeThrows = false, created = () => new Date().toISOString() } = {}) {
     const upload = vi.fn<(...args: unknown[]) => Promise<{ error: { message: string } | null }>>().mockResolvedValue({ error: null });
     const remove = vi.fn(async () => { if (removeThrows) throw new Error("cleanup failed"); return { data: [{}], error: null }; });
@@ -71,7 +77,7 @@ describe("live results review: stored in the database (risk 18)", () => {
       if (name === "accept_result_review") return accept(args);
       throw new Error(`unexpected rpc ${name}`);
     });
-    const db = fakePostgrest({ order: [{ ...order, archived_at: null }], result_review: reviews, result_file: [], name_map: [] });
+    const db = fakePostgrest({ order: [{ ...order, archived_at: null }], result_review: reviews, result_file: [], name_map: [], sample: samples });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ from: db.from, rpc: personRpc(rpc) }), storage: { from: () => ({ upload, remove }) } } as never);
     vi.mocked(createServiceClient).mockReturnValue({ rpc } as never);
     const data = form({ orderId: "order-uuid" });
@@ -84,6 +90,10 @@ describe("live results review: stored in the database (risk 18)", () => {
     const path = String(upload.mock.calls[0][0]);
     expect(path).toMatch(/^client-uuid\/ORD101\/[0-9a-f-]{36}\/[0-9a-f-]{36}-[0-9a-f]{64}\.txt$/);
     expect(rpc).toHaveBeenCalledWith("record_result_review", expect.objectContaining({ p_user: "test-operator", p_order_id: "order-uuid", p_storage_path: path, p_file_name: "results.txt" }));
+    // W4c review ASTR5: the pairs of this TXT's Unknown injections, fixed with the review (the accepted file keeps them).
+    expect((rpc.mock.calls.find(call => call[0] === "record_result_review")![1] as Row).p_summary).toMatchObject({
+      samplePairs: [{ sampleName: "S1", sampleCode: "ORD101-S001" }, { sampleName: "S2", sampleCode: "S2" }],
+    });
     expect(reviews).toHaveLength(1);
     // A restart: the process-global state is gone, the cookie too; the review is still found by its id.
     (globalThis as { adminResults?: Map<string, unknown> }).adminResults?.clear();

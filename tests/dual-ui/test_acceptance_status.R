@@ -21,5 +21,8 @@ stopifnot(
   identical(acceptance_status(0L, character(), "SKIP test_api_prepare_permission: Team not ready", job = "tests/dual-ui/test_api_prepare_permission.R"), "FAIL"),
   identical(acceptance_status(0L, character(), job = "tests/dual-ui/test_api_prepare_permission.R"), "FAIL"),
   identical(acceptance_status(0L, "PASS checks", job = "tests/dual-ui/test_api_dataset_lab_prepares.R"), "PASS"),
-  all(c("tests/dual-ui/test_api_dataset_lab_prepares.R", "tests/dual-ui/test_api_prepare_permission.R") %in% acceptance_required))
+  all(c("tests/dual-ui/test_api_dataset_lab_prepares.R", "tests/dual-ui/test_api_prepare_permission.R") %in% acceptance_required),
+  # W4c review ASTR12: the QC/signers contract cannot pass by skipping.
+  "tests/dual-ui/test_api_dataset_qc_signers.R" %in% acceptance_required,
+  identical(acceptance_status(0L, "SKIP test_api_dataset_qc_signers: package plumber not installed", job = "tests/dual-ui/test_api_dataset_qc_signers.R"), "FAIL"))
 cat("PASS a SKIP on stderr is a skip, and the permission tests must pass\n")

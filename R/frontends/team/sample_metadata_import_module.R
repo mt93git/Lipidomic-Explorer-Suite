@@ -23,7 +23,7 @@ sample_metadata_import_server <- function(id, sample_ids, on_confirm = NULL) {
     metadata <- shiny::reactive({
       f <- input$file
       shiny::req(f)
-      team_read_sample_metadata_file(f$datapath, f$name)
+      team_split_qc_columns(team_read_sample_metadata_file(f$datapath, f$name))$meta # W4c review ASTR9
     })
 
     output$identifier_ui <- shiny::renderUI({

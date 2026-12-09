@@ -8,6 +8,7 @@ import { acceptedFilesNote, PROCESSED, QC_REVIEWED, qcOpen, type QcOrder, type Q
 import { allows, labRoleKey } from "@/lib/roles";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
+import { NOTE_STAYS_IN_ADMIN, publicReasonLabel, QC_PUBLIC_REASONS, qcPublicReasonLabels } from "@/lib/qc-public-reason";
 import { ActionForm } from "../release/action-form";
 import styles from "../release/release.module.css";
 import { addExclusionAction, markQcReviewedAction, withdrawExclusionAction } from "./actions";
@@ -46,7 +47,7 @@ function SampleRow({ sample, orderCode, canWrite }: { sample: QcSample; orderCod
     <td role="cell" className={`mono ${qc.code}`}>{sample.code}</td>
     <td role="cell" className="mono">{sample.fullName}</td>
     <td role="cell">{excluded
-      ? <><span className={qc.excluded}>Excluded</span> {excluded.reason}<br /><small className="muted">{excluded.decidedBy ?? "Lab staff"} · {formatLabInstant(excluded.decidedAt)}</small></>
+      ? <><span className={qc.excluded}>Excluded</span> {publicReasonLabel(excluded.publicReason)}<span className="muted"> (the client sees this)</span> · {excluded.reason}<br /><small className="muted">{excluded.decidedBy ?? "Lab staff"} · {formatLabInstant(excluded.decidedAt)}</small></>
       : <span className="muted">Included</span>}</td>
     {canWrite && <td role="cell" className={qc.act}>{excluded
       ? <details className={qc.decide}><summary>Withdraw<span className="sr-only"> the exclusion of {sample.code}</span></summary>
@@ -57,7 +58,12 @@ function SampleRow({ sample, orderCode, canWrite }: { sample: QcSample; orderCod
       : <details className={qc.decide}><summary>Exclude<span className="sr-only"> {sample.code}</span></summary>
         <ActionForm action={addExclusionAction} submit="Exclude sample" pendingLabel="Excluding…" keepValues className={styles.form}>
           <input type="hidden" name="orderCode" value={orderCode} /><input type="hidden" name="sampleId" value={sample.id} />
-          <label>Reason<input name="reason" required maxLength={500} placeholder="e.g. haemolysed, failed injection" /></label>
+          <label>Reason the client sees<select name="publicReason" required defaultValue="">
+            <option value="" disabled>Choose from the list</option>
+            {QC_PUBLIC_REASONS.map(item => <option key={item} value={item}>{qcPublicReasonLabels[item]}</option>)}
+          </select></label>
+          <label>Note for the lab<input name="reason" required maxLength={500} placeholder="What the lab saw" aria-describedby={`note-${sample.id}`} /></label>
+          <small id={`note-${sample.id}`} className="muted">{NOTE_STAYS_IN_ADMIN}</small>
         </ActionForm></details>}</td>}
   </tr>;
 }

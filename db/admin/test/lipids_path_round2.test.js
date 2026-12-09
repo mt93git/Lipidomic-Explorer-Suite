@@ -2,7 +2,7 @@
 // session can show (ASTR3, ASTR8, ASTR12 and the overlap of ASTR21 are in lipids_path_two_sessions.sh). Synthetic data
 // only. Seed: order 101 (client A, samples 103/104) and 201 (client B, 203/204); the seeded batches are archived first.
 import { describe, test, expect, beforeEach, afterEach } from 'vitest';
-import { freshDb, applyMigrations, seedAll, as, count, id, recordChecked, markPrivacy, acceptResults, recordReview, U, C } from './helpers.js';
+import { freshDb, applyMigrations, seedAll, as, count, id, recordChecked, markPrivacy, acceptResults, liveQc, recordReview, U, C } from './helpers.js';
 
 let db;
 let CODE;
@@ -241,11 +241,11 @@ describe('ASTR20: signing and release need the attestation of the dataset\'s own
     await db.query("INSERT INTO admin.signature(client_id, dataset_id, user_id, role) VALUES ($1, $2, $3, 'prepared'), ($1, $2, $4, 'approved')", [C.A, ds, U.owner, U.admin]);
     await as(db, U.admin);
     await expect(db.query("SELECT admin.release_dataset($1, 'companion.xlsx')", [ds])).rejects.toThrow(/its own results file/);
-    // Attested for the file it was built from (as a build records it): signed.
+    // Attested for the file it was built from (as a build records it, since 0080 with the order's live exclusions): signed.
     await as(db, null);
     await db.query('UPDATE admin.signature SET archived_at = now(), archived_reason = $2 WHERE dataset_id = $1', [ds, 'synthetic']);
-    await db.query('INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan, result_file_id) VALUES ($1, $2, 2, $3, $4, $5, $6, 1, $7)',
-      [C.A, O.a, sha('c'), sha('d'), sha('e'), U.operator, first.id]);
+    await db.query('INSERT INTO admin.checked_workbook(client_id, order_id, version, sha256, analysis_sha256, companion_sha256, checked_for, identifier_scan, result_file_id, qc_exclusions) VALUES ($1, $2, 2, $3, $4, $5, $6, 1, $7, $8::jsonb)',
+      [C.A, O.a, sha('c'), sha('d'), sha('e'), U.operator, first.id, JSON.stringify(await liveQc(db, O.a))]);
     await as(db, U.owner);
     await db.query("SELECT admin.sign_dataset($1, 'prepared', null)", [ds]);
   });

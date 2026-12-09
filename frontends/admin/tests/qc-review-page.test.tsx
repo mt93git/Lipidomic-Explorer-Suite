@@ -22,7 +22,7 @@ const detail = (stage: number, reviewed: QcDetail["reviewed"] = null): QcDetail 
   order: order("ORD048", stage, { exclusionCount: 1 }),
   samples: [
     { id: "s-1", code: "ORD048-S001", fullName: "Ctrl_1", exclusion: null },
-    { id: "s-2", code: "ORD048-S002", fullName: "Trt_1", exclusion: { id: "e-1", sampleId: "s-2", sampleCode: "ORD048-S002", reason: "haemolysed tube", decidedBy: "Example Operator", decidedAt: "2026-11-10T14:00:00Z", withdrawnAt: null, withdrawnReason: null } },
+    { id: "s-2", code: "ORD048-S002", fullName: "Trt_1", exclusion: { id: "e-1", sampleId: "s-2", sampleCode: "ORD048-S002", reason: "haemolysed tube", publicReason: "haemolysed", decidedBy: "Example Operator", decidedAt: "2026-11-10T14:00:00Z", withdrawnAt: null, withdrawnReason: null } },
     { id: "s-3", code: "ORD048-S003", fullName: "Trt_2", exclusion: null },
   ],
   reviewed,
@@ -70,13 +70,18 @@ describe("QC review of one order", () => {
     const included = sampleRow("ORD048-S001");
     expect(included).toHaveTextContent("Included");
     expect(within(included).getByText("Exclude", { exact: false, selector: "summary" })).toBeInTheDocument();
-    expect(within(included).getByRole("textbox", { name: "Reason", hidden: true })).toBeRequired();
+    // 0080 (ASTR1): the reason the client sees comes from the list; the lab's note stays in the Admin.
+    const listed = within(included).getByRole("combobox", { name: "Reason the client sees", hidden: true }) as HTMLSelectElement;
+    expect(listed).toBeRequired();
+    expect(Array.from(listed.options).map(option => option.textContent)).toEqual(["Choose from the list", "Failed quality control", "Injection failed", "Haemolysed sample", "Insufficient material", "Other"]);
+    expect(within(included).getByRole("textbox", { name: "Note for the lab", hidden: true })).toBeRequired();
+    expect(within(included).getByRole("textbox", { name: "Note for the lab", hidden: true })).toHaveAccessibleDescription("The client sees the reason from the list, not this note: the note stays in the Admin.");
     expect(within(included).getByRole("button", { name: "Exclude sample", hidden: true })).toBeInTheDocument();
     expect((included.querySelector("input[name=sampleId]") as HTMLInputElement).value).toBe("s-1");
     expect((included.querySelector("input[name=orderCode]") as HTMLInputElement).value).toBe("ORD048");
 
     const excluded = sampleRow("ORD048-S002");
-    expect(excluded).toHaveTextContent("Excluded haemolysed tube");
+    expect(excluded).toHaveTextContent("Excluded Haemolysed sample (the client sees this) · haemolysed tube");
     expect(excluded).toHaveTextContent("Example Operator");
     expect(excluded).toHaveAttribute("data-excluded", "true");
     expect(within(excluded).getByRole("button", { name: "Withdraw exclusion", hidden: true })).toBeInTheDocument();
@@ -110,7 +115,7 @@ describe("QC review of one order", () => {
     await show({ order: "ORD048" });
     expect(screen.getByText(/ORD048 is Excel built; its QC decisions are closed/)).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { hidden: true })).toEqual([]);
-    expect(sampleRow("ORD048-S002")).toHaveTextContent("Excluded haemolysed tube");
+    expect(sampleRow("ORD048-S002")).toHaveTextContent("Excluded Haemolysed sample (the client sees this) · haemolysed tube");
   });
   it("a viewer reads the decisions only", async () => {
     vi.mocked(requireWorkspace).mockResolvedValue({ ...demoSession, role: "Viewer" });
@@ -119,7 +124,7 @@ describe("QC review of one order", () => {
     expect(screen.queryAllByRole("button", { hidden: true })).toEqual([]);
     expect(screen.queryByText("Mark QC reviewed")).not.toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Samples of ORD048" })).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual(["Code", "FullName", "Decision"]);
-    expect(sampleRow("ORD048-S002")).toHaveTextContent("Excluded haemolysed tube");
+    expect(sampleRow("ORD048-S002")).toHaveTextContent("Excluded Haemolysed sample (the client sees this) · haemolysed tube");
   });
   it("an unknown order falls back to the list with a notice", async () => {
     vi.mocked(getQcOrder).mockResolvedValue(null);

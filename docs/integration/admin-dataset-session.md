@@ -83,6 +83,28 @@ preparation). Everything else is computed by Team code.
   is empty for every sample is left unmapped (Team's "Unspecified"), exactly as an unmapped column in
   Team. The API passes the snapshot to the same `set_external_sample_metadata()`; Team's validators
   decide whether it is acceptable.
+- W4c: a version built since may carry two more Metadata columns after the six, `qc_excluded`
+  (TRUE/FALSE) and `qc_exclusion_reason` (empty when not excluded): the lab's quality-control decisions
+  (Admin 0027). The API reads them by sample for Prepare and never puts them in Team's snapshot (the six
+  columns only), so no Team module offers them as a grouping or condition. Any other extra column, or one
+  of the two alone, is still `dataset_invalid`.
+- W4c review, round 1 (Admin 0080): the reason is a label of a closed list, never the lab's own note
+  (which stays in the Admin): `Failed quality control`, `Injection failed`, `Haemolysed sample`,
+  `Insufficient material`, `Other` (an exclusion recorded without one publishes `Other`). Every row's
+  `qc_excluded` must be TRUE or FALSE, TRUE with a reason of the list and FALSE without one; anything else
+  is `dataset_invalid` naming the samples. An uploaded analysis workbook keeps the pair per sample and never
+  offers either column as the id column or a design field; Team's label table leaves both out.
+- W4c review, round 2 (Admin 0081): the list is the versioned contract
+  `packages/admin-ingest/qc-public-reasons.v1.json` (codes stored by Admin, labels written into the workbook);
+  the database, the Admin server, the workbook writer (codes only), this API and Nexo's Prepare (which shows
+  `Other` for any text outside the list) are each tested against it. A re-upload of an Admin dataset workbook
+  (its first sheets are the five dataset sheets) reads the QC pair from its own Metadata by FullName, whatever
+  label source is chosen (another file, or none), and refuses it before anything is saved when a sample is
+  missing, twice, or its decision is not valid; the two columns after the six are the pair by position (a
+  renamed reason never becomes a label), half a pair is refused, and such a workbook is never read as all
+  sheets combined. Team's own "All sheets combined" of the sheet picker reads through `R/utils_data.R`, which
+  this round does not change. A version built before round 2 is not signed, released, shown to or opened by
+  the client until it is built again.
 
 ## 3. The endpoint
 
@@ -110,7 +132,11 @@ Responses:
   session saves to a normal checkpoint with `POST /api/v1/sessions/<id>/checkpoints`.
 - **422 `preparation_choices_required`**: one or more required choices are missing. Body:
   `{error, reason, message, missing: [{name, label, kind, choices | min/max, teamControlDefault}],
-  availableSamples: [...]}` so Nexo can ask the person, prefilled with Team's QC widget defaults.
+  availableSamples: [...], qcExclusions: [{sample, reason}]}` so Nexo can ask the person, prefilled with
+  Team's QC widget defaults (`qcExclusions` is `[]` without exclusions; Nexo's Prepare starts those samples
+  unticked with the reason shown). An Admin dataset's 422 adds `orderCode`, `version` and, opened by a
+  person, `signers: [{displayName, role, signedAt}]` (Admin 0079 `admin.nexo_dataset_signers` with the
+  person's token; `[]` when unsigned; absent when Admin cannot answer them).
 - **422 `dataset_invalid`**: not a dataset v1 workbook (sheet order, `dataset_format`, Metadata columns,
   Metadata rows that do not match the Abundance columns, a design column partly blank).
 - **422 `unprocessable`**: Team refused (invalid setting value via `preparation_settings`, metadata

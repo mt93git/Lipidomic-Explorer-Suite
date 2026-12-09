@@ -10,12 +10,13 @@ import { matchSamples, type RegistryEntry } from "@/lib/release";
 import { buildDatasetFiles, digest } from "@/lib/release-build";
 import { buildStudyWorkbook, type StudySource, type StudySourceSample } from "@/lib/study-dataset-build";
 import { assignClientPseudonyms, pseudonymOf } from "@/lib/pseudonym";
+import type { QcPublicReason } from "@/lib/qc-public-reason";
 
 // One order's released workbook: Unknown samples named <batch>_<n>_<code>, a pooled QC named like every order's.
 // `byName`: the injections are named by FullName only (a supported export); `legacy`: built before the order build
 // recorded each column's sample code (third review of 2026-12-05, finding 4).
 async function orderWorkbook(orderCode: string, samples: { code: string; fullName: string; matrix: string; patientTerm?: string | null }[], lipids: [string, (number | null)[]][], qc = "PQC_1",
-  { byName = false, legacy = false } = {}) {
+  { byName = false, legacy = false, excluded = [] as string[], reason = "haemolysed" as QcPublicReason } = {}) {
   const names = samples.map((sample, i) => byName ? sample.fullName : `B2026-9${orderCode.slice(-2)}_00${i + 1}_${sample.code}`);
   const columns = [...names, qc];
   const types = [...names.map(() => "Unknown"), "Quality Control"];
@@ -25,7 +26,9 @@ async function orderWorkbook(orderCode: string, samples: { code: string; fullNam
   const text = `Sample Name\t${columns.join("\t")}\nSample Type\t${types.join("\t")}\n${rows.join("\n")}\n`;
   const registry: RegistryEntry[] = samples.map(sample => ({ code: sample.code, full_name: sample.fullName, group1_term: sample.matrix, group2_term: null, replicate_term: null, patient_term: sample.patientTerm ?? "as typed", time_point_term: "as typed" }));
   const match = matchSamples(names, registry);
-  const built = await buildDatasetFiles({ sourceText: text, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: "1", ...(!legacy && { sampleCodes: match.sampleCodes }) });
+  // W4c: an order build from then on carries the lab's QC decisions (Metadata qc_excluded / qc_exclusion_reason).
+  const qcExclusions = legacy ? undefined : match.sampleCodes.filter(item => excluded.includes(item.sampleCode)).map(item => ({ sampleName: item.sampleName, reason }));
+  const built = await buildDatasetFiles({ sourceText: text, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: "1", ...(!legacy && { sampleCodes: match.sampleCodes, qcExclusions }) });
   return built.full.bytes;
 }
 
@@ -120,8 +123,10 @@ describe("study dataset builder", () => {
     expect(abundance[0][0]).toBe("Lipid");
     expect(headers).toEqual(["ORD901-01_plasma", "ORD901-02_plasma", "ORD902-01_plasma", "Unlinked_plasma", "ORD902-03_pending_plasma"]);
     const metadata = rows("Metadata");
-    expect(metadata[0]).toEqual(["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm"]);
+    // ASTR7: the sources (built since W4c) carry QC decisions, so the study does too (none excluded here).
+    expect(metadata[0]).toEqual(["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm", "qc_excluded", "qc_exclusion_reason"]);
     expect(metadata.slice(1).map(row => row[0])).toEqual(headers);
+    expect(metadata.slice(1).map(row => row[6])).toEqual(headers.map(() => false));
 
     // The union of lipids, first seen first; values copied as they are; a lipid an order did not measure is empty.
     const cells = Object.fromEntries(abundance.slice(1).map(([name, ...values]) => [name, values.map(value => value ?? null)]));
@@ -356,5 +361,90 @@ describe("the shared identifier check in the study build", () => {
     // The same term in a FullName keeps the agreed behaviour: the FullName is checked against patient codes only.
     const named = await build({ studyCode: "STD901", version: 1, sources: (await sources({ ...NAMES, "ORD901-S001": "Subj-9_D0" })).slice(0, 1) }, pseudonymStore(), CODES, ["subj 9"]);
     expect(named.blockers).toEqual([]);
+  });
+});
+
+// W4c: order workbooks name the classifier's dropped lipid rows "dropped_rows" (before: "exclusions") and carry the
+// lab's QC decisions in two more Metadata columns; the study build reads both kinds of source.
+describe("study dataset builder, W4c sources", () => {
+  const DROPPED = "DAG(20:0_20:4)+NH4 b"; // on the default drop list
+  async function provenanceOf(bytes: Buffer) {
+    const { rows } = await read(bytes);
+    return Object.fromEntries(rows("Provenance").slice(1).map(([key, value]) => [key, value]));
+  }
+  async function source(legacyKey: boolean): Promise<StudySource> {
+    let bytes = await orderWorkbook("ORD903", [
+      { code: "ORD903-S001", fullName: "ORD903-01_plasma", matrix: "plasma" },
+      { code: "ORD903-S002", fullName: "ORD903-02_plasma", matrix: "plasma" },
+    ], [["PC 16:0_18:1", [100, 200]], [DROPPED, [1, 2]]], "PQC_1", { excluded: ["ORD903-S002"] });
+    if (legacyKey) { // a version built before W4c: the same rows under the old key
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(bytes as unknown as Parameters<typeof book.xlsx.load>[0]);
+      book.getWorksheet("Provenance")!.eachRow(row => { if (row.getCell(1).value === "dropped_rows") row.getCell(1).value = "exclusions"; });
+      bytes = Buffer.from(await book.xlsx.writeBuffer());
+    }
+    const samples = ["ORD903-S001", "ORD903-S002"].map((code, i) => ({ code, fullName: `ORD903-0${i + 1}_plasma`, patientId: null, day: null, batch: null }));
+    return { datasetId: "dataset-ord903-v1", orderCode: "ORD903", version: 1, sha256: digest(bytes), bytes, samples };
+  }
+  it("reads an order workbook with qc_excluded / qc_exclusion_reason and dropped_rows; the study carries each sample's QC decision", async () => {
+    const order = await source(false);
+    const { rows: orderRows } = await read(order.bytes);
+    expect(orderRows("Metadata")[0]).toEqual(["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm", "qc_excluded", "qc_exclusion_reason"]);
+    expect(JSON.parse(String((await provenanceOf(order.bytes)).dropped_rows))).toEqual([DROPPED]);
+    const built = await build({ studyCode: "STD903", version: 1, sources: [order] });
+    const { rows } = await read(built.bytes);
+    // Review ASTR7: the excluded sample stays excluded in the study (with its reason from the list), its data kept.
+    expect(rows("Metadata")[0]).toEqual(["FullName", "Group1Term", "Group2Term", "ReplicateTerm", "PatientTerm", "TimePointTerm", "qc_excluded", "qc_exclusion_reason"]);
+    expect(rows("Metadata").slice(1).map(row => [row[0], row[6], row[7] ?? null])).toEqual([["ORD903-01_plasma", false, null], ["ORD903-02_plasma", true, "Haemolysed sample"]]);
+    expect(rows("Abundance").slice(1).find(row => row[0] === "PC 16:0_18:1")).toEqual(["PC 16:0_18:1", 100, 200]);
+    const provenance = await provenanceOf(built.bytes);
+    expect(JSON.parse(String(provenance.dropped_rows))).toEqual([DROPPED]);
+    expect(provenance).not.toHaveProperty("exclusions");
+    expect(provenance).not.toHaveProperty("signatures");
+  });
+  it("ASTR7: combining orders keeps each source's decision by sample, its reason from the list", async () => {
+    const ord903 = await source(false);
+    const otherBytes = await orderWorkbook("ORD905", [{ code: "ORD905-S001", fullName: "ORD905-01_plasma", matrix: "plasma" }], [["PC 16:0_18:1", [400]]], "PQC_1", { excluded: ["ORD905-S001"], reason: "injection_failed" });
+    const other: StudySource = { datasetId: "dataset-ord905-v1", orderCode: "ORD905", version: 1, sha256: digest(otherBytes), bytes: otherBytes,
+      samples: [{ code: "ORD905-S001", fullName: "ORD905-01_plasma", patientId: null, day: null, batch: null }] };
+    const built = await build({ studyCode: "STD903", version: 1, sources: [ord903, other] });
+    const { rows } = await read(built.bytes);
+    expect(rows("Metadata").slice(1).map(row => [row[0], row[6], row[7] ?? null])).toEqual([
+      ["ORD903-01_plasma", false, null], ["ORD903-02_plasma", true, "Haemolysed sample"], ["ORD905-01_plasma", true, "Injection failed"],
+    ]);
+  });
+  // Round-2 review ASTR7: one Metadata row per Abundance column, as Nexo's reader (datasets.R) demands.
+  async function edited(change: (metadata: ExcelJS.Worksheet) => void): Promise<StudySource> {
+    const order = await source(false);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(order.bytes as unknown as Parameters<typeof book.xlsx.load>[0]);
+    change(book.getWorksheet("Metadata")!);
+    const bytes = Buffer.from(await book.xlsx.writeBuffer());
+    return { ...order, bytes, sha256: digest(bytes) };
+  }
+  it("round 2 ASTR7: a FullName twice in Metadata (excluded, then included) is an error, never an inclusion", async () => {
+    const twice = await edited(sheet => { sheet.addRow(["ORD903-02_plasma", "plasma", null, null, "as typed", "as typed", false, null]); });
+    await expect(build({ studyCode: "STD903", version: 1, sources: [twice] })).rejects.toThrow(/exactly one row for each Abundance sample column \(twice: ORD903-02_plasma\)/);
+  });
+  it("round 2 ASTR7: a sample column without its Metadata row is an error, never an inclusion", async () => {
+    const missing = await edited(sheet => { sheet.spliceRows(3, 1); });
+    await expect(build({ studyCode: "STD903", version: 1, sources: [missing] })).rejects.toThrow(/exactly one row for each Abundance sample column \(missing: ORD903-02_plasma\)/);
+  });
+  it("round 2: a reason that is not a label of the list, or FALSE with a reason, is refused (nothing goes out as Other)", async () => {
+    const odd = await edited(sheet => { sheet.getRow(3).getCell(8).value = "free text of the lab"; });
+    await expect(build({ studyCode: "STD903", version: 1, sources: [odd] })).rejects.toThrow(/QC decision of "ORD903-02_plasma" is not TRUE with a reason from the list/);
+    const falseWithReason = await edited(sheet => { sheet.getRow(2).getCell(8).value = "Other"; });
+    await expect(build({ studyCode: "STD903", version: 1, sources: [falseWithReason] })).rejects.toThrow(/QC decision of "ORD903-01_plasma"/);
+  });
+  it("round 2: a source built before W4c (no QC decisions) blocks the study until it is rebuilt", async () => {
+    const legacyBytes = await orderWorkbook("ORD904", [{ code: "ORD904-S001", fullName: "ORD904-01_plasma", matrix: "plasma" }], [["PC 16:0_18:1", [300]]], "PQC_1", { legacy: true });
+    const legacy: StudySource = { datasetId: "dataset-ord904-v1", orderCode: "ORD904", version: 1, sha256: digest(legacyBytes), bytes: legacyBytes,
+      samples: [{ code: "ORD904-S001", fullName: "ORD904-01_plasma", patientId: null, day: null, batch: null }] };
+    const built = await build({ studyCode: "STD903", version: 1, sources: [await source(false), legacy] });
+    expect(built.blockers).toContainEqual(expect.stringMatching(/^ORD904 v1 was built before the lab's QC decisions were written into its workbook/));
+  });
+  it("still reads the dropped rows of a version built before W4c (Provenance exclusions)", async () => {
+    const built = await build({ studyCode: "STD903", version: 1, sources: [await source(true)] });
+    expect(JSON.parse(String((await provenanceOf(built.bytes)).dropped_rows))).toEqual([DROPPED]);
   });
 });

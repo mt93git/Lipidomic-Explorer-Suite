@@ -192,7 +192,8 @@ describe('Review 7: one person never gets two pseudonyms', () => {
 });
 
 describe('Quick check 5: the attestation rechecks the pseudonyms against the current codes and terms', () => {
-  const RECORD = 'SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9) AS id';
+  // 0081: the current form, an order's with its (here empty) samples and decisions and the catalogue contract.
+  const RECORD = "SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, $8::text[], $9, CASE WHEN $2::uuid IS NULL THEN NULL ELSE '[]'::jsonb END, CASE WHEN $2::uuid IS NULL THEN NULL ELSE '[]'::jsonb END, 1) AS id";
   async function asService() {
     await db.exec('RESET ROLE');
     await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");
@@ -218,7 +219,7 @@ describe('Quick check 5: the attestation rechecks the pseudonyms against the cur
     await expect(db.query(RECORD, [U.operator, id(101), null, 4, sha('c'), sha('d'), sha('e'), [], fa])).resolves.toBeTruthy();
     await db.exec('RESET ROLE');
     const forms = (await db.query("SELECT pronargs, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth, has_function_privilege('service_role', p.oid, 'EXECUTE') AS service FROM pg_proc p WHERE proname = 'record_checked_workbook' AND pronamespace = 'admin'::regnamespace")).rows;
-    expect(forms).toEqual([{ pronargs: 9, auth: false, service: true }]); // 0073: plus the results file
+    expect(forms).toEqual([{ pronargs: 12, auth: false, service: true }]); // 0073: plus the results file; 0080: plus the QC exclusions; 0081: samples and contract
   });
 });
 

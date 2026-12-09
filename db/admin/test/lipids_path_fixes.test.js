@@ -196,7 +196,7 @@ describe('risk 18: the file under review lives in the database', () => {
     const fid = await acceptReview(rid, U.operator, ' Synthetic override ');
     const [f] = await owner('SELECT status, storage_path, sha256, summary FROM admin.result_file WHERE id = $1', [fid]);
     expect(f).toMatchObject({ status: 'accepted', storage_path: pathFor(), sha256: sha('e') });
-    expect(f.summary).toEqual({ analytes: ['PC 34:1'], checks: [], overrideReason: 'Synthetic override' });
+    expect(f.summary).toEqual({ analytes: ['PC 34:1'], checks: [], samplePairs: [], overrideReason: 'Synthetic override' }); // 0081: the review's pairs
     expect((await owner('SELECT status, result_file_id FROM admin.result_review WHERE id = $1', [rid]))[0]).toEqual({ status: 'accepted', result_file_id: fid });
     await expect(acceptReview(rid)).rejects.toThrow(/expired or was replaced/);
   });

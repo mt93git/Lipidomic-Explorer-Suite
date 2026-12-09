@@ -168,11 +168,11 @@ describe("dataset version page (prototype a15)", () => {
     expect(within(manifest).getByRole("button", { name: "Copy SHA-256 of Source TXT" })).toBeVisible();
   });
   it("lists the QC review's exclusions in force at the build as recorded decisions (code, reason, who, when)", async () => {
-    await show(ana, { exclusions: [{ sampleCode: "ORD900-S002", reason: "haemolysed tube", decidedBy: "Example Operator", decidedAt: "2026-11-09T15:00:00Z" }] });
+    await show(ana, { exclusions: [{ sampleCode: "ORD900-S002", reason: "haemolysed tube", publicReason: "haemolysed", decidedBy: "Example Operator", decidedAt: "2026-11-09T15:00:00Z" }] });
     const manifest = screen.getByRole("region", { name: "Files of this version" });
     const list = within(manifest).getByRole("list", { name: "Sample exclusions" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
-    expect(list).toHaveTextContent(/ORD900-S002 · haemolysed tube\s*Example Operator · /);
+    expect(list).toHaveTextContent(/ORD900-S002 · Haemolysed sample \(the client sees this\) · haemolysed tube\s*Example Operator · /);
     expect(manifest).toHaveTextContent("They are not applied to the files: every sample's data is in this version.");
     await show(ana);
     expect(within(screen.getByRole("region", { name: "Files of this version" })).getByText("None recorded when this version was built.")).toBeInTheDocument();

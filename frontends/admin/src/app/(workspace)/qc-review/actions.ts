@@ -3,6 +3,7 @@
 import { redirectAfterAction } from "@/lib/action-redirect";
 import { DataError, addExclusion, markQcReviewed, withdrawExclusion } from "@/lib/data/qc-review";
 import { getAppSession } from "@/lib/session";
+import { isQcPublicReason, PUBLIC_REASON_REQUIRED } from "@/lib/qc-public-reason";
 
 export type ActionState = { error?: string };
 const ID = /^[A-Za-z0-9-]{1,64}$/;
@@ -34,10 +35,12 @@ export async function addExclusionAction(_previous: ActionState, form: FormData)
   const orderCode = text(form, "orderCode", 20);
   const sampleId = text(form, "sampleId", 64);
   const reason = text(form, "reason");
+  const publicReason = text(form, "publicReason", 40);
   if (!CODE.test(orderCode) || !ID.test(sampleId)) return { error: "The sample is missing. Reload the page." };
+  if (!isQcPublicReason(publicReason)) return { error: PUBLIC_REASON_REQUIRED };
   if (!reason) return { error: "Give the reason for excluding this sample." };
   return run(async () => {
-    await addExclusion({ orderCode, sampleId, reason });
+    await addExclusion({ orderCode, sampleId, reason, publicReason });
     return `/qc-review?order=${orderCode}&excluded=1`;
   });
 }

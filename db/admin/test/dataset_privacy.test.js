@@ -17,7 +17,8 @@ afterEach(async () => { await db?.close(); db = undefined; });
 
 const sha = (c) => c.repeat(64);
 // 0059: one more argument, the pseudonyms the workbook carries (none here); 0073: the results file it was built from.
-const RECORD = "SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, '{}'::text[], $8) AS id";
+// 0081: the current form, an order's with its (here empty) samples and decisions and the catalogue contract.
+const RECORD = "SELECT admin.record_checked_workbook($1, $2, $3, $4, $5, $6, $7, '{}'::text[], $8, CASE WHEN $2::uuid IS NULL THEN NULL ELSE '[]'::jsonb END, CASE WHEN $2::uuid IS NULL THEN NULL ELSE '[]'::jsonb END, 1) AS id";
 async function asService() {
   await db.exec('RESET ROLE');
   await db.query("SELECT set_config('request.jwt.claim.sub', '', false)");

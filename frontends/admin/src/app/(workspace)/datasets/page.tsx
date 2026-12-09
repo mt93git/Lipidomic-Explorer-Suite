@@ -10,6 +10,7 @@ import type { Client, Order } from "@/lib/models";
 import { mayOpenInNexo, nexoDatasetLink, signerRoleLabels } from "@/lib/release";
 import { stageFromDb } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
+import { publicReasonLabel } from "@/lib/qc-public-reason";
 
 export const metadata: Metadata = { title: "Datasets" };
 
@@ -76,7 +77,7 @@ export default async function DatasetsPage({ searchParams }: { searchParams: Pro
             <td><Link href={`/orders/${row.orderCode}`}>{row.orderCode}</Link></td>
             <td>{row.href ? <Link href={row.href}>{row.name}</Link> : row.name}
               {dataset && dataset.exclusions.length > 0 && <ul className={styles.sub} aria-label={`Sample exclusions recorded for ${dataset.orderCode} v${dataset.version}`}>
-                {dataset.exclusions.map(item => <li key={item.sampleCode}><span className="mono">{item.sampleCode}</span> excluded · {item.reason} · {item.decidedBy ?? "Lab staff"} · {formatLabInstant(item.decidedAt)}</li>)}
+                {dataset.exclusions.map(item => <li key={item.sampleCode}><span className="mono">{item.sampleCode}</span> excluded · {publicReasonLabel(item.publicReason)} (the client sees this) · {item.reason} · {item.decidedBy ?? "Lab staff"} · {formatLabInstant(item.decidedAt)}</li>)}
               </ul>}</td>
             <td>{row.panel}</td>
             <td className={styles.num}>{count(row.samples)}</td>

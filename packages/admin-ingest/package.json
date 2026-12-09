@@ -7,10 +7,15 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./qc-reasons": {
+      "types": "./dist/qc-reasons.d.ts",
+      "import": "./dist/qc-reasons.js"
     }
   },
   "files": [
     "dist",
+    "qc-public-reasons.v1.json",
     "README.md"
   ],
   "scripts": {

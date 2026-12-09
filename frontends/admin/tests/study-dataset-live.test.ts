@@ -34,7 +34,7 @@ async function orderWorkbook() {
     + `PC 16:0_18:1\t100\t200\t300\t777\nPC(15:0_18:1)_SPLASH.IS\t5000\t5001\t5002\t777\n`;
   const registry: RegistryEntry[] = CODES.map((code, i) => ({ code, full_name: `ORD901-0${i + 1}_plasma`, group1_term: "plasma", group2_term: null, replicate_term: null, patient_term: null, time_point_term: null }));
   const match = matchSamples(names, registry);
-  return (await buildDatasetFiles({ sourceText: text, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: "1", sampleCodes: match.sampleCodes })).full.bytes;
+  return (await buildDatasetFiles({ sourceText: text, metadata: match.metadata, headerMode: match.headerMode, datasetVersion: "1", sampleCodes: match.sampleCodes, qcExclusions: [] })).full.bytes;
 }
 async function metadata(bytes: Buffer) {
   const book = new ExcelJS.Workbook();
@@ -173,7 +173,8 @@ describe("the server's record of a checked workbook (data/checked-workbook.ts)",
     // 0073 (review of 0072, ASTR6): an order's check names the results file it was built from.
     expect(serviceRpc).toHaveBeenCalledWith("record_checked_workbook", {
       p_user: "u-operator", p_order_id: "order-uuid", p_study_id: null, p_version: 2, p_sha256: "a".repeat(64), p_analysis_sha256: "b".repeat(64), p_companion_sha256: "c".repeat(64), p_pseudonyms: [],
-      p_result_file_id: "rf-uuid",
+      p_result_file_id: "rf-uuid", p_qc_exclusions: null, // 0080: an order build passes the list it wrote
+      p_qc_samples: null, p_qc_contract: 1, // 0081 (ASTR4): and the samples the workbook holds; every check names the catalogue contract
     });
     serviceRpc.mockResolvedValueOnce({ data: null, error: { message: "a checked workbook is recorded for a lab writer only" } } as never);
     await expect(actual.recordCheckedWorkbook({ userId: "u-x", studyId: "study-uuid", version: 1, sha256: "a".repeat(64), pseudonyms: [] })).rejects.toThrow(/lab writer only.*Nothing was published/);

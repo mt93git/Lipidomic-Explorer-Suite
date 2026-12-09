@@ -71,3 +71,8 @@
 .entry .msg.ok{background:var(--tint);color:var(--ink)}
 
 @media(min-width:601px){.entry .inferred-design>label:first-child{flex-basis:140px}.entry .inferred-design>label:last-child{flex:2 1 240px;max-width:none}}
+/* W4c: a sample the lab's quality control excluded (starts unticked), its reason beside the samples, and the signers. */
+.entry .chipck.qcx{border-style:dashed}
+.entry .qcnotes{margin:4px 0 0;padding:0;list-style:none;font-size:var(--font-chrome);color:var(--muted)}
+.entry .qcnotes li{margin:2px 0}
+.entry .signers{margin:-4px 0 8px;font-size:var(--font-chrome);color:var(--muted)}

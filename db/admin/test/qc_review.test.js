@@ -216,8 +216,10 @@ describe('0027: the release path with and without the QC step', () => {
     expect(await exclusion(eid)).toMatchObject({ archived: false, reason: 'haemolysed' });
     expect((await db.query('SELECT count(*)::int AS n FROM admin.sample WHERE order_id = $1 AND archived_at IS NULL', [order.id])).rows[0].n).toBe(2);
     expect((await db.query('SELECT version, status FROM admin.dataset WHERE id = $1', [ds])).rows[0]).toEqual({ version: 1, status: 'built' });
-    // Hooks never change science: the build does not read exclusions at all.
-    expect((await db.query("SELECT pg_get_functiondef('admin.build_dataset(uuid, uuid, int, text, text, text, bigint, text, bigint)'::regprocedure) AS def")).rows[0].def).not.toMatch(/exclusion/);
+    // Hooks never change science: the build never changes an exclusion (since 0080 it reads them under the order lock
+    // only to compare them with the ones the Admin server wrote into the files, ASTR4).
+    expect((await db.query("SELECT pg_get_functiondef('admin.build_dataset(uuid, uuid, int, text, text, text, bigint, text, bigint)'::regprocedure) AS def")).rows[0].def)
+      .not.toMatch(/(INSERT INTO|UPDATE|DELETE FROM)\s+admin\.exclusion/i);
     // Once built, the decisions are frozen with the version: no new exclusion, no withdrawal, no QC mark.
     await as(db, U.operator);
     expect(await code(withdraw(eid))).toBe('55000');
