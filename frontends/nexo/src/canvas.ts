@@ -576,7 +576,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     const w = Math.max(...visible.map(c => c.node.x + c.node.width)) - x, h = Math.max(...visible.map(c => c.node.y + c.node.height)) - y;
     // A behaviour board on a phone opens on its first card at a readable zoom (G7.7); a lipid board keeps the board fit.
     const view = { width: vp.clientWidth, height: vp.clientHeight }, bounds = { x, y, width: w, height: h };
-    const next = isBehaviourSession(session) ? behaviourCamera(view, bounds, matchMedia('(max-width: 600px)').matches) : boardCamera(view, bounds);
+    const next = isBehaviourSession(session) ? behaviourCamera(view, bounds, matchMedia('(max-width: 600px)').matches, visible.map(c => c.node)) : boardCamera(view, bounds);
     camera.scale = next.scale; camera.x = next.x; camera.y = next.y; draw();
   }
   // Wave 2 library/canvas: fit only the selection into the unobscured viewport.

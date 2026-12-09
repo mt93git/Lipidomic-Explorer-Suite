@@ -76,6 +76,13 @@ describe('CSV rows are what the plot shows (P5BSOL-14, P5BNEON-14)', () => {
     expect(row[at]).toBeCloseTo((row[3] as number) - (donor[3] as number), 9);
     expect(donor[at]).toBeNull();
   });
+  // Found by the browser suite: PX-100 (Diagnosis pending in TL0259) was a row of the CSV but never a dot on the plot.
+  it.each(['group-dots', 'response'] as const)('exports no Diagnosis pending patient the %s plot leaves out of its groups', async kind => {
+    const card = await behaviourCard(session, kind, { behaviour: 'B3', condition: 'TL0259' });
+    expect(card.csv.rows.length).toBeGreaterThan(0);
+    expect(card.csv.rows.filter(r => r[1] === 'Diagnosis pending')).toEqual([]);
+    expect(said(card.figure)).toMatch(/pending/);
+  });
   it('exports no shares for the Diagnosis pending row the group mix only counts', async () => {
     const card = await behaviourCard(session, 'mix-group', { condition: 'Control' });
     const pending = card.csv.rows.find(r => r[0] === 'Diagnosis pending')!;

@@ -167,7 +167,9 @@ export async function behaviourCard(session: Pick<Session, 'sessionId'>, kind: B
       const pending = kind === 'group-dots' ? pendingOf(answer.points) : 0;
       stats = {unit: 'share', title: kind === 'group-dots' ? 'By group' : 'By day', keyLabel: kind === 'group-dots' ? 'Group' : 'Day',
         rows: marked(answer.summaries, lowIn), notes: [...(answer.points.some(p => p.low) ? [lowNote(min)] : []), ...(pending ? [pendingNote(pending)] : [])]};
-      csv = {columns: ['patient', 'group', 'drawId', 'day', 'share', 'cells', 'low'], rows: answer.points.map(p => [p.patient, p.group, p.drawId, p.day, p.value, p.cells, p.low])};
+      // The rows the plot draws: a group plot counts Diagnosis pending apart and never draws it; a visit plot draws everyone.
+      csv = {columns: ['patient', 'group', 'drawId', 'day', 'share', 'cells', 'low'], rows: answer.points.filter(p => kind !== 'group-dots' || p.group !== PENDING)
+        .map(p => [p.patient, p.group, p.drawId, p.day, p.value, p.cells, p.low])};
       break;
     }
     case 'response': case 'change': {
@@ -185,7 +187,7 @@ export async function behaviourCard(session: Pick<Session, 'sessionId'>, kind: B
         notes: [...(shown.some(p => p.lowA || p.lowB) ? [lowNote(min)] : []), ...(pending ? [pendingNote(pending)] : [])]};
       // The rows the plot draws: Diagnosis pending is counted apart, never drawn.
       csv = {columns: ['patient', 'group', 'drawId', 'a', 'b', 'change', 'cellsA', 'cellsB', 'lowA', 'lowB'],
-        rows: (kind === 'change' ? shown : answer.pairs).map(p => [p.patient, p.group, p.drawId, p.a, p.b, p.change, p.cellsA, p.cellsB, p.lowA, p.lowB])};
+        rows: shown.map(p => [p.patient, p.group, p.drawId, p.a, p.b, p.change, p.cellsA, p.cellsB, p.lowA, p.lowB])};
       break;
     }
     case 'donors': {
