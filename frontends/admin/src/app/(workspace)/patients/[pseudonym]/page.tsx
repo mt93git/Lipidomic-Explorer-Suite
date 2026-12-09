@@ -5,6 +5,7 @@ import { PatientTimeline } from "@/components/patient-timeline";
 import styles from "@/components/study.module.css";
 import { atlasStatuses } from "@/lib/atlas-status";
 import { readAtlasStatus } from "@/lib/data/atlas-status";
+import { freezerCatalog } from "@/lib/data/freezers";
 import { getRequesters } from "@/lib/data/study-intake";
 import { getAtlasRegistryLag, getPatientOverview } from "@/lib/data/studies";
 import { plural } from "@/lib/samples";
@@ -35,6 +36,8 @@ export default async function PatientPage({ params, searchParams }: Props) {
   const registry = draws.length ? await getAtlasRegistryLag(file.readable ? file.registryRevision ?? null : null) : null;
   const atlas = atlasStatuses(draws, file, new Date(), registry);
   const requesters = await getRequesters(client.id);
+  // 0082 (risk 15): the live freezers, for each tube's place (a failed read offers none).
+  const freezers = (await freezerCatalog()).freezers.map(item => ({ id: item.id, name: item.name }));
   return <>
     <div className="page-heading">
       <div>
@@ -45,6 +48,6 @@ export default async function PatientPage({ params, searchParams }: Props) {
       {/* Step 3 of the prototype plan: Receive a tube with this patient already read. */}
       <div className="heading-actions"><Link className={`button ${styles.wrap}`} href={`/receive?client=${encodeURIComponent(client.id)}&patient=${encodeURIComponent(overview.patient.code)}`}>Receive a tube for {overview.patient.code}</Link></div>
     </div>
-    <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} canCorrect={session.role === "Owner" || session.role === "Admin"} />
+    <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} canCorrect={session.role === "Owner" || session.role === "Admin"} freezers={freezers} />
   </>;
 }

@@ -11,6 +11,7 @@ import { CodeTakenError, NewPersonConfirmError, NOT_A_PATIENT_ID, PATIENT_RECORD
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { readConditions } from "@/lib/tube-conditions";
 import { getAppSession } from "@/lib/session";
+import { readLocation } from "@/lib/tube-location";
 
 // tube: what the page shows after saving (the token and its file name, or a second reception's notice). suggested: a
 // suggested code was used meanwhile (create-only), and this is the next free one, offered on the page.
@@ -28,6 +29,8 @@ export type ReceiveTubeInput = {
   client: string; order: string | null; patient: string; day: number | null; kind?: PatientKind | null; chosen?: string | null;
   requestedBy?: string | null; requestedFor?: string[]; partnerRecipient?: string | null; receivedOn?: string | null; createOnly?: boolean;
   requestKey?: string | null; confirmNew?: boolean; conditions?: string[]; label?: string | null;
+  // 0082 (risk 15): where the tube is put (optional): a freezer of the list, a box and a position, all three or none.
+  location?: { freezerId?: string; box?: string; position?: string } | null;
 };
 const ORDER = /^ORD\d{3,}$/;
 
@@ -74,6 +77,10 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
     if (!read.ok) return { ok: false, error: read.error };
     conditions = read.conditions;
   }
+  // 0082: all three or none, read again here; the database checks the freezer, the box's freezer and the position.
+  const place = readLocation(input.location);
+  if (!place.ok) return { ok: false, error: place.error };
+  if (place.location && !getEnvironment().mock && !isUuid(place.location.freezerId)) return { ok: false, error: "Choose a freezer from the list." };
   try {
     // Only someone of the list the page offers (lab staff and the live members of this client, review A8 and A12).
     if (requests.requestedBy !== null && !(await getRequesters(input.client)).some(person => person.userId === requests.requestedBy)) {
@@ -82,7 +89,7 @@ export async function receiveTubeAction(input: ReceiveTubeInput): Promise<Receiv
     const requestKey = isUuid(input.requestKey) ? input.requestKey : null;
     // ASTR29 (0071): the label split into this person and day, checked again inside the write; never a record number.
     const label = typeof input.label === "string" && input.label.trim() && input.label.length <= 200 && !looksLikeRecordNumber(input.label) ? input.label.trim() : null;
-    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}), ...(conditions ? { conditions } : {}), ...(label ? { label } : {}) });
+    const tube = await receiveTube(input.client, { patient: String(input.patient).trim(), kind, ...(chosen ? { chosen } : {}), day: input.day, orderCode: input.order, ...requests, ...(input.createOnly === true ? { createOnly: true } : {}), ...(requestKey ? { requestKey } : {}), ...(input.confirmNew === true ? { confirmNew: true } : {}), ...(conditions ? { conditions } : {}), ...(label ? { label } : {}), ...(place.location ? { location: place.location } : {}) });
     // ASTR2: a reception whose tube was merged or archived since is said in words only: no token, label or tube to use.
     return { ok: true, message: tubeMessage(tube), ...(tube.archived ? {} : { tube }) };
   } catch (error) {

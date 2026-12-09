@@ -7,10 +7,11 @@ import { DataError } from "../samples";
 import { requireWorkspace } from "../session";
 import {
   byBox, byPosition, demoMove, isAliquotKind, kindFromCode, demoPlace, demoRemove, demoStorageRows, initialDemoPlacements, nextBatchOf,
-  type AliquotPlans, type BoxSummary, type DemoPlacement, type SlotTube, type StoredAliquot,
+  type AliquotPlans, type BoxOccupant, type BoxSummary, type DemoPlacement, type SlotTube, type StoredAliquot,
 } from "../storage";
 import { createAdminClient } from "../supabase/server";
 import { readDemoPlacements, readDemoState, writeDemoPlacements } from "./demo-store";
+import { demoStudyState } from "./study-intake";
 
 // Storage (0025). Live mode calls the admin functions with the signed-in user's token: storage_boxes and
 // storage_aliquots to read (lab staff), place_aliquot, move_aliquot and remove_aliquot to write (lab writers; the
@@ -83,6 +84,26 @@ export async function listBox(box: string): Promise<StoredAliquot[]> {
   return rows.map(strip).sort(byPosition);
 }
 
+// 0084 (ASTR16): the box's other holders, so the map and its print never show their cells as free. Live:
+// admin.storage_box_occupants (lab staff; the box by its key). Demo: the demo's received tubes in that box.
+type OccupantRow = { kind: BoxOccupant["kind"]; label: string | null; client_name: string; position: string; placed_at: string | null };
+export async function listBoxOccupants(box: string): Promise<BoxOccupant[]> {
+  await requireWorkspace("staff");
+  if (live()) {
+    const { data, error } = await (await admin()).rpc("storage_box_occupants", { p_box: box });
+    if (error) throw refusal(error);
+    return ((data ?? []) as OccupantRow[]).map(row => ({ kind: row.kind, label: row.label, clientName: row.client_name, position: row.position, placedAt: row.placed_at }));
+  }
+  const state = await demoStudyState();
+  const key = box.trim().toUpperCase();
+  return state.visits.flatMap(visit => {
+    const place = visit.location;
+    if (!place || place.box.trim().toUpperCase() !== key) return [];
+    const patient = state.patients.find(item => item.id === visit.patientId);
+    return [{ kind: "received_tube" as const, label: null, clientName: patient ? clientName(patient.clientId) : "Client", position: place.position, placedAt: null }];
+  });
+}
+
 // Aliquots whose code contains the text (a sample code finds that sample's aliquots), any case.
 export async function searchAliquots(text: string): Promise<StoredAliquot[]> {
   await requireWorkspace("staff");
@@ -96,7 +117,9 @@ export async function searchAliquots(text: string): Promise<StoredAliquot[]> {
 export async function listUnplaced(): Promise<StoredAliquot[]> {
   await requireWorkspace("staff");
   if (live()) return liveRows(null, null);
-  return (await demoRows()).filter(row => !row.location && !row.archivedReason && row.orderStage >= 1).map(strip);
+  // 0084 (ASTR5): an aliquot that left in a shipment to the partner centre is not waiting for a box.
+  const shipped = new Set(((await readDemoState()) as { partnerShipments?: { aliquots: string[] }[] }).partnerShipments?.flatMap(item => item.aliquots) ?? []);
+  return (await demoRows()).filter(row => !row.location && !row.archivedReason && row.orderStage >= 1 && !shipped.has(row.code)).map(strip);
 }
 
 // The selected position's extra lines (a09): the aliquot's kind (0041), recorded volume and the batch it is planned in next. Live:

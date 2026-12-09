@@ -70,7 +70,10 @@ export async function setBoxLocationAction(_previous: FreezerActionState, form: 
     if (!box) throw new DataError("Enter a box.");
     const { freezerId, rackId } = parsePlaceValue(text(form, "place"));
     if ((freezerId && !ID.test(freezerId)) || (rackId && !ID.test(rackId))) throw new DataError("That freezer or rack is not valid. Reload the page.");
-    await setBoxLocation(box, freezerId, rackId);
+    // 0084 (ASTR2): the place the form showed (its hidden "shown" field), checked by the database.
+    const shown = parsePlaceValue(text(form, "shown"));
+    if ((shown.freezerId && !ID.test(shown.freezerId)) || (shown.rackId && !ID.test(shown.rackId))) throw new DataError("That freezer or rack is not valid. Reload the page.");
+    await setBoxLocation(box, freezerId, rackId, shown);
     return done("box-place", box);
   });
 }

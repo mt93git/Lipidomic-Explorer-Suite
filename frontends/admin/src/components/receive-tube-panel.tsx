@@ -10,9 +10,10 @@ import type { ClientIntake } from "@/lib/study-intake";
 // asked for the tube, what it is for and its reception date (today in New York by default). U2: the client's draws, for
 // the kind preselected and the notice of a draw already received, and its archived codes (never suggested).
 // preset: Receive a tube for one patient (?patient= from the patient page), only a code of this client's live patients.
-export function ReceiveTubePanel({ intake, patient }: { intake: ClientIntake; patient?: string }) {
+// freezers (0082): the live freezers for "Where it is stored".
+export function ReceiveTubePanel({ intake, patient, freezers = [] }: { intake: ClientIntake; patient?: string; freezers?: readonly { id: string; name: string }[] }) {
   const preset = patient ? intake.patients.find(item => item.code.toLowerCase() === patient.toLowerCase())?.code : undefined;
   return <ReceiveTube client={intake.client} orders={intake.orders} patients={intake.patients} receive={receiveTubeAction}
     requesters={intake.requesters} today={labToday()} draws={intake.draws} archived={intake.archived}
-    readPhoto={labelPhotoOffered() ? readLabelPhotoAction : undefined} preset={preset} />;
+    readPhoto={labelPhotoOffered() ? readLabelPhotoAction : undefined} preset={preset} freezers={freezers} />;
 }

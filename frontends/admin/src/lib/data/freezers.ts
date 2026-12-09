@@ -2,7 +2,7 @@ import "server-only";
 import { getEnvironment } from "../environment";
 import {
   catalogView, demoArchiveFreezer, demoArchiveRack, demoCreateFreezer, demoCreateRack, demoSetBoxLocation, initialDemoFreezers,
-  type DemoFreezerState, type FreezerCatalog,
+  type DemoFreezerState, type FreezerCatalog, type ShownPlace,
 } from "../freezers";
 import { allows, labRoleKey } from "../roles";
 import { DataError } from "../samples";
@@ -107,13 +107,15 @@ export async function archiveRack(id: string, reason: string): Promise<void> {
 }
 
 // A lab writer (as for placing aliquots) sets or clears where a box sits.
-export async function setBoxLocation(box: string, freezerId: string | null, rackId: string | null): Promise<void> {
+// shown (0084, ASTR2): the place the form showed, sent so the database refuses a box placed elsewhere since.
+export async function setBoxLocation(box: string, freezerId: string | null, rackId: string | null, shown: ShownPlace): Promise<void> {
   const session = await requireWorkspace("staff");
   if (!allows("storage", labRoleKey(session.role))) throw new DataError("Only lab Owner, Admin or Operator may change where aliquots are stored.");
   if (live()) {
-    const { error } = await (await admin()).rpc("set_box_location", { p_box: box, p_freezer_id: freezerId, p_rack_id: rackId });
+    const { error } = await (await admin()).rpc("set_box_location", { p_box: box, p_freezer_id: freezerId, p_rack_id: rackId,
+      p_previous_freezer_id: shown.freezerId, p_previous_rack_id: shown.rackId });
     if (error) throw new DataError(/[.!?]$/.test(error.message) ? error.message : `${error.message}.`);
     return;
   }
-  await demoWrite(state => demoSetBoxLocation(state, box, freezerId, rackId));
+  await demoWrite(state => demoSetBoxLocation(state, box, freezerId, rackId, shown));
 }

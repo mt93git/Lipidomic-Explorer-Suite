@@ -8,6 +8,7 @@ import { DataError, plural } from "./samples";
 import { labToday } from "./lab-time";
 import { findStoredPerson, patientCodeKey, personKey, personParts, prefixKind, readSampleLabel, STANDARD_PREFIX, standardName, type PatientKind } from "./sample-label";
 import type { DemoStudyState, Patient, Visit } from "./study";
+import { placeDemoTube, type LocationInput, type TubeLocation } from "./tube-location";
 
 // admin.receive_tube's refusal of a record-number-like patient code (0050), word for word.
 export const PATIENT_RECORD_NUMBER = "Use a patient pseudonym without a medical record number";
@@ -33,7 +34,7 @@ export type ClientIntake = {
 // number (review_u16 item 4).
 // label (ASTR29, 0071): the label text the page split into this person and day (P31D05 read as P-31, day 5), sent only
 // when nobody chose between readings: the database checks it again inside the write (admin.receive_tube_label).
-export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null; requestKey?: string | null; confirmNew?: boolean; conditions?: string[]; label?: string | null } & Partial<RequestInput>;
+export type TubeInput = { patient: string; day: number | null; orderCode: string | null; createOnly?: boolean; kind?: PatientKind | null; chosen?: string | null; requestKey?: string | null; confirmNew?: boolean; conditions?: string[]; label?: string | null; location?: LocationInput | null } & Partial<RequestInput>;
 // ASTR29 (0071): another live patient of the client is recorded as the whole label (admin.receive_tube_label).
 export const LABEL_TWIN_CHANGED = "Another patient of this client is now recorded as this whole label. Nothing was recorded: read the label again and choose.";
 // comment: the tube's comment as stored (0054), read back with the rest; a second reception shows the one already there.
@@ -49,6 +50,9 @@ export type TubeResult = {
   // Step 4 (0065): the conditions stored for the tube (a second reception keeps the first ones); null when they were
   // sent but could not be saved (the tube is saved); absent when none were sent.
   conditions?: string[] | null;
+  // 0082 (risk 15): where the tube is, read back after saving (a repeated reception shows where the first one put it);
+  // absent when no place was sent.
+  location?: TubeLocation | null;
   // ASTR2 (0067): a retried reception (same request key) whose tube was merged or archived since: no token, no tube
   // (visitId absent), nothing to print or name; the page says RECEPTION_ARCHIVED.
   archived?: boolean;
@@ -114,7 +118,7 @@ export function tubeSummary(patient: IntakePatient): string {
 // reused on the same reception date; a new visit's reception date defaults to today in New York, a reused visit keeps
 // its own. The reception's requests are merged into the visit (an Atlas request issues its token, or is refused).
 export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input: TubeInput, nextId: () => string,
-  options: { today?: string; token?: () => string; author?: string | null } = {}): { state: DemoStudyState; result: TubeResult } {
+  options: { today?: string; token?: () => string; author?: string | null; freezers?: readonly { id: string; name: string }[]; shipped?: ReadonlyMap<string, string> } = {}): { state: DemoStudyState; result: TubeResult } {
   // admin.receive_tube (0050) refuses a record-number-like code, with or without a request (review round 2, A24).
   if (looksLikeRecordNumber(input.patient)) throw new DataError(PATIENT_RECORD_NUMBER);
   const patients = [...state.patients];
@@ -151,13 +155,18 @@ export function receiveTubeInDemo(state: DemoStudyState, clientId: string, input
   // Step 4 (0065): the first conditions of a visit stay, as admin.set_visit_conditions keeps them.
   const conditioned = input.conditions?.length && !merged.conditions?.length ? { ...merged, conditions: [...input.conditions] } : merged;
   if (visitCreated) visits.push(conditioned); else visits[index] = conditioned;
+  // 0082 (risk 15): the tube's place, in the same save (a taken position records nothing), as admin.receive_tube.
+  // 0083 (ASTR4): only for a tube without a place; a reception never moves a placed tube (the tube's page does).
+  const placed = input.location && !conditioned.location ? placeDemoTube(visits, conditioned.id, input.location, options.freezers ?? [], options.shipped?.get(conditioned.id) ?? null) : visits;
+  const location = placed.find(item => item.id === conditioned.id)?.location ?? null;
   return {
-    state: { ...state, patients, visits },
+    state: { ...state, patients, visits: placed },
     result: {
       patient: patient.code, day, patientCreated, visitCreated, visitId: merged.id, receivedOn: merged.receivedOn ?? null,
       token: merged.tubeToken ?? null, issue: merged.tubeIssue ?? null, requestedFor: merged.requestedFor ?? [], readBack: true, storedCode: patient.code,
       comment: tubeComment(merged),
       ...(input.conditions ? { conditions: conditioned.conditions ?? null } : {}),
+      ...(input.location ? { location } : {}),
     },
   };
 }

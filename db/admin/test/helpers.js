@@ -29,16 +29,20 @@ export const CLIENT_TABLES = {
   client_pseudonym: 'client_id', checked_workbook: 'client_id', dataset_privacy: 'client_id', sample_link_refusal: 'client_id',
   checked_behaviour_workbook: 'client_id', behaviour_dataset: 'client_id', behaviour_draw: 'client_id', behaviour_change: 'client_id',
   behaviour_signature: 'client_id', checked_behaviour_bytes: 'client_id',
+  visit_box_position: 'client_id', partner_shipment_item: 'client_id',
 };
 // Lab-only tables: no client member reads a row of them, not even of its own client (0004 instrument, 0054
 // visit_comment, 0055 visit_atlas_exclusion: the reason a tube is left out of the Atlas is the lab's; 0056 patient and
 // visit, which stay in CLIENT_TABLES for the per-client seed and staff checks; 0058 client_pseudonym, checked_workbook
 // and dataset_privacy, likewise; 0067 sample_link_refusal, why the lab's link of a sample was refused; 0075
-// audit_redaction, the columns whose values the audit trail leaves out; 0080 exclusion, whose note is the lab's).
+// audit_redaction, the columns whose values the audit trail leaves out; 0080 exclusion, whose note is the lab's; 0082
+// visit_box_position, where a received tube is, and partner_shipment with its partner_shipment_item, what left for the
+// partner centre).
 export const LAB_ONLY_TABLES = ['lab_staff', 'instrument', 'result_file', 'visit_comment', 'visit_atlas_exclusion', 'patient', 'visit', 'client_pseudonym',
   'checked_workbook', 'dataset_privacy', 'visit_condition', 'sample_link_refusal', 'result_review', 'audit_redaction', 'exclusion',
   // 0078: behaviour datasets are lab-only rows; client members reach a signed version only through the Nexo lookups.
-  'checked_behaviour_workbook', 'behaviour_dataset', 'behaviour_draw', 'behaviour_change', 'behaviour_signature', 'checked_behaviour_bytes'];
+  'checked_behaviour_workbook', 'behaviour_dataset', 'behaviour_draw', 'behaviour_change', 'behaviour_signature', 'checked_behaviour_bytes',
+  'visit_box_position', 'partner_shipment', 'partner_shipment_item'];
 
 export const ALL_TABLES = [
   'client', 'client_member', 'lab_staff', 'instrument', 'panel', 'order', 'shipment', 'sample',
@@ -51,6 +55,7 @@ export const ALL_TABLES = [
   'clinical_field_hold', 'result_review', 'public_rate_limit',
   'audit_redaction', 'notification_pseudonym_key', 'atlas_registry_revision_log',
   'checked_behaviour_workbook', 'behaviour_dataset', 'behaviour_draw', 'behaviour_change', 'behaviour_signature', 'checked_behaviour_bytes',
+  'visit_box_position', 'partner_shipment', 'partner_shipment_item',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -181,6 +186,21 @@ export async function seedAll(db) {
     await q("INSERT INTO admin.result_review(created_by, order_id, storage_path, sha256, summary, status, decided_at, bytes_released_at) VALUES ($1, $2, $3, $4, '{}', 'discarded', now(), now())",
       [U.operator, id(101), `${C.A}/ORD001/seed/review.txt`, 'd'.repeat(64)]);
     await q("INSERT INTO admin.public_rate_limit(scope, key_hash, window_start, hits) VALUES ('access_request:ip', $1, now(), 1)", ['e'.repeat(64)]);
+  }
+  // 0082: each client's received tube (visit k17) was put in box TUBE-k position A1 (id k30); one shipment to a partner
+  // centre (id 960), not confirmed yet, holds client A's tube (id 961), so that tube's place is archived 'shipped' (0083,
+  // ASTR5: what left holds no position); client B's aliquot was listed in it by mistake and its line withdrawn (id 962,
+  // archived: the aliquot stays in BOX-2 A1); client B's tube is still in TUBE-2 A1. As the migration owner; the app
+  // goes through set_visit_location and create_partner_shipment. A database stopped before 0082 has none.
+  if ((await q("SELECT to_regclass('admin.partner_shipment') IS NOT NULL AS present")).rows[0].present) {
+    for (const [k, c] of [[1, C.A], [2, C.B]]) {
+      const shipped = k === 1 ? 'shipped' : null;
+      await q("INSERT INTO admin.visit_box_position(id, client_id, visit_id, box, position, placed_by, archived_at, archived_reason) VALUES ($1, $2, $3, $4, 'A1', $5, CASE WHEN $6::text IS NULL THEN NULL ELSE now() END, $6)",
+        [id(k * 100 + 30), c, id(k * 100 + 17), `TUBE-${k}`, U.operator, shipped]);
+    }
+    await q("INSERT INTO admin.partner_shipment(id, created_by, partner, sent_on, carrier, tracking_number, packed_by) VALUES ($1, $2, 'Synthetic Centre North', DATE '2026-01-02', 'Synthetic Courier', 'SYN-TRACK', $2)", [id(960), U.operator]);
+    await q('INSERT INTO admin.partner_shipment_item(id, shipment_id, client_id, visit_id) VALUES ($1, $2, $3, $4)', [id(961), id(960), C.A, id(117)]);
+    await q("INSERT INTO admin.partner_shipment_item(id, shipment_id, client_id, aliquot_id, archived_at, archived_reason) VALUES ($1, $2, $3, $4, now(), 'Synthetic line recorded by mistake')", [id(962), id(960), C.B, id(205)]);
   }
   await q("INSERT INTO admin.name_map(id, export_name, clean_name) VALUES ($1, 'CE 24:4 +NH4', 'CE 24:4')", [id(300)]);
   await q("INSERT INTO admin.job(id, kind) VALUES ($1, 'parse_results')", [id(301)]);

@@ -11,7 +11,9 @@ export type BoxPlace = { box: string; freezerId: string; freezerName: string; te
 export type FreezerCatalog = { freezers: Freezer[]; locations: BoxPlace[] };
 
 export const placeLabel = (place: Pick<BoxPlace, "freezerName" | "rackName">) => place.rackName ? `${place.freezerName} · ${place.rackName}` : place.freezerName;
-export const placeOf = (catalog: FreezerCatalog, box: string) => catalog.locations.find(place => place.box === box.trim()) ?? null;
+// 0084 (ASTR3): a box is one box in any case or outer spacing (admin.slot_key), as the database finds it.
+export const placeOf = (catalog: FreezerCatalog, box: string) =>
+  catalog.locations.find(place => place.box.trim().toUpperCase() === box.trim().toUpperCase()) ?? null;
 // The box form's one select: "freezer|rack", "freezer|" for a freezer without a rack, "" for not set.
 export const placeValue = (place: Pick<BoxPlace, "freezerId" | "rackId"> | null) => place ? `${place.freezerId}|${place.rackId ?? ""}` : "";
 export function parsePlaceValue(value: string): { freezerId: string | null; rackId: string | null } {
@@ -113,9 +115,20 @@ export function demoArchiveRack(state: DemoFreezerState, id: string, reasonText:
   return { ...state, freezers: state.freezers.map(item => item !== freezer ? item : { ...item, racks: item.racks.map(r => r === rack ? { ...r, archivedReason: reason } : r) }) };
 }
 
-export function demoSetBoxLocation(state: DemoFreezerState, boxText: string, freezerId: string | null, rackId: string | null): DemoFreezerState {
+// shown (0084, ASTR2): the place the form showed (both null: none); a box placed elsewhere since is refused, as
+// admin.set_box_location refuses it.
+export type ShownPlace = { freezerId: string | null; rackId: string | null };
+export const boxMovedMessage = (box: string, now: string | null) =>
+  `Box ${box} was placed elsewhere since this page was read (it is now ${now ? `in freezer ${now}` : "in no freezer"}): reload Storage and choose again. Nothing was changed.`;
+export function demoSetBoxLocation(state: DemoFreezerState, boxText: string, freezerId: string | null, rackId: string | null, shown?: ShownPlace): DemoFreezerState {
   const box = boxText.trim();
   if (!box || box.length > 120) throw new DataError("Enter a box.");
+  if (shown) {
+    const current = state.boxes.find(row => row.box.toUpperCase() === box.toUpperCase());
+    if ((current?.freezerId ?? null) !== shown.freezerId || (current?.rackId ?? null) !== shown.rackId) {
+      throw new DataError(boxMovedMessage(box, current ? state.freezers.find(item => item.id === current.freezerId)?.name ?? null : null));
+    }
+  }
   if (!freezerId && rackId) throw new DataError("Choose the freezer the rack is in.");
   if (freezerId) {
     const freezer = findFreezer(state, freezerId);

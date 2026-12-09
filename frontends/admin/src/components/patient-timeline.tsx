@@ -5,6 +5,7 @@ import { AtlasFileName } from "@/components/atlas-file-name";
 import { AtlasToggle } from "@/components/atlas-toggle";
 import { ClinicalCorrect } from "@/components/clinical-correct";
 import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
+import { TubeLocationField } from "@/components/tube-location";
 import { Spot } from "@/components/spot";
 import { RemoveAtlasRequest, VisitAtlasActions } from "@/components/visit-atlas-actions";
 import { MergeVisit, SetVisitDay } from "@/components/visit-fix";
@@ -15,6 +16,7 @@ import { formatLabInstant } from "@/lib/lab-time";
 import { donorWithoutDay, NO_DAY_DONOR, tubeComment } from "@/lib/study-intake";
 import { dayHeading, patientTubes, statusLabel, type PatientOverview } from "@/lib/study-view";
 import { offersSetDay } from "@/lib/visit-fix";
+import { LOCATION_UNREAD, locationText } from "@/lib/tube-location";
 import styles from "./study.module.css";
 
 // "8 Mar 2099" for a reception date (an ISO day, read as that calendar day).
@@ -35,7 +37,8 @@ export type TimelineAtlas = { statuses: Readonly<Record<string, string>>; notice
 // U3 (0055): who asked for Lipidomics and when; a tube with an Atlas request is excluded from it with a reason (since
 // 0075 the Atlas reads it as a warning) and included again. saveExclusion: for tests only.
 // canCorrect (0069, risk 12): a lab Owner or Admin gets "Correct" next to each clinical field.
-export function PatientTimeline({ overview, atlas, requesters = [], saveComment, saveExclusion, canCorrect = false }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[]; saveComment?: SaveComment; saveExclusion?: SaveExclusion; canCorrect?: boolean }) {
+// freezers (0082, risk 15): the live freezers, for each tube's "Where it is" (set, move, take out of its box).
+export function PatientTimeline({ overview, atlas, requesters = [], saveComment, saveExclusion, canCorrect = false, freezers = [] }: { overview: PatientOverview; atlas?: TimelineAtlas; requesters?: readonly Requester[]; saveComment?: SaveComment; saveExclusion?: SaveExclusion; canCorrect?: boolean; freezers?: readonly { id: string; name: string }[] }) {
   const { patient } = overview;
   const tubes = patientTubes(overview);
   const names = new Map(requesters.map(person => [person.userId, person.name]));
@@ -82,6 +85,9 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
             <dl className={styles.requests} aria-label={`Requests of ${heading}`}>
               {visit.tubeToken && <div><dt>Token</dt><dd className="mono">{visit.tubeToken}</dd></div>}
               {visit.orderCode && <div><dt>Order</dt><dd className="mono">{visit.orderCode}</dd></div>}
+              {/* 0082: where the mother tube is, when it has a place. */}
+              {visit.location && <div><dt>Stored in</dt><dd className={styles.wrap}>{locationText(visit.location)}</dd></div>}
+              {visit.locationUnread && <div><dt>Stored in</dt><dd className={styles.wrap}>{LOCATION_UNREAD}</dd></div>}
               <div><dt>Requested for</dt><dd className={styles.wrap}>{requestedForLabel(visit.requestedFor, visit.partnerRecipient)}{!requested && visit.requestClearedAt ? " · Atlas request removed" : ""}</dd></div>
               {visit.requestedBy && <div><dt>Asked by</dt><dd className={styles.wrap}>{names.get(visit.requestedBy) ?? "Someone no longer listed"}</dd></div>}
               {lipidomics && <div><dt>Lipidomics requested</dt><dd className={styles.wrap}>{`${visit.lipidomicsRequestedBy ? names.get(visit.lipidomicsRequestedBy) ?? "Someone no longer listed" : "Someone no longer listed"} · ${visit.lipidomicsRequestedAt ? formatLabInstant(visit.lipidomicsRequestedAt) : "time not recorded"}`}</dd></div>}
@@ -106,6 +112,7 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
               edit={<VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
                 requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={atlasLabel(patient.code) !== null} lipidomics={lipidomics} />} />
             {/* 0066: a pending tube is dated by hand; a duplicate tube of the same draw is merged into another one. */}
+            <TubeLocationField client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} location={visit.location ?? null} unread={Boolean(visit.locationUnread)} freezers={freezers} />
             {offersSetDay(patient.code, visit) && <SetVisitDay client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} />}
             <MergeVisit client={overview.clientId} patient={patient.code} visit={visit.id} heading={tubeName(visit)}
               others={tubes.filter(other => other.visit.id !== visit.id).map(other => ({ id: other.visit.id, heading: tubeName(other.visit) }))} />

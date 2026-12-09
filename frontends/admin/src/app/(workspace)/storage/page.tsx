@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "@/components/app-link";
 import { freezerCatalog } from "@/lib/data/freezers";
-import { aliquotPlans, listBox, listBoxes, listUnplaced, searchAliquots, storageAccess } from "@/lib/data/storage";
+import { aliquotPlans, listBox, listBoxOccupants, listBoxes, listUnplaced, searchAliquots, storageAccess } from "@/lib/data/storage";
 import { placeLabel, placeOf, placeValue, type Freezer, type FreezerCatalog } from "@/lib/freezers";
 import { formatLabInstant } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
-import { ALIQUOT_CODE, aliquotKindLabels, describeLocation, normalizeSearch, type AliquotPlans, type StoredAliquot } from "@/lib/storage";
+import { ALIQUOT_CODE, aliquotKindLabels, boxHolders, describeLocation, holderPosition, normalizeSearch, occupantName, type AliquotPlans, type BoxOccupant, type StoredAliquot } from "@/lib/storage";
 import { AliquotForm, type AliquotAction } from "./aliquot-form";
 import { AddFreezerForm, AddRackForm, ArchiveForm, BoxPlaceForm } from "./freezer-forms";
 import styles from "./storage.module.css";
@@ -71,10 +71,12 @@ const printHref = (params: Params) => {
   return `/storage/print?${query.toString()}`;
 };
 
-function BoxMap({ box, slots, params, canWrite, plans }: { box: string; slots: StoredAliquot[]; params: Params; canWrite: boolean; plans: AliquotPlans | null }) {
-  const grid = boxGrid(slots, item => item.location?.position);
+// others (0084, ASTR16): the box's tubes of Receive shipment and Receive a tube, in their cells (never free).
+function BoxMap({ box, slots, others, params, canWrite, plans }: { box: string; slots: StoredAliquot[]; others: BoxOccupant[]; params: Params; canWrite: boolean; plans: AliquotPlans | null }) {
+  const grid = boxGrid(boxHolders(slots, others), holderPosition);
   const clients = colourSlots(slots.map(item => item.clientName));
   const { name: selectedName, item: selected } = selectedIn(slots, params.slot);
+  const selectedOther = selectedName && !selected ? others.find(item => normalPosition(item.position) === selectedName) : undefined;
   return <div className={map.boxLayout}>
     <div>
       <div className={map.scroll} role="region" aria-label={`Map of box ${box}`} tabIndex={0}>
@@ -84,12 +86,14 @@ function BoxMap({ box, slots, params, canWrite, plans }: { box: string; slots: S
             <th scope="row">{grid.rows[index]}</th>
             {row.map(cell => {
               const current = cell.position === selectedName ? "true" : undefined;
-              const item = cell.item;
+              const item = cell.item?.aliquot;
+              const other = cell.item?.other;
               return <td key={cell.position} className={map.cell}>
                 <Link href={href(params, { slot: cell.position })} aria-current={current}
-                  className={item ? map[`c${clients.get(item.clientName) ?? 0}`] : map.empty}
-                  aria-label={item ? `${cell.position}: ${item.code}, ${item.clientName}` : `${cell.position}: free`} title={item ? `${cell.position} · ${item.code} · ${item.clientName}` : `${cell.position} · free`}>
-                  {item ? cell.position : current ? cell.position : ""}
+                  className={item ? map[`c${clients.get(item.clientName) ?? 0}`] : other ? map.other : map.empty}
+                  aria-label={item ? `${cell.position}: ${item.code}, ${item.clientName}` : other ? `${cell.position}: ${occupantName(other)}, ${other.clientName}` : `${cell.position}: free`}
+                  title={item ? `${cell.position} · ${item.code} · ${item.clientName}` : other ? `${cell.position} · ${occupantName(other)}` : `${cell.position} · free`}>
+                  {item || other ? cell.position : current ? cell.position : ""}
                 </Link>
               </td>;
             })}
@@ -98,6 +102,7 @@ function BoxMap({ box, slots, params, canWrite, plans }: { box: string; slots: S
       </div>
       <ul className={map.legend} aria-label="Box map legend">
         {[...clients].map(([client, slot]) => <li key={client}><span className={`${map.swatch} ${map[`c${slot}`]}`} /> {client} <span className={map.muted}>· {slots.filter(item => item.clientName === client).length}</span></li>)}
+        {others.length > 0 && <li><span className={`${map.swatch} ${map.other}`} /> Tubes of Receive shipment and Receive a tube <span className={map.muted}>· {others.length}</span></li>}
         <li className={map.muted}>{plural(grid.free, "position")} free</li>
       </ul>
     </div>
@@ -120,6 +125,7 @@ function BoxMap({ box, slots, params, canWrite, plans }: { box: string; slots: S
             <Link className="button secondary" href={href(params, { act: "remove", aliquot: selected.code }, "#act")}>Remove</Link>
           </div>}
         </>
+        : selectedOther ? <p>Position {selectedName} holds {occupantName(selectedOther)} of {selectedOther.clientName}: it is not free.</p>
         : <p>Position {selectedName} is free.{canWrite ? " Place an aliquot from Waiting for a box below, or move one here." : ""}</p>}
     </aside>
   </div>;
@@ -187,9 +193,10 @@ export default async function StoragePage({ searchParams }: { searchParams: Prom
   const params: Params = { q: normalizeSearch(raw.q) || undefined, box: raw.box?.trim() || undefined, slot: raw.box && raw.slot?.trim() ? raw.slot.trim().slice(0, 12) : undefined };
   const act = raw.act === "place" || raw.act === "move" || raw.act === "remove" ? raw.act : null;
   const code = raw.aliquot && ALIQUOT_CODE.test(raw.aliquot) ? raw.aliquot : null;
-  const [{ canWrite }, boxes, unplaced, slots, results, found, catalog] = await Promise.all([
+  const [{ canWrite }, boxes, unplaced, slots, others, results, found, catalog] = await Promise.all([
     storageAccess(), listBoxes(), listUnplaced(),
     params.box ? listBox(params.box) : Promise.resolve([]),
+    params.box ? listBoxOccupants(params.box) : Promise.resolve([]),
     params.q ? searchAliquots(params.q) : Promise.resolve([]),
     code && (act || raw.done) ? searchAliquots(code).then(rows => rows.find(row => row.code === code)) : Promise.resolve(undefined),
     freezerCatalog(),
@@ -208,7 +215,7 @@ export default async function StoragePage({ searchParams }: { searchParams: Prom
       </div>
       <div className="heading-actions">
         <Link className="button secondary" href="/pipeline">← Back to pipeline</Link>
-        {params.box && slots.length > 0 && <Link className="button" href={printHref(params)}>Print box map</Link>}
+        {params.box && (slots.length > 0 || others.length > 0) && <Link className="button" href={printHref(params)}>Print box map</Link>}
       </div>
     </div>
 
@@ -255,8 +262,8 @@ export default async function StoragePage({ searchParams }: { searchParams: Prom
         <p>{boxPlace ? <><strong>{placeLabel(boxPlace)}</strong>{boxPlace.temperature ? <span className="muted"> · {boxPlace.temperature}</span> : null}</> : <span className="muted">Freezer and rack not set</span>}</p>
         {canWrite && catalog.freezers.length > 0 && <BoxPlaceForm key={placeValue(boxPlace)} box={params.box} freezers={catalog.freezers} value={placeValue(boxPlace)} />}
       </div>
-      {slots.length ? <>
-        <BoxMap box={params.box} slots={slots} params={params} canWrite={canWrite} plans={plans} />
+      {slots.length || others.length ? <>
+        <BoxMap box={params.box} slots={slots} others={others} params={params} canWrite={canWrite} plans={plans} />
         <details className={styles.list} open={Boolean(raw.done || act)}>
           <summary>All {plural(slots.length, "position")} as a list</summary>
           <AliquotTable items={slots} label={`Positions in box ${params.box}`} columns={["position", "placed"]} params={params} canWrite={canWrite} />

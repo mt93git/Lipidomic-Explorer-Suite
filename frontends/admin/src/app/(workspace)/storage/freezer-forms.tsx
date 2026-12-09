@@ -61,6 +61,8 @@ export function BoxPlaceForm({ box, freezers, value }: { box: string; freezers: 
   const [state, formAction, pending] = useFreezerAction(setBoxLocationAction);
   return <form action={formAction} className={styles.inlineForm} aria-label={`Freezer and rack of box ${box}`} aria-busy={pending}>
     <input type="hidden" name="box" value={box} />
+    {/* 0084 (ASTR2): the place shown, so a box placed elsewhere meanwhile (a reception) is not overwritten. */}
+    <input type="hidden" name="shown" value={value} />
     <label className="field"><span className="field-label">Freezer and rack</span>
       <select name="place" defaultValue={state.values?.place ?? value}>
         <option value="">Not set</option>

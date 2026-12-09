@@ -112,3 +112,12 @@ export function normalPosition(position: string): string {
   const parsed = parsePosition(position);
   return parsed ? positionName(parsed.row, parsed.column) : position.trim();
 }
+
+// 0084 (ASTR3), as admin.cell_key: the one key of a position for every holder (Storage, Receive shipment, Receive a
+// tube): one row letter and a column of one or two digits, with spaces or a hyphen between ("C-04", " c 4 ", "C4" are
+// C4); anything else trimmed, upper case.
+export function cellKey(position: string): string {
+  const text = position.trim().toUpperCase();
+  const match = /^([A-Z])\s*-?\s*(\d{1,2})$/.exec(text);
+  return match ? `${match[1]}${Number(match[2])}` : text;
+}

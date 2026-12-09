@@ -18,7 +18,12 @@ describe('freezer-catalog', () => {
   const createFreezer = (name, temperature = '-80 °C', note = null) =>
     db.query('SELECT admin.create_freezer($1, $2, $3) AS id', [name, temperature, note]).then((r) => r.rows[0].id);
   const createRack = (freezer, name) => db.query('SELECT admin.create_freezer_rack($1, $2) AS id', [freezer, name]).then((r) => r.rows[0].id);
-  const setBox = (box, freezer, rack) => db.query('SELECT admin.set_box_location($1, $2, $3)', [box, freezer, rack]);
+  // 0084 (ASTR2): Storage sends the place it showed; read here as the caller (lab staff read the catalog; anyone else
+  // reads nothing and is refused by the role check first).
+  const setBox = async (box, freezer, rack) => {
+    const shown = (await db.query('SELECT freezer_id, rack_id FROM admin.storage_box_location WHERE upper(btrim(box)) = upper(btrim($1))', [box])).rows[0];
+    return db.query('SELECT admin.set_box_location($1, $2, $3, $4, $5)', [box, freezer, rack, shown?.freezer_id ?? null, shown?.rack_id ?? null]);
+  };
   const location = async (box) => {
     await as(db, null);
     return (await db.query('SELECT freezer_id, rack_id FROM admin.storage_box_location WHERE box = $1', [box])).rows[0] ?? null;
