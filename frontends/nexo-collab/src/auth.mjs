@@ -20,7 +20,12 @@ const upload = /^upload-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 // from a checkpoint of one).
 export const originSource = origin => origin?.adminDatasetId ?? origin?.sourceDatasetId ?? null;
 
-export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
+// Decision G8.2 (CANDASTRA-17): the one behaviour switch, read exactly as the Nexo API reads it (frontends/nexo-api/
+// datasets.R api_dataset_lookups_registry): LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS=1, off by default. Off, the behaviour lookup is
+// never asked and every board, project and admission is as before behaviour existed.
+export const behaviourEnabled = (env = process.env) => env.LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS === '1';
+
+export function createAuth({ restUrl, anonKey, db, log = console.warn, behaviour = behaviourEnabled() }) {
   const cache = new Map();
   const answers = new Map(); // dataset() per token, dataset and workspace, 60 s at most, as caller()
   let admin = 'unknown';
@@ -114,6 +119,7 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     const key = createHash('sha256').update(`${token}\n${id}\n${workspace}`).digest('hex');
     const cached = answers.get(key);
     if (cached && cached.userId === who.userId && cached.view === view) return cached.allowed;
+    // Behaviour off (G8.2): the lipid lookup alone, its answer cached as before.
     let exp = Infinity;
     try { const { exp: s } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); if (Number.isFinite(s)) exp = s * 1000; } catch { /* not a JWT */ }
     // P4 (docs/integration/nexo-behaviour/P0-ANSWERS.md, notes for P4): a behaviour dataset is answered by its own
@@ -122,9 +128,12 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     let { allowed, matches, row } = await ask(token, id, workspace, who, view, 'nexo_dataset_for_caller');
     // A behaviour lookup that cannot answer is admin_unavailable (fail closed, decision G6.6), marked `behaviour` so a
     // listing can leave that one board out and keep the others (projects.mjs; P4R2ASTRA-8).
-    if (!row) ({ allowed, matches } = await ask(token, id, workspace, who, view, 'nexo_behaviour_dataset_for_caller')
+    let fromBehaviour = false;
+    if (!row && behaviour) ({ allowed, matches, row: fromBehaviour } = await ask(token, id, workspace, who, view, 'nexo_behaviour_dataset_for_caller')
       .catch(e => { throw e.reason === 'admin_unavailable' ? Object.assign(e, { behaviour: true }) : e; }));
-    if (matches) answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view });
+    // Decision G8.3 (CANDASTRA-2): a behaviour version's allow is never kept: every admission, revalidation and listing asks
+    // Admin again, so a withdrawn, unsigned or unpublished version is refused at that moment.
+    if (matches && !(fromBehaviour && allowed)) answers.set(key, { until: Math.min(now + 60_000, exp), allowed, userId: who.userId, view });
     return allowed;
   }
   // An allow names the dataset asked about and the person the token belongs to (third review of 2026-12-05, finding

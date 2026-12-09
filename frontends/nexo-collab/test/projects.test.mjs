@@ -186,6 +186,7 @@ test('the members of a lab board name the caller with the name Admin gives', asy
 // P4SOL-13 / P4ASTRA-14: a behaviour dataset Admin answers through its own lookup gets its project (R then says the board
 // is unsupported); with no behaviour lookup on the Admin (before P3), a dataset Admin does not know stays not found.
 test('a behaviour dataset is admitted through the behaviour lookup', async t => {
+  process.env.LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS = '1'; t.after(() => { delete process.env.LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS; }); // G8.2: the one switch
   const id = 'be000000-0000-4000-8000-0000000000b2';
   const admin = await fakePostgrest({ staff: [{ caller: 'staff-id', caller_view: 'staff', members_prepare: null }] },
     { behaviour: [{ dataset_id: id, client_id: client }] });
@@ -202,6 +203,7 @@ test('a behaviour dataset is admitted through the behaviour lookup', async t => 
 // Decision G6.6 (P4R2ASTRA-8): a board whose behaviour source Admin cannot check now is left out of the list, which says
 // so; the boards Admin did check (here a lipid dataset's) are still listed. Opening the behaviour board stays unavailable.
 test('a failing behaviour lookup leaves the other projects listed', async t => {
+  process.env.LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS = '1'; t.after(() => { delete process.env.LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS; }); // G8.2: the one switch
   const behaviourId = 'be000000-0000-4000-8000-0000000000b3';
   const admin = await fakePostgrest({ staff: [{ caller: 'staff-id', caller_view: 'staff', members_prepare: null }],
     member: [{ caller: 'member-id', caller_view: 'client', client_id: client }] },
