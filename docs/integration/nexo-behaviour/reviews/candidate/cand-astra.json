@@ -1,0 +1,157 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "frontends/nexo-api/storage.R",
+   "line": 140,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Enabling behaviour lookups alone exposes unsigned staff checkpoints in shared mode",
+   "evidence": "With LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS=1 and LIPIDOMIC_ADMIN_REQUIRE_USER unset, the checkpoint route gets a null caller and lists the lab workspace. Restore then uses the service reader, which accepts built versions. A client can therefore list and reopen a staff-saved checkpoint of an unsigned version. The deployment checklist requires scoped mode, but enabling behaviour does not enforce that prerequisite. See frontends/nexo-api/datasets.R:260, frontends/nexo-api/storage.R:49, frontends/nexo-api/behaviour.R:647 and db/admin/migrations/0069_behaviour_dataset.sql:758."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 474,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Withdrawal leaves a client able to list and reopen a cached behaviour checkpoint",
+   "evidence": "SQL excludes the withdrawn version immediately. R reuses a positive source decision for 60 seconds, including for checkpoint listing and download. A clean resident checkpoint then reopens before the reader consults Admin. The sidecar also caches positive admission for 60 seconds. The withdrawal test clears the cache before asserting denial. See frontends/nexo-api/storage.R:77, frontends/nexo-api/storage.R:102, frontends/nexo-api/behaviour.R:681, frontends/nexo-collab/src/auth.mjs:127 and tests/dual-ui/test_api_behaviour_client.R:138."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 447,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "An in-flight open can deliver its first summary after withdrawal",
+   "evidence": "The caller lookup runs before the background read. On completion, the install callback checks reuse and capacity, registers the session, and returns its patient and draw summary without rechecking the release. A withdrawal committed during validation can therefore precede delivery of the data. The default reader timeout is 900 seconds. See frontends/nexo-api/datasets.R:608, frontends/nexo-api/behaviour.R:461, frontends/nexo-api/behaviour.R:471 and frontends/nexo-api/behaviour_job.R:22."
+  },
+  {
+   "file": "db/admin/migrations/0069_behaviour_dataset.sql",
+   "line": 410,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A newly assigned patient identifier embedded in a registered condition can survive signing",
+   "evidence": "The Atlas checks known codes as substrings at export time. If a client acquires a matching code or patient term before signature, the fresh Admin scan uses whole person keys and word-bounded terms. The SQL recheck also compares whole units. An identifier embedded within a longer condition can consequently reach the released workbook and the API's condition list. See docs/integration/nexo-behaviour/P0-ANSWERS.md:299, frontends/admin/src/lib/identifier-check.ts:52, frontends/admin/src/lib/data/behaviour-datasets.ts:294 and frontends/nexo-api/behaviour.R:99."
+  },
+  {
+   "file": "frontends/nexo/src/main.tsx",
+   "line": 229,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Clients configured for lab preparation have no working handoff",
+   "evidence": "Start shows “Waiting for the lab” when members_prepare is false. Staff preparation opens a solo board and saves into the lab workspace, outside the client’s checkpoint list. The same client following a direct dataset link goes straight to behaviour Prepare and can save its own board. SQL returns members_prepare, but the open response drops it. The existing router test opens and saves with that field explicitly false. See frontends/nexo/src/ui/entry/StartScreen.tsx:112, frontends/nexo-api/datasets.R:446, frontends/nexo-api/behaviour.R:457 and tests/dual-ui/test_api_behaviour_client.R:83."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 351,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Admin build errors disclose the patient code and reception date",
+   "evidence": "A synthetic undated visit with a missing pseudonym produced a build refusal containing both its original patient code and its reception date. The build service joins that text into a DataError and the study action returns it verbatim. This reaches the error response independently of the deferred staff-only R7 notice. See frontends/admin/src/lib/behaviour-dataset-build.ts:377, frontends/admin/src/lib/data/behaviour-datasets.ts:231 and frontends/admin/src/app/(workspace)/studies/[code]/actions.ts:43."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 589,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The original upload filename reaches the session response and checkpoint export",
+   "evidence": "The multipart route passes the supplied basename into the behaviour session. Opening the canonical fixture under a synthetic source filename preserved that exact name in both the returned dataset.name and the checkpoint record. An identifier or date in the filename therefore survives workbook scrubbing. See frontends/nexo-api/datasets.R:580, frontends/nexo-api/behaviour.R:471 and frontends/nexo-api/behaviour.R:527."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 242,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Change from D0 can count a Diagnosis pending patient in a named group",
+   "evidence": "For one synthetic patient with Control at D0 and D2, D0 marked Diagnosis pending and D2 marked Severe sepsis, group mix returned one pending patient. The change route assigned the pair to Severe sepsis and counted it in both that group and the overall summary. It uses the later draw’s group. The canvas and CSV receive no baseline group with which to apply the first-draw rule. See docs/integration/nexo-behaviour/P0-ANSWERS.md:429, frontends/nexo-api/behaviour.R:250 and frontends/nexo/src/behaviour/cards.ts:189."
+  },
+  {
+   "file": "frontends/nexo/src/behaviour/cards.ts",
+   "line": 218,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Transition exports report the wrong patient count and lose singleton observations",
+   "evidence": "I passed a two-patient R response into the canvas card. B1→B2 had one contributing patient, values [1] and a null median. B3→B2 had no contributing patient. The CSV reported n=2 and three blank statistics for both cells. The figure also dropped the observed share. R supplies the cell-specific n and values, but the CSV uses g.n and the chart reads only median and range. See frontends/nexo-api/behaviour.R:283, frontends/nexo/src/behaviourCharts/types.ts:76 and frontends/nexo/src/behaviourCharts/transitions.ts:155."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 348,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Missing measurements disappear between the workbook and the canvas",
+   "evidence": "The shared fixture’s DR022 Control sample has 23 B2 cells, one with empty TraveledDistance. R removed that entry before serialization. The actual card reported 22 cells, exported 22 rows and omitted its missing-value annotation. The median used the 22 measured values correctly, but the reader cannot tell that a 23rd cell was present. See frontends/nexo/src/behaviourCharts/sample.ts:55, frontends/nexo/src/behaviourCharts/sample.ts:65 and frontends/nexo/src/behaviour/cards.ts:243."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 416,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Admin can release a workbook whose dataset-wide cell count exceeds 2^53 − 1",
+   "evidence": "A synthetic fixture with individually valid counts and a dataset total above 9,007,199,254,740,991 produced zero Admin build blockers. The shared check.mjs also passed it. Nexo refused the resulting bytes with check cells at Samples row 14. The writer bounds each sample and the signer verifies its digest, while only the reader bounds the cumulative total. See docs/integration/behaviour-dataset.md:64, frontends/admin/src/lib/data/behaviour-datasets.ts:289 and frontends/nexo-api/behaviour_reader.R:912."
+  },
+  {
+   "file": "frontends/admin/src/lib/behaviour-dataset-build.ts",
+   "line": 407,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Admin and Nexo disagree on draw-wide window-setting losses",
+   "evidence": "For a draw with two missing matrices, I split its two losses between window_settings_unknown and transitions_bad_state. Admin built the workbook with zero blockers and the shared checker passed it. Nexo refused those bytes with losses_identity at Draws row 44. Admin checks that all matrices are missing. Nexo additionally requires the window-setting losses to account for every exported condition. See tests/fixtures/behaviour-dataset-v1/check.mjs:295 and frontends/nexo-api/behaviour_reader.R:885."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 490,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "One failing behaviour lookup hides valid lipid checkpoints",
+   "evidence": "A synthetic member had one accessible lipid checkpoint and another record whose lipid lookup returned no row. With behaviour lookups off, the list returned the accessible checkpoint. With them on, either a missing-function 404 or a 502 from the behaviour lookup made the entire checkpoint list return 503. Start then omitted the checkpoint section. See frontends/nexo-api/storage.R:77 and frontends/nexo/src/ui/entry/StartScreen.tsx:101."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 391,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A behaviour lookup outage blocks staff reopening an existing lipid board",
+   "evidence": "For a retired lipid source, the isolated open probe returned dataset_not_found with the behaviour registry off. With it on, either a 404 or a 502 from the optional RPC changed the result to admin_datasets_unavailable. The canvas invokes the audited staff shared-board reopen only for dataset_not_found, so the pre-existing lipid board no longer opens. See frontends/nexo/src/main.tsx:217 and frontends/nexo/src/collab/mode.ts:23."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 446,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A rejected behaviour open evicts an unrelated lipid session",
+   "evidence": "With two clean, unleased lipid sessions resident and a behaviour reader already busy, a synthetic open returned api_behaviour_busy and left only one lipid session resident. The first make_room call closes the oldest session before the job checks availability. Checkpoint restore uses the same ordering. See frontends/nexo-api/session.R:612, frontends/nexo-api/behaviour_job.R:75 and frontends/nexo-api/behaviour.R:682."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 608,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A slow behaviour download still stalls lipid requests",
+   "evidence": "The shared request lock covers the caller RPC, synchronous Storage download and SHA-256 verification. The callr job starts afterward. The HTTP timeout is 60 seconds per request, so a slow or failing behaviour upstream can hold the API while a lipid user waits. The optional behaviour list RPC also runs synchronously under that lock. See frontends/nexo-api/plumber.R:261, frontends/nexo-api/datasets.R:298, frontends/nexo-api/datasets.R:429 and frontends/nexo-api/behaviour.R:408."
+  },
+  {
+   "file": "frontends/nexo-collab/src/auth.mjs",
+   "line": 125,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The API and sidecar disagree about when behaviour is enabled",
+   "evidence": "I verified transactional installation and rollback of 0069 on an in-memory schema through 0068. Once installed, the sidecar asks the behaviour RPC regardless of LIPIDOMIC_ADMIN_BEHAVIOUR_LOOKUPS. With the setting off, R hides those Admin datasets while the sidecar can persist a project for one. Start treats that row as prepared and hides the standalone dataset even though R refuses a shared behaviour engine. Turning the R setting off for rollback leaves those project rows in place. See frontends/nexo-api/datasets.R:260, frontends/nexo-collab/src/projects.mjs:129, frontends/nexo/src/ui/entry/StartScreen.tsx:54 and frontends/nexo-api/datasets.R:610."
+  },
+  {
+   "file": "frontends/admin/src/components/study-dataset-panel.tsx",
+   "line": 67,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The Admin panel generates a link for an unsigned version",
+   "evidence": "The panel passes the literal status released to nexoDatasetLink for every non-withdrawn row, including a row displayed as “Not signed.” G5.6 explicitly prohibits links to unsigned versions. The scoped SQL caller lookup still refuses a client who follows that link. See frontends/admin/src/lib/release.ts:153, db/admin/migrations/0069_behaviour_dataset.sql:788 and docs/integration/nexo-behaviour/P0-ANSWERS.md:366."
+  },
+  {
+   "file": "frontends/nexo/src/api/datasetsList.ts",
+   "line": 24,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Start presents a partial listing as complete",
+   "evidence": "R returns unavailableKinds when the behaviour list fails. The sidecar likewise returns unavailable when it omits affected boards. Both frontend adapters discard those fields. During a migration gap or outage, a client whose only dataset is behavioural sees “nothing waiting” even though the server reported an incomplete list. See frontends/nexo-api/datasets.R:710, frontends/nexo-collab/src/projects.mjs:163, frontends/nexo/src/api/projectsList.ts:15 and frontends/nexo/src/ui/entry/StartScreen.tsx:113."
+  }
+ ]
+}

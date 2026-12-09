@@ -30,6 +30,7 @@ import type { Catalog, CardResult, CardUpdate, CardRender, DatasetOpen, DatasetS
 import { interpretDatasetResponse } from './api/datasetSession';
 import { mockFollowUpScores } from './mock/followUpScores';
 import { mockDatasetRecord, mockDatasetChoices, mockPreparedCounts, mockDatasetCounters, mockFollowUpPca } from './mock/dataset';
+import { isMockBehaviour, mockBehaviourSession } from './mock/behaviour';
 import { adminHeaders, forgetAdminToken, useAdminTokenFetch, AdminSignInRequired } from './api/adminToken';
 import { mockAdminTokenFetch, mockAdminToken } from './mock/adminToken';
 export { AdminSignInRequired, adminSignInUrl, knownAdminView, type AdminView } from './api/adminToken';
@@ -203,6 +204,11 @@ export const openSession = (checkpointId: string, signal?: AbortSignal): Promise
   sessionMock.opens++;
   if (sessionMock.failReopen) throw new Error('The analysis could not be reopened (mock).');
   if (!checkpointRecords().some(c => c.id === checkpointId)) throw new Error('Unknown checkpoint');
+  // Phase P5b: a behaviour checkpoint reopens a behaviour session with its canvas and Nexo member.
+  if (isMockBehaviour((checkpointDataset(checkpointId) as {adminDatasetId?:string}|undefined)?.adminDatasetId)) {
+    const value = await mockBehaviourSession(); value.canvas = checkpointCanvas(checkpointId) ?? value.canvas; value.nexo = checkpointNexo(checkpointId) ?? null;
+    sessions.set(value.sessionId, value); return value;
+  }
   const value = structuredClone(session) as Session;
   value.canvas = checkpointCanvas(checkpointId) ?? value.canvas; value.nexo=checkpointNexo(checkpointId)??null;
   const receipt = value.nexo?.dataset ?? checkpointDataset(checkpointId), record = receipt && mockDatasetRecord(receipt.adminDatasetId);
@@ -239,6 +245,8 @@ if (mock) { useAdminTokenFetch(mockAdminTokenFetch); Object.assign(window, { __n
 export const openDatasetSession = (adminDatasetId: string, settings?: DatasetSettings, signal?: AbortSignal): Promise<DatasetOpen> => mock ? enqueue(async () => {
   signal?.throwIfAborted();
   const headers = await adminHeaders(signal, true); mockDatasetCounters.authorization = headers['X-Nexo-Admin-Token'] ?? null;
+  // Phase P5b: the mock's behaviour dataset opens a behaviour session at once (the API asks no lipid choices for it).
+  if (isMockBehaviour(adminDatasetId)) { const value = await mockBehaviourSession(); sessions.set(value.sessionId, value); return { status: 'ready', session: value }; }
   const dataset = mockDatasetRecord(adminDatasetId); if (!dataset) throw new Error(datasetStrings.notFound);
   const choices = mockDatasetChoices(dataset, settings); if (choices) return { status: 'choices', choices };
   const value = structuredClone(session) as unknown as DatasetSession;

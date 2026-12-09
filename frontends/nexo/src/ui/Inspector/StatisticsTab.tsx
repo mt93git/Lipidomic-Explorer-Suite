@@ -12,6 +12,8 @@ import {rowsForDisplay,methodsNote,formatP,stars,nLabel} from '../../statistics/
 import {statisticsCsv} from '../../statistics/csv';
 import {StatsDiff} from './StatsDiff';
 import {collab} from '../../collab/mode';
+import {behaviourKind} from '../../behaviour/catalog';
+import {BehaviourStatsTab} from './BehaviourTabs';
 export function stagedAfter(applied:Settings,change:Partial<Settings>):Settings{return sanitizeSettings({...applied,...change});}
 export function canDiscard(staged: Settings, baseline: Settings) { return diffSettings(sanitizeSettings(baseline), sanitizeSettings(staged)).length > 0; }
 export function canConfirm(staged:Settings,applied:Settings|null,policy:ViolinPolicy|undefined){return !!policy?.allowed&&staged.comparisons.length>0&&diffSettings(applied,sanitizeSettings(staged)).length>0;}
@@ -19,6 +21,11 @@ function saved(p:Presentation,a:Settings|null,r:Statistics['result']):Statistics
  return {version:'1',presentation:{...p,hidden:p.hidden.map(({a,b})=>[a,b])},applied:a?{...a,comparisons:a.comparisons.map(({a,b})=>[a,b])} as Statistics['applied']:null,result:r};
 }
 export function StatisticsTab({node,handle}:{node:Node;handle:CanvasHandle}){
+ // A behaviour card's Stats tab is the API's median and range table (phase P5b), never a test.
+ const behaviour=behaviourKind(node.instance?.source);
+ return behaviour?<BehaviourStatsTab node={node} handle={handle} kind={behaviour}/>:<ModuleStatisticsTab node={node} handle={handle}/>;
+}
+function ModuleStatisticsTab({node,handle}:{node:Node;handle:CanvasHandle}){
  const [,refresh]=useState(0);
  useEffect(()=>handle.onChange(()=>refresh(n=>n+1)),[handle]);
  const current=handle.getSession().canvas.nodes.find(n=>n.id===node.id)??node;

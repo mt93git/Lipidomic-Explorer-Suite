@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { interpretDatasetResponse, datasetPreview } from './datasetSession';
 import { openDatasetSession } from '../api';
 import { AdminSignInRequired, forgetAdminToken } from './adminToken';
 import { datasetStrings as d } from '../ui/strings';
+import type { DatasetKind, DatasetSession, ListedDatasetKind, Session } from './types';
+import type { ReleasedDataset } from './datasetsList';
 afterEach(() => vi.unstubAllGlobals());
 
 const id = '11111111-1111-4111-8111-111111111111';
@@ -33,6 +35,17 @@ describe('interpretDatasetResponse', () => {
   it('passes Team\'s refusal through on another 422', () => {
     expect(() => interpretDatasetResponse(422, { error: 'unprocessable', message: 'Fewer than two lipids pass detection.' })).toThrow('Fewer than two lipids pass detection.');
   });
+  // Decision G1 (docs/integration/nexo-behaviour/P0-ANSWERS.md): a dataset that is not lipidomics is refused
+  // by the API before anything is read; Nexo says so plainly and opens nothing.
+  const kindRefusal = { error: 'unprocessable', reason: 'kind_not_supported', message: 'This dataset is not a lipidomics dataset. Nexo cannot open this kind of dataset yet.' };
+  it('says plainly, from its own strings, that a dataset of another kind is not opened (422 kind_not_supported)', () => {
+    expect(() => interpretDatasetResponse(422, kindRefusal)).toThrow(expect.objectContaining({ code: 'kind_not_supported', message: d.kindNotSupported }));
+    expect(d.kindNotSupported).toMatch(/can’t be opened in Nexo yet/);
+    expect(d.kindNotSupported).toMatch(/nothing was opened/);
+    // The same sentence for every kind the API refuses (behaviour, proteomics, an explicit null): it names no kind at all,
+    // not even the one Nexo opens.
+    expect(d.kindNotSupported).not.toMatch(/lipid|behaviou?r|proteom|kind/i);
+  });
   it('turns a 401 into the sign-in request', () => {
     expect(() => interpretDatasetResponse(401, { error: 'admin_auth_required', message: 'x' })).toThrow(AdminSignInRequired);
   });
@@ -50,8 +63,49 @@ function routes(token: () => Response | Promise<Response>, ...posts: (Response |
 const posts = (fetch: ReturnType<typeof routes>) => fetch.mock.calls.filter(c => c[0] !== tokenUrl) as unknown as [string, RequestInit][];
 const tokens = (fetch: ReturnType<typeof routes>) => fetch.mock.calls.filter(c => c[0] === tokenUrl).length;
 
+describe('dataset kind (decision G1)', () => {
+  it('is datasetKind, lipidomics or behaviour, optional on the dataset session and a session; a released row may also say other (absent: lipidomics)', () => {
+    expectTypeOf<DatasetKind>().toEqualTypeOf<'lipidomics' | 'behaviour'>();
+    expectTypeOf<ListedDatasetKind>().toEqualTypeOf<'lipidomics' | 'behaviour' | 'other'>();
+    // Checked by tsc (npx tsc --noEmit); plain vitest does not check types, so the cases below check the values at run time.
+    expectTypeOf<DatasetSession['dataset']['datasetKind']>().toEqualTypeOf<ListedDatasetKind | undefined>();
+    expectTypeOf<NonNullable<Session['dataset']>['datasetKind']>().toEqualTypeOf<ListedDatasetKind | undefined>();
+    expectTypeOf<ReleasedDataset['datasetKind']>().toEqualTypeOf<ListedDatasetKind | undefined>();
+  });
+  // A 2xx session goes through the list's decoder (listedKind, datasetsList.ts): a kind Nexo knows as it is, any other
+  // value (another kind, null, a number) 'other'; a session without datasetKind (lipidomics, as before phase 1) stays without it.
+  const opened = (datasetKind: unknown) => interpretDatasetResponse(200, { sessionId: 's', design, dataset: { orderCode: 'ORD041', version: 1, datasetKind } });
+  const kindOf = (open: ReturnType<typeof interpretDatasetResponse>) => open.status === 'ready' ? open.session.dataset.datasetKind : 'not ready';
+  it.each([
+    ['lipidomics', 'lipidomics'], ['behaviour', 'behaviour'], ['proteomics', 'other'], [null, 'other'], [3, 'other'], ['', 'other'], [{}, 'other']
+  ] as [unknown, ListedDatasetKind][])('reads a session\'s datasetKind %j as %s', (wire, read) => {
+    expect(kindOf(opened(wire))).toBe(read);
+  });
+  it('keeps the rest of the session as it came, and a session without datasetKind without it', () => {
+    const body = { sessionId: 's', design, dataset: { orderCode: 'ORD041', version: 1, datasetKind: 'proteomics', sha256: 'x' } };
+    expect(interpretDatasetResponse(200, body)).toStrictEqual({ status: 'ready', session: { ...body, dataset: { ...body.dataset, datasetKind: 'other' } } });
+    expect(body.dataset.datasetKind).toBe('proteomics');
+    const plain = { sessionId: 's', design, dataset: { orderCode: 'ORD041', version: 1 } };
+    const read = interpretDatasetResponse(200, plain);
+    expect(read).toStrictEqual({ status: 'ready', session: plain });
+    expect(kindOf(read) === undefined && !('datasetKind' in (read.status === 'ready' ? read.session.dataset : {}))).toBe(true);
+  });
+  it('is read the same way after openDatasetSession', async () => {
+    const fetch = routes(signedIn, json(200, { sessionId: 'next', design, dataset: { orderCode: 'ORD041', version: 1, datasetKind: 3 } }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(openDatasetSession(id, { samples: ['A'] })).resolves.toMatchObject({ status: 'ready', session: { dataset: { datasetKind: 'other' } } });
+    forgetAdminToken();
+  });
+});
+
 describe('openDatasetSession', () => {
   afterEach(() => forgetAdminToken());
+  it('rejects a dataset of another kind with the plain message, asking once and opening nothing', async () => {
+    const fetch = routes(signedIn, json(422, { error: 'unprocessable', reason: 'kind_not_supported', message: 'x' }));
+    vi.stubGlobal('fetch', fetch);
+    await expect(openDatasetSession(id)).rejects.toThrow(expect.objectContaining({ code: 'kind_not_supported', message: d.kindNotSupported }));
+    expect(posts(fetch)).toHaveLength(1);
+  });
   it('asks with the dataset id alone, then resubmits the same body plus settings', async () => {
     const fetch = routes(signedIn, json(422, choices), json(200, { sessionId: 'next', design, dataset: { orderCode: 'ORD041', version: 1 } }));
     vi.stubGlobal('fetch', fetch);
@@ -150,5 +204,20 @@ describe('datasetPreview', () => {
     vi.stubGlobal('fetch', fetch);
     await expect(datasetPreview(body)).resolves.toBeNull();
     expect(posts(fetch)).toEqual([]);
+  });
+});
+
+// The lab/main merge: a behaviour dataset's 403 lab_prepares names its kind, so the waiting screen's top bar never says
+// "Lipidomic" (G7.3); a lipid refusal's error is lab/main's, without it.
+describe('a lab_prepares refusal', () => {
+  const refusal = { error: 'lab_prepares', reason: 'lab_prepares', message: 'The lab prepares this dataset first. It opens in Nexo once the lab has prepared it.' };
+  it('keeps the behaviour kind on the error', () => {
+    const error = (() => { try { interpretDatasetResponse(403, { ...refusal, datasetKind: 'behaviour' }); } catch (e) { return e; } })() as { code?: string; datasetKind?: string };
+    expect(error).toMatchObject({ code: 'lab_prepares', datasetKind: 'behaviour' });
+  });
+  it('adds nothing to a lipid refusal', () => {
+    const error = (() => { try { interpretDatasetResponse(403, refusal); } catch (e) { return e; } })() as object;
+    expect(error).toMatchObject({ code: 'lab_prepares' });
+    expect('datasetKind' in error).toBe(false);
   });
 });

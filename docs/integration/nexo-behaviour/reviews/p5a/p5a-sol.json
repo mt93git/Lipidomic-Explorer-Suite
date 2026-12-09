@@ -1,0 +1,117 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 50,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Condition response displays pooled statistics instead of group statistics",
+   "evidence": "The builder groups the patient rows, then displays only answer.summary. With one complete pair in each of two groups, it displays a pooled median and range even though neither group qualifies. Section 11 requires statistics per group, and docs/integration/nexo-behaviour/CONTEXT.md:149 supplies the per-group summaries this builder ignores."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/sample.ts",
+   "line": 62,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Measures recompute statistics that the amended API owns",
+   "evidence": "The builder calls medianRange(values), and types.ts:51 models only behaviour and values. The amendment at docs/integration/nexo-behaviour/CONTEXT.md:150–151 adds n, median, min and max and explicitly requires the client to use the API statistics."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/types.ts",
+   "line": 37,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Paired plots cannot identify low samples",
+   "evidence": "The pair contract at docs/integration/nexo-behaviour/CONTEXT.md:135–137 carries no low flag or cell count for either endpoint. Both behaviour pair builders use followUpCharts/pairedChange.ts:35–36, which draws every reference marker hollow and every comparison marker filled regardless of cell count. Section 11 requires low samples to remain included and marked."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/CONTEXT.md",
+   "line": 138,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Group transition statistics have no API shape or builder",
+   "evidence": "Section 11 at docs/integration/behaviour-dataset.md:467 requires per-cell medians and ranges of patient row shares, with missing samples counted separately. The endpoint provides draw or patient selection and draw matrices without group summaries. transitions.ts:75 and :87 only expose visit and single-draw builders."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 43,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Visit mix collapses withheld and unexported draws into missing visits",
+   "evidence": "A numbered day without a mix row is always labelled “missing”. The mix response at docs/integration/nexo-behaviour/CONTEXT.md:129–131 supplies no draw status or reason. Section 4 at docs/integration/behaviour-dataset.md:271–273 requires “no behaviour” and the draw reason for withheld or nothing draws."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/visits.ts",
+   "line": 73,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Patient trajectories draw through missing visits",
+   "evidence": "For a patient with values at D0 and D5 on a D0/D2/D5 axis, the emitted line has x=[0,5] and no gap. The shared lipid builder drops absent visits at followUpCharts/trajectories.ts:45–52, so the behaviour line crosses D2 despite section 11 requiring missing visits to be shown as missing."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/transitions.ts",
+   "line": 55,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "A missing first transition panel hides every From label",
+   "evidence": "Only panel index zero enables y tick labels, and an unavailable panel hides its axis. With D0 and D2 missing and D5 available, Chromium with Nexo's Plotly 2.25.2 rendered the D5 matrix without any From behaviour tick labels."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/transitions.ts",
+   "line": 45,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Sixteen numbered visits produce reversed transition panel domains",
+   "evidence": "The fixed 0.07 gap makes the computed width negative at 16 panels, yielding a first domain of [0,-0.003125]. Plotly reset an affected matrix to the full plot width while the day labels stayed at their original panel positions. The workbook permits numbered days from 0 to 999 at docs/integration/behaviour-dataset.md:136."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 51,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "A valid long condition label clips the empty-pair message",
+   "evidence": "The builder inserts the entire condition label into a single centered annotation. A valid 30-character label, allowed by docs/integration/behaviour-dataset.md:331, made the annotation span x=-40 to x=512 on a 440 px Plotly figure. The card body clips overflow at frontends/nexo/src/ui/shell.css:29."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/style.ts",
+   "line": 35,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Small-sample notes diverge from the amended contract",
+   "evidence": "The fallback differs from the exact Atlas wording in docs/integration/nexo-behaviour/CONTEXT.md:153–155. Additionally, visits.ts:87 suppresses an explicit API note at n=0, and groups.ts:63–73 can display a donor difference using an n=2 median without showing that side's note."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/groups.ts",
+   "line": 22,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Group mix drops the count of patients with diagnosis pending",
+   "evidence": "The builder removes the pending row and displays a generic exclusion note. The row already carries the subject count, as shown in fixtures.ts:59. Section 11 at docs/integration/behaviour-dataset.md:458 requires those patients to be counted separately."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/charts.test.ts",
+   "line": 45,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The no-p-value guard skips framed titles and misses common spellings",
+   "evidence": "JSON serialization covers annotations, hover templates and trace names on all 21 registered figures. Those figures are untitled, while withBehaviourTitle is exercised separately at lines 61–68. The literal substring checks also accept text such as “p=0.04”, “q≤0.05” and “Mann–Whitney U”."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/fixtures.ts",
+   "line": 35,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The one-patient visit test draws two patients",
+   "evidence": "The fixture has both PX-11 and PX-12 at D5 on lines 27–28, but declares n=1 with null statistics. charts.test.ts:107 asserts the null median and treats the result as a lone point without checking that only one patient is drawn. Section 11 requires a median and range for those two patients."
+  },
+  {
+   "file": "frontends/nexo/src/behaviourCharts/charts.test.ts",
+   "line": 246,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The 400-cell spread test accepts collapsed dots",
+   "evidence": "The assertion compares spread(7,400) with itself. A regression returning zero for every index when k>12 would still pass, leaving all dots in the same horizontal position."
+  }
+ ]
+}

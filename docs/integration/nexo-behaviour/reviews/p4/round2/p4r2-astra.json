@@ -1,0 +1,379 @@
+{
+ "verdict": "cambios",
+ "previous": [
+  {
+   "id": "P4ASTRA-1",
+   "status": "partly",
+   "evidence": "frontends/nexo-api/storage.R:153 passes the stored source and workspace to reopen. The original cross-source cases returned 409 before download, and a foreign-client reader row returned 409. frontends/nexo-api/behaviour.R:586 still trusts the manifest's study and version labels. A synthetic Admin row for STD001 v1 reopened as STD002 v17 with the correct UUID and workbook digest."
+  },
+  {
+   "id": "P4ASTRA-2",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour.R:516 and frontends/nexo-api/datasets.R:571 now parse checkpoint members and multipart settings as JSON text. The original readable-filename cases returned 422, and inline JSON succeeded. Other inbound JSON paths still use fromJSON, as reported below."
+  },
+  {
+   "id": "P4ASTRA-3",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/datasets.R:484 checks the registered caller lookups. With the P3 lookup simulated and client enforcement enabled, an authorized member opened, saved, listed, cold-reopened and deleted the checkpoint in its own workspace. tests/dual-ui/test_api_behaviour_client.R:85 exercised the complete sequence."
+  },
+  {
+   "id": "P4ASTRA-4",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour_reader.R:166 rejects unsafe member types and names before inflation. The original symlink and parent-path regressions passed. Independent absolute-name, duplicate-name and encrypted-entry fixtures all returned dataset_invalid/xlsx. The reader uses unz() without extracting workbook members to filesystem paths."
+  },
+  {
+   "id": "P4ASTRA-5",
+   "status": "partly",
+   "evidence": "frontends/nexo-api/behaviour_reader.R:175 checks declared per-part sizes before inflation, and the original cap regression passed. The upload probe at line 861 omits the physical 80 MiB check, and line 869 converts a cap failure into a lipid fallback. I reproduced the different direct-reader and multipart results using the same workbook."
+  },
+  {
+   "id": "P4ASTRA-6",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour_reader.R:470 suppresses allocation after a row gap or overflow. The original sparse row and cell-coordinate cases passed. Allocation at line 474 uses the number of rows in the chunk and the contract width. An independent column-coordinate integrity defect remains below."
+  },
+  {
+   "id": "P4ASTRA-7",
+   "status": "closed",
+   "evidence": "Using tests/dual-ui/behaviour_synthetic_workbook.R:5 in nexo-palette-rcheck:local, a 160 × 400 reproduction peaked at 848.0 MiB through first cells. A denser 70,873,640-byte workbook with 1,000 draws, 1,000 samples, 400,000 cells, all 27 measures and 2,000 background points peaked at 1,163.2 MiB on HTTP open and 1,255.8 MiB through first cells. Both requests returned 200, within G3's 1,536 MiB target. The shared-request delay remains blocking."
+  },
+  {
+   "id": "P4ASTRA-8",
+   "status": "partly",
+   "evidence": "frontends/nexo-api/behaviour.R:524 validates the manifest root and line 535 retains only named dataset fields. The scalar-root and injected openedBy reproductions now pass. A 256-byte upload name still saved successfully and failed cold reopen at line 529. Invalid canvas shapes also survive save and reopen."
+  },
+  {
+   "id": "P4ASTRA-9",
+   "status": "partly",
+   "evidence": "All seven SHA-256 pins at frontends/nexo-api/behaviour_reader.R:123 matched the golden workbook. The original external relationships, code name and unused shared string were refused. New synthetic copies carrying an XML attribute on a shared-string entry or an archive comment were accepted and retained."
+  },
+  {
+   "id": "P4ASTRA-10",
+   "status": "partly",
+   "evidence": "frontends/nexo-api/behaviour_reader.R:155 muffled the original namespace warning. A UTF-16 workbook document reached rawToChar at line 619, returned HTTP 500 and put encoded workbook XML in the captured Plumber log. The privacy requirement still fails."
+  },
+  {
+   "id": "P4ASTRA-11",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour.R:365 checks filename and opener, and frontends/nexo-api/datasets.R:554 supplies the authenticated staff opener. Different filenames returned different sessions. Independent same-name, same-byte opens by two opener identities also produced distinct sessions and distinct lazy workbook copies."
+  },
+  {
+   "id": "P4ASTRA-12",
+   "status": "partly",
+   "evidence": "The original failed store write and replay-with-different-settings cases passed at tests/dual-ui/test_api_behaviour_session.R:463. A failure in autosave retention at frontends/nexo-api/behaviour.R:487 still produced HTTP 500 after the record, live settings and SHA had changed. The revision stayed unchanged."
+  },
+  {
+   "id": "P4ASTRA-13",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour.R:447 writes the exact serialized bytes. The HTTP regression saved and cold-reopened a 2,097,152-byte canvas, verified the ZIP member size and refused 2,097,153 bytes. The optional Nexo member uses the same writer."
+  },
+  {
+   "id": "P4ASTRA-14",
+   "status": "closed",
+   "evidence": "frontends/nexo-collab/src/auth.mjs:122 tries the behaviour caller RPC after an empty lipid result. The project-creation test at frontends/nexo-collab/test/projects.test.mjs:186 reached unsupported through admission. Wrong caller, view or client did not grant access. Signing and pseudonym eligibility remain responsibilities of the P3 RPC, which was simulated."
+  },
+  {
+   "id": "P4ASTRA-15",
+   "status": "partly",
+   "evidence": "All 34 lipid endpoints returned the fixed 422 on a behaviour session. The card, design and violin reproductions left Team, RNG, cards, revision and dirty state untouched. The guard at frontends/nexo-api/session.R:364 precedes lipid engine work. Card creation and rendering still reset shared timing state before the guard at frontends/nexo-api/plumber.R:366 and 430."
+  },
+  {
+   "id": "P4ASTRA-16",
+   "status": "partly",
+   "evidence": "frontends/nexo-api/session.R:604 preserves two dirty or leased residents and returns capacity/503. The newly opened behaviour session survived the original soft-pressure case. Independently, after strict admission refused two dirty residents, the request-exit guard at line 811 closed the older dirty lipid session."
+  },
+  {
+   "id": "P4ASTRA-17",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/session.R:718 rechecks the source of a fresh client behaviour session. After simulated withdrawal and expiry of the cached allow, both an HTTP read and a checkpoint save returned 404. No checkpoint was written. The regression is at tests/dual-ui/test_api_behaviour_client.R:118."
+  },
+  {
+   "id": "P4ASTRA-18",
+   "status": "closed",
+   "evidence": "frontends/nexo-collab/src/engine.mjs:104 handles unsupported on both the initial open and the retry following checkpoint_source. The 409→422 sequence and timer-triggered refusal both retained unsupported and stopped renewals. A separate stale reason after successful recovery is reported below."
+  },
+  {
+   "id": "P4ASTRA-19",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour.R:569 validates the full checkpoint envelope before the collab kind refusal. The mixed-ZIP reproduction returned the fixed invalid-checkpoint response. A valid behaviour checkpoint reached kind_not_supported."
+  },
+  {
+   "id": "P4ASTRA-20",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour_reader.R:834 preserves transition counts as doubles. The original 2,147,483,648 count survived reading, and 4,294,967,296 survived response serialization. A separate loss of integer precision at larger counts is confirmed below."
+  },
+  {
+   "id": "P4ASTRA-21",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour.R:474 checks the canvas token before checkpoint creation. Missing and malformed tokens returned 400. Additional checks rejected a trailing newline, a 161-character token and a list-valued token."
+  },
+  {
+   "id": "P4SOL-1",
+   "status": "closed",
+   "evidence": "The single-quoted hidden sheet, prefixed merged range and worksheet code name were all refused in tests/dual-ui/test_api_behaviour_reader.R:244. frontends/nexo-api/behaviour_reader.R:647 checks worksheet markup and line 652 verifies the ordered visible sheet list."
+  },
+  {
+   "id": "P4SOL-2",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour_reader.R:616 requires both document-property parts and verifies their SHA-256 values. Removing either part or putting text in the core title's CDATA returned metadata. CDATA in a shared string was separately refused as package_part."
+  },
+  {
+   "id": "P4SOL-3",
+   "status": "partly",
+   "evidence": "The original row-before-column, local-before-cross-sheet and metadata-before-formula cases passed at tests/dual-ui/test_api_behaviour_reader.R:256. A future-format workbook returned dataset_format_unsupported alone, but a subsequent Provenance row gap changed the answer to provenance_keys because frontends/nexo-api/behaviour_reader.R:470 discarded earlier valid rows."
+  },
+  {
+   "id": "P4SOL-4",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour_reader.R:814 checks every exported condition of a draw with unknown or differing window settings. The original DR037 modification returned losses_identity instead of exposing an OK matrix."
+  },
+  {
+   "id": "P4SOL-5",
+   "status": "partly",
+   "evidence": "The original 32-bit transition, sample and group-total regressions passed at tests/dual-ui/test_api_behaviour_session.R:579. Larger permitted integers still lose data. An actual transitions response returned the same count for two distinct workbook integers, including one exactly representable in R."
+  },
+  {
+   "id": "P4SOL-6",
+   "status": "closed",
+   "evidence": "The original sparse-coordinate cases in tests/dual-ui/test_api_behaviour_reader.R:262 were refused without coordinate-sized allocations. frontends/nexo-api/behaviour_reader.R:474 allocates bounded chunk rows. A separate test found an invalid column can be silently reassigned."
+  },
+  {
+   "id": "P4SOL-7",
+   "status": "closed",
+   "evidence": "tests/dual-ui/test_api_behaviour_reader.R:279 accepted the original one-nothing-draw workbook with header-only measured sheets. Summary and quality handled zero exported samples."
+  },
+  {
+   "id": "P4SOL-8",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/behaviour.R:87 returns Healthy donor as referenceGroup, and line 96 returns positions and movies for each sample. The actual summary response matched the independent Python reference."
+  },
+  {
+   "id": "P4SOL-9",
+   "status": "closed",
+   "evidence": "frontends/nexo-api/storage.R:153 supplies the stored workspace and source before fetching the workbook. The client cold-reopen probe saw the client's workspace, and a reader row belonging to another client returned 409. A separate cross-workspace dirty-state mutation remains below."
+  },
+  {
+   "id": "P4SOL-10",
+   "status": "partly",
+   "evidence": "frontends/nexo-api/plumber.R:176 passes settings into the mutation boundary. Invalid requests, failed store writes and replays preserved the prior state in the original tests. A retention read failure at frontends/nexo-api/behaviour.R:488 still left committed live state behind an HTTP 500."
+  },
+  {
+   "id": "P4SOL-11",
+   "status": "partly",
+   "evidence": "frontends/nexo-api/behaviour.R:524 rejects scalar manifest roots and fractional manifest versions with a fixed 422. Canvas validation at line 416 still accepted numeric and array-valued versions, and line 420 accepted a JSON object for nodes. The object survived cold reopen."
+  },
+  {
+   "id": "P4SOL-12",
+   "status": "closed",
+   "evidence": "The route inventory and HTTP regression at tests/dual-ui/test_api_behaviour_session.R:123 covered all 34 lipid endpoints, including the formerly divergent quality, violin and card-schema routes. Every endpoint returned 422 before lipid engine access. The render fallback also guards its second session lookup at frontends/nexo-api/plumber.R:477."
+  },
+  {
+   "id": "P4SOL-13",
+   "status": "closed",
+   "evidence": "frontends/nexo-collab/src/auth.mjs:123 admitted an eligible behaviour project through its own simulated caller lookup. A matching lipid row made zero behaviour requests, a missing pre-P3 function denied admission, and a behaviour 500 produced admin_unavailable. The mixed project-list failure below affects discovery."
+  },
+  {
+   "id": "P4SOL-14",
+   "status": "closed",
+   "evidence": "frontends/nexo-collab/test/engine.test.mjs:359 and 374 reproduced the checkpoint retry and timer renewal paths. Both kept engineStatus=unsupported and made no further renewal requests while unsupported."
+  },
+  {
+   "id": "P4SOL-15",
+   "status": "closed",
+   "evidence": "tests/dual-ui/test_api_behaviour_session.R:182 sends requests through Plumber, and line 200 compares exact object keys. All 434 requests across eight behaviour routes matched the independent oracle. Eight relevant R suites ran serially in nexo-palette-rcheck:local and all 294 sidecar tests passed. All service tests used local fakes or isolated loopback. The worktree was clean at 2f4717c03 after review."
+  }
+ ],
+ "findings": [
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 361,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A valid workbook blocks unrelated sessions for minutes",
+   "evidence": "A 1,000-sample staff HTTP open took 162.45 s and delayed an unrelated GET /checkpoints by 160.49 s. First cells took 178.64 s and delayed another GET by 176.65 s. Even that read-only endpoint, at plumber.R:116, could not run. Open parses before checking reuse or capacity at behaviour.R:365 and 372. An authorized client opening its released dataset enters the same synchronous reader at datasets.R:597. An ordinary valid workbook sufficed."
+  },
+  {
+   "file": "frontends/nexo-api/session.R",
+   "line": 811,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The memory guard can discard unsaved lipid work after a capacity refusal",
+   "evidence": "With two dirty residents, strict admission raised api_capacity and preserved both. Running the same request-exit guard used at plumber.R:62 with a simulated 2,500 MiB RSS closed and removed the older dirty lipid session. The guard excludes leases and newly created sessions but does not check dirty. The ordinary lipid open at datasets.R:225 also uses non-strict admission."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 619,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Workbook XML reaches the Plumber log through an unhandled error",
+   "evidence": "An otherwise equivalent UTF-16 workbook document passed the XML parse and failed in rawToChar. The simulated Admin open returned HTTP 500. Captured Plumber output contained 1,039 bytes including the encoded XML. Separately, a namespace-prefixed shared-string document raised an untyped subscript error at line 206. Neither case emitted an R warning for the warning handler to muffle."
+  },
+  {
+   "file": "frontends/nexo-api/dataset_upload.R",
+   "line": 151,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "External JSON still reaches a parser that can open files or URLs",
+   "evidence": "POST /datasets/upload passes the caller's multipart choices to jsonlite::fromJSON. Staff and members with preparation rights can reach it. The installed jsonlite 2.0.0 supports file and URL interpretation for this call. Other remaining inbound uses include imported checkpoint members at nexo_store.R:46 and cohort.R:68, and decoded service-token fields at service.R:16 before signature verification. The safe text parser exists at json_text.R:15."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 487,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Autosave can commit successfully and report HTTP 500 with the old revision",
+   "evidence": "I made the retention listing fail after a successful write to the temporary file store. The actual checkpoint endpoint returned 500. The autosave row existed, the live settings and SHA had changed, dirty was false, the revision had not advanced, and the request intent had no cached receipt. Lines 482–489 install the candidate before fallible retention work finishes."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 215,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Hidden metadata survives validation in the retained workbook",
+   "evidence": "A golden workbook with an additional xml:lang attribute on a shared-string entry was accepted. A separate copy with a ZIP archive comment was also accepted. The shared-string check inspects child structure and text-element attributes but skips attributes on the entry itself. behaviour.R:375 stores the original archive bytes, including those annotations."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 185,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The ZIP byte-count check accepts truncated data and a bad CRC",
+   "evidence": "Ordinary ZIP64, data descriptors and their combination all opened. In an inert eight-byte member test, conflicting sizes without a descriptor were rejected. With a descriptor, a central size of seven returned seven bytes and passed. A wrong central CRC also passed. The reader compares the bytes exposed by unz() with the same directory's length. Worksheet streaming uses the analogous comparison at line 337."
+  },
+  {
+   "file": "frontends/nexo-collab/src/projects.mjs",
+   "line": 149,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "One failed behaviour authorization lookup hides available lipid projects",
+   "evidence": "With a released lipid project and another source the member could no longer open, a simulated behaviour RPC 500 made GET /collab/projects return 503 admin_unavailable. A direct GET of the released lipid project returned 200. The list propagates the first visibility-check exception to line 232 and discards the successfully authorized rows. No unauthorized admission was observed."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 586,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A checkpoint can mislabel the verified Admin dataset",
+   "evidence": "The cold-open probe supplied the correct stored source UUID, workspace and workbook SHA. The fake Admin returned STD001 v1, while the manifest named STD002 v17. The session returned STD002 v17. Line 554 fetches the authoritative row but retains only the file, and line 586 reinstalls the manifest labels."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 869,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A package refusal can send a behaviour upload into the lipid reader",
+   "evidence": "Lowering the shared-string cap for the golden fixture produced dataset_invalid/size on direct read. The probe returned false, and multipart open returned the lipid Abundance-sheet error without a check field. datasets.R:615 performs that fallback. The probe also lists the entire central directory without the reader's 80 MiB precheck and can scan a first-sheet relationship target before its relationship part is pinned at behaviour_reader.R:614."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 470,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A later Provenance gap overrides the required format decision",
+   "evidence": "A workbook declaring format 2 in the correct third row returned dataset_format_unsupported. Removing the following row changed the result to dataset_invalid/provenance_keys. The chunk consumer discarded the valid format rows together with the later gap. docs/integration/behaviour-dataset.md:365 gives the format probe precedence."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 402,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "An invalid Excel column is silently reassigned",
+   "evidence": "I moved a transition count from D2 to XFE2, beyond Excel's last column XFD. The full workbook was accepted and its transition matrices were identical to the original. The lookup at line 400 returns NA for XFE, and line 406 treats it as an omitted coordinate and substitutes the next column."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 420,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The saved canvas can have types the frontend cannot consume",
+   "evidence": "A canvas with nodes as a JSON object saved and cold-reopened with that object intact. The frontend expects an array and calls nodes.map at frontends/nexo/src/canvas.ts:77. The validator also accepted numeric 1 and the array [\"1\"] as the canvas version, and retained both types unchanged."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 373,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "An accepted upload name can make its saved checkpoint unreadable",
+   "evidence": "A 256-byte filename opened and saved successfully. After closing the live session, reopening the stored checkpoint returned api_unprocessable. datasets.R:565 takes the basename, while the 255-byte validation at behaviour.R:529 runs only when reading the saved manifest."
+  },
+  {
+   "file": "frontends/nexo-api/storage.R",
+   "line": 150,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Reopening one workspace's checkpoint marks another workspace's session dirty",
+   "evidence": "Two temporary workspaces held identical checkpoint bytes for the same authorized source. Opening the second created a separate session and changed the first session's dirty flag from false to true without an edit. This loop runs before the workspace-aware behaviour reopen at line 153. The false dirty flag changes subsequent reuse and capacity decisions."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 554,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "A staff checkpoint loses its withdrawn source on cold reopen",
+   "evidence": "A staff caller reopening an existing checkpoint against a synthetic withdrawn row received 409. The workbook lookup received reopen=false and no actor. datasets.R:384 therefore selected the ordinary reader. The staff-actor reopen RPC is specifically authorized for withdrawn versions at docs/integration/behaviour-admin.md:270. A warm matching session returns before that lookup at behaviour.R:580."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 421,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Distinct valid transition counts become the same number on the wire",
+   "evidence": "A synthetic workbook contained 9007199254740991 and 9007199254740993 in adjacent transition cells. Both the workbook open and transitions request returned 200. The matrix had status ok and returned 9007199254740990 for both counts. The first integer was exact in R before serialization. The second had already rounded during numeric parsing. Section 3.5 specifies no upper bound."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 685,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The opt-in R dataset list still fails as a whole",
+   "evidence": "With behaviour lookups enabled, a valid lipid list and an oversized behaviour list returned 503. tests/dual-ui/test_api_dataset_kind.R:249 explicitly expects this result. P0-ANSWERS.md:270 assigns partial-list handling to P3. The healthy lipid path did pass a byte comparison between pre-P4 9e88bbe53 and reviewed 2f4717c03 with fixed session identity. The 2,001-byte choices response and 1,155-byte open response matched exactly, as did prepared data, reopened data, receipt and checkpoint member names."
+  },
+  {
+   "file": "frontends/nexo-collab/src/auth.mjs",
+   "line": 143,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Every behaviour RPC 404 is cached as a definitive denial",
+   "evidence": "A fake RPC returning an empty 404 with no PGRST202 code produced two false authorization answers from one RPC call. Line 124 caches the denial for up to 60 seconds. A gateway or routing 404 therefore receives the same treatment as the known pre-P3 missing function. On revalidation, expiry.mjs:23 closes a denied connection and suspends one classified as Admin unavailable."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 391,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Closing a session leaves its private workbook copy until garbage collection",
+   "evidence": "Two sessions and a cold reopen each obtained distinct files under the R process's mode-0700 temp directory. The files were mode 0644, accessible to the service account and root. Closing one session left its file present while an R reference survived. Dropping that reference and running GC removed only that file. behaviour_reader.R:851 registers the finalizer, and line 879 rechecks the digest before an uncached load. No cross-session alias was observed."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour_reader.R",
+   "line": 474,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The reader still allocates dense character matrices per chunk",
+   "evidence": "The measured maximum-size workbook met G3's RSS budget. The implementation still allocates a full-width character matrix alongside the numeric matrix for each chunk, including numeric columns. P0-ANSWERS.md:287 calls for typed column vectors. The 4 MiB boundary itself worked correctly in a fixture with a split cell and split numeric entity. Its complete lazy Cells table equaled the golden table."
+  },
+  {
+   "file": "frontends/nexo-api/plumber.R",
+   "line": 366,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Two lipid routes change process-wide timing state before the kind guard",
+   "evidence": "Card creation resets timing at line 366 before the guard at line 371. Rendering resets it at line 430 before the guard at line 433. The 34 endpoint probes establish that behaviour sessions do not reach the lipid engine. They do not establish the stricter claim that the guard is the first call or that all shared state is untouched."
+  },
+  {
+   "file": "frontends/nexo-collab/src/engine.mjs",
+   "line": 154,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Successful engine recovery retains the unsupported reason",
+   "evidence": "After an unsupported timer renewal, disconnect and successful reconnect, the local fake produced engineStatus=ready together with engineReason=kind_not_supported. Line 107 sets the reason, and the successful write at line 154 leaves it in the shared document."
+  },
+  {
+   "file": "tests/dual-ui/test_api_behaviour_reader.R",
+   "line": 24,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The golden reader test's full Cells row-count assertion is vacuous",
+   "evidence": "The test calls nrow(d$cells) and nrow(d$background), but the reader now returns those sheets through d$lazy at behaviour_reader.R:853. The comparisons yield logical(0), which passes stopifnot. The later check at test_api_behaviour_reader.R:304 verifies one sample and the background, while the earlier assertion reports having verified all 5,856 cells."
+  }
+ ]
+}

@@ -22,6 +22,19 @@ the workbook are never copied into tables; the workbook the two people signed is
    `dataset.version`); Nexo opens the session in the canvas exactly as it opens a checkpoint session, with
    the title `ORD041 · v1`. The person can save a normal checkpoint.
 
+Dataset kind (decision G1, `docs/integration/nexo-behaviour/P0-ANSWERS.md`): the Nexo API derives `datasetKind` from
+which Admin lookup answered, never from a field of the row. A row from one of the four lipid lookups
+(`nexo_dataset`, `nexo_dataset_for_caller`, `nexo_datasets_for_caller`, `nexo_dataset_reopen`) is `lipidomics` and
+takes the flow above unchanged: the same requests to the Admin and the same Admin answers, under the same 64 KiB cap.
+Behaviour datasets get their own lookups in phase P3; a row from one of them answers 422
+`{"error": "unprocessable", "reason": "kind_not_supported", "message": "..."}` in step 2, after the client-workspace
+check and before the workbook is downloaded; Nexo shows a plain sentence on the open screen and opens nothing.
+`GET /api/v1/datasets` asks each registered kind's list lookup in turn (today only `nexo_datasets_for_caller`), each
+answer under its own 64 KiB cap, merges the rows and adds the kind of the list that answered as `"datasetKind"` to each
+row of the API's own answer (`lipidomics` for every row today). Nexo reads any value it does not know as `other`, in the
+list and in an opened session alike. The API's session field `kind` (legacy or collab) is a different thing and is never used for
+the dataset's kind.
+
 ## Contract
 
 ### Database (Admin task, migration `db/admin/migrations/0009_nexo_reader.sql`)

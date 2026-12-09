@@ -1,0 +1,237 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 295,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A token identifies a visit, but does not establish membership in the selected study",
+   "evidence": "Patients belong to clients. One visit can supply orders in several studies, and an unsplit tube can belong to no study. The Admin overview follows both visit.order_id and sample.visit_id, then adds some unassigned tubes for display. P3 needs an explicit study inclusion rule and one row per distinct eligible visit and bridge condition. Otherwise it can include another study’s draw or multiply counts by the number of derived samples. The patient must come from visit.patient_id and the client’s pseudonym allocation, and the day from visit.day. See db/admin/migrations/0047_client_patients.sql:2–16, frontends/admin/src/lib/data/studies.ts:286–315 and frontends/admin/src/lib/study-view.ts:130–140."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 63,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The existing release functions cannot enforce the behaviour signature",
+   "evidence": "The study publisher accepts a lab writer, inserts a released row and records pseudonymised=true. The client lookup then permits that version without testing a signature. The existing signature FK targets admin.dataset, and sign_dataset requires a built order dataset with analysis and companion files. P3 needs an auditable signature by an eligible signer bound to the frozen study version and SHA, with client visibility taking effect atomically. Changing the shared order-signature minimum would affect lipids. See db/admin/migrations/0058_client_pseudonym.sql:413,454–463,503–508, db/admin/migrations/0001_tables.sql:300–312, db/admin/migrations/0059_client_publication_checks.sql:64–89 and db/admin/migrations/0005_wave2.sql:38."
+  },
+  {
+   "file": "db/admin/migrations/0058_client_pseudonym.sql",
+   "line": 454,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A workbook privacy attestation does not identify which publisher may consume it",
+   "evidence": "The attestation matches study, version, SHA and checked_for. It carries no dataset kind, and the lipid publisher does not inspect workbook contents. Reusing it unchanged makes a behaviour attestation eligible evidence for the unsigned lipid publisher when its other source checks pass. It also assumes the publisher is the person for whom the build was checked. Bind the attestation to kind and distinguish builder from signer. Recheck the pseudonyms on the bytes approved for release if signing is deferred. The existing collision check runs at attestation time. See db/admin/migrations/0058_client_pseudonym.sql:219–232,429–463 and db/admin/migrations/0059_client_publication_checks.sql:378–407."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 256,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Behaviour publication changes lipid version history under the current study keys",
+   "evidence": "The workbook counts versions of a study’s behaviour dataset. SQL enforces UNIQUE(study_id, version), requires nonempty order sources, and calculates both the next version and previous release across the whole study. A behaviour release would consume a lipid version and could become the prior release used for the lipid source comparison. Independent numbering also makes the current download lookup by study and version ambiguous. Define kind-aware uniqueness, source constraints, history, frozen fields and lookup. See db/admin/migrations/0048_study_dataset.sql:35–58, db/admin/migrations/0058_client_pseudonym.sql:417–438 and frontends/admin/src/lib/data/study-datasets.ts:301–306."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 265,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A rolled-back sequence and a repeated timestamp can authenticate a mixed pair",
+   "evidence": "Both renames precede the database commit. After a crash following both renames, the files can contain sequence N while the database resumes at N−1. The next writer can reuse N, and nothing guarantees that its wall-clock written_at differs. With the same atlas_version, R5 can accept counts from one publication and cells from the other. Bind the status file to the exact export bytes or to a generation identifier unique across failed attempts. Test the crash with a repeated clock value. See lines 255–268, 302–306 and 425–427."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 302,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Freshly written files can contain credits from an obsolete Admin registry",
+   "evidence": "R5 checks written_at and agreement between files. The existing status contract separately records registry_read_at and registry_revision. A correction to received_on preserves token and issue but can invalidate the recording-day credit. Republishing from the old registry gives both files fresh, matching metadata. Define which Admin snapshot a build may use and how P3 detects stale registry input before release. Preserve the existing rejection of invalid or future timestamps. See lines 45–49, docs/integration/admin-atlas-bridge.md:45–49,64–82 and frontends/admin/src/lib/atlas-status.ts:43–51,70–76."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 310,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Visit eligibility can change between workbook build and signature",
+   "evidence": "R7 states the outcome for a new version, but gives no point at which eligibility is rechecked. The registry’s expected state uses requested_for and patient/client archive status. It does not test visit.archived_at. Admin also has a separate lab-only exclusion, including a withdrawn reason, which deliberately leaves the token and registry revision intact. Specify how P3 treats each state and how publication detects a withdrawal or exclusion after the initial read. See db/admin/migrations/0064_legacy_donor_atlas_label.sql:187–198 and db/admin/migrations/0055_tube_exclusion_lipidomics.sql:4–15,73–85."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 314,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The released version cannot identify which visit’s diagnosis changed",
+   "evidence": "R8 promises a count of changed visits. Workbook IDs are local and renumbered, several draws can have an empty day, and successive bridge publications replace the source files. The study row retains order dataset IDs. None of these records maps a released draw back to its issuance. Persist a lab-only mapping from the version’s draw to visit and issue, with the frozen condition, group and count values or digests needed for comparison. Keep that mapping outside the workbook. See docs/integration/behaviour-dataset.md:72–76,232–234 and db/admin/migrations/0048_study_dataset.sql:30–41."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 278,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The partial-write rules require incompatible status files",
+   "evidence": "Line 154 requires empty tube_behaviour whenever failure is set. Line 278 requires populated counts with export_write_failed. Steps 4–5 close the status temporary before attempting the export rename, so a rename failure arrives after its failure field was written. Conversely, if the status temporary fails before either rename, both old files still match and R5 can accept them until expiry. Line 279 promises a blocked build. Specify the observable result at each failure point, including what the Admin can tell from an intact older pair. See lines 152–155,259–263,275–279 and 298–306."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 113,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A partial draw can look like a legitimate single-condition draw",
+   "evidence": "UNIQUE(token, condition) allows different issues on different conditions of one token. R2 correctly discards a mismatching issue, but the remaining condition can still pass. Similarly, rows_omitted is export-wide, so P3 cannot tell whether an omitted treatment belonged to this study. R5 checks metadata without specifying what to do about these partial draws. Validate one issuance per token against tube_status and all child keys, and provide a study-scoped way to distinguish omitted data from an unrecorded condition. Missing transition rows must remain distinguishable from 25 measured zeros. See lines 101–114,147,212–221,295–306 and 349–352."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 45,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Run eligibility can pool different assays or different Atlas samples",
+   "evidence": "The Admin supports Behaviour and Phago for a tube. The counted-run predicate checks credit, status and atlas version, then pools by token and condition. It supplies no assay discriminator. The cross-check also classifies a token spanning two Atlas samples separately from mismatch, so the test can pass even when every checked token spans samples. P3 receives neither assay nor sample identity and cannot undo that pooling. Define eligible assays and the export disposition of conflicting sample links. See docs/integration/admin-atlas-bridge.md:85–92 and bridge draft lines 45–71,344–347,459–472."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 349,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Legal non-control conditions have no lossless workbook mapping",
+   "evidence": "The bridge preserves case and allows 40 characters including spaces, underscores, dots and hyphens. The workbook permits 30 ASCII letters, digits and plus signs. A treatment named Drug-A crosses P2 but fails P3. Stripping punctuation could merge separate treatments. Admin’s visit_condition records the first reception’s declared conditions, which can also differ from the conditions actually observed. Specify one observed-condition grammar and an explicit disposition for incompatible labels. See bridge draft lines 60–66, docs/integration/behaviour-dataset.md:77 and db/admin/migrations/0065_visit_conditions.sql:15–22,58–62."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 97,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The bridge counts recording positions while the workbook reports physical wells",
+   "evidence": "The DDL defines wells as counted runs, one per ND2 position. The example explicitly reports two positions as two wells. The workbook describes distinct wells pooled into a sample. Two positions from one well satisfy the bridge rule, and no exported well identifier lets Admin recover the physical count. Label the value as positions or supply a distinct-well count with a defined identity. See bridge draft lines 96–104,402–403 and docs/integration/behaviour-dataset.md:78."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 173,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "P3 has no source for the transition settings it must publish",
+   "evidence": "The binding answer requires window size and smoothing in Provenance. Neither metadata table exports them, and the transition table carries counts only. Admin cannot recover the settings from a 5×5 matrix. Specify the settings that produced the counted windows, the handling of incompatible settings within an export, and the workbook representation of smoothing because XLSX booleans are forbidden. See docs/integration/nexo-behaviour/P0-ANSWERS.md:30, bridge draft lines 143–149,173–189 and docs/integration/behaviour-dataset.md:39–43."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 232,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Draw numbering is circular for two undated visits",
+   "evidence": "Draws are sorted by draw_id and assigned draw_id in that same order. Admin permits multiple undated visits for one patient on different reception dates. Different database row orders can therefore change every affected DR and S identifier and the SHA. The generator also uses English localeCompare for patient and condition, whereas the contract specifies numeric patient and code-point condition order. PX-100 exposes the difference. Define a private immutable visit tie-breaker before numbering and use the same comparator in P3 and the fixture. See db/admin/migrations/0051_atlas_bridge.sql:75 and tests/fixtures/behaviour-dataset-v1/generate.mjs:114–117."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 135,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The two cell-order rules can select different tracks at the cap",
+   "evidence": "The workbook specifies run then cell ID. The bridge orders by tracks.id and exports only the selected rows with zero-based seq. Interleaved track IDs produce different selections, and P3 cannot reconstruct discarded tracks. Specify one pre-sampling order, map cell_seq to seq + 1, and define the input order for the background sample as well. The agreed precision also needs a tie rule for identical exports across runtimes, for example for a coordinate of 0.0625 rounded to three decimals. See bridge draft lines 223–232 and docs/integration/nexo-behaviour/P0-ANSWERS.md:23–26,55–57."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 265,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The first-day rule has no result for some healthy donors",
+   "evidence": "Admin distinguishes a donor whose visit has no study day from a patient whose day is pending. The clinical sync deliberately skips donor visit days. The fixture gives every healthy donor D0. For a donor with two undated draws containing the condition, P4 could omit the donor, invent D0, or choose either draw. The same-draw pairing rule also needs a selection rule when a patient has several complete pairs. Define these cases before calculating subject counts or medians. See frontends/admin/src/lib/study-view.ts:97–102, db/admin/migrations/0062_pulled_version_files.sql:93–107 and tests/fixtures/behaviour-dataset-v1/README.md:37–40."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 267,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "P4 can return different numerical results from the same valid workbook",
+   "evidence": "The workbook stores transition counts and asks for a median and range per matrix cell. The bridge defines row probabilities and a zero-denominator convention. Raw counts and per-patient probabilities give different group summaries. Likewise, change from D0 does not specify an absolute share difference, percentage-point difference or relative change, including when baseline share is zero. Specify the operation order, units, missing-baseline result and whether the three-subject minimum applies per group or to complete pairs. See docs/integration/behaviour-dataset.md:89,260–267 and bridge draft lines 212–219."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 129,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The minimum elapsed time can come from a later recording day",
+   "evidence": "Each local calendar day restarts the subject’s recording clock. The exporter then takes the minimum elapsed minutes across counted runs, and case 6 permits a hand-assigned recording on another day. A condition first recorded 35 minutes into day one and again at minute zero on day two exports zero. Specify which recording supplies the value for a multi-day condition. The subject clock also assumes subject_code identifies one person across the reference set, while Admin enforces code uniqueness per client. See lines 122–132,410–414 and db/admin/migrations/0047_client_patients.sql:78–80."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 57,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Bridge provenance needs canonical encodings and checked bounds",
+   "evidence": "The bridge supplies an integer atlas version and an ISO UTC instant. The workbook expects a text version and a whole-second timestamp. Its fixture version, synthetic-atlas-1, cannot originate from the bridge ID, and the existing Admin reader accepts fractional seconds. Specify decimal ID encoding and timestamp conversion while preserving the original pair key. The general checker also accepts any positive cap and low threshold. It could accept more than 400 cells per sample or apply a different low mark from the one claimed. See bridge draft lines 144–152,173–179, frontends/admin/tests/atlas-status.test.ts:37 and tests/fixtures/behaviour-dataset-v1/check.mjs:103–110,196–200."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 241,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Admin may publish a valid workbook larger than Nexo can download",
+   "evidence": "The workbook limit is 200,000,000 bytes. The Nexo Admin download enforces 90 MiB both in the HTTP transport and when accepting the response. A workbook between those limits fails before P4 can validate it. Align the behaviour publication and download limits, with a behaviour-specific transport change if necessary to preserve the lipid limit. See tests/fixtures/behaviour-dataset-v1/check.mjs:43–44 and frontends/nexo-api/datasets.R:259–275,333–346."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 195,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Free-text conditions can carry identifiers through the stated privacy checks",
+   "evidence": "The shared checker discards numeric-only patient keys, although Admin retains legacy bare-number patient codes. A short numeric text condition can therefore equal a real code and pass both condition grammars. A date written as 01Jan2099 also passes the workbook date pattern. At the earlier boundary, the Atlas condition guard admits a filename or token as a label. P3 needs a validated condition vocabulary or equivalent field-specific checks. Copying the lipid builder’s study_samples would additionally serialize FullName and SampleCode. See frontends/admin/src/lib/identifier-check.ts:37–41,56–63, db/admin/migrations/0061_patient_rule_in_database.sql:18–25, tests/fixtures/behaviour-dataset-v1/check.mjs:46–52, bridge draft lines 349–352 and frontends/admin/src/lib/study-dataset-build.ts:222–225,255–257."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 203,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "The validator ignores workbook metadata that can contain codes, dates, filenames or tokens",
+   "evidence": "The checker reads worksheet names and cell.value. A comment on a valid numeric cell, a defined name, document properties or a hidden required sheet can survive those checks. The shared identifier scan also walks sheet names and cells. Validate the forbidden workbook structures before attesting the bytes. Keep rejected text out of client errors as well: the checker interpolates offending patient and condition values, and the lab’s collision message includes the original client terms. See docs/integration/behaviour-dataset.md:39–43,215, tests/fixtures/behaviour-dataset-v1/check.mjs:65–89,121–131, frontends/admin/src/lib/identifier-check.ts:126–150 and frontends/admin/src/lib/pseudonym.ts:89–95."
+  },
+  {
+   "file": "db/admin/migrations/0058_client_pseudonym.sql",
+   "line": 511,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "An eligible client has no documented route to discover or prepare the signed study dataset",
+   "evidence": "The single-dataset RPC includes study rows, but the listing reads only admin.dataset joined to orders. The Admin study panel is lab-only. Nexo also derives the client’s preparation permission for an opened dataset by finding its ID in that list, so even a direct study link leaves the flag false. Specify the client entry point and carry the effective per-client permission through it. See db/admin/migrations/0058_client_pseudonym.sql:493–525, frontends/admin/src/components/study-dataset-panel.tsx:9–12 and frontends/nexo/src/main.tsx:233–234,248–252."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/CONTEXT.md",
+   "line": 115,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "Nexo already uses session kind for collaboration authorization",
+   "evidence": "The R session binds kind to legacy or collab. Authentication and source-access checks branch on that value. Reusing it for behaviour or lipidomics can select the wrong authorization path. Carry dataset kind separately through open, preview, checkpoint and reopen. Preview independently invokes the lipid reader, and the reopen RPC already uses an internal kind meaning order or study for its audit event. See frontends/nexo-api/session.R:593–597,665–679, frontends/nexo-api/service.R:43–53, frontends/nexo-api/datasets.R:623–625 and db/admin/migrations/0060_nexo_staff_reopen.sql:31–49."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/generate.mjs",
+   "line": 194,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "Freezing the process-wide clock is unsafe for concurrent Admin builds",
+   "evidence": "atFixedTime assigns globalThis.Date across an awaited XLSX write. Two requests with different built_at values can stamp each other’s ZIP entries and restore the constructors out of order. Unrelated requests can observe the bridge time. Use per-write timestamps or an isolated writer. The fixture and Admin lockfiles already agree on ExcelJS 4.4.0 and JSZip 3.10.2. See docs/integration/behaviour-dataset.md:224–231, packages/admin-ingest/package-lock.json:1296,1480 and frontends/admin/package-lock.json:5326,6592."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.6-behaviour.md",
+   "line": 432,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The P2 privacy acceptance test rejects required legacy metadata",
+   "evidence": "Case 19 searches every text cell of both files for any date other than written_at. The existing status meta table also contains registry_read_at, and Admin uses it for its stale-registry notice. A valid publication with different read and write instants fails the proposed test. Scope the permitted timestamps to their exact legacy fields. See docs/integration/admin-atlas-bridge.md:74–83 and frontends/admin/src/lib/atlas-status.ts:70–76."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 215,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "Format dispatch and error precedence are unspecified",
+   "evidence": "A future workbook can have an unsupported dataset_format and different sheets. Checking the v1 layout first yields dataset_invalid with check=sheets. Reading the format first yields dataset_format_unsupported. Also, the existing R handler returns error and message for Admin fetch failures, while the workbook table labels 404 and 502 with reason. Specify the format probe, failure precedence and actual response fields before P4 clients depend on them. See lines 156–162,212–216,249–253 and frontends/nexo-api/datasets.R:546–552."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 231,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The fixture reproduces byte-for-byte, but the test starts after the disputed joins and ordering",
+   "evidence": "On the supplied checkout aac51e1d, Node v22.23.2 ran check.mjs with an existing ExcelJS 4.4.0 installation and exited 0. SHA-256 was 4180ed1b4359a15604b09ac4faa2e8fccc26dd0aeeaddd10f7a864063139eb99, matching tests/fixtures/behaviour-dataset-v1/README.md:13–16. Two independent in-memory serializations of the committed rows each reproduced all 4,188,013 bytes. The checker prints the digest without asserting it, and the test specified at docs/integration/behaviour-dataset.md:237 starts from workbook rows with IDs already assigned. A synthetic bridge pair plus an Admin visit/pseudonym snapshot is needed to verify the same SHA through P3’s actual build. The worktree remained clean. Atlas implementation citations were outside the review."
+  }
+ ]
+}

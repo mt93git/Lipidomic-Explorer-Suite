@@ -11,3 +11,7 @@ it('signed in: the bar names the person and offers Sign out', () => {
 it('no one known: no account', () => {
   expect(renderToStaticMarkup(<EntryBar step="data"/>)).not.toContain('account-menu');
 });
+it('a behaviour dataset’s Prepare and check name no Diagnostics step; every other screen keeps it', () => {
+  expect(renderToStaticMarkup(<EntryBar step="review"/>)).toContain('>Diagnostics<');
+  expect(renderToStaticMarkup(<EntryBar step="review" diagnostics={false}/>)).not.toContain('Diagnostics');
+});

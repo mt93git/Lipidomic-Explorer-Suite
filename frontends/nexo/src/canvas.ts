@@ -1,5 +1,5 @@
 import { sessionCatalog } from './api/followUp';
-import { chartKind } from './followUpCharts/model';
+import { isLocalChart } from './localCharts';
 import { onAnalysisChange } from './analysisGeneration';
 import { readFollowUp, validSelection, writeFollowUp, type CanvasFollowUp } from './followUpView/preference';
 import { followUpIndex } from './followUpView/model';
@@ -48,7 +48,8 @@ import { validate as validateTabs, setActive as setActiveTab, serialize as seria
 import { fitScale, revealCamera, revealAddedCamera, type Cam } from './canvas/reveal';
 import { focusCamera, FOCUS_BELOW } from './canvas/focus';
 import { titleEditCommand } from './canvas/titleEdit';
-import { boardCamera, overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
+import { behaviourCamera, boardCamera, overviewCamera, refitOnResize, ZOOM_MIN } from './canvas/overview';
+import { isBehaviourSession } from './behaviour/session';
 import { adminSignInUrl, adminUserId } from './api/adminToken';
 import { minimapVisible, remoteViewports, type RemoteViewport } from './canvas/minimap';
 import { dropWorldPoint, type DropPoint } from './canvas/drop';
@@ -303,7 +304,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       c.plotInput = heightInputFor(n);
       // Undo removes an appearance field the node never had (visualCommands): the card's copy drops it too.
       for (const k of ['color', 'visual'] as const) if (!(k in n)) delete (c.node as Partial<typeof c.node>)[k];
-      if (restored && chartKind(n.instance?.source)) {
+      if (restored && isLocalChart(n.instance?.source)) {
         Object.keys(c.inputs).forEach(key => delete c.inputs[key]); Object.assign(c.inputs,structuredClone(target)); c.reload();
       } else if (restored && quiet()) { Object.assign(c.inputs, structuredClone(target)); c.reload(); }
       else if (restored) restoreInputs(c, target as Record<string, unknown>);
@@ -385,7 +386,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
   function remove(ids: string[]) {
     if (!ids.some(id => store.get().nodes.some(n => n.id === id))) return;
     // Collab mode: the sidecar parks them and takes them out of the document (api.ts parkCards).
-    const local = ids.filter(id => chartKind(store.get().nodes.find(n=>n.id===id)?.instance?.source));
+    const local = ids.filter(id => isLocalChart(store.get().nodes.find(n=>n.id===id)?.instance?.source));
     const team = ids.filter(id => !local.includes(id));
     if (board && local.length) history.dispatch(removeNodes(local));
     if (parkCards(team)) { vp.focus({preventScroll:true}); return; }
@@ -399,7 +400,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     const copies: Node[] = [];
     for (const n of originals) {
       const copy = duplicateNode(n);
-      if (n.kind === 'plot' && !chartKind(n.instance?.source)) {
+      if (n.kind === 'plot' && !isLocalChart(n.instance?.source)) {
         const entry = catalog.find(e => e.id === copy.instance!.source || e.output === n.id.replace(/^.*-plot_/, 'plot_'));
         if (!entry) throw new Error('Unknown source');
         // Collab mode: the sidecar writes the placed copy into the document (api.ts createCard); this page adds no node.
@@ -423,7 +424,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     const pressed = copies.map((copy,i) => hasTeamInstance(copy) ? recordedActions(store.get().nexo.nodes[originals[i].id]?.actions) : []);
     await Promise.all(copies.map((copy,i) => pressed[i].length ? replayRecorded(copy.id, pressed[i], actions => replayActions(session.sessionId, copy.instance!.instanceId!, actions)) : undefined));
     // Collab mode: only the tab is this page's write (a new node and Nexo's member are the server's, admission.mjs).
-    if (board) history.dispatch(tabsCommand(tabs, copies.filter(copy => copy.kind !== 'plot' || chartKind(copy.instance?.source)).map(addNode)));
+    if (board) history.dispatch(tabsCommand(tabs, copies.filter(copy => copy.kind !== 'plot' || isLocalChart(copy.instance?.source)).map(addNode)));
     else history.dispatch(tabsCommand(tabs, copies.flatMap((copy,i)=>[addNode(copy),setNexoStyle(copy.id,pastedStyle??store.get().nexo.nodes[originals[i].id]?.style??{}),...(Object.keys(carried[i]).length||Object.keys(uploads[i]).length?[Object.keys(uploads[i]).length?carryUploads(copy.id,uploads[i],carried[i]):carryComputed(copy.id,carried[i])]:[]),...(pressed[i].length?[setNexoActions(copy.id,pressed[i])]:[])])));
     selected = new Set(cards.filter(c => copies.some(n => n.id === c.node.id))); draw();
     // Focus follows the new selection: a focused card stacks above a selected one (shell.css), so the original,
@@ -573,7 +574,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     if (!visible.length) return;
     const x = Math.min(...visible.map(c => c.node.x)), y = Math.min(...visible.map(c => c.node.y));
     const w = Math.max(...visible.map(c => c.node.x + c.node.width)) - x, h = Math.max(...visible.map(c => c.node.y + c.node.height)) - y;
-    const next = boardCamera({ width: vp.clientWidth, height: vp.clientHeight }, { x, y, width: w, height: h });
+    // A behaviour board on a phone opens on its first card at a readable zoom (G7.7); a lipid board keeps the board fit.
+    const view = { width: vp.clientWidth, height: vp.clientHeight }, bounds = { x, y, width: w, height: h };
+    const next = isBehaviourSession(session) ? behaviourCamera(view, bounds, matchMedia('(max-width: 600px)').matches, visible.map(c => c.node)) : boardCamera(view, bounds);
     camera.scale = next.scale; camera.x = next.x; camera.y = next.y; draw();
   }
   // Wave 2 library/canvas: fit only the selection into the unobscured viewport.
@@ -743,7 +746,7 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
       // The slot is taken at once by a placeholder (and brought into view), so the user sees where the plot
       // goes while the API creates it; queued additions do not pick the same slot.
       const slot = { ...(position ?? place([...cards.map(c => c.node), ...ghosts.map(g => g.rect)], wanted)), width, height };
-      if (chartKind(entry.id)) {
+      if (isLocalChart(entry.id)) {
         if (store.get().nodes.length >= 40) throw new Error(s.cardLimit);
         const id = instanceId + '-' + entry.output;
         const node: Node = {kind:'plot',id,label:start.label,...slot,visual:{},finished:null,instance:{instanceId,source:entry.id,inputs:{}}};
@@ -809,6 +812,12 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     }
   }
   search.oninput = renderLibrary;
+  // A behaviour card (behaviour/cards.ts) asks for the least height that leaves its plot room under its note rows.
+  root.addEventListener('nexo-card-min-height', event => {
+    const {id, height} = (event as CustomEvent<{id: string; height: number}>).detail, n = store.get().nodes.find(n => n.id === id);
+    if (!n || isReadOnly() || n.height >= height) return;
+    const key = `min-height:${id}:${++sequence}`; history.dispatch(resizeNode(id, n.width, height, key)); settleDrop([id], key);
+  });
   const loadCatalog = () => sessionCatalog(session).then(value => { catalog = value.outputs; renderLibrary(); }).finally(() => { catalogKnown = true; });
   const catalogReady = loadCatalog();
   onAnalysisChange(session.sessionId, () => { void loadCatalog().catch(error => { status.textContent = String(error); }); });
@@ -1118,9 +1127,9 @@ export function mountCanvas(root: HTMLElement, session: Session, host: { shellOw
     finishCard: id => {
       const c=cards.find(c=>c.node.id===id);if(!c)return;
       if(c.node.finished){handle.editFigure(id);return;}
-      void c.finish().then(finished=>{if(!store.get().nodes.some(n=>n.id===id))return;const sent=chartKind(c.node.instance?.source) ? null : figureIntent(id,finished);if(sent)return sent;history.dispatch(setFinished(id,finished));}).catch(error=>notify(error.message,true));
+      void c.finish().then(finished=>{if(!store.get().nodes.some(n=>n.id===id))return;const sent=isLocalChart(c.node.instance?.source) ? null : figureIntent(id,finished);if(sent)return sent;history.dispatch(setFinished(id,finished));}).catch(error=>notify(error.message,true));
     },
-    editFigure: id => {if((store.get().nodes.find(n=>n.id===id) as Node|undefined)?.kind!=='plot')return;const sent=chartKind(store.get().nodes.find(n=>n.id===id)?.instance?.source) ? null : figureIntent(id,null);if(sent)void sent.catch(error=>notify(error.message,true));else history.dispatch(setFinished(id,null));},
+    editFigure: id => {if((store.get().nodes.find(n=>n.id===id) as Node|undefined)?.kind!=='plot')return;const sent=isLocalChart(store.get().nodes.find(n=>n.id===id)?.instance?.source) ? null : figureIntent(id,null);if(sent)void sent.catch(error=>notify(error.message,true));else history.dispatch(setFinished(id,null));},
     currentNode: () => store.get().nodes.find(n => n.id === selection()[0]),
     updateCardInputs(nodeId, inputs) {
       const c = cards.find(c => c.node.id === nodeId);

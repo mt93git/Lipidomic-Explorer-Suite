@@ -1,0 +1,221 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 141,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "ASTRA-7. The signature can validate a different set of visits from the workbook",
+   "evidence": "The service attests the writer, study, version, SHA and pseudonyms at behaviour-admin.md:133. The publisher independently accepts the draw manifest, bridge metadata and eligibility digest from the lab caller at line 141. Signing checks the stored manifest at line 159. Two visits can share a patient pseudonym, and workbook draw IDs are local to the version (behaviour-dataset.md:95). A wrong visit mapping can therefore pass the SHA and eligibility checks while the visit actually represented in the workbook has been excluded. The service attestation must bind the frozen draw-to-visit mapping and its digest to the workbook SHA."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 159,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "ASTRA-3 and ASTRA-22. Deferred signing can release a workbook that now fails its privacy checks",
+   "evidence": "The build checks emitted conditions and pseudonyms against all patient codes and sample terms of the client (behaviour-dataset.md:251 and :259). Signing checks only the included visits’ patient codes and pseudonyms. A sample term registered after attestation can match an emitted pseudonym or condition while every field in the signing digest stays equal. Intake expressly permits such terms (0058_client_pseudonym.sql:209), and the existing collision query reads them client-wide (0059_client_publication_checks.sql:383). Client lookup then relies on released status alone (behaviour-admin.md:215). Signing needs the privacy check on the attested version’s actual values."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 164,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "ASTRA-6 and ASTRA-7. Equal eligibility digests do not establish registry freshness at signature",
+   "evidence": "The build compares revisions at behaviour-admin.md:186. Signing compares current field values at :159 and :200. Correcting an included visit’s received_on and then restoring it advances the registry twice under 0051_atlas_bridge.sql:537, but reproduces the original digest. The specified signer accepts a strictly newer registry even for the same included visit, contrary to P0-ANSWERS.md:75. Conversely, a date-independent global revision comparison can reject a newly eligible visit that behaviour-admin.md:166 says must pass. The documents give incompatible outcomes for these histories."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 83,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "ASTRA-10. A draw that loses every filmed condition disappears from the workbook",
+   "evidence": "Atlas assigns status 'nothing' both to a token with no eligible recording and to one whose filmed conditions all failed or had zero cells. Its loss rows and filmed count distinguish them (atlas-CONTRACT-1.7-behaviour.md:229). Workbook Samples can hold only exported conditions, and draws_withheld counts only whole-token refusals. Neither case gets a draw row or an entry in that counter. R13 requires the losses and filmed/exported counts to reach the workbook per draw (Atlas contract :563), while the fixed fifteen Provenance keys and six-sheet layout have no place for them (behaviour-dataset.md:41 and :64). P4 cannot recover that distinction."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 330,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "ASTRA-14. A valid transition matrix can carry the wrong window settings",
+   "evidence": "The export reports the active atlas settings. Eligible runs include NULL-version runs (:65), which may have been analysed with earlier settings (:355 and :762). Even one such run, or several all using the same older settings, passes the within-token mixed-settings rule. Two exported tokens can then have different effective settings but share one workbook-wide description. P3 cannot recover those settings from counts, yet behaviour-dataset.md:79 and :132 say the description identifies the settings used. The closed loss table at Atlas :156 and :208 also cannot store the already-required window_settings_differ reason."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/generate.mjs",
+   "line": 301,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "ASTRA-29. The fixture is deterministic, but its stated P3 inputs cannot produce its workbook",
+   "evidence": "bridge-input.json contains track behaviour strings at generate.mjs:159. The generator subsequently invents the selected cells’ coordinates and all 27 measures at :262 and :301. P3 must copy those values from the export (behaviour-dataset.md:162) and reproduce the fixture SHA from the JSON alone (:320). check.mjs:375 compares only selected behaviour labels before reporting every Cells value re-derived. On supplied commit f660002b, Node 22.23.2 with the pinned libraries ran both checks successfully. check.mjs reported 84 samples, 43 draws, 20 patients, 2,075 transition rows, 6,392 cells, 2,000 background cells, 15 ZIP entries, 45 of 49 visits included, 11 bridge rows left out and zero hits among 313 tested identifiers. Its final SHA was bde9c76d9d0d3978d25626fc7828d2bf001e4daa243376bba151f4e2768b4ba0. check-mutations.mjs ended with 'ok 12 mutations refused'. Two independent in-memory generator runs matched all 1,288,019 committed bytes. The worktree remained clean. The named remote branch tip and Atlas implementation citations could not be independently verified from this checkout."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 148,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Three legal Atlas values have no lossless workbook representation",
+   "evidence": "Atlas permits any min_cells ≥ 1 and any nonnegative conditions_filmed (atlas-CONTRACT-1.7-behaviour.md:167 and :178). Workbook v1 caps them at 400 and 99 respectively (behaviour-dataset.md:78 and :102). A threshold of 401 is meaningful because the low mark uses uncapped counts. Atlas also preserves NULL independently for each UMAP coordinate (:311 and :363), whereas the workbook requires both coordinates or neither. Copying a finite coordinate beside NULL fails check.mjs:269. Clamping a count or clearing a finite coordinate would change the source value that behaviour-dataset.md:316 requires P3 to copy."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 155,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "ASTRA-7. The signing lock does not serialize a concurrent exclusion",
+   "evidence": "Signing locks the behaviour version, reads current eligibility, then releases it at behaviour-admin.md:167. The existing exclusion writer locks the visit and appends an exclusion under that different lock (0055_tube_exclusion_lipidomics.sql:130 and :143). An exclusion can commit after the digest read and before release. The same-transaction signature and status update protects those two writes only. P3 needs a common locking or serialization rule for the eligibility read and release, with a concurrent exclusion test."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 113,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "The shared pseudonym allocator writes a protected table and needs inputs missing from the snapshot",
+   "evidence": "The cited LES migrations and library code are unchanged in the reviewed P0 tree. The design nevertheless includes admin.client_pseudonym among tables receiving no row (behaviour-admin.md:14 and :19), then calls the existing allocator for unnumbered patients. That allocator links or inserts rows and advances the shared number sequence (0059_client_publication_checks.sql:305 and :310). It also uses linked samples’ own term keys at :243. The lipid build supplies them at study-dataset-build.ts:211, but the proposed visit snapshot at behaviour-admin.md:94 omits them. A patient previously numbered under a sample term can consequently receive a second number. P3 can supply those keys and reuse the existing function unchanged."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 112,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "ASTRA-12 and ASTRA-22. The condition guards disagree and miss numeric identifiers inside composites",
+   "evidence": "Atlas checks a subject key against the whole condition and permits '+' composites (:102 and :657). A short numeric condition unrelated to a known code can pass Atlas but fails the workbook’s letter requirement (behaviour-dataset.md:101). Conversely, a composite containing a short, bare-number client identifier as one component has a letter and can pass both boundaries. The Admin helper deliberately discards numeric-only keys (identifier-check.ts:38). The generic workbook checker at check.mjs:68 also omits the compact tube-token check required by behaviour-dataset.md:254. These cases need field-specific guards without changing the lipid identifier helper."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 126,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "ASTRA-23. Client-readable text outside worksheet cells escapes the package privacy check",
+   "evidence": "The checker allows the standard XML parts at :105, examines selected worksheet constructs at :113, and checks three named application properties plus part titles at :126. Other text-bearing properties, such as Application, and worksheet print headers or footers are unexamined. They can retain identifying text in the downloadable workbook. The all-parts identifier scan at :388 runs only for the synthetic fixture. This leaves the claim that metadata is fixed before attestation at behaviour-dataset.md:248 unsupported for a general workbook."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 376,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "P4 must retain the originating Admin version on sessions and checkpoints to enforce client access",
+   "evidence": "The new checkpoint member is required to carry datasetKind, but the contract does not require the immutable Admin dataset UUID to survive each open, save and restore. Staff can open a built version in its client’s project workspace (behaviour-admin.md:215 and datasets.R:239). On a direct collaborative session read, session.R:676 checks client access only when the source ID is present. A behaviour session that loses the ID can therefore pass the workspace check for an unsigned source. Conversely, a saved checkpoint missing its outer source_dataset_id is refused to a legitimate client (storage.R:41 and :239). Both paths need the same version identity."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 168,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "Every conforming bridge publication ID fails the executable workbook check",
+   "evidence": "The validator applies a dashed UUID regex defined at check.mjs:53. The fixture generates that form at generate.mjs:63 and :203, and behaviour-dataset.md:74 documents it. The actual bridge CHECK accepts exactly 32 lowercase hex characters (atlas-CONTRACT-1.7-behaviour.md:165). The binding spelling is already explicit at P0-ANSWERS.md:169. A correct P2 publication fails P4’s reference checker, and the committed passing fixture cannot originate from P2."
+  },
+  {
+   "file": "docs/integration/admin-atlas-bridge.md",
+   "line": 169,
+   "class": "IMPLEMENTATION",
+   "severity": "alta",
+   "title": "The Admin reader can discard a valid partial draw by treating any loss as a whole-token refusal",
+   "evidence": "The Admin description assumes a per-token withheld reason and group_status column at :143. Atlas supplies behaviour_token.status and group_label, plus separate reason/count rows (atlas-CONTRACT-1.7-behaviour.md:172 and :205). An exported token may have a withheld condition and retain other rows (:230 and :234). Whole-draw refusal must follow token status. Mixed status comes from groups_mixed because two other reasons also yield Diagnosis pending (:130 and :152). The fixture supplies both missing fields directly and uses the unrecognised reason spans_samples (generate.mjs:129 and :172). For an invalid group, the contracts also disagree on whether to refuse the token or block the whole study (Atlas :554 and admin-atlas-bridge.md:172)."
+  },
+  {
+   "file": "docs/integration/admin-atlas-bridge.md",
+   "line": 149,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The documented metadata reader does not match the SQLite export",
+   "evidence": "Atlas exports window_frames, integer smoothing 0/1 and missing_measures as JSON text (atlas-CONTRACT-1.7-behaviour.md:289). The workbook uses transition_window_frames, on/off text and an ordered comma-separated string or empty cell (behaviour-dataset.md:79). The fixture starts with workbook-style names and smoothing values (generate.mjs:213). Admin also asks for atlas_version in every row at admin-atlas-bridge.md:158, while Atlas explicitly stores it once (:264). Its build checklist at behaviour-admin.md:184 omits the export application_id required by Atlas :540 and compares only the status registry revision despite the second copy at :565."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 252,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "ASTRA-19. The elapsed-time clock can include another client’s patient",
+   "evidence": "The clock groups all visible recordings by subject_code and lab day, including recordings outside the credited token (Atlas contract :253 and :258). Admin enforces code uniqueness only within a client (0047_client_patients.sql:80), and the registry sends no client identifier (admin-atlas-bridge.md:64 and :73). Two clients can use the same code on the same day. The earlier recording then changes the other patient’s workbook minutes, although behaviour-dataset.md:106 defines the origin as that subject’s first recording. P3 cannot detect this from the exported duration."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 442,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "ASTRA-9. A failure writing a behaviour-only status table can still stop legacy publication",
+   "evidence": "The writer renames the completed export at :439 before writing the new behaviour tables into the status temporary at :442. A constraint failure inserting a behaviour row is therefore a status-build failure under :466. The prior legacy status remains and the export has already changed, despite the guarantee at :472 that behaviour cannot stop the legacy status. P2 needs to validate those writes before the export rename or define a fallback for that exact failure."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 81,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "ASTRA-8. Renumbering alone marks unchanged draws as values_changed",
+   "evidence": "values_sha256 covers complete Samples, Behaviours and Transitions rows. Those rows contain sample_id, draw_id or draw_order, which P3 assigns by position (behaviour-dataset.md:311). Inserting an earlier draw can renumber all later rows while their measurements remain identical. The comparison at behaviour-admin.md:233 then reports spurious changes. The current-status notice at :239 also compares only group, although :236 treats a change of group_status as a group change. A pending draw can move from single to mixed without its label changing."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 125,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The study snapshot cannot distinguish an unknown token from a known off-study token",
+   "evidence": "Atlas R6 counts a token only if no Admin visit has it (atlas-CONTRACT-1.7-behaviour.md:546). The prescribed snapshot returns only included visits of the requested study (behaviour-admin.md:94). From that result and the bridge, a genuinely unknown token and a token belonging to another study look identical. The fixture prints one total for all 11 left-out bridge rows (check.mjs:386). The count needs a server-side existence check across Admin visits, while keeping off-study identifiers out of the result."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 335,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "ASTRA-29. The fixture starts after the study join and skips the build’s freshness gate",
+   "evidence": "Each fixture visit already has one relation string (generate.mjs:165). Filtering that string never exercises the direct-order and derived-sample joins, multiple paths to the same visit, or an archived-only path present in the actual study model (studies.ts:286 and :298). The synthetic publication is dated June 2099 with no snapshot clock (generate.mjs:204 and :210). The checker compares the two timestamps for equality at check.mjs:328. A real build applying behaviour-admin.md:181 must reject it today unless the test supplies an explicit as-of time."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 216,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "ASTRA-24. Listing and opening disagree on archived studies and on unsigned release dates",
+   "evidence": "Single-version lookup explicitly requires a live study at :215. The listing at :216 has no such predicate, so it can disclose a released entry that returns 404 when opened. The same row contract makes released_at null for a built version. The existing list type requires a string (frontends/nexo/src/api/datasetsList.ts:4), and StartScreen.tsx:57 and :107 format every row as released. Passing null to that formatter yields an epoch date instead of the required unsigned label."
+  },
+  {
+   "file": "frontends/nexo-api/datasets.R",
+   "line": 601,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Appending behaviour history can make the entire client dataset list unavailable",
+   "evidence": "behaviour-admin.md:216 appends every visible behaviour version after the lipid rows. The existing list makes one unpaginated POST and rejects the whole response above 64 KiB (datasets.R:259 and :597). Once the combined rows exceed the bound, even previously visible lipid entries disappear. A direct open also leaves membersPrepare false when the list fails (frontends/nexo/src/main.tsx:233). The transport needs pagination or an equivalently bounded lookup that preserves the permission result."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 373,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "ASTRA-25. P4 has no specified behaviour preview path",
+   "evidence": "The document covers kind propagation on session open, listing and checkpoint. The existing preview endpoint independently downloads the workbook, unconditionally calls the lipid reader, and requires lipid detection settings (frontends/nexo-api/datasets.R:623). Enabling behaviour session open alone leaves preview returning a lipid-format error for a valid behaviour dataset. P4 needs a defined behaviour preview response or a defined refusal before the lipid parser runs."
+  },
+  {
+   "file": "docs/integration/behaviour-dataset.md",
+   "line": 364,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "P4 cell-measure summaries have no rule for partially or entirely missing values",
+   "evidence": "Individual measures may be empty, and an undeclared measure is empty in every row (behaviour-dataset.md:82 and :149). The cell-measure plot requires median and range, but the definition at :349 covers only a set of numeric values. R’s default median propagates a missing value, while a reader that filters to finite values reports a number. The contract also gives no result for a behaviour with zero finite measurements. Both cases occur within the allowed workbook schema."
+  },
+  {
+   "file": "tests/fixtures/behaviour-dataset-v1/check.mjs",
+   "line": 169,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "ASTRA-28. The reference checker can throw before returning the prescribed validation error",
+   "evidence": "A timestamp with the required shape and an invalid month reaches toISOString() on an invalid Date. A numeric patient value is flagged at :194 but later reaches patient.slice() at :300. Both paths can throw an uncaught runtime error. The checker also accumulates up to 200 failures at :74, while behaviour-dataset.md:272 requires the first failure in a fixed order. check-mutations.mjs:73 accepts the expected code anywhere in the output, so its 12 passing cases do not establish error precedence."
+  },
+  {
+   "file": "docs/integration/nexo-behaviour/atlas-CONTRACT-1.7-behaviour.md",
+   "line": 729,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The P2 cross-check can fail on mathematically correct counts",
+   "evidence": "Check B requires exact equality between an integer count and share multiplied by n, and :739 requires zero unexplained mismatches. In the specified double-precision arithmetic, (7 / 25) * 25 evaluates to 7.000000000000001. Comparing the underlying integer tallies, or specifying the rounding used to recover a count, avoids classifying a correct export as a mismatch."
+  },
+  {
+   "file": "docs/integration/behaviour-admin.md",
+   "line": 256,
+   "class": "IMPLEMENTATION",
+   "severity": "baja",
+   "title": "The proposed regression test expects a dataset-kind column on two boolean functions",
+   "evidence": "The test asks for the results of all six Nexo functions plus 'lipidomics'. Only four return rows, as behaviour-admin.md:206 records. is_nexo_object and is_nexo_reopen_object return boolean (0048_study_dataset.sql:182 and 0060_nexo_staff_reopen.sql:54) and are consumed as predicates by Storage policies. Their regression tests must compare boolean decisions. Appending a result column would break the policies."
+  }
+ ]
+}

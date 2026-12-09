@@ -73,7 +73,7 @@ cat("PASS a member lists and resolves only checkpoints whose source passes (an u
 
 # A restore keeps the checkpoint's source on the session, so the next save records it again.
 opened <- list()
-api_session_for_checkpoint <- function(path, collab = NULL) {
+api_session_for_checkpoint <- function(path, collab = NULL, context = NULL) {
   s <- new.env(); s$workspace <- api_workspace(); api_session_bind(s, collab); opened[[length(opened) + 1L]] <<- path; s
 }
 api_session_bind <- function(s, collab = NULL) {

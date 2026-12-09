@@ -1,5 +1,7 @@
 import { chartKind } from '../../followUpCharts/model';
 import { FollowUpSection } from './FollowUpSection';
+import { BehaviourDataTab } from './BehaviourTabs';
+import { behaviourKind } from '../../behaviour/catalog';
 import { notifyFailure, ui } from '../model';
 import { strings as s, inspectorStrings as is } from '../strings';
 import { useEffect, useState } from 'react';
@@ -23,7 +25,8 @@ if (typeof window !== 'undefined') SCHEMA_STALE_EVENTS.forEach(name => window.ad
 // A card's inputs changed on the server (undo/redo, another person's change, a restore): no cached form keeps the old values.
 if (typeof window !== 'undefined') window.addEventListener('nexo-inputs-restored', () => cache.clear());
 export function DataTab({node,handle,onStatus}:{node:Node;handle:CanvasHandle;onStatus:(s:string)=>void}) {
-  const kind = chartKind(node.instance?.source);
+  const kind = chartKind(node.instance?.source), behaviour = behaviourKind(node.instance?.source);
+  if (behaviour) return <BehaviourDataTab node={node} handle={handle} kind={behaviour}/>;
   return kind ? <FollowUpSection node={node} handle={handle} kind={kind}/> : <ModuleDataTab node={node} handle={handle} onStatus={onStatus}/>;
 }
 function ModuleDataTab({node,handle,onStatus}:{node:Node;handle:CanvasHandle;onStatus:(s:string)=>void}) {

@@ -7,7 +7,7 @@ import { asleep, clamp, controlsOnScreen, dragger, firstSpot, fitPlace, keyStep,
 import { Art } from './Art';
 import { formatAnswer } from './markdown';
 import { autoTip, next, placeKey, readFlags, readTipped, startPhase, writeFlag, writeTipped, type Phase, type Screen } from './model';
-import { tips, welcome } from './tips';
+import { tipsFor, welcome } from './tips';
 import './companion.css';
 /** The neutrophil companion, docked in the top bar left of the account menu, with Team's floating behaviour
  *  (frontends/shared/companion/core.ts): a click, Enter/Space or a drag takes it out of the bar; out, it can be dragged
@@ -54,7 +54,9 @@ const dockFrames = (from: Box, to: Box): Keyframe[] => { const dx = from.x - to.
 const appearFrames: Keyframe[] = [{ opacity: 0, transform: 'translateY(40px) scale(.3)' }, { opacity: 1, transform: 'translateY(-6px) scale(1.06)', offset: .75 }, { opacity: 1, transform: 'none' }];
 const ours = (el: Element) => !!el.closest('[data-companion]');
 
-export function Companion({ screen }: { screen: Screen }) {
+/** `behaviour`: the screen shows a behaviour dataset, whose tips say nothing about lipids or tests (decision G7.3). */
+export function Companion({ screen, behaviour = false }: { screen: Screen; behaviour?: boolean }) {
+  const tips = tipsFor(behaviour);
   // The entry bar mounts it on the loading screen, before Admin says who is signed in: the flags are that person's once known.
   const known = adminAnswered(), user = adminUserId() ?? 'local';
   const [flags, setFlags] = useState(() => readFlags(storage(), user)), [flagsOf, setFlagsOf] = useState(user);

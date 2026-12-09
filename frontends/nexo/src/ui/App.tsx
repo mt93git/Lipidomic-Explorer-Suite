@@ -1,5 +1,5 @@
 import { packCharts } from '../followUpCharts/checkpoint';
-import { chartKind } from '../followUpCharts/model';
+import { isLocalChart } from '../localCharts';
 import { collab } from '../collab/mode';
 import { currentRole, subscribeRole } from '../collab/roles';
 import { AnalysisSettings } from './AnalysisSettings';
@@ -20,6 +20,7 @@ import { DatasetVersionNotice } from './entry/DatasetVersionNotice';
 import type { DatasetUpdate } from './datasetVersion';
 import { prepareDatasetUpdate } from './reopenDatasetVersion';
 import { reopenSession } from './sessionRecovery';
+import { copyCatalog } from './copyCatalog';
 import { checkpointLabel } from './topBarLabel';
 import { datasetSummary, datasetTitle } from './datasetPrepare';
 import { Inspector } from './Inspector/Inspector';
@@ -50,6 +51,10 @@ import { isReadOnly, readOnlyReason } from '../state/readonly';
 import { selectOnEnter, watchCanvasDom } from './canvasDom';
 import { strings as s, phrases as p } from './strings';
 import { openStarter, seedStarter, type StarterOpen } from './starterCanvas';
+import { behaviourBandSummary, isBehaviourSession } from '../behaviour/session';
+import { sessionSummary, UNSUPPORTED_MESSAGE, UNSUPPORTED_START, UNSUPPORTED_TITLE } from '../behaviour/shell';
+import { startHref } from './startHref';
+import './entry/BehaviourScreens.css';
 function ReadOnlyBanner() {
   // Journey review 9.2: compact on phones (CSS) and, once dismissed, gone for the rest of this browser session.
   const key = 'nexo-view-only-dismissed', [open, setOpen] = useState(() => { try { return sessionStorage.getItem(key) !== '1'; } catch { return true; } });
@@ -58,11 +63,17 @@ function ReadOnlyBanner() {
   return open && <div className="readonly-banner" role="note"><p>{readOnlyReason() === 'link' ? s.viewOnlyLink : s.viewOnlyDevice}</p><button aria-label={s.dismissViewOnly} data-tip={s.dismissViewOnly} onClick={dismiss}>{s.close}</button></div>;
 }
 // Centred hint over an empty tab; only the button takes pointer events, so drops still reach the canvas.
-function EmptyCanvas({ handle }: { handle: CanvasHandle | null }) {
+// A behaviour board (phase P5b) suggests one behaviour card of each level instead of Team's plots.
+const behaviourSuggestions = [
+  { source: 'nexo_behaviour-mix-sample', label: 'Mix by condition', icon: 'nx-scatter' },
+  { source: 'nexo_behaviour-group-dots', label: 'Share by group', icon: 'nx-violin' },
+  { source: 'nexo_behaviour-trajectories', label: 'Behaviour over visits', icon: 'nx-heatmap' }
+];
+function EmptyCanvas({ handle, behaviour = false }: { handle: CanvasHandle | null; behaviour?: boolean }) {
   const readOnly = isReadOnly();
   // Wave 2 library/canvas: suggestions use the same queued add and selection path as the library.
   const [pending, setPending] = useState(false);
-  const suggestions = [
+  const suggestions = behaviour ? behaviourSuggestions : [
     { source: 'results_dashboard-plot_pca', label: s.suggestPrincipal, icon: 'nx-scatter' },
     { source: 'results_dashboard-plot_violin', label: s.suggestDistributions, icon: 'nx-violin' },
     { source: 'results_dashboard-plot_heat', label: s.suggestHeatmap, icon: 'nx-heatmap' }
@@ -92,6 +103,11 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
   const host = useRef<HTMLDivElement>(null), mounted = useRef(false), [ready, setReady] = useState(false);
   useSyncExternalStore(subscribeRole, currentRole, currentRole);
   const state = useShell(), readOnly = isReadOnly();
+  // A behaviour session (phase P5b) never reaches Team: no Targeted lipids, analysis settings, session palette or
+  // Diagnostics; its status band reads cells, samples and subjects. A lipid session keeps every control.
+  const behaviour = isBehaviourSession(session), behaviourSummary = behaviour ? sessionSummary(session) : undefined;
+  // A shared project R refused (meta engineStatus 'unsupported'): a plain message instead of a canvas that cannot draw.
+  const [unsupported, setUnsupported] = useState(false);
   const cameras = useRef<Record<string, Camera>>({});
   const activeCameraTab = useRef('');
   const [analysisOpen,setAnalysisOpen]=useState(false);
@@ -115,7 +131,8 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
   async function saveSnapshot(source: Session, label: string, token = `checkpoint-${crypto.randomUUID()}`) {
     if (!handle?.snapshotState) throw Error(s.canvasNotReady);
     const snapshot = handle.snapshotState(), receipt = savedDataset(source.dataset);
-    const {state,nexo} = packCharts(snapshot, structuredClone(receipt ? { version: 1 as const, nodes: {}, ...session.nexo, dataset: receipt } : session.nexo ?? undefined));
+    // A checkpoint keeps the cards of its board's kind only (G7.5): never a lipid card on a behaviour board, nor the reverse.
+    const {state,nexo} = packCharts(snapshot, structuredClone(receipt ? { version: 1 as const, nodes: {}, ...session.nexo, dataset: receipt } : session.nexo ?? undefined), isBehaviourSession(source) ? 'behaviour' : 'lipidomics');
     const ack = await validateCanvas(source.sessionId, token, state);
     if (!ack.ok) throw Error(ack.message ?? s.validationFailed);
     return saveCheckpoint(source.sessionId, label, { token, state: ack.state }, nexo);
@@ -171,7 +188,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
   useEffect(() => {
     if (mounted.current) return;
     mounted.current = true;
-    const seeding = openStarter(session, starter, readOnly);
+    const seeding = openStarter(session, behaviour ? 'none' : starter, readOnly);
     store.set(v => ({ ...v, tabs: tabs.validate((session.canvas as Session['canvas'] & { tabs?: unknown }).tabs, session.canvas.nodes.map(n => n.id)) }));
     // Wave 1: the canvas opens with the plots in front, both panels closed; an empty canvas opens the library
     // (on a desktop that can edit), since adding a plot is the only thing to do there.
@@ -315,6 +332,14 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
   useEffect(()=>{
     if(!collaborating)return;
     let live=true,off:(()=>void)|undefined;
+    // Unsupported stays for this page (G7.5): the canvas leaves the page and the page leaves the shared document, so nothing
+    // behind the message can edit the board; the person opens the dataset again from Start or the Admin.
+    void import('../collab/session').then(({followEngineStatus})=>{if(live)off=followEngineStatus(status=>{if(status!=='unsupported')return;setUnsupported(true);void import('../collab/provider').then(({getProvider})=>getProvider()?.destroy());});});
+    return()=>{live=false;off?.();};
+  },[]);
+  useEffect(()=>{
+    if(!collaborating)return;
+    let live=true,off:(()=>void)|undefined;
     void import('../collab/versions').then(({subscribePill})=>{
       if(live)off=subscribePill(status=>{unsynced.current=status.unsynced;setCollabText(status.text);});
     });
@@ -347,7 +372,7 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
       const a=saver.current;a?.pause();notify(s.reconnecting);
       const nodes=tabsBridges.get(handle)!.document().nodes as import('../api').Node[];
       try{
-        const next=await reopenSession(lost,{checkpoint:new URL(location.href).searchParams.get('checkpoint'),dataset:(session as import('../api').DatasetSession).dataset,design:session.design,nodes,nexoInputs:id=>handle.nexoInputs(id),nexoActions:id=>handle.nexoActions?.(id)??[]});
+        const next=await reopenSession(lost,{checkpoint:new URL(location.href).searchParams.get('checkpoint'),dataset:(session as import('../api').DatasetSession).dataset,behaviour,design:session.design,nodes,nexoInputs:id=>handle.nexoInputs(id),nexoActions:id=>handle.nexoActions?.(id)??[]});
         if(!readOnly)a?.resume();notify(s.reconnected);
         // Redraw once the alias points at the reopened session (api.ts sets it when this resolves).
         setTimeout(()=>nodes.forEach(n=>handle.refreshCard(n.id)),0);
@@ -373,11 +398,11 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     if (!handle) return;
     const originals = handle.getSession().canvas.nodes.filter(n => ids.includes(n.id));
     if (handle.getSession().canvas.nodes.length + originals.length > 40) { notify(s.cardLimit, true); return; }
-    const catalog = (await getCatalog()).outputs;
+    const catalog = await copyCatalog(session, getCatalog);
     const copies = [];
     for (const node of originals) {
       const duplicate = duplicateNode(node);
-      if (node.kind === 'plot' && !chartKind(node.instance?.source)) {
+      if (node.kind === 'plot' && !isLocalChart(node.instance?.source)) {
         const entry = catalog.find(e => e.id === node.instance?.source || e.output === node.id.replace(/^.*-plot_/, 'plot_'));
         if (!entry) throw new Error(s.unknownSource);
         const result = await createCard(session.sessionId, entry.id, node.instance?.inputs ?? handle.nexoInputs(node.id) ?? session.inputs, duplicate.instance!.instanceId);
@@ -409,7 +434,8 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
     redraw={handle && !readOnly && !collaborating ? redrawDataset : undefined} dismiss={() => setDismissed(true)}/>
     : redrawnVersion !== undefined && <div className="board-notice" role="status">Plots redrawn with version {redrawnVersion}.</div>;
 
-  return <CanvasHandleContext.Provider value={handle}><TopBar nearLimit={nearLimit} projectName={projectName} onCheckpoints={()=>setCheckpointsOpen(true)} saveText={collaborating?(engineText||collabText):saveText} saveStatus={collaborating?collabDot(engineText,collabText):saveStatus} saveFailure={saveFailure} onRetrySave={()=>void saver.current?.flush()} onReopen={saveLost?()=>void reopenNow():undefined} view={view} onView={setView}/><div className={`shell ${state.ui.libraryOpen && !readOnly ? '' : 'library-closed'} ${state.ui.inspectorOpen || figureMode ? 'inspector-open' : ''}`}>
+  if (unsupported) return <main className="board-unsupported board-unsupported-page" role="alert"><section><h2>{UNSUPPORTED_TITLE}</h2><p>{UNSUPPORTED_MESSAGE}</p><p><a href={startHref()}>{UNSUPPORTED_START}</a></p></section></main>;
+  return <CanvasHandleContext.Provider value={handle}><TopBar nearLimit={nearLimit} projectName={projectName} onCheckpoints={()=>setCheckpointsOpen(true)} saveText={collaborating?(engineText||collabText):saveText} saveStatus={collaborating?collabDot(engineText,collabText):saveStatus} saveFailure={saveFailure} onRetrySave={()=>void saver.current?.flush()} onReopen={saveLost?()=>void reopenNow():undefined} view={view} onView={behaviour ? undefined : setView} behaviour={behaviour}/><div className={`shell ${state.ui.libraryOpen && !readOnly ? '' : 'library-closed'} ${state.ui.inspectorOpen || figureMode ? 'inspector-open' : ''}`}>
     <Rail/>{!readOnly && <Library/>}<main className="canvas-column" aria-label={s.canvasArea}><div className="canvas-header"><TabsBar editTabs={edit} activate={id => {
         if (!handle) return;
         const next = tabs.clone(store.get().tabs); if (!tabs.setActive(next, id)) return;
@@ -422,8 +448,8 @@ export function App({ session, title, notice, datasetUpdate, starter = 'none', f
         const result = tabs.deleteTab(next, id, target);
         if (result.ok) tabsBridges.get(handle)!.dispatch(tabsCommand(next, plan.removals.length ? [removeNodes(plan.removals)] : []));
       }}/>
-      {picker && <div role="dialog" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPicker(null); } }} aria-label={picker === 'move' ? s.moveToTab : s.copyToTab}><button onClick={() => setPicker(picker === 'move' ? 'copy' : 'move')}>{picker === 'move' ? s.copyToTabMenu : s.moveToTabMenu}</button><p className="picker-heading">{picker === 'move' ? s.moveToTab : s.copyToTab}</p>{state.tabs.tabs.filter(t => picker === 'copy' || t.id !== state.tabs.active).map(t => <button key={t.id} onClick={() => move(t.id)}>{t.id === state.tabs.active ? p.currentTab(t.name) : t.name}</button>)}<button onClick={() => setPicker(null)}>{s.cancel}</button></div>}<CohortEntry sessionId={session.sessionId} onChanged={()=>saver.current?.markDirty()}/><Toolbar onAnalysis={()=>setAnalysisOpen(true)} onSave={()=>setCheckpointsOpen(true)} onDownload={()=>void download()} onShortcuts={()=>setShortcutsOpen(true)} report={{projectName,datasetName:datasetTitle(session),samples:session.samples,lipids:session.lipids}}/></div><StatusBand figureMode={figureMode} summary={datasetSummary(session)} notice={versionNotice ? <>{notice}{versionNotice}</> : notice}/>{sessionLost && <div className="session-lost" role="alert">{s.sessionLost}<button type="button" onClick={()=>void reopenNow()}>{s.reopenSession}</button><button type="button" onClick={()=>location.reload()}>{s.reloadPage}</button></div>}{readOnly && <ReadOnlyBanner/>}<div className="canvas-body"><div id="canvas-host" role="tabpanel" aria-labelledby={state.tabs.active} ref={host}/>{ready && <ZoomPill/>}{ready && !figureMode && !(state.tabs.tabs.find(t => t.id === state.tabs.active)?.nodes.length) && <EmptyCanvas handle={handle}/>}</div>{!analysisOpen && <Toast/>}</main>
+      {picker && <div role="dialog" onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPicker(null); } }} aria-label={picker === 'move' ? s.moveToTab : s.copyToTab}><button onClick={() => setPicker(picker === 'move' ? 'copy' : 'move')}>{picker === 'move' ? s.copyToTabMenu : s.moveToTabMenu}</button><p className="picker-heading">{picker === 'move' ? s.moveToTab : s.copyToTab}</p>{state.tabs.tabs.filter(t => picker === 'copy' || t.id !== state.tabs.active).map(t => <button key={t.id} onClick={() => move(t.id)}>{t.id === state.tabs.active ? p.currentTab(t.name) : t.name}</button>)}<button onClick={() => setPicker(null)}>{s.cancel}</button></div>}{!behaviour && <CohortEntry sessionId={session.sessionId} onChanged={()=>saver.current?.markDirty()}/>}<Toolbar onAnalysis={behaviour ? undefined : ()=>setAnalysisOpen(true)} onSave={()=>setCheckpointsOpen(true)} onDownload={()=>void download()} onShortcuts={()=>setShortcutsOpen(true)} report={{projectName,datasetName:datasetTitle(session),samples:session.samples,lipids:session.lipids}}/></div><StatusBand figureMode={figureMode} behaviour={behaviour} summary={behaviourSummary ? behaviourBandSummary(behaviourSummary) : datasetSummary(session)} notice={versionNotice ? <>{notice}{versionNotice}</> : notice}/>{sessionLost && <div className="session-lost" role="alert">{s.sessionLost}<button type="button" onClick={()=>void reopenNow()}>{s.reopenSession}</button><button type="button" onClick={()=>location.reload()}>{s.reloadPage}</button></div>}{readOnly && <ReadOnlyBanner/>}<div className="canvas-body"><div id="canvas-host" role="tabpanel" aria-labelledby={state.tabs.active} ref={host}/>{ready && <ZoomPill/>}{ready && !figureMode && !(state.tabs.tabs.find(t => t.id === state.tabs.active)?.nodes.length) && <EmptyCanvas handle={handle} behaviour={behaviour}/>}</div>{!analysisOpen && <Toast/>}</main>
     <aside className="inspector-column"><PanelBoundary resetKey={figureMode}>{handle && (figureMode ? <FigurePage handle={handle}/> : <Inspector handle={handle}/>)}</PanelBoundary></aside>
-    {view==='diagnostics' && <PanelBoundary resetKey={view}><Suspense fallback={null}><DiagnosticsPage sessionId={session.sessionId}/></Suspense></PanelBoundary>}
-  </div>{analysisOpen && <AnalysisSettings session={session} onClose={()=>setAnalysisOpen(false)} onApplied={()=>saver.current?.markDirty()} onDesign={()=>setDesignOpen(true)}/>}{designOpen && <DesignDialog sessionId={session.sessionId} saved={handle?.savedDesign?.()} onClose={() => setDesignOpen(false)} onConfirmed={design => { session.design = design; tabsBridges.get(handle!)?.refresh(); }}/>}{shortcutsOpen && <ShortcutsDialog onClose={()=>setShortcutsOpen(false)}/>}{state.ui.paletteOpen && !readOnly && <SessionPalettePanel session={session} onClose={()=>ui({paletteOpen:false})} onApplied={()=>saver.current?.markDirty()}/>}{checkpointsOpen && <CheckpointsDialog onClose={()=>setCheckpointsOpen(false)} save={label=>saveNamed(label)}/>}</CanvasHandleContext.Provider>;
+    {view==='diagnostics' && !behaviour && <PanelBoundary resetKey={view}><Suspense fallback={null}><DiagnosticsPage sessionId={session.sessionId}/></Suspense></PanelBoundary>}
+  </div>{analysisOpen && <AnalysisSettings session={session} onClose={()=>setAnalysisOpen(false)} onApplied={()=>saver.current?.markDirty()} onDesign={()=>setDesignOpen(true)}/>}{designOpen && <DesignDialog sessionId={session.sessionId} saved={handle?.savedDesign?.()} onClose={() => setDesignOpen(false)} onConfirmed={design => { session.design = design; tabsBridges.get(handle!)?.refresh(); }}/>}{shortcutsOpen && <ShortcutsDialog onClose={()=>setShortcutsOpen(false)}/>}{state.ui.paletteOpen && !readOnly && !behaviour && <SessionPalettePanel session={session} onClose={()=>ui({paletteOpen:false})} onApplied={()=>saver.current?.markDirty()}/>}{checkpointsOpen && <CheckpointsDialog onClose={()=>setCheckpointsOpen(false)} save={label=>saveNamed(label)}/>}</CanvasHandleContext.Provider>;
 }

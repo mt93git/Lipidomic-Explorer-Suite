@@ -1,0 +1,125 @@
+{
+ "verdict": "cambios",
+ "findings": [
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 281,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "The reader accepts hidden sheets and forbidden worksheet XML",
+   "evidence": "The checks match literal XML spellings. Synthetic copies of the fixture were accepted with a single-quoted hidden sheet state, a namespace-prefixed merged range, and a sheetPr codeName containing arbitrary text. Behaviour workbook sections 2 and 17 require all three to be refused."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 291,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Document metadata can be omitted or carry arbitrary text",
+   "evidence": "The reader accepted a fixture copy with docProps/app.xml removed and another with synthetic text in a CDATA section inside dc:title. The regex checks only leaf text it happens to match. Section 2 fixes both property parts, including the sheet count, ordered titles, and empty core fields."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 419,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Reader errors violate the required precedence",
+   "evidence": "Section 7 orders local checks by sheet, row, and column, then runs cross-sheet checks. A fixture with invalid Samples.positions on row 2 and an invalid sample_id on row 3 returned sample_id at row 3. A fixture with inconsistent Draws losses and an invalid Background sequence returned losses_identity first because the join checks at line 444 run before Background validation. The formula scan at line 288 can also return cell_type before the package and metadata checks finish."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 455,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "A draw with unknown window settings can still return an OK matrix",
+   "evidence": "Changing synthetic draw DR037 from transitions_bad_state:1 to window_settings_unknown:1 passed validation and left its Control matrix marked ok. Section 3.5 requires every exported condition of that draw to have missing transitions when its window settings are unknown or differ. The reader checks only the aggregate number of missing samples."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 491,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Allowed integer counts can silently become missing values",
+   "evidence": "A fixture copy with transition count 2147483648 passed validation, then as.integer converted the count to NA in an ok matrix. Sections 3.3–3.5 give no 32-bit upper bound. The same narrowing affects sample counts, and group mix at line 667 narrows the total across subjects, so a valid total can become null."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 100,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Worksheet allocation occurs before row bounds are checked",
+   "evidence": "The parser sizes dense matrices from worksheet row attributes before checking even the Excel row limit at line 327. It can also expand the matrices from cell references at line 158. A malformed row reference can therefore cause allocation failure before the reader returns the contract's fixed size or layout error."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 416,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The reader uses an undocumented check for workbooks without exports",
+   "evidence": "A workbook with one nothing draw and header-only measured sheets returned dataset_invalid with check empty. Sections 3.2–3.3 allow draws with no Samples rows, section 9 sets only a maximum, and section 5 does not define empty. The fixture validator imposes the same extra requirement."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 615,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The summary omits the donor reference and sample recording counts",
+   "evidence": "The actual GET response omitted referenceGroup, which CONTEXT.md:152 fixes to Healthy donor for the donor comparison. The sample list at line 627 also drops positions and movies. No behaviour response exposes those counts for the one-draw view required by section 11."
+  },
+  {
+   "file": "frontends/nexo-api/storage.R",
+   "line": 149,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Client checkpoint authorization and workbook reopen use different scopes",
+   "evidence": "The checkpoint resolves in the client's workspace, but workbook lookup runs before that workspace is assigned to the session. In a cold reopen probe, the Admin lookup received nexo-pilot for a checkpoint resolved in a client workspace. Separately, the source authorization helper at datasets.R:474 still calls only the lipid RPC, so the reviewed HEAD hides behaviour checkpoints from members even with the behaviour lookup registry installed as in the tests."
+  },
+  {
+   "file": "frontends/nexo-api/plumber.R",
+   "line": 173,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Failed and replayed checkpoint saves change the live session",
+   "evidence": "Settings are assigned before save validation and intent deduplication. A Plumber request rejected with 400 changed settings while leaving the session clean and pointing to the old checkpoint SHA. Replaying a successful intent with different settings also mutated the session, and reopening the saved checkpoint returned the replayed settings instead of the saved settings."
+  },
+  {
+   "file": "frontends/nexo-api/behaviour.R",
+   "line": 1036,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "The checkpoint envelope mishandles malformed JSON shapes and versions",
+   "evidence": "A valid JSON scalar such as 42 raises an untyped simpleError because record$dataset is accessed before the object check. Both version fields accept 1.5 through as.integer coercion. The new upload and reopen paths rely on this validator to produce a fixed 422 for invalid envelopes."
+  },
+  {
+   "file": "frontends/nexo-api/plumber.R",
+   "line": 537,
+   "class": "BLOCKING",
+   "severity": "alta",
+   "title": "Several lipid routes bypass the behaviour-session refusal",
+   "evidence": "Against the same behaviour session, the actual Plumber router returned 422 for lipid quality, 500 for violin policy, and 404 for card schema. The violin handler dereferences an absent Team bus and the card handler reaches card lookup before a kind check. Guards in api_read, api_inputs, and api_flush alone cannot enforce the required 422."
+  },
+  {
+   "file": "frontends/nexo-collab/src/auth.mjs",
+   "line": 130,
+   "class": "BLOCKING",
+   "severity": "media",
+   "title": "Behaviour project admission stops before R can report unsupported",
+   "evidence": "Project creation at projects.mjs:112 requires an allow from the lipid-only caller lookup. A behaviour dataset available through its own Admin lookup gets dataset_not_found before reaching the new engine handling. P0-ANSWERS.md:267 assigns the behaviour lookup to P4. The new engine tests supply an always-allowed callback, bypassing admission."
+  },
+  {
+   "file": "frontends/nexo-collab/src/engine.mjs",
+   "line": 198,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "Some collaboration retries erase or bypass the unsupported status",
+   "evidence": "If the first kind_not_supported response arrives during a timer renewal, open sets unsupported and throws, then the timer writes error over it. The internal flag suppresses later renewals. The checkpoint retry at line 119 also sits outside the catch that handles kind_not_supported, so a source-negotiated refusal never reaches that handler."
+  },
+  {
+   "file": "tests/dual-ui/test_api_behaviour_session.R",
+   "line": 111,
+   "class": "IMPLEMENTATION",
+   "severity": "media",
+   "title": "The numeric oracle can pass while required fields and HTTP behavior are broken",
+   "evidence": "Python parses the fixture independently and computes actual numeric expectations. The R harness calls helpers directly, and its comparator accepts a missing property as an expected null. The Python summary omits referenceGroup, drawList, and sampleList, so equality passes without checking those values. The checkpoint tests use staff or unscoped helpers, and the Team readiness check at line 23 can exit successfully before any assertions."
+  }
+ ]
+}
