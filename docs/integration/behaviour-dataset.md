@@ -207,7 +207,10 @@ every `ok` matrix was computed with exactly those settings: the Atlas refuses a 
 mixed or other settings and marks every row of that token `missing` with `window_settings_unknown` or
 `window_settings_differ` (Atlas 3.3), while counts and cells still cross. Nexo shows such a sample's transitions as "not
 available: the movies of this draw were analysed with other (or unknown) window settings", never as zeros. Other
-`missing` reasons are `transitions_bad_state` and `transitions_no_windows`.
+`missing` reasons are `transitions_bad_state` and `transitions_no_windows`. When a draw carries a window-settings loss,
+its `window_settings_unknown` plus `window_settings_differ` counts equal the number of its exported conditions and every
+one of them is `missing` (losses identity, section 3.2): the Admin build and the Nexo reader refuse anything else
+(decision G8.6).
 
 ### 3.6 Cells
 
@@ -345,7 +348,9 @@ pieces between `+` signs and `J` for `L` without its `+` signs; the **units** ar
   treated the same way; any unit, lower-cased, is an assay word (`behaviour`, `behavior`, `phago`, `phagocytosis`).
 - Admin only: no unit carries one of the client's patient codes or patient terms (`carriesCode` with `keysOf`,
   `frontends/admin/src/lib/identifier-check.ts:38-61`, called on the condition units only, with no order codes, so
-  nothing is stripped before reading).
+  nothing is stripped before reading), and no condition embeds one of them anywhere inside a longer label, whatever its
+  length (decision G8.5). The build, the attestation and the signature check against the client's codes and terms as
+  they are at that moment, so an identifier assigned after the build blocks the signature.
 
 **Build blockers (P3, before the file is stored; `docs/integration/behaviour-admin.md` section 3):**
 1. Every condition: `Control` or exactly one of the visit's registered conditions, the grammar, the guards and the

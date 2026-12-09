@@ -63,6 +63,7 @@ const WITHHELD_CODES = REASONS.slice(0, 5);
 const GROUP_CODES = ["groups_mixed", "group_not_rule_derived", "group_not_in_contract"];
 const LOST_CODES = REASONS.slice(REASONS.indexOf("condition_alphabet"), REASONS.indexOf("zero_cells") + 1);
 const TRANSITION_CODES = ["window_settings_unknown", "window_settings_differ", "transitions_bad_state", "transitions_no_windows"];
+const WINDOW_CODES = ["window_settings_unknown", "window_settings_differ"];
 const MINUTE_CODES = ["minutes_unknown", "minutes_span_clock_groups"];
 const PSEUDONYM = /^PX-(0[1-9]|[1-9][0-9]+)$/;
 const SAMPLE_ID = /^S[0-9]{3,}$/;
@@ -111,7 +112,8 @@ const failures = [];
 const passed = [];
 const fail = (check, where) => { if (failures.length < 200) failures.push(`${check}: ${where}`); };
 const at = (sheet, r, column) => `${sheet} row ${r}${column ? ` column ${column}` : ""}`;
-const isInt = (v, min = 0) => typeof v === "number" && Number.isInteger(v) && v >= min;
+// Integers stay exactly serialisable (section 2; decision G6.4): at most 2^53 - 1.
+const isInt = (v, min = 0) => typeof v === "number" && Number.isInteger(v) && v >= min && v <= Number.MAX_SAFE_INTEGER;
 const finite = v => typeof v === "number" && Number.isFinite(v);
 const codePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const validInstant = t => { if (typeof t !== "string" || !INSTANT_MS.test(t)) return false; const d = new Date(t); return !Number.isNaN(d.getTime()) && d.toISOString() === t; };
@@ -281,6 +283,8 @@ for (const s of samples) {
   if (list.some(o => o.condition === s.condition)) S("draw_condition_duplicate", s, "condition");
   rowsOfDraw.set(s.draw_id, [...list, s]);
 }
+// The dataset's total of cells is a count on the wire too: at most 2^53 - 1 (decision G6.4), summed exactly.
+if (samples.reduce((t, s) => t + (isInt(s.cells, 0) ? BigInt(s.cells) : 0n), 0n) > BigInt(Number.MAX_SAFE_INTEGER)) fail("cells", "the total of cells exceeds 2^53 - 1");
 // Draws against Samples: exported counts, and the identities of the Atlas contract 1.6 carried per draw (losses_identity).
 const sum = (d, codes) => codes.reduce((x, c) => x + (d.loss.get(c) ?? 0), 0);
 for (const d of draws) {
@@ -294,7 +298,9 @@ for (const d of draws) {
       d.conditions_filmed - d.conditions_exported === sum(d, LOST_CODES) &&
       sum(d, TRANSITION_CODES) === rows.filter(s => s.transitions_status === "missing").length &&
       sum(d, MINUTE_CODES) === rows.filter(s => s.minutes_since_first_recording === null).length &&
-      (sum(d, GROUP_CODES) === 0 || d.group === "Diagnosis pending");
+      (sum(d, GROUP_CODES) === 0 || d.group === "Diagnosis pending") &&
+      // Section 3.5 (G8.6): a window-settings loss covers every exported condition of the draw, all of them missing.
+      (!codes.some(c => WINDOW_CODES.includes(c)) || (sum(d, WINDOW_CODES) === rows.length && rows.every(s => s.transitions_status === "missing")));
     if (!ok) D("losses_identity", d, "losses");
   }
 }
