@@ -222,15 +222,17 @@ pass("the 64 KiB caps of the list and of the dataset lookup are unchanged")
 #    the list that answered it; each list is read under its own 64 KiB cap (two lists of exactly 64 KiB are both read, one
 #    byte more in either is a 503).
 behaviour_row <- replace(list_row, c("dataset_id", "order_code"), list("12345678-1234-4234-8234-123456789abe", "SYN043"))
-listed_by_kind <- function(answers) {
+# `answers`: each lookup's body, or an HTTP status. `whole`: the whole answer (datasets and any unavailableKinds).
+listed_by_kind <- function(answers, whole = FALSE) {
   rm(list = ls(api_admin_caller_cache), envir = api_admin_caller_cache)
   list_requests <<- list()
   options(lipidomic.admin.http_fetcher = function(method, url, headers, body_sent = NULL) {
     list_requests[[length(list_requests) + 1L]] <<- list(method = method, url = url, headers = headers, body = body_sent)
     lookup <- sub(".*/rest/v1/rpc/", "", url)
-    list(status = 200L, body = if (lookup == "nexo_caller") charToRaw("[]") else answers[[lookup]])
+    answer <- if (lookup == "nexo_caller") charToRaw("[]") else answers[[lookup]]
+    if (is.numeric(answer)) list(status = as.integer(answer), body = raw()) else list(status = 200L, body = answer)
   })
-  tryCatch(api_datasets_list(person)$datasets, api_dataset_admin_error = identity)
+  tryCatch({ out <- api_datasets_list(person); if (whole) out else out$datasets }, api_dataset_admin_error = identity)
 }
 behaviour_on()
 behaviour_json <- as.character(jsonlite::toJSON(list(behaviour_row), auto_unbox = TRUE))
@@ -246,11 +248,14 @@ stopifnot(identical(odd_behaviour, list(c(today(behaviour_row), datasetKind = "b
 full <- listed_by_kind(list(nexo_datasets_for_caller = padded(row_json, 64 * 1024),
   nexo_behaviour_datasets_for_caller = padded(behaviour_json, 64 * 1024)))
 stopifnot(identical(full, both), identical(list_requests, two_list_requests))
-for (over_kind in c("nexo_datasets_for_caller", "nexo_behaviour_datasets_for_caller")) {
-  answers <- list(nexo_datasets_for_caller = padded(row_json, 64 * 1024), nexo_behaviour_datasets_for_caller = padded(behaviour_json, 64 * 1024))
-  answers[[over_kind]] <- padded(if (over_kind == "nexo_datasets_for_caller") row_json else behaviour_json, 64 * 1024 + 1)
-  over <- listed_by_kind(answers)
-  stopifnot(inherits(over, "api_dataset_admin_error"), over$status == 503L)
+# The lipid list over its cap fails the route as before; a behaviour list that fails (over its cap, or an Admin error) is
+# left out and named, the lipid rows kept (decision G6.6, P4R2SOL-7, P4R2ASTRA-18).
+over_lipid <- listed_by_kind(list(nexo_datasets_for_caller = padded(row_json, 64 * 1024 + 1),
+  nexo_behaviour_datasets_for_caller = padded(behaviour_json, 64 * 1024)))
+stopifnot(inherits(over_lipid, "api_dataset_admin_error"), over_lipid$status == 503L)
+for (failing in list(padded(behaviour_json, 64 * 1024 + 1), 503L)) {
+  kept <- listed_by_kind(list(nexo_datasets_for_caller = padded(row_json, 64 * 1024), nexo_behaviour_datasets_for_caller = failing), whole = TRUE)
+  stopifnot(identical(kept$datasets, list(c(today(list_row), datasetKind = "lipidomics"))), identical(as.character(kept$unavailableKinds), "behaviour"))
 }
 behaviour_off()
 # Back to the lipid kind alone: exactly today's requests again.

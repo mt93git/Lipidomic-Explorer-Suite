@@ -545,7 +545,22 @@ api_admin_staff_only <- function(authorization) {
 
 # Released workbooks live in the storage layer under "<workspace>-datasets" (Admin's release step).
 api_dataset_project <- function() api_storage_project(paste0(api_workspace(), "-datasets"))
-api_dataset_route <- function(req, res) tryCatch({
+api_dataset_route <- function(req, res) {
+  admin <- NULL
+  handled <- function(expr) tryCatch(expr, api_dataset_admin_error = function(e) {
+    res$status <- e$status
+    list(error = e$error, message = e$error)
+  }, api_dataset_choices = function(e) {
+    res$status <- 422L
+    # A released dataset's 422 names it (Prepare's title), from the row just read; an upload has no order code.
+    if (is.list(admin) && !api_upload_id(admin$adminDatasetId)) c(e$payload, admin[c("orderCode", "version")]) else e$payload
+  })
+  # A behaviour open read by a background reader (behaviour_job.R) answers later, with the same handling.
+  out <- handled(api_dataset_route_open(req, res, function(x) admin <<- x))
+  if (inherits(out, "api_pending")) { then <- out$then; out$then <- function(x) handled(then(x)) }
+  out
+}
+api_dataset_route_open <- function(req, res, keep_admin) {
   admin <- NULL
   collab <- NULL
   type <- req$HTTP_CONTENT_TYPE %||% ""
@@ -568,9 +583,10 @@ api_dataset_route <- function(req, res) tryCatch({
     # The settings part is parsed only as JSON text (session.R api_json_text, P4ASTRA-2), never opened as a file or URL.
     if (api_behaviour_probe(tmp)) {
       raw <- part("settings")
+      # Decision G6.5: settings that are not JSON text are a fixed 400; a decoded value that is not an object a 422.
       settings <- if (is.null(raw)) NULL else tryCatch(api_json_text(raw$value),
-        error = function(e) api_behaviour_fail("request_invalid", "Behaviour settings must be a JSON object."))
-      return(api_behaviour_session_response(api_behaviour_session(tmp, settings, name, store = TRUE, opener = opener)))
+        error = function(e) api_abort("api_bad_request", "Behaviour settings must be JSON text."))
+      return(api_behaviour_wire(api_behaviour_session_response(api_behaviour_session(tmp, settings, name, store = TRUE, opener = opener))))
     }
     raw <- part("settings")
     settings <- if (is.null(raw)) list() else tryCatch(api_json_text(raw$value),
@@ -592,9 +608,10 @@ api_dataset_route <- function(req, res) tryCatch({
       admin <- api_dataset_admin(id, tmp, api_admin_authorization(req), collab_caller,
         reopen = !is.null(collab_caller) && identical(collab$reopen, "staff"),
         kinds = if (is.null(collab_caller)) c("lipidomics", "behaviour") else "lipidomics")
+      keep_admin(admin)
       name <- paste0(admin$orderCode, "-v", admin$version, ".xlsx")
       if (identical(admin$datasetKind, "behaviour"))
-        return(api_behaviour_session_response(api_behaviour_session(tmp, body$settings, name, admin)))
+        return(api_behaviour_wire(api_behaviour_session_response(api_behaviour_session(tmp, body$settings, name, admin))))
     } else {
       opener <- if (is.null(collab_caller)) api_admin_staff_only(api_admin_authorization(req))$userId
       id <- body$datasetId
@@ -605,23 +622,16 @@ api_dataset_route <- function(req, res) tryCatch({
       name <- paste0("dataset-", substr(id, 1L, 12L), ".xlsx")
       if (api_behaviour_probe(tmp)) {
         if (!is.null(collab_caller)) api_dataset_kind_refused()
-        s <- api_behaviour_session(tmp, body$settings, name, opener = opener)
-        s$dataset$datasetId <- id
-        return(api_behaviour_session_response(s))
+        s <- api_pending_map(api_behaviour_session(tmp, body$settings, name, opener = opener),
+          function(s) { s$dataset$datasetId <- id; s })
+        return(api_behaviour_wire(api_behaviour_session_response(s)))
       }
     }
     settings <- body$settings
   }
   response <- api_dataset_session_response(api_dataset_session(tmp, settings, name, admin, collab))
   response
-}, api_dataset_admin_error = function(e) {
-  res$status <- e$status
-  list(error = e$error, message = e$error)
-}, api_dataset_choices = function(e) {
-  res$status <- 422L
-  # A released dataset's 422 names it (Prepare's title), from the row just read; an upload has no order code.
-  if (is.list(admin) && !api_upload_id(admin$adminDatasetId)) c(e$payload, admin[c("orderCode", "version")]) else e$payload
-})
+}
 
 # Basic auth remains in Authorization on the public deployment.
 api_admin_authorization <- function(req) {
@@ -682,12 +692,22 @@ api_datasets_list <- function(authorization) {
     kind <- api_dataset_kind_of(lookup)
     lapply(rows, function(row) c(stats::setNames(row[fields], names(fields)), list(datasetKind = kind)))
   }
-  datasets <- unlist(lapply(api_dataset_lookups_for("list"), read_list), recursive = FALSE)
+  # A kind's list that fails is left out and named in `unavailableKinds` (decision G6.6, P4R2SOL-7, P4R2ASTRA-18): a
+  # failing behaviour list never hides or fails the lipid list. The lipid list failing fails the route as before; with the
+  # lipid lookups alone, or every list answering, the answer has no new field.
+  gaps <- character()
+  lists <- lapply(api_dataset_lookups_for("list"), function(lookup) {
+    kind <- api_dataset_kind_of(lookup)
+    if (identical(kind, "lipidomics")) return(read_list(lookup))
+    tryCatch(read_list(lookup), api_dataset_admin_error = function(e) { gaps <<- union(gaps, kind); NULL })
+  })
+  datasets <- unlist(lists, recursive = FALSE)
   # membersPrepare: the caller is a client member whose client prepares (C5), from the nexo_caller rows the checkpoint
   # scope reads, so Start offers the Excel upload with nothing released too.
   caller <- api_admin_caller(authorization, required = TRUE)
-  list(datasets = unname(if (is.null(datasets)) list() else datasets),
-    membersPrepare = any(vapply(caller$membersPrepare, isTRUE, logical(1))))
+  c(list(datasets = unname(if (is.null(datasets)) list() else datasets),
+    membersPrepare = any(vapply(caller$membersPrepare, isTRUE, logical(1)))),
+    if (length(gaps)) list(unavailableKinds = I(gaps)))
 }
 
 api_dataset_preview_route <- function(req, res) tryCatch({

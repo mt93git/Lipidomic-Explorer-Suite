@@ -21,7 +21,8 @@ d <- api_behaviour_read(fixture)
 stopifnot(identical(d$sha256, "4b4c34dca4ba7a4f96efdb2a289ab1e15486655a6067c41e120a51ed752b41c3"),
   nrow(d$draws) == 46L, sum(d$draws$status == "exported") == 42L, sum(d$draws$status == "withheld") == 1L,
   sum(d$draws$status == "nothing") == 3L, length(unique(d$draws$patient)) == 20L, nrow(d$samples) == 84L,
-  nrow(d$cells) == 5856L, nrow(d$background) == 2000L, length(d$transitions) == sum(d$samples$transitions_status == "ok"),
+  # P4R2ASTRA-24: the lazily loaded sheets, counted (nrow of an absent table compared nothing).
+  nrow(api_behaviour_lazy(d, "Cells")) == 5856L, nrow(api_behaviour_lazy(d, "Background")) == 2000L, length(d$transitions) == sum(d$samples$transitions_status == "ok"),
   identical(d$provenance$missingMeasures, c("MeanAR3", "StdMinAxis")), identical(d$provenance$backgroundStatus, "ok"),
   all(rowSums(d$samples[api_behaviour_states]) == d$samples$cells), sum(d$samples$cells > 400L) == 3L)
 pass("the fixture (sha256 of its README) is accepted: 46 draws of 20 patients, 84 samples, 5,856 cells, 2,000 background cells")
@@ -266,12 +267,13 @@ results <- list(
   `P4ASTRA-6 cell below its row` = expect(mutate(text_edit(sheet_file("Background"), '<c r="A2">', '<c r="A99999999">')), "xlsx"),
   # P4ASTRA-4: symbolic links and names outside the package are refused before anything is inflated.
   `P4ASTRA-4 symlink part` = { z <- zip_with(list(list(name = "xl/theme/theme1.xml", mode = "120777", hex = hex("/etc/hostname"))))
-    expect(z, "xlsx") && identical(api_behaviour_probe(z), FALSE) },
+    expect(z, "xlsx") && isTRUE(api_behaviour_probe(z)) },
   `P4ASTRA-4 traversal name` = { z <- zip_with(list(list(name = "../zz.xml", mode = "100644", hex = hex("<a/>"))))
-    expect(z, "xlsx") && identical(api_behaviour_probe(z), FALSE) },
-  # P4ASTRA-5: a part over its cap is refused from the listing (the probe answers FALSE) without inflating it.
+    expect(z, "xlsx") && isTRUE(api_behaviour_probe(z)) },
+  # P4ASTRA-5: a part over its cap is refused from the listing without inflating it. P4R2ASTRA-10: the probe reads only
+  # the workbook part, so these broken behaviour workbooks stay behaviour (the reader refuses them), never lipid.
   `P4ASTRA-5 part over its cap` = { z <- zip_with(list(list(name = "xl/sharedStrings.xml", mode = "100644", hex = paste(rep("20", 9 * 1024^2), collapse = ""))))
-    t0 <- Sys.time(); ok <- expect(z, "size") && identical(api_behaviour_probe(z), FALSE)
+    t0 <- Sys.time(); ok <- expect(z, "size") && isTRUE(api_behaviour_probe(z))
     ok && as.numeric(difftime(Sys.time(), t0, units = "secs")) < 10 },
   # P4ASTRA-10: a parser diagnostic about workbook text never reaches the warning stream.
   `P4ASTRA-10 quiet parser` = expect(mutate(text_edit("xl/sharedStrings.xml", '<sst xmlns=', '<sst xmlns:zz="Zz-901 private" xmlns=')), "package_part", "Zz-901"),
@@ -307,5 +309,67 @@ failed <- names(results)[!vapply(results, isTRUE, logical(1))]
 if (length(failed)) stop("P4 review reproductions failing: ", paste(failed, collapse = "; "))
 pass(sprintf("%d P4 review reproductions: hidden sheets, merges, code names, metadata, relationships, unused strings, precedence, window settings, sparse rows, links, caps, quiet parser, empty dataset, large counts, G2, G3", length(results)))
 
-stopifnot(checks == 6L)
+# P4 round 2 (decision G6): each of these was accepted, mis-coded or an untyped R error before the fix 3 round.
+typed <- function(expr) tryCatch(expr, error = function(e) FALSE)
+more_rows <- function(sheet, last) function(dir) {
+  name <- sheet_file(sheet); x <- read_text(dir, name)
+  have <- max(as.integer(gsub("[^0-9]", "", regmatches(x, gregexpr('<row r="[0-9]+"', x))[[1L]])))
+  k <- seq.int(have + 1L, last)
+  rows <- paste0('<row r="', k, '"><c r="A', k, '" t="inlineStr"><is><t>S9', k, '</t></is></c></row>', collapse = "")
+  write_text(dir, name, sub("</sheetData>", paste0(rows, "</sheetData>"), x, fixed = TRUE)); NULL
+}
+with_comment <- function(path) {
+  b <- readBin(path, "raw", file.info(path)$size); n <- length(b); comment <- charToRaw("Zz-901")
+  b[(n - 1L):n] <- as.raw(c(length(comment), 0L)); writeBin(c(b, comment), path); path
+}
+utf16_book <- function(dir) {
+  x <- sub('encoding="UTF-8"', 'encoding="UTF-16"', read_text(dir, "xl/workbook.xml"), fixed = TRUE)
+  con <- file(file.path(dir, "xl/workbook.xml"), "wb"); on.exit(close(con))
+  writeBin(c(as.raw(c(0xff, 0xfe)), iconv(x, "UTF-8", "UTF-16LE", toRaw = TRUE)[[1L]]), con); NULL
+}
+prefixed_sst <- function(dir) {
+  x <- sub("<sst xmlns=", "<x:sst xmlns:x=", read_text(dir, "xl/sharedStrings.xml"), fixed = TRUE)
+  write_text(dir, "xl/sharedStrings.xml", gsub("<(/?)(sst|si|t|r|rPr)([ >/])", "<\\1x:\\2\\3", x, perl = TRUE)); NULL
+}
+gap_after_format <- function(dir) {
+  name <- sheet_file("Provenance"); x <- set_cell(read_text(dir, name), "B3", 2)
+  write_text(dir, name, sub('<row r="4"[^>]*>.*?</row>', "", x, perl = TRUE)); NULL
+}
+plain <- which(dr$status == "exported" & lengths(dr$losses) == 0L)[1L]
+caps <- api_behaviour_part_caps
+round2 <- list(
+  # P4R2SOL-4 / P4R2ASTRA-6 / P4ASTRA-9: an attribute on a used shared-string entry; an archive comment.
+  `P4R2ASTRA-6 shared-string attribute` = expect(mutate(text_edit("xl/sharedStrings.xml", "<si>", '<si xml:lang="zz">'), compact = FALSE), "package_part"),
+  `P4R2ASTRA-6 archive comment` = expect(with_comment(mutate(function(dir) NULL)), "package_part", "Zz-901"),
+  # P4R2SOL-4 / P4SOL-1: a repeated row attribute; an empty cell with a type.
+  `P4SOL-1 repeated row attribute` = expect(mutate(text_edit(sheet_file("Samples"), '<row r="2" spans=', '<row r="2" ht="15" ht="15" spans=')), "xlsx"),
+  `P4SOL-1 empty typed cell` = expect(mutate(edit("Cells", paste0(letter("Cells", "MeanAR3"), 2L), I('<c r="%s" t="b"/>'))), "cell_type",
+    row = 2L, column = "MeanAR3"),
+  # P4R2ASTRA-12: a column past XFD is not an omitted reference.
+  `P4R2ASTRA-12 column XFE` = expect(mutate(text_edit(sheet_file("Transitions"), '<c r="D2">', '<c r="XFE2">')), "xlsx"),
+  # P4R2SOL-2 / P4R2ASTRA-11 / P4SOL-3: rows before a gap still give the format answer; a missing first sheet is typed.
+  `P4R2ASTRA-11 format before a later gap` = identical(quietly(mutate(gap_after_format))$got$reason, "dataset_format_unsupported"),
+  `P4R2SOL-2 missing first sheet` = typed(expect(mutate_without("xl/worksheets/sheet1.xml"), "provenance_keys")),
+  # P4R2ASTRA-3 / P4ASTRA-10: a UTF-16 part and a prefixed shared-strings part are typed refusals, quietly.
+  `P4R2ASTRA-3 UTF-16 workbook part` = typed(expect(mutate(utf16_book), "xlsx", "Provenance")),
+  `P4R2ASTRA-3 prefixed shared strings` = typed(expect(mutate(prefixed_sst, compact = FALSE), "package_part")),
+  # P4R2SOL-5: an informational loss count of 10^9 is a count.
+  `P4R2SOL-5 loss count` = { got <- typed(api_behaviour_read(mutate(draw_cell(seq_len(nrow(dr)) == plain, "losses", "phago_runs:1000000000"))))
+    is.list(got) && identical(unname(got$draws$losses[[plain]][["phago_runs"]]), 1e9) },
+  # Decision G6.4 (P4R2ASTRA-17): a count a double cannot hold exactly is refused with its column's code.
+  `G6.4 count above 2^53 - 1` = expect(mutate(edit("Transitions", "D2", I('<c r="%s"><v>9007199254740993</v></c>'))), "count", row = 2L, column = "count"),
+  # Decision G6.7: the section 3.4 and 3.5 ceilings answer their own row codes.
+  `G6.7 behaviours_rows` = expect(mutate(more_rows("Behaviours", 1002L)), "behaviours_rows", row = 1002L),
+  `G6.7 transitions_rows` = expect(mutate(more_rows("Transitions", 25002L)), "transitions_rows", row = 25002L),
+  # P4R2ASTRA-10 / P4ASTRA-5: a behaviour workbook the reader refuses (here a part over its cap) is never sent to the lipid
+  # reader: the probe answers behaviour, the reader size.
+  `P4R2ASTRA-10 refusal stays behaviour` = {
+    api_behaviour_part_caps[["xl/sharedStrings.xml"]] <- 10; on.exit(api_behaviour_part_caps <- caps)
+    ok <- isTRUE(api_behaviour_probe(fixture)) && identical(refusal(fixture)$check, "size")
+    api_behaviour_part_caps <- caps; ok })
+failed <- names(round2)[!vapply(round2, isTRUE, logical(1))]
+if (length(failed)) stop("P4 round 2 reproductions failing: ", paste(failed, collapse = "; "))
+pass(sprintf("%d P4 round 2 reproductions: hidden attributes and comments, XML well-formedness, column range, format precedence, typed errors, counts, row codes, probe", length(round2)))
+
+stopifnot(checks == 7L)
 cat("PASS all", checks, "behaviour reader checks\n")

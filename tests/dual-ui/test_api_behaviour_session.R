@@ -14,8 +14,13 @@
 #      2 MiB limit is the stored bytes, untrusted text is parsed only as JSON, uploads never share a session across names,
 #      capacity never evicts a dirty session, counts never narrow to 32 bits;
 #   6. the lipid dataset still opens, saves and reopens exactly as in 1, in the same process.
-# Synthetic data only. A missing dependency (python3, plumber and the Team port included) is a failure, never a pass.
-for (pkg in c("jsonlite", "digest", "xml2", "zip", "readxl", "openxlsx", "plumber"))
+# Synthetic data only. A missing dependency (python3 and the Team port included) is a failure, never a pass; plumber and
+# callr skip (decision G6.8).
+# Decision G6.8: the optional packages (plumber for the router, callr for the background reader) skip the test when absent
+# (tests/dual-ui/test_api_dependency_guards.R); the others are dependencies of the API itself.
+if (!requireNamespace("plumber", quietly = TRUE)) { cat("SKIP plumber is not installed\n"); quit(status = 0) }
+if (!requireNamespace("callr", quietly = TRUE)) { cat("SKIP callr is not installed\n"); quit(status = 0) }
+for (pkg in c("jsonlite", "digest", "xml2", "zip", "readxl", "openxlsx", "promises", "later"))
   if (!requireNamespace(pkg, quietly = TRUE)) stop("Missing test dependency: ", pkg)
 python <- Sys.which("python3")
 if (!nzchar(python)) stop("Missing test dependency: python3 (the independent computation)")
@@ -55,7 +60,7 @@ multipart <- function(path, name) {
 }
 empty <- structure(list(), names = character())
 # One HTTP request through the router: a JSON body, or a multipart form (file = path, name = its filename, other fields).
-http <- function(method, route_path, body = NULL, headers = list(), form = NULL) {
+http <- function(method, route_path, body = NULL, headers = list(), form = NULL, wait = TRUE, text = NULL) {
   req <- new.env(); payload <- raw()
   req$REQUEST_METHOD <- method; req$PATH_INFO <- route_path; req$QUERY_STRING <- ""
   if (!is.null(body)) {
@@ -74,9 +79,22 @@ http <- function(method, route_path, body = NULL, headers = list(), form = NULL)
   }
   for (h in names(headers)) assign(h, headers[[h]], envir = req)
   req$rook.input <- list(read = function(l = -1L) payload, rewind = function() invisible(0L))
+  if (!is.null(text)) { req$HTTP_CONTENT_TYPE <- "application/json"; payload <- charToRaw(text) }
   out <- router$call(req)
+  if (!wait) return(out)
+  out <- settle(out)
   list(status = as.integer(out$status), body = if (is.raw(out$body)) out$body else
     tryCatch(jsonlite::parse_json(as.character(out$body)), error = function(e) NULL))
+}
+# A route that opens a workbook or first loads its cells answers through a promise (behaviour_job.R): run the event loop
+# until it settles.
+settle <- function(out) {
+  if (!promises::is.promise(out)) return(out)
+  done <- FALSE; value <- NULL
+  promises::then(out, function(v) { value <<- v; done <<- TRUE }, function(e) { value <<- e; done <<- TRUE })
+  while (!done) later::run_now(0.05)
+  setwd(root)   # plumber serves from the plumber.R folder; the test's paths are relative to the repository
+  value
 }
 session_path <- function(s, tail = "") paste0("/api/v1/sessions/", s$sessionId, tail)
 
@@ -138,7 +156,7 @@ lipid_routes <- list(c("GET", "/join"), c("POST", "/design"), c("GET", "/followu
   c("POST", "/cards/tcinstance_x1/group-comparison/confirm"), c("GET", "/cards/tcinstance_x1/group-comparison"),
   c("GET", "/diagnostics/options"), c("POST", "/diagnostics/landscape"), c("GET", "/quality"))
 lipid_bodies <- list(`/design` = list(unit = "patient", type = "independent", confirm = TRUE),
-  `/cards` = list(source = "results_dashboard-violinPlot"), `/cohort` = list(lipids = I(character())),
+  `/cards` = list(source = "results_dashboard-plot_violin"),   # P4R2SOL-15: a source the card route accepts `/cohort` = list(lipids = I(character())),
   `/cards/tcinstance_x1/statistics/violin` = list(mode = "run", settings = empty))
 for (r in lipid_routes) {
   body <- if (r[[1L]] %in% c("POST", "PATCH", "PUT")) lipid_bodies[[r[[2L]]]] %||% empty else NULL
@@ -432,6 +450,38 @@ for (id in c(mislabelled$id, unsourced$id)) {
   stopifnot(answer$status == 409L, identical(answer$body$message, "This behaviour checkpoint does not match the dataset it was stored with."))
 }
 stopifnot(!any(grepl("/storage/", urls)))
+# P4R2SOL-9 / P4R2ASTRA-9 / P4ASTRA-1: a manifest naming the right source with another order code and version reopens
+# with the Admin row's (STD900 v1), never the manifest's.
+relabelled <- local({
+  dir <- tempfile(); dir.create(dir); zip::unzip(admin_zip, exdir = dir)
+  manifest <- jsonlite::read_json(file.path(dir, "behaviour-session.json")); manifest$dataset$orderCode <- "STD909"; manifest$dataset$version <- 9L
+  writeBin(charToRaw(api_nexo_json(manifest)), file.path(dir, "behaviour-session.json"))
+  out <- tempfile(fileext = ".zip"); zip::zip(out, files = list.files(dir), root = dir)
+  api_store()$save(api_workspace(), out, "behaviour-relabelled", source = admin_id)
+})
+for (x in as.list(api_sessions)) if (identical(x$datasetKind, "behaviour")) api_session_close(x)
+labelled <- http("POST", "/api/v1/sessions", list(checkpointId = relabelled$id))
+stopifnot(labelled$status == 200L, identical(labelled$body$dataset$orderCode, "STD900"), identical(labelled$body$dataset$version, 1L))
+# P4R2ASTRA-16: lab staff cold-reopen a checkpoint whose version the Admin withdrew (the reader lookup answers nothing)
+# through the staff reopen lookup with the staff actor. P4R2ASTRA-15: a behaviour session of another workspace with the
+# same checkpoint bytes is not marked dirty by it.
+for (x in as.list(api_sessions)) if (identical(x$datasetKind, "behaviour")) api_session_close(x)
+elsewhere <- list2env(list(datasetKind = "behaviour", kind = "legacy", dirty = FALSE, closed = FALSE, broken = FALSE,
+  workspace = "nexo-client-cccccccc-0000-4000-8000-00000000000c", last_used = Sys.time(), created = Sys.time(),
+  sha256 = digest::digest(file = api_store()$load(api_workspace(), record$id), algo = "sha256"), cards = new.env()))
+elsewhere$sessionId <- api_session_id(); api_sessions[[elsewhere$sessionId]] <- elsewhere
+before_withdrawn <- getOption("lipidomic.admin.http_fetcher"); urls <- character(); actors <- character()
+options(lipidomic.admin.http_fetcher = function(method, url, headers, body = NULL) {
+  if (grepl("/rpc/nexo_behaviour_dataset$", url)) { urls <<- c(urls, url); return(list(status = 200L, body = charToRaw("[]"))) }
+  if (grepl("/rpc/nexo_behaviour_dataset_reopen$", url)) actors <<- c(actors, jsonlite::parse_json(body)$p_actor %||% "")
+  before_withdrawn(method, url, headers, body)
+})
+staff_actor <- "99999999-0000-4000-8000-000000000009"
+withdrawn <- tryCatch(api_checkpoint_session(record$id, list(staff = TRUE, userId = staff_actor, clients = character())),
+  error = function(e) e)
+options(lipidomic.admin.http_fetcher = before_withdrawn)
+stopifnot(identical(withdrawn$datasetKind, "behaviour"), identical(actors, staff_actor), isFALSE(elsewhere$dirty))
+rm(list = elsewhere$sessionId, envir = api_sessions)
 api_dataset_lookups <- lipid_lookups
 options(lipidomic.admin.http_fetcher = NULL)
 pass("a behaviour Admin row opens a behaviour session (source recorded), refuses a shared project before the download, and its checkpoint reopens through the Admin's behaviour reader, never other bytes")
@@ -511,12 +561,13 @@ stopifnot(inherits(tryCatch(api_behaviour_checkpoint_read(path_member), error = 
   identical(upload(path_member), "refused"))
 settings_file <- tempfile(fileext = ".json"); writeLines('{"reference":"FromAFile"}', settings_file)
 via_file <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-settings.xlsx", settings = normalizePath(settings_file)))
-stopifnot(via_file$status == 422L, identical(via_file$body$reason, "request_invalid"))
+# A file name is not JSON text: the fixed 400 of decision G6.5 (a decoded value that is not an object stays a 422).
+stopifnot(via_file$status == 400L, identical(via_file$body$error, "bad_request"))
 via_json <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-settings.xlsx", settings = '{"reference":"Inline"}'))
 stopifnot(via_json$status == 200L, identical(via_json$body$settings, list(reference = "Inline")))
 stopifnot(inherits(tryCatch(api_json_text(normalizePath(settings_file)), error = identity), "error"),
   identical(api_json_text(charToRaw('{"a":[1,2]}')), list(a = list(1L, 2L))))
-pass("a checkpoint member or upload settings naming a readable file are refused (422), never read; JSON text still parses")
+pass("a checkpoint member or upload settings naming a readable file are refused (422, 400), never read; JSON text still parses")
 
 # P4SOL-11 / P4ASTRA-8 / P4ASTRA-19: the envelope checks the object first, every kept field and whole-number versions,
 # keeps an allow-list of fields only, and every invalid envelope is the fixed 422 (never a plain R error); a marker file
@@ -610,11 +661,129 @@ rm(list = leased_one$sessionId, envir = api_sessions)
 close_all()
 pass("a behaviour open is refused at capacity (503) instead of exceeding it or evicting a dirty session; soft pressure keeps the session just opened")
 
+
+# 5b. P4 round 2 (decision G6), each failing before the fix 3 round.
+close_all()
+# G6.2 (P4R2SOL-1, P4R2ASTRA-1): the workbook is read by a background reader: the open answers through a promise while
+# the API keeps answering other requests; a second open by the same caller meanwhile is a fixed 503 busy.
+resident <- open_upload("behaviour-resident.xlsx")
+pending <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-background.xlsx"), wait = FALSE)
+stopifnot(promises::is.promise(pending))
+meanwhile <- http("GET", session_path(resident, "/behaviour/summary"))
+second <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-second.xlsx"))
+done <- settle(pending)
+stopifnot(meanwhile$status == 200L, second$status == 503L, identical(second$body$error, "busy"), as.integer(done$status) == 200L)
+background <- api_sessions[[jsonlite::parse_json(as.character(done$body))$sessionId]]
+# The first Cells and Background load too; once loaded, a cell route answers at once.
+first_sample <- d$samples[1L, ]
+cell_body <- list(drawId = first_sample$draw_id, condition = first_sample$condition)
+first_cells <- http("POST", session_path(background, "/behaviour/cells"), cell_body, wait = FALSE)
+stopifnot(promises::is.promise(first_cells), as.integer(settle(first_cells)$status) == 200L,
+  !promises::is.promise(http("POST", session_path(background, "/behaviour/measures"), c(cell_body, list(measure = "MeanVelocity")), wait = FALSE)))
+pass("a workbook opens and its cells first load in a background reader: other requests answer meanwhile, a second open by the same caller is busy (503)")
+
+# G6.4 (P4R2SOL-6, P4R2ASTRA-17): a 16-digit count reaches the wire exactly. P4R2SOL-8: a group transition cell with one
+# patient carries that patient's share as an array.
+wide_dir <- tempfile("behaviour-wide-"); dir.create(wide_dir); zip::unzip(fixture, exdir = wide_dir)
+sheet5 <- file.path(wide_dir, "xl/worksheets/sheet5.xml")
+xml5 <- readChar(sheet5, file.info(sheet5)$size, useBytes = TRUE)
+xml5 <- sub('<c r="D2"><v>[0-9]+</v></c>', '<c r="D2"><v>1234567890123456</v></c>', xml5, perl = TRUE)
+writeBin(charToRaw(xml5), sheet5)
+wide_members <- zip::zip_list(fixture)$filename; wide_members <- wide_members[!grepl("/$", wide_members)]
+wide_file <- tempfile(fileext = ".xlsx"); zip::zip(wide_file, files = wide_members, root = wide_dir)
+close_all()
+wide_open <- http("POST", "/api/v1/datasets/sessions", form = list(file = wide_file, name = "behaviour-16-digits.xlsx"))
+stopifnot(wide_open$status == 200L)
+wide_s <- api_sessions[[wide_open$body$sessionId]]
+first_ok <- d$samples[d$samples$transitions_status == "ok", ][1L, ]
+exact <- http("POST", session_path(wide_s, "/behaviour/transitions"), list(drawId = first_ok$draw_id, condition = first_ok$condition))
+stopifnot(exact$status == 200L, identical(exact$body$items[[1L]]$counts[[1L]][[1L]], 1234567890123456))
+singles <- 0L
+for (condition in unique(d$samples$condition)) {
+  g <- http("POST", session_path(wide_s, "/behaviour/transitions"), list(level = "group", condition = condition))
+  for (group in g$body$groups) for (row in group$cells) for (cell in row) if (is.list(cell) && identical(cell$n, 1L)) {
+    stopifnot(is.list(cell$values), length(cell$values) == 1L, is.numeric(cell$values[[1L]]), is.null(cell$median))
+    singles <- singles + 1L
+  }
+}
+stopifnot(singles > 0L)
+pass(sprintf("a 16-digit count reaches the wire exactly; %d one-patient transition cells carry their point as an array", singles))
+
+# G6.3 (P4R2SOL-11, P4R2ASTRA-2, P4ASTRA-16): the soft memory guard after a request never evicts a dirty session (after a
+# refused open too) nor a session the request reused.
+close_all()
+residents <- list(fake(dirty = TRUE), fake(dirty = TRUE))
+Sys.setenv(LIPIDOMIC_API_RSS_SOFT_MB = "1", LIPIDOMIC_API_RSS_HARD_MB = "1000000")
+refused <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-refused.xlsx"))
+Sys.unsetenv(c("LIPIDOMIC_API_RSS_SOFT_MB", "LIPIDOMIC_API_RSS_HARD_MB"))
+stopifnot(refused$status == 503L, all(vapply(residents, function(x) exists(x$sessionId, api_sessions, inherits = FALSE), logical(1))))
+rm(list = ls(api_sessions), envir = api_sessions)
+reused <- open_upload("behaviour-reused.xlsx")
+reused$last_used <- reused$created <- Sys.time() - 3600
+leased_two <- fake(leased = TRUE)
+Sys.setenv(LIPIDOMIC_API_RSS_SOFT_MB = "1", LIPIDOMIC_API_RSS_HARD_MB = "1000000")
+again <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-reused.xlsx"))
+Sys.unsetenv(c("LIPIDOMIC_API_RSS_SOFT_MB", "LIPIDOMIC_API_RSS_HARD_MB"))
+stopifnot(again$status == 200L, identical(again$body$sessionId, reused$sessionId), exists(reused$sessionId, api_sessions, inherits = FALSE))
+rm(list = leased_two$sessionId, envir = api_sessions)
+close_all()
+pass("the soft memory guard keeps dirty sessions after a refused open and the session a request reused")
+
+# G6.5 (P4R2SOL-12): JSON text that does not parse is a fixed 400 (a multipart settings part, a JSON body), with nothing of
+# it in the output or messages.
+seen <- character()
+json_session <- open_upload("behaviour-json.xlsx")
+printed <- withCallingHandlers(capture.output({
+  bad_part <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-bad-json.xlsx", settings = '{"reference":"Zz-901'))
+  bad_body <- http("POST", session_path(json_session, "/behaviour/mix"), text = '{"level":"Zz-901')
+}), message = function(m) { seen <<- c(seen, conditionMessage(m)); invokeRestart("muffleMessage") })
+stopifnot(bad_part$status == 400L, bad_body$status == 400L, !any(grepl("Zz-901|lexical|premature|parse error", c(printed, seen))))
+# A decoded value that is not an object is the fixed 422.
+not_object <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-array.xlsx", settings = "[1,2]"))
+stopifnot(not_object$status == 422L, identical(not_object$body$reason, "request_invalid"))
+pass("JSON text that does not parse answers a fixed 400 and nothing of it reaches the output")
+
+# P4R2ASTRA-5 / P4ASTRA-12 / P4SOL-10: an autosave stored before its housekeeping fails answers the save, not 500.
+# P4R2ASTRA-13 / P4SOL-11: a canvas whose nodes are an object or whose version is not the text "1" is refused at save.
+# P4R2SOL-10 / P4R2ASTRA-14 / P4ASTRA-8: an upload name a checkpoint could not hold is refused at open.
+close_all()
+auto <- open_upload("behaviour-autosave.xlsx")
+real_store <- api_store
+api_store <- function(...) {
+  st <- real_store(...)
+  if (is.environment(st)) { copy <- new.env(parent = emptyenv()); for (k in ls(st, all.names = TRUE)) assign(k, get(k, st), copy); st <- copy }
+  st$list <- function(...) stop("synthetic listing failure")
+  st
+}
+autosaved <- http("POST", session_path(auto, "/checkpoints"), list(label = "autosave", canvas = list(token = "auto-1", state = canvas)))
+api_store <- real_store
+stopifnot(autosaved$status == 200L, is.character(autosaved$body$id), isFALSE(auto$dirty))
+for (state in list(list(version = "1", libraryHidden = FALSE, nodes = list(a = list(id = "n1"))),
+                   list(version = 1L, libraryHidden = FALSE, nodes = list()),
+                   list(version = I("1"), libraryHidden = FALSE, nodes = list()))) {
+  answer <- http("POST", session_path(auto, "/checkpoints"), list(label = "bad-canvas", canvas = list(token = "bad-1", state = state)))
+  stopifnot(answer$status == 400L)
+}
+long_name <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = paste0(strrep("a", 251L), ".xlsx")))
+stopifnot(long_name$status == 400L)
+# P4R2ASTRA-20: closing a session removes its own copy of the workbook at once.
+copy <- auto$data$lazy$path
+stopifnot(file.exists(copy), http("DELETE", session_path(auto))$status == 200L, !file.exists(copy))
+close_all()
+pass("an autosave whose housekeeping fails is still a save; a canvas of the wrong types and an upload name over 255 bytes are refused; a closed session's workbook copy is removed")
+
+# P4R2ASTRA-4: a checkpoint member that names a readable file is never read as that file.
+cohort_file <- tempfile(fileext = ".json"); writeLines('{"lipids":["PC 34:1"]}', cohort_file)
+cohort_dir <- tempfile(); dir.create(cohort_dir); writeLines(normalizePath(cohort_file), file.path(cohort_dir, api_cohort_member))
+cohort_zip <- tempfile(fileext = ".zip"); zip::zip(cohort_zip, files = api_cohort_member, root = cohort_dir)
+stopifnot(identical(api_cohort_read(cohort_zip), character()))
+pass("a cohort member naming a readable JSON file is not read as that file")
+
 # 6. The lipid dataset after all of it, in the same process: the same prepared data, Team's members, Team's reopen.
 after <- lipid_round("lipid-after")
 stopifnot(identical(after$data, before$data), identical(after$again, before$again), identical(after$receipt, before$receipt),
   identical(after$members, before$members), identical(after$kind, "legacy"), is.null(after$datasetKind))
 pass("a lipid dataset still opens, saves and reopens exactly as before, in the same process")
 
-stopifnot(checks == 19L)
+stopifnot(checks == 25L)
 cat("PASS all", checks, "behaviour session checks\n")

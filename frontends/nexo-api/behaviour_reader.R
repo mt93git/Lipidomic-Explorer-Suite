@@ -47,6 +47,9 @@ api_behaviour_core_values <- c(`dc:creator` = "behaviour-dataset-v1", `cp:lastMo
 api_behaviour_max_bytes <- 80 * 1024^2          # section 9: under 80 MiB
 api_behaviour_max_unpacked <- 1536 * 1024^2     # a bound on the unpacked parts, so a crafted package cannot exhaust memory
 api_behaviour_ns <- c(d1 = "http://schemas.openxmlformats.org/spreadsheetml/2006/main")
+# The largest integer a double (and the Admin build's JavaScript numbers) holds exactly, 2^53 - 1 (decision G6.4): a count
+# or total above it could not reach the wire exactly, so the reader refuses it with that column's own check code.
+api_behaviour_max_safe <- 9007199254740991
 
 # ---------------------------------------------------------------------------------------------------------------- errors
 # The 422 of a behaviour session. Class api_dataset_choices too, so the dataset open route answers it like its other 422s.
@@ -187,7 +190,8 @@ api_behaviour_part_raw <- function(path, pk, name) {
 }
 # A small XML part as a document: no DTD or entity declaration, parsed from bytes (never a path or URL), quietly.
 api_behaviour_xml <- function(bytes) {
-  if (length(grepRaw("<!DOCTYPE|<!ENTITY", bytes))) api_behaviour_invalid("xlsx")
+  # The writer's parts are UTF-8 (section 2): a NUL byte (UTF-16, UTF-32) is not one, and is never turned into text.
+  if (any(bytes == as.raw(0L)) || length(grepRaw("<!DOCTYPE|<!ENTITY", bytes))) api_behaviour_invalid("xlsx")
   doc <- tryCatch(api_behaviour_quiet(xml2::read_xml(bytes, options = "NONET")), error = function(e) NULL)
   if (is.null(doc)) api_behaviour_invalid("xlsx")
   doc
@@ -203,8 +207,9 @@ api_behaviour_sst <- function(path, pk) {
   doc <- api_behaviour_xml(bytes)
   root <- xml2::xml_root(doc)
   main <- unname(api_behaviour_ns)
-  if (!identical(xml2::xml_name(root), "sst") || !identical(xml2::xml_ns(doc)[["d1"]] %||% "", main) ||
-      length(xml2::xml_ns(doc)) != 1L) out$markup <- TRUE
+  ns <- xml2::xml_ns(doc)
+  if (!identical(xml2::xml_name(root), "sst") || length(ns) != 1L || !identical(names(ns), "d1") || !identical(unname(ns[[1L]]), main))
+    out$markup <- TRUE
   if (length(grepRaw("<!--|<!\\[CDATA\\[|<\\?[^x]|<\\?x[^m]", bytes[-(1:5)]))) out$markup <- TRUE
   attrs <- xml2::xml_attrs(root)
   attrs <- attrs[names(attrs) != "xmlns"]
@@ -213,6 +218,8 @@ api_behaviour_sst <- function(path, pk) {
   if (length(kids) && any(xml2::xml_name(kids) != "si")) out$markup <- TRUE
   if (length(xml2::xml_find_all(root, "text()[normalize-space(.) != '']"))) out$markup <- TRUE
   si <- xml2::xml_find_all(root, "d1:si", api_behaviour_ns)
+  # An entry carries no attribute at all (xml:lang and any other annotation is hidden text; P4R2SOL-4, P4R2ASTRA-6).
+  if (length(si) && any(lengths(xml2::xml_attrs(si)) > 0L)) out$markup <- TRUE
   n_t <- xml2::xml_find_num(si, "count(d1:t)", api_behaviour_ns)
   n_r <- xml2::xml_find_num(si, "count(d1:r)", api_behaviour_ns)
   n_all <- xml2::xml_find_num(si, "count(*)")
@@ -280,6 +287,7 @@ api_behaviour_quotes <- function(x) if (any(grepl("'", x, fixed = TRUE))) gsub("
 # size, rows (data rows), used (shared strings referenced).
 api_behaviour_sheet <- function(path, pk, name, width, sst, cap, consume = NULL) {
   fail <- api_behaviour_invalid
+  if (!is.character(name) || length(name) != 1L || is.na(name) || !name %in% pk$files) fail("xlsx")
   declared <- pk$size[[name]]
   st <- list(markup = FALSE, header = NULL, extra_row = NA_real_, type_row = NA_real_, type_col = NA_real_,
     blank_row = NA_real_, size = FALSE, last = 0, broken = FALSE, rows = 0, used = logical(length(sst$text)))
@@ -354,6 +362,10 @@ api_behaviour_rows <- function(S, st, width, sst, cap, consume) {
   content <- substring(S, cs[, 2L], cs[, 2L] + cl[, 2L] - 1L)
   if (!all(grepl('^(?:\\s+(?:r|spans|x14ac:dyDescent|ht|customHeight|s|customFormat)\\s*=\\s*"[0-9.: ]*")*\\s*$', rattr, perl = TRUE, useBytes = TRUE)))
     st$markup <- TRUE
+  # Each row attribute at most once: a repeated one is not well-formed XML (P4SOL-1, P4R2SOL-4).
+  for (a in c("r", "spans", "x14ac:dyDescent", "ht", "customHeight", "s", "customFormat"))
+    if (any(vapply(gregexpr(paste0("(?:^|\\s)", a, "\\s*="), rattr, perl = TRUE, useBytes = TRUE), function(m) sum(m > 0L), integer(1)) > 1L))
+      fail("xlsx")
   r <- as.numeric(api_behaviour_capture(rattr, '(?:^|\\s)r\\s*=\\s*"([1-9][0-9]{0,7})"'))
   if (anyNA(r)) {   # rows without r follow the row before them; a malformed r is a broken package
     if (any(grepl('(?:^|\\s)r\\s*=', rattr[is.na(r)], perl = TRUE, useBytes = TRUE))) fail("xlsx")
@@ -398,6 +410,8 @@ api_behaviour_rows <- function(S, st, width, sst, cap, consume) {
     if (any(!is.na(ref) & !well)) fail("xlsx")
     col <- rep(NA_real_, length(ri))
     col[well] <- api_behaviour_column_number(sub("[0-9]+$", "", ref[well]))
+    # A column past XFD is no column: never read as an omitted reference (P4R2ASTRA-12).
+    if (anyNA(col[well])) fail("xlsx")
     if (any(well & as.numeric(sub("^[A-Z]+", "", ref)) != row, na.rm = TRUE)) fail("xlsx")
     if (anyNA(col)) {   # cells without r follow the cell before them in their row
       prev <- 0; at <- 0
@@ -410,12 +424,14 @@ api_behaviour_rows <- function(S, st, width, sst, cap, consume) {
     order_ok <- c(TRUE, diff(col) > 0 | diff(ri) != 0)
     if (!all(order_ok) || any(col > 16384)) fail("xlsx")
     # Values: a number <v>, a shared string index <v> (t="s"), an inline string <is><t> (t="inlineStr"), or nothing.
+    typed <- !is.na(type)
     type[is.na(type)] <- "n"
     empty <- !nzchar(inner)
     v <- api_behaviour_capture(inner, "^<v>([^<]*)</v>$")
     it <- api_behaviour_capture(inner, '^<is>\\s*<t(?:\\s+xml:space\\s*=\\s*"preserve"|\\s+xml:space\\s*=\\s*\'preserve\')?>([^<]*)</t>\\s*</is>$')
     num <- rep(NA_real_, length(ri)); txt <- rep(NA_character_, length(ri))
-    bad <- !empty
+    # An empty cell has no value and no type: an empty cell typed (a self-closing boolean, P4SOL-1) is not the writer's.
+    bad <- !empty | typed
     numeric_cell <- type == "n" & !is.na(v)
     ok_number <- numeric_cell & grepl(api_behaviour_re_number, v, useBytes = TRUE)
     num[ok_number] <- as.numeric(v[ok_number])
@@ -467,14 +483,19 @@ api_behaviour_rows <- function(S, st, width, sst, cap, consume) {
   blank <- setdiff(data_rows, filled)
   if (length(blank) && (is.na(st$blank_row) || min(blank) < st$blank_row)) st$blank_row <- min(blank)
   st$rows <- st$rows + length(data_rows)
-  if (length(gap) || length(over)) st$broken <- TRUE
-  if (!st$broken && !is.null(consume) && length(data_rows)) {
-    keep <- inside & row >= 2
-    at <- cbind(match(row[keep], data_rows), col[keep])
-    N <- matrix(NA_real_, length(data_rows), width); X <- matrix(NA_character_, length(data_rows), width)
+  # The rows before the first gap or cap still reach the consumer (P4R2SOL-2, P4R2ASTRA-11): the format probe and the
+  # Provenance keys read the rows the contract puts first, whatever comes after them.
+  cut <- min(c(length(r) + 1L, gap, over))
+  feed <- r[seq_len(cut - 1L)]
+  feed <- feed[feed >= 2]
+  if (!st$broken && !is.null(consume) && length(feed)) {
+    keep <- inside & row %in% feed
+    at <- cbind(match(row[keep], feed), col[keep])
+    N <- matrix(NA_real_, length(feed), width); X <- matrix(NA_character_, length(feed), width)
     N[at] <- num[keep]; X[at] <- txt[keep]
-    consume(N, X, data_rows)
+    consume(N, X, feed)
   }
+  if (length(gap) || length(over)) st$broken <- TRUE
   st$last <- r[[length(r)]]
   st
 }
@@ -510,7 +531,7 @@ api_behaviour_first_failure <- function(sheet, rows, checks) {
   if (!is.null(best)) api_behaviour_invalid(best$check$code, sheet, rows[[best$key[[1L]]]],
     if (isTRUE(best$check$span)) NA_character_ else best$check$column)
 }
-api_behaviour_ok_int <- function(n, min = 0) !is.na(n) & is.finite(n) & n == floor(n) & n >= min
+api_behaviour_ok_int <- function(n, min = 0) !is.na(n) & is.finite(n) & n == floor(n) & n >= min & n <= api_behaviour_max_safe
 
 # Validation of the Cells sheet while it streams (decision G3: nothing of it is kept at open): the step 9 checks of each
 # row and the per-sample totals the step 10 checks need.
@@ -559,6 +580,38 @@ api_behaviour_background_check <- function() {
   e
 }
 
+# Comments in the zip (the archive's or an entry's) are text no sheet shows: the v1 writer writes none (P4R2ASTRA-6). Reads
+# the end-of-central-directory record (ZIP64 too) and walks the central directory (at most 1 MiB; 15 entries in v1).
+api_behaviour_zip_comments <- function(path) {
+  size <- file.info(path)$size
+  if (is.na(size) || size < 22) return(TRUE)
+  con <- file(path, "rb"); on.exit(close(con))
+  at <- function(offset, n) { seek(con, offset); readBin(con, "raw", n) }
+  le <- function(b) sum(as.numeric(b) * 256^(seq_along(b) - 1L))
+  eocd <- at(size - 22, 22L)
+  if (!identical(eocd[1:4], as.raw(c(0x50, 0x4b, 0x05, 0x06))) || le(eocd[21:22]) != 0) return(TRUE)
+  cd_size <- le(eocd[13:16]); cd_offset <- le(eocd[17:20])
+  if (cd_size == 0xFFFFFFFF || cd_offset == 0xFFFFFFFF) {
+    if (size < 42) return(TRUE)
+    locator <- at(size - 42, 20L)
+    if (!identical(locator[1:4], as.raw(c(0x50, 0x4b, 0x06, 0x07)))) return(TRUE)
+    record_at <- le(locator[9:16])
+    if (record_at + 56 > size) return(TRUE)
+    record <- at(record_at, 56L)
+    if (!identical(record[1:4], as.raw(c(0x50, 0x4b, 0x06, 0x06)))) return(TRUE)
+    cd_size <- le(record[41:48]); cd_offset <- le(record[49:56])
+  }
+  if (cd_size > 1024^2 || cd_offset + cd_size > size) return(TRUE)
+  cd <- at(cd_offset, cd_size)
+  p <- 1
+  while (p <= length(cd)) {
+    if (p + 45 > length(cd) || !identical(cd[p:(p + 3)], as.raw(c(0x50, 0x4b, 0x01, 0x02)))) return(TRUE)
+    if (le(cd[(p + 32):(p + 33)]) != 0) return(TRUE)
+    p <- p + 46 + le(cd[(p + 28):(p + 29)]) + le(cd[(p + 30):(p + 31)])
+  }
+  FALSE
+}
+
 # The format probe's parts (steps 3 and 4): the package listing, the shared strings and the first sheet's name and part.
 api_behaviour_open <- function(path) {
   pk <- api_behaviour_entries(path)
@@ -572,22 +625,32 @@ api_behaviour_open <- function(path) {
   rid <- xml2::xml_attr(sheets[[1L]], "r:id", ns = c(r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"))
   target <- xml2::xml_attr(rel, "Target")[match(rid, xml2::xml_attr(rel, "Id"))]
   first <- if (!is.na(target) && grepl("^worksheets/sheet[1-7]\\.xml$", target)) paste0("xl/", target) else NA_character_
+  # A relationship naming a part the package lacks is no first sheet (P4R2SOL-2: never an untyped error).
+  if (!is.na(first) && !first %in% pk$files) first <- NA_character_
   list(pk = pk, book_raw = book_raw, first_name = xml2::xml_attr(sheets[[1L]], "name"), first_part = first)
 }
 
 # `kind`: the kind of the Admin lookup that answered (decision G1); Provenance.dataset_kind must equal it.
 # The workbook is copied first into a file this reader owns: every byte checked is a byte of that copy, its sha256 is
 # the one reported, and the lazily loaded Cells and Background sheets are read from it later (G3).
-api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) api_behaviour_quiet({
+# `kept`: where the reader's copy goes (a background reader is handed a path of the API process's, behaviour_job.R).
+# Any error that is not one of the reader's own refusals is the fixed xlsx refusal (P4R2ASTRA-3): an R error's message
+# can carry workbook text, and none ever reaches a log or an answer.
+# `path` may be `kept` itself (the copy is then already the reader's). `finalize`: remove the copy when the data is
+# collected (FALSE in a background reader, whose process ends first: the API process registers it).
+api_behaviour_read <- function(path, kind = "behaviour", name = basename(path), kept = tempfile("behaviour-data-", fileext = ".xlsx"),
+                               finalize = TRUE)
+  tryCatch(api_behaviour_read_checked(path, kind, name, kept, finalize),
+    error = function(e) if (inherits(e, "api_behaviour_error")) stop(e) else api_behaviour_invalid("xlsx"))
+api_behaviour_read_checked <- function(path, kind, name, kept, finalize) api_behaviour_quiet({
   fail <- api_behaviour_invalid
   ok_int <- api_behaviour_ok_int
   size <- file.info(path)$size
   if (is.na(size)) fail("xlsx")
   if (size >= api_behaviour_max_bytes) fail("size")   # check.mjs checks the size first: never unpacked
-  kept <- tempfile("behaviour-data-", fileext = ".xlsx")
   done <- FALSE
   on.exit(if (!done) unlink(kept), add = TRUE)
-  if (!isTRUE(file.copy(path, kept, overwrite = TRUE)) || !identical(file.info(kept)$size, size)) fail("xlsx")
+  if (!identical(path, kept) && (!isTRUE(file.copy(path, kept, overwrite = TRUE)) || !identical(file.info(kept)$size, size))) fail("xlsx")
   sha <- digest::digest(file = kept, algo = "sha256")
   # (3) The package and (4) the format probe.
   o <- api_behaviour_open(kept); pk <- o$pk
@@ -609,7 +672,7 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
   # (6) Package parts and document metadata (section 2), first what needs no sheet: exactly the v1 parts, the writer's
   #     fixed parts, the fixed document properties, the workbook part around its sheet list.
   if (any(!pk$files %in% api_behaviour_parts) || any(!api_behaviour_parts %in% c(pk$files, names(api_behaviour_pinned_metadata))) ||
-      any(!pk$folder %in% api_behaviour_folders) || any(pk$size[pk$folder] != 0)) fail("package_part")
+      any(!pk$folder %in% api_behaviour_folders) || any(pk$size[pk$folder] != 0) || api_behaviour_zip_comments(kept)) fail("package_part")
   for (part in names(api_behaviour_pinned))
     if (!identical(digest::digest(api_behaviour_part_raw(kept, pk, part), algo = "sha256", serialize = FALSE), api_behaviour_pinned[[part]]))
       fail("package_part")
@@ -657,7 +720,12 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
     if (!is.na(x$extra_row)) fail("extra_column", sheet, x$extra_row)
     if (!is.na(x$type_row)) fail("cell_type", sheet, x$type_row, header[[x$type_col]])
     if (!is.na(x$blank_row)) fail("blank_row", sheet, x$blank_row)
-    if (isTRUE(x$size)) fail("size", sheet)
+    # Behaviours and Transitions are bounded by sections 3.4 and 3.5 (one row, 25 rows per sample of the 1,000): their
+    # own row codes (decision G6.7); the other sheets' section 9 bounds are size.
+    if (isTRUE(x$size)) {
+      code <- c(Behaviours = "behaviours_rows", Transitions = "transitions_rows")[sheet]
+      if (is.na(code)) fail("size", sheet) else fail(unname(code), sheet, api_behaviour_row_caps[[sheet]] + 2)
+    }
   }
   # Column accessors: N (number or NA) and X (text or NA) of a data column (row r = index + 1).
   N <- function(sheet, column) tables[[sheet]]$num[, match(column, api_behaviour_headers[[sheet]])]
@@ -708,12 +776,15 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
   losses <- lapply(seq_along(dr), function(i) {
     if (d_empty_losses[[i]]) return(stats::setNames(numeric(), character()))
     text <- d_losses[[i]]
-    if (is.na(text) || !grepl("^[a-z_]+:[1-9][0-9]{0,8}(,[a-z_]+:[1-9][0-9]{0,8})*$", text)) return(NULL)
+    # Any whole n >= 1 a double holds exactly (section 3.2 sets no ceiling; P4R2SOL-5).
+    if (is.na(text) || !grepl("^[a-z_]+:[1-9][0-9]{0,15}(,[a-z_]+:[1-9][0-9]{0,15})*$", text)) return(NULL)
     pairs <- strsplit(strsplit(text, ",", fixed = TRUE)[[1L]], ":", fixed = TRUE)
     codes <- vapply(pairs, `[[`, character(1), 1L)
     at <- match(codes, api_behaviour_reasons)
     if (anyNA(at) || is.unsorted(at, strictly = TRUE)) return(NULL)
-    stats::setNames(as.numeric(vapply(pairs, `[[`, character(1), 2L)), codes)
+    n <- as.numeric(vapply(pairs, `[[`, character(1), 2L))
+    if (any(n > api_behaviour_max_safe)) return(NULL)
+    stats::setNames(n, codes)
   })
   api_behaviour_first_failure("Draws", dr, list(
     list(code = "draw_id", column = "draw_id", bad = !(!is.na(d_id) & grepl("^DR[0-9]{3,}$", d_id))),
@@ -837,6 +908,8 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
   if (!is.na(cells_check$unknown)) fail("unknown_sample", "Cells", cells_check$unknown, "sample_id")
   if (!is.na(cells_check$seq)) fail("cell_seq", "Cells", cells_check$seq, "cell_seq")
   first_bad(cells_check$seen != pmin(samples$cells, cap), sr, "cells_rows", "Samples", "cells")
+  # The dataset's total of cells (the summary's) is a count on the wire too: exact, so at most 2^53 - 1 (decision G6.4).
+  first_bad(cumsum(samples$cells) > api_behaviour_max_safe, sr, "cells", "Samples", "cells")
   for (b in seq_along(api_behaviour_states)) {
     n <- cells_check$by[, b]; want <- samples[[api_behaviour_states[[b]]]]
     first_bad(n > want | (samples$cells <= cap & n != want), sr, "cells_behaviour", "Samples", api_behaviour_states[[b]])
@@ -848,24 +921,30 @@ api_behaviour_read <- function(path, kind = "behaviour", name = basename(path)) 
   samples$low <- samples$cells < provenance$minCells
   lazy <- new.env(parent = emptyenv())
   lazy$path <- kept; lazy$sha256 <- sha; lazy$sst <- sst; lazy$pk <- pk
-  reg.finalizer(lazy, function(e) unlink(e$path), onexit = TRUE)
+  if (finalize) reg.finalizer(lazy, function(e) unlink(e$path), onexit = TRUE)
   done <- TRUE
   list(name = name, sha256 = sha, provenance = provenance, draws = draws, samples = samples, transitions = transitions,
     lazy = lazy)
 })
 
-# Whether a workbook is a behaviour workbook by its format probe alone (first sheet Provenance with dataset_kind in A2
-# and behaviour in B2). For files no Admin lookup classified (a staff upload, a stored dataset); a lipid workbook answers
-# FALSE and keeps today's path. The package listing, kinds and part sizes are checked before any part is inflated, and
-# only the workbook part, the shared strings and the first sheet are ever read (P4ASTRA-4, P4ASTRA-5). Never raises.
+# Whether an upload no Admin lookup classified (a staff upload, a stored dataset) goes to the behaviour reader: its
+# workbook part names Provenance as the first sheet, which no lipid workbook does. From there the behaviour reader answers,
+# with its own typed refusals (P4R2ASTRA-10): a behaviour workbook it refuses (a part over its cap, a broken first sheet)
+# is never handed to the lipid reader. Only the package listing and the workbook part are read (never a sheet, a
+# relationship or the shared strings), and a file at or over section 9's 80 MiB is not listed at all (it keeps the lipid path,
+# which reads uploads up to 90 MiB as before). Never raises.
 api_behaviour_probe <- function(path) tryCatch(api_behaviour_quiet({
-  o <- api_behaviour_open(path)
-  if (!identical(o$first_name, "Provenance") || is.na(o$first_part)) return(FALSE)
-  keep <- api_behaviour_collect()
-  api_behaviour_sheet(path, o$pk, o$first_part, 2L, api_behaviour_sst(path, o$pk), api_behaviour_row_caps[["Provenance"]], keep$consume)
-  x <- keep$table(2L)
-  i <- match(2, x$rows)
-  !is.na(i) && identical(x$txt[i, 1L], "dataset_kind") && identical(x$txt[i, 2L], "behaviour")
+  size <- file.info(path)$size
+  if (is.na(size) || size >= api_behaviour_max_bytes) return(FALSE)
+  # The behaviour caps are the reader's: a lipid workbook's parts are not bounded by them, so only the workbook part
+  # (at most 64 KiB, its behaviour cap) is read here.
+  entries <- zip::zip_list(path)
+  i <- match("xl/workbook.xml", entries$filename)
+  if (is.na(i) || !is.finite(entries$uncompressed_size[[i]]) || entries$uncompressed_size[[i]] > 65536) return(FALSE)
+  pk <- list(size = stats::setNames(as.numeric(entries$uncompressed_size), entries$filename), files = entries$filename)
+  book <- api_behaviour_xml(api_behaviour_part_raw(path, pk, "xl/workbook.xml"))
+  first <- xml2::xml_find_first(book, "/*[local-name()='workbook']/*[local-name()='sheets']/*[local-name()='sheet']")
+  identical(xml2::xml_attr(first, "name"), "Provenance")
 }), error = function(e) FALSE)
 
 # ----------------------------------------------------------------------------------- Cells and Background, loaded lazily
@@ -875,7 +954,16 @@ api_behaviour_lazy <- function(d, sheet) {
   lazy <- d$lazy
   if (is.null(lazy)) return(d[[tolower(sheet)]])   # data built without the reader (never in the API)
   if (!is.null(lazy[[sheet]])) return(lazy[[sheet]])
-  api_behaviour_quiet({
+  # In a route the first load is a background reader's (behaviour.R api_behaviour_with_sheets, decision G6.2).
+  if (exists("api_behaviour_async", mode = "function") && api_behaviour_async())
+    stop(structure(list(message = "sheets", call = NULL), class = c("api_behaviour_sheets", "error", "condition")))
+  out <- api_behaviour_sheet_frame(lazy, sheet)
+  lazy[[sheet]] <- out
+  out
+}
+# The typed frame of a lazily loaded sheet, from the reader's copy: run in a background reader (behaviour_job.R) or, for
+# direct engine calls, here. Any failure is the fixed dataset_unavailable 422, never an R message.
+api_behaviour_sheet_frame <- function(lazy, sheet) tryCatch(api_behaviour_quiet({
     if (!file.exists(lazy$path) || !identical(digest::digest(file = lazy$path, algo = "sha256"), lazy$sha256))
       api_behaviour_fail("dataset_unavailable", "The behaviour dataset of this session can no longer be read.")
     width <- length(api_behaviour_headers[[sheet]])
@@ -896,10 +984,8 @@ api_behaviour_lazy <- function(d, sheet) {
       frame[api_behaviour_measures] <- lapply(seq_along(api_behaviour_measures), function(j) num[, j + 3L])
       frame
     } else data.frame(behaviour = txt[, 1L], x = num[, 2L], y = num[, 3L], stringsAsFactors = FALSE)
-    lazy[[sheet]] <- out
     out
-  })
-}
+  }), error = function(e) api_behaviour_fail("dataset_unavailable", "The behaviour dataset of this session can no longer be read."))
 # The Cells and Background sheets of a session's dataset: the rows of one sample, and the background.
 api_behaviour_cells_of <- function(d, sample_id) {
   cells <- api_behaviour_lazy(d, "Cells")

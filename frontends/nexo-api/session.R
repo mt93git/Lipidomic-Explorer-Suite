@@ -806,8 +806,12 @@ api_memory_guard <- function(rss = api_rss_mb(), current = NULL,
   leased <- ids[vapply(ids, function(id) api_session_lease_live(api_sessions[[id]]), logical(1))]
   # Under lease pressure the newest unleased session is also an eviction candidate.
   others <- if (length(leased)) setdiff(ids, leased) else setdiff(ids, keep)
+  # Decision G6.3 (P4R2SOL-11, P4R2ASTRA-2, P4ASTRA-16): the soft guard never discards unsaved work (a dirty session,
+  # lipid or behaviour, also after a refused open) and never a session this request opened, reused or touched.
+  others <- others[!vapply(others, function(id) isTRUE(api_sessions[[id]]$dirty), logical(1))]
   if (!is.null(fresh_since))
-    others <- others[!vapply(others, function(id) isTRUE(api_sessions[[id]]$created >= fresh_since), logical(1))]
+    others <- others[!vapply(others, function(id) isTRUE(api_sessions[[id]]$created >= fresh_since) ||
+      isTRUE(api_sessions[[id]]$last_used >= fresh_since), logical(1))]
   if (length(others)) api_session_close(api_sessions[[others[[which.min(used[others])]]]])
   remaining <- as.list(api_sessions)
   api_pressure <<- length(remaining) > 0L && all(vapply(remaining, api_session_lease_live, logical(1)))

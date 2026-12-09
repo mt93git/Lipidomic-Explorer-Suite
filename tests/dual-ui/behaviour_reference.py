@@ -257,7 +257,8 @@ def answer(d, q):
                     values = [m[i * 5 + j] / sum(m[i * 5:(i + 1) * 5]) for m in matrices if sum(m[i * 5:(i + 1) * 5]) > 0]
                     if values:
                         st = stats(None, values)
-                        line.append({"n": st["n"], "median": st["median"], "min": st["min"], "max": st["max"]})
+                        # values: the patients' shares, always an array (decision G6.4; one patient: the point alone).
+                        line.append({"n": st["n"], "median": st["median"], "min": st["min"], "max": st["max"], "values": values})
                     else:
                         line.append(None)
                 cells.append(line)

@@ -14,6 +14,37 @@ if (!exists("api_pool_status", mode = "function"))
 source(file.path(if (exists("api_run_dir")) api_run_dir else "frontends/nexo-api", "service.R"), local = globalenv())
 
 # The router's default JSON serializer is installed in run.R.
+
+# Request bodies (decision G6.5, P4R2SOL-12): plumber's JSON parser (also used for a multipart part that looks like JSON)
+# raises the parser's own diagnostic, which plumber's default error handler printed with the request text. JSON text
+# that does not parse is a condition of its own, answered by the error handler below with a fixed 400.
+plumber::register_parser("json", function(...) {
+  parse <- plumber::parser_json(...)
+  function(value, ...) tryCatch(parse(value, ...), error = function(e)
+    stop(structure(list(message = "body", call = NULL), class = c("api_body_syntax", "error", "condition"))))
+}, fixed = c("application/json", "text/json"), verbose = FALSE)
+# Unhandled errors: a fixed answer and a fixed log line (the condition's class, never its message: an R message can carry
+# request or workbook text).
+api_router_error <- function(req, res, err) {
+  res$serializer <- plumber::serializer_unboxed_json()
+  if (inherits(err, "api_body_syntax")) { res$status <- 400L; return(list(error = "bad_request", message = "The request body is not valid JSON.")) }
+  message("nexo-api: unhandled error (", paste(utils::head(class(err), 1L), collapse = ""), ") on ", req$REQUEST_METHOD %||% "", " ",
+    gsub("[^A-Za-z0-9/_.-]", "", req$PATH_INFO %||% ""))
+  if (res$status == 200L) res$status <- 500L
+  list(error = "internal_error", message = "Internal error.")
+}
+#* @plumber
+function(pr) plumber::pr_set_error(pr, api_router_error)
+
+# Behaviour answers whose counts need every digit (behaviour.R api_behaviour_wire, decision G6.4): the router's serializer
+# with verbatim JSON numbers. Any other answer keeps the router's default serializer.
+api_exact_serializer <- plumber::serializer_unboxed_json(null = "null", na = "null", digits = NA, json_verbatim = TRUE)
+api_exact_answer <- function(res, out) {
+  if (!isTRUE(attr(out, "api_exact"))) return(out)
+  attr(out, "api_exact") <- NULL
+  res$serializer <- api_exact_serializer
+  out
+}
 api_error <- function(res, status, error, message) {
   res$status <- status
   list(error = error, message = message)
@@ -29,7 +60,11 @@ api_handle <- function(res, expr) {
     if (isTRUE(e$note)) body$note <- TRUE
     body
   }
-  tryCatch(expr, api_capacity = function(e) {
+  tryCatch(expr, api_behaviour_busy = function(e) {
+    # One open at a time per caller, and a bounded number of background readers (behaviour_job.R, decision G6.2).
+    res$status <- 503L; res$setHeader("Retry-After", "5")
+    list(error = "busy", message = "A behaviour dataset is being opened; retry shortly.")
+  }, api_capacity = function(e) {
     res$status <- 503L; res$setHeader("Retry-After", "60")
     list(error = "capacity", liveProjects = e$liveProjects, retryAfter = 60L)
   }, api_bad_request = handler, api_not_found = handler,
@@ -62,8 +97,22 @@ api_exclusive <- function(res, expr, id = NULL) {
     tryCatch(api_memory_guard(fresh_since = started), error = function(e) message("memory guard: ", conditionMessage(e)))
     if (exists("api_timing_add", mode = "function")) api_timing_add("guard", guarded)
   })
-  api_revision_header(res, api_handle(res, expr), id)
+  out <- api_handle(res, expr)
+  if (inherits(out, "api_pending")) return(api_pending_chain(res, out, id))
+  api_exact_answer(res, api_revision_header(res, out, id))
 }
+# A pending answer (behaviour_job.R): the lock is free while the background reader works; its result is installed and
+# answered under the lock (waiting while another request holds it), with the same error handling. Never rejects.
+api_pending_chain <- function(res, p, id) promises::then(p$promise, function(out) promises::promise(function(resolve, reject) {
+  attempt <- function() {
+    if (isTRUE(api_busy)) return(later::later(attempt, 0.05))
+    resolve(tryCatch(api_exclusive(res, p$then(out), id = id), error = function(e) {
+      res$status <- 500L
+      list(error = "internal_error", message = "Internal error.")
+    }))
+  }
+  attempt()
+}))
 api_body <- function(req) {
   body <- req$body
   if (is.null(body) || identical(body, "")) return(list())
@@ -185,8 +234,9 @@ function(req, res) api_exclusive(res, {
   body <- api_body(req)
   caller <- api_collab_open(req, body$collab)
   if (is.null(caller)) caller <- api_checkpoint_caller(req)
-  s <- api_checkpoint_session(body$checkpointId, caller, body$workspace, body$collab)
-  if (identical(s$datasetKind, "behaviour")) return(api_behaviour_session_response(s))
+  s <- api_behaviour_async_scope(req, api_checkpoint_session(body$checkpointId, caller, body$workspace, body$collab))
+  # No return() here: the answer goes through api_exclusive (a pending behaviour reopen is answered by api_pending_chain).
+  if (inherits(s, "api_pending") || identical(s$datasetKind, "behaviour")) api_behaviour_wire(api_behaviour_session_response(s)) else
   list(sessionId = s$sessionId, workspace = s$workspace, generation = api_session_generation, engineRevision = s$engineRevision %||% 0L, checkpointSha256 = s$sha256, near_limit = api_project_records_near_limit(s$project_records),
     preparation = list(revision = s$revision, check = s$receipt), samples = s$samples, lipids = s$lipids,
     inputs = s$inputs, canvas = s$canvas, nexo = s$nexo, design = api_design_state(s), deState = api_de_state(s),
@@ -208,7 +258,7 @@ function(req, res) api_exclusive(res, api_dataset_preview_route(req, res))
 #* @parser json list(simplifyVector = FALSE)
 #* @parser multi
 #* @post /api/v1/datasets/sessions
-function(req, res) api_exclusive(res, api_dataset_route(req, res))
+function(req, res) api_exclusive(res, api_behaviour_async_scope(req, api_dataset_route(req, res)))
 
 #* Join a project session without its personal canvas
 #* @get /api/v1/sessions/<id>/join
@@ -244,38 +294,46 @@ function(id, req, res) api_exclusive(res, id = id, {
 # entry, before Team or any shared state is touched (P4SOL-12, P4ASTRA-15).
 #* Behaviour session (behaviour.R; docs/integration/nexo-behaviour/CONTEXT.md, "P4/P5 interface")
 #* @get /api/v1/sessions/<id>/behaviour/summary
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_summary(api_behaviour_session_get(id, api_session_caller(req))))
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_wire(api_behaviour_summary(api_behaviour_session_get(id, api_session_caller(req)))))
 
 #* Cells per sample, minutes; positionsAgree empty with positionsAgreeNote (workbook v1 pools positions)
 #* @get /api/v1/sessions/<id>/behaviour/quality
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_quality(api_behaviour_session_get(id, api_session_caller(req))))
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_wire(api_behaviour_quality(api_behaviour_session_get(id, api_session_caller(req)))))
 
 #* Mix by sample (counts), group (mean of per-subject shares, counts null, n subjects) or visit (one row per numbered day with status and reasons)
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/mix
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_mix(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_wire(api_behaviour_mix(api_behaviour_session_get(id, api_session_caller(req)), api_body(req))))
 
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/points
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_points(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_wire(api_behaviour_points(api_behaviour_session_get(id, api_session_caller(req)), api_body(req))))
 
 #* Pairs with cellsA, cellsB, lowA, lowB; summary and per-group summaries leave Diagnosis pending out
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/pairs
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_pairs(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_wire(api_behaviour_pairs(api_behaviour_session_get(id, api_session_caller(req)), api_body(req))))
 
 #* Transitions per draw or patient, or with level "group": per-cell median and range of the patients' row shares
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/transitions
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_transitions(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+function(id, req, res) api_exclusive(res, id = id, api_behaviour_wire(api_behaviour_transitions(api_behaviour_session_get(id, api_session_caller(req)), api_body(req))))
 
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/cells
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_cells(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+function(id, req, res) api_behaviour_sheet_route(id, req, res, api_behaviour_cells)
 
 #* @parser json list(simplifyVector = FALSE)
 #* @post /api/v1/sessions/<id>/behaviour/measures
-function(id, req, res) api_exclusive(res, id = id, api_behaviour_measures_route(api_behaviour_session_get(id, api_session_caller(req)), api_body(req)))
+function(id, req, res) api_behaviour_sheet_route(id, req, res, api_behaviour_measures_route)
+
+# The routes that read Cells and Background: the first load runs in a background reader (decision G6.2); the request's
+# own checks (session, sample, measure) answer first.
+api_behaviour_sheet_route <- function(id, req, res, fun) api_exclusive(res, id = id, api_behaviour_async_scope(req, {
+  caller <- api_session_caller(req); body <- api_body(req)
+  s <- api_behaviour_session_get(id, caller)
+  api_behaviour_wire(api_behaviour_with_sheets(s, function() fun(api_behaviour_session_get(id, caller), body)))
+}))
 
 #* Confirm study design
 #* @parser json list(simplifyVector = FALSE)

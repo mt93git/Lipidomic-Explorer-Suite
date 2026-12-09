@@ -6,11 +6,12 @@
 # are decoded here; a NUL byte, invalid UTF-8 or anything but one string is an error for the caller to type. Objects come
 # back as named lists and arrays as lists (simplifyVector = FALSE), as the callers read them. Its own file, sourced
 # by storage.R and datasets.R, because each is also loaded alone (tests) without the session engine.
-api_json_text <- function(x) {
+# `simplify`: jsonlite's simplification (as fromJSON's default) for callers that read simplified values.
+api_json_text <- function(x, simplify = FALSE) {
   if (is.raw(x)) {
     if (any(x == as.raw(0L))) stop("JSON text contains a NUL byte.")
     x <- rawToChar(x)
   }
   if (!is.character(x) || length(x) != 1L || is.na(x) || !validUTF8(x)) stop("Expected one JSON text.")
-  jsonlite::parse_json(x, simplifyVector = FALSE)
+  jsonlite::parse_json(x, simplifyVector = simplify)
 }

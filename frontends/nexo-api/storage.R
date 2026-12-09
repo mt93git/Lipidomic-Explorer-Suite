@@ -139,24 +139,36 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
     # The stored record's source and workspace go with the path: a behaviour checkpoint fetches its workbook for them.
     context <- list(source = x$source, workspace = x$workspace)
     s <- if (is.null(collab)) api_session_for_checkpoint(x$path, context = context) else api_session_for_checkpoint(x$path, collab, context)
-    s$lineage <- id
-    if (!is.null(x$source)) s$checkpointSource <- x$source
-    if (is.null(collab)) s$restored <- TRUE
-    return(s)
+    # A behaviour reopen read by a background reader (behaviour_job.R) is pending: the same marks once it is installed.
+    pending_map <- if (exists("api_pending_map", mode = "function")) api_pending_map else function(p, f) f(p)
+    return(pending_map(s, function(s) {
+      s$lineage <- id
+      if (!is.null(x$source)) s$checkpointSource <- x$source
+      if (is.null(collab)) s$restored <- TRUE
+      s
+    }))
   }
   sha <- digest::digest(file = x$path, algo = "sha256")
+  # Lipid sessions only: a behaviour reopen finds its session by workspace and source (behaviour.R), so a behaviour
+  # session of another workspace is never marked (P4R2ASTRA-15: a false dirty flag changes reuse and capacity).
   for (sid in ls(api_sessions)) {
     other <- api_sessions[[sid]]
-    if (identical(other$sha256, sha) && !identical(other$workspace %||% api_workspace(), x$workspace)) other$dirty <- TRUE
+    if (!identical(other$datasetKind, "behaviour") && identical(other$sha256, sha) &&
+        !identical(other$workspace %||% api_workspace(), x$workspace)) other$dirty <- TRUE
   }
   # P4SOL-9: the session is opened for the record's workspace and source (the client's), not assigned them afterwards.
-  s <- api_session_for_checkpoint(x$path, context = list(source = x$source, workspace = x$workspace))
-  s$workspace <- x$workspace
-  s$lineage <- id
-  if (!is.null(x$source)) s$checkpointSource <- x$source
-  # Review U12, item 2: every later request on this session checks the recorded source again (session.R api_session_get).
-  s$restored <- TRUE
-  s
+  # Lab staff reopen a behaviour checkpoint through the staff reopen lookup (P4R2ASTRA-16: a withdrawn source too).
+  actor <- if (isTRUE(caller$staff) && is.character(caller$userId) && length(caller$userId) == 1L) caller$userId else NULL
+  s <- api_session_for_checkpoint(x$path, context = list(source = x$source, workspace = x$workspace, actor = actor))
+  pending_map <- if (exists("api_pending_map", mode = "function")) api_pending_map else function(p, f) f(p)
+  pending_map(s, function(s) {
+    s$workspace <- x$workspace
+    s$lineage <- id
+    if (!is.null(x$source)) s$checkpointSource <- x$source
+    # Review U12, item 2: every later request on this session checks the recorded source again (session.R api_session_get).
+    s$restored <- TRUE
+    s
+  })
 }
 # Team's validated board with the cards only Nexo draws back in place (nexo_store.R api_canvas_split).
 api_canvas_current <- function(s) {

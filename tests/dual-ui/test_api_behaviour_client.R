@@ -7,8 +7,12 @@
 #   2. a reader row of another client is refused on reopen (the client workspace reaches the Admin read);
 #   3. a fresh session stops being readable and saveable once the Admin withdraws the version (after the 60 s cache).
 # Offline: the Admin RPCs and Storage are faked through options(lipidomic.admin.http_fetcher). Synthetic data and tokens.
-# A missing dependency (plumber and the Team port included) is a failure, never a pass.
-for (pkg in c("jsonlite", "digest", "xml2", "zip", "readxl", "openxlsx", "plumber"))
+# A missing dependency (the Team port included) is a failure, never a pass; plumber and callr skip (decision G6.8).
+# Decision G6.8: the optional packages (plumber for the router, callr for the background reader) skip the test when absent
+# (tests/dual-ui/test_api_dependency_guards.R); the others are dependencies of the API itself.
+if (!requireNamespace("plumber", quietly = TRUE)) { cat("SKIP plumber is not installed\n"); quit(status = 0) }
+if (!requireNamespace("callr", quietly = TRUE)) { cat("SKIP callr is not installed\n"); quit(status = 0) }
+for (pkg in c("jsonlite", "digest", "xml2", "zip", "readxl", "openxlsx", "promises", "later"))
   if (!requireNamespace(pkg, quietly = TRUE)) stop("Missing test dependency: ", pkg)
 checks <- 0L
 pass <- function(text) { checks <<- checks + 1L; cat("PASS ", text, "\n", sep = "") }
@@ -45,8 +49,18 @@ http <- function(method, route_path, body = NULL, token = "token-a") {
     payload <- charToRaw(enc2utf8(as.character(jsonlite::toJSON(body, auto_unbox = TRUE, null = "null", digits = NA))))
   }
   req$rook.input <- list(read = function(l = -1L) payload, rewind = function() invisible(0L))
-  out <- router$call(req)
+  out <- settle(router$call(req))
   list(status = as.integer(out$status), body = tryCatch(jsonlite::parse_json(as.character(out$body)), error = function(e) NULL))
+}
+# A route that opens a workbook or first loads its cells answers through a promise (behaviour_job.R): run the event loop
+# until it settles.
+settle <- function(out) {
+  if (!promises::is.promise(out)) return(out)
+  done <- FALSE; value <- NULL
+  promises::then(out, function(v) { value <<- v; done <<- TRUE }, function(e) { value <<- e; done <<- TRUE })
+  while (!done) later::run_now(0.05)
+  setwd(root)   # plumber serves from the plumber.R folder; the test's paths are relative to the repository
+  value
 }
 session_path <- function(s, tail = "") paste0("/api/v1/sessions/", s$sessionId, tail)
 fixture <- "tests/fixtures/behaviour-dataset-v1/behaviour-dataset-v1.xlsx"
