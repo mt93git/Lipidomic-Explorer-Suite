@@ -37,7 +37,7 @@ export function StaffHome({ data }: { data: StaffHomeData }) {
         <section className={styles.block} aria-labelledby="waiting-title">
           <h2 id="waiting-title" className="section-title">Waiting for you</h2>
           {data.waiting.length
-            ? <ul className="order-list compact">{data.waiting.map(line => <li key={line.key}><Link className="order-choice" href={line.href}>
+            ? <ul className="order-list compact">{data.waiting.map(line => <li key={`${line.key}:${line.href}`}><Link className="order-choice" href={line.href}>
               {line.label}{line.detail && <small>{line.detail}</small>}
             </Link></li>)}</ul>
             : !data.unread.length && <p className="muted">Nothing is waiting for you.</p>}

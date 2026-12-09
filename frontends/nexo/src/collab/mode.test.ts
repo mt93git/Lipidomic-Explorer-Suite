@@ -27,3 +27,13 @@ test('a refused open falls back to the shared session only for lab staff on an e
   expect(opensOnSharedBoard({ board, view: 'staff', error: Object.assign(new Error('x'), { code: 'admin_datasets_unavailable' }) })).toBe(false);
   expect(opensOnSharedBoard({ board, view: 'staff', error: new Error('x') })).toBe(false);
 });
+
+// W4e review ASTR1: a client member whose client does not prepare (the API's 403 lab_prepares) joins a board the lab
+// prepared on its shared session: only on an existing board, and only once it was prepared.
+test('a client member refused a preparation joins an existing, prepared board on its shared session', () => {
+  const board = { url, project }, refused = Object.assign(new Error('x'), { code: 'lab_prepares' });
+  expect(opensOnSharedBoard({ board, view: 'client', error: refused })).toBe(true);
+  expect(opensOnSharedBoard({ board, view: 'client', error: refused, prepared: false })).toBe(false);
+  expect(opensOnSharedBoard({ board: null, view: 'client', error: refused })).toBe(false);
+  expect(opensOnSharedBoard({ board, view: 'staff', error: refused })).toBe(false);
+});

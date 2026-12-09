@@ -80,7 +80,7 @@ options(lipidomic.admin.http_fetcher = function(method, url, headers, payload = 
     # Admin answers the released dataset of client A to lab staff and to every member of A (the checkpoint routes ask
     # it about each checkpoint's recorded source for a member, Review 2).
     rows <- if (token %in% c("token-a", "token-a2", "token-ab", "token-staff")) list(c(dataset_row,
-      list(caller = who[[1L]]$caller, caller_view = who[[1L]]$caller_view))) else list()
+      list(caller = who[[1L]]$caller, caller_view = who[[1L]]$caller_view, members_prepare = TRUE))) else list()
     return(list(status = 200L, body = charToRaw(jsonlite::toJSON(rows, auto_unbox = TRUE))))
   }
   stopifnot(method == "GET", headers[["Authorization"]] == "Bearer synthetic-reader")
@@ -188,8 +188,9 @@ stopifnot(reopened$status == 200L,
 cat("PASS staff checkpoint resolves and reopens on client workspace after store restart\n")
 refused <- post_json("/api/v1/sessions", list(checkpointId = staff_into_a$body$id,
   workspace = api_client_workspace(client_a)), "token-b")
-stopifnot(refused$status == 403L, identical(refused$body$error, "forbidden_scope"))
-cat("PASS member explicitly naming another client workspace gets 403 forbidden_scope\n")
+# W4e second review (ASTR11): another client's workspace is not found, as an unknown checkpoint (never 403).
+stopifnot(refused$status == 404L, identical(refused$body$error, "not_found"))
+cat("PASS member explicitly naming another client workspace gets 404 not_found\n")
 a_ids <- c(saved_a$body$id, autosave_a$body$id, staff_into_a$body$id)
 cat("PASS member save and autosave land in nexo-client-<A>; B and a member without clients get 403 forbidden_scope; staff may save there\n")
 

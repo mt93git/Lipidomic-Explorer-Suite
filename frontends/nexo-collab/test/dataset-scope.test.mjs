@@ -101,8 +101,11 @@ test('lab staff cannot put one client\'s dataset in another client\'s workspace'
   assert.equal((await s.create('staff', lab, ofB)).status, 201);
 });
 
+// W4e second review (ASTR12): R is asked whether it holds the workbook in that workspace; an invented id is not found.
 test('an uploaded workbook is left to R, which resolves it only inside its workspace', async t => {
   const s = await setup(t);
+  assert.equal((await s.create('a-prepares', workspaceA, 'upload-00000000-0000-4000-8000-000000000001')).status, 404);
+  s.r.uploads.set('upload-00000000-0000-4000-8000-000000000001', workspaceA);
   assert.equal((await s.create('a-prepares', workspaceA, 'upload-00000000-0000-4000-8000-000000000001')).status, 201);
   assert.deepEqual(asked(s.admin), []);
 });

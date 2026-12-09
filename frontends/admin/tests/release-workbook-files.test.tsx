@@ -25,7 +25,7 @@ const { default: ReleaseDatasetPage } = await import("@/app/(workspace)/release/
 const { releaseDatasetAction } = await import("@/app/(workspace)/release/actions");
 const { buildDataset, getDataset, shareReleasedWorkbook, signDataset, withdrawDataset } = await import("@/lib/data/release");
 const { confirmDeliverable, listClientDeliverables, listOrderDeliverables, setDeliverableVisibility } = await import("@/lib/data/deliverables");
-const { setClientNexoAccess } = await import("@/lib/data/clients");
+const { setClientMembersPrepare, setClientNexoAccess } = await import("@/lib/data/clients");
 
 const WAITING = "The analysis workbook is in Files for the client, waiting for your confirmation.";
 const MISSING = "The analysis workbook could not be added to Files for the client. Add it by hand.";
@@ -116,6 +116,8 @@ describe("A3-17: the released workbook waits in Files for the client when the cl
     process.env.NEXT_PUBLIC_NEXO_CLIENT_ACCESS = "1";
     process.env.NEXT_PUBLIC_NEXO_URL = "https://nexo.example.test";
     await setClientNexoAccess({ clientId: "example-atlas", enabled: true, actorId: "example-owner" });
+    // W4d (F1): its members prepare in Nexo themselves; with that off the banner adds that the lab prepares it first.
+    await setClientMembersPrepare({ clientId: "example-atlas", enabled: true, actorId: "example-owner" });
     const built = await release("ORD048");
     expect((await listOrderDeliverables("ORD048")).items).toEqual([]);
     await page(built.datasetId, { released: "1" });

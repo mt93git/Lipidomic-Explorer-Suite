@@ -3,9 +3,10 @@
 // Synthetic data; live-mode views (the signed-in person acts, no demo actors) unless a test says otherwise.
 import ExcelJS from "exceljs";
 import { render, screen, within } from "@testing-library/react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import DatasetPage from "@/app/(workspace)/release/[id]/page";
-import { DataError, clientOpensNexo, getDataset, readDatasetWorkbook, type DatasetRecord, type ReleaseView } from "@/lib/data/release";
+import { clientNexoSwitches } from "@/lib/data/clients";
+import { DataError, getDataset, readDatasetWorkbook, type DatasetRecord, type ReleaseView } from "@/lib/data/release";
 import { defaultPolicy, type LabPerson } from "@/lib/release";
 import { demoSession } from "@/lib/demo";
 import { inScrollFrame, keepsTableRoles } from "./table-a11y";
@@ -18,6 +19,12 @@ vi.mock("@/lib/data/release", () => {
   return { DataError, getDataset: vi.fn(), readDatasetWorkbook: vi.fn(), releasedWorkbookShare: vi.fn(async () => null), clientOpensNexo: vi.fn(async () => true) };
 });
 vi.mock("next/navigation", () => ({ notFound: vi.fn() }));
+// W4d review ASTR4: the page says the client's access only from switches it could read (here: its members prepare).
+vi.mock("@/lib/data/clients", () => ({ clientNexoSwitches: vi.fn(async (ids: string[]) => new Map(ids.map(id => [id, { nexoAccess: true, membersPrepare: true }]))) }));
+// Second review (ASTR4-D): the page reads the client's switches once and applies the portal's rule itself (clientNexoLink:
+// a Nexo address, the gate for clients, the lab's switch).
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_NEXO_URL", "https://nexo.example.test"); vi.stubEnv("NEXT_PUBLIC_NEXO_CLIENT_ACCESS", "1"); });
+afterEach(() => { vi.unstubAllEnvs(); });
 vi.mock("@/app/(workspace)/release/actions", () => ({ signDatasetAction: vi.fn(), releaseDatasetAction: vi.fn(), withdrawDatasetAction: vi.fn(), supersedeDatasetAction: vi.fn() }));
 
 const ana: LabPerson = { userId: "u-ana", name: "Example Ana", role: "admin" };
@@ -100,11 +107,11 @@ describe("dataset version page (prototype a15)", () => {
     expect(signatures()).toHaveTextContent("Releasing freezes this version and lets the client's people open it in Nexo.");
   });
   it("count met, the client cannot open Nexo: the note says the analysis workbook will wait in Files (A3-17 review u21)", async () => {
-    vi.mocked(clientOpensNexo).mockResolvedValueOnce(false);
+    vi.mocked(clientNexoSwitches).mockResolvedValueOnce(new Map([["c-1", { nexoAccess: false, membersPrepare: false }]]));
     await show(ana, { signatures: [signature(ana), signature(ben)] });
     expect(signatures()).toHaveTextContent("Releasing freezes this version. The client cannot open Nexo, so its analysis workbook will wait in Files for the client for your confirmation.");
     expect(signatures()).not.toHaveTextContent("open it in Nexo.");
-    expect(clientOpensNexo).toHaveBeenCalledWith(expect.objectContaining({ id: "d-1", clientId: "c-1" }));
+    expect(clientNexoSwitches).toHaveBeenCalledWith(["c-1"]);
   });
   it("released: no Release button; Withdraw stays in its own panel", async () => {
     await show(ana, { status: "released", releasedAt: "2026-11-09T18:00:00Z", projectId: "p-1", projectName: "ORD900 Synthetic pilot", signatures: [signature(ana), signature(ben)] });

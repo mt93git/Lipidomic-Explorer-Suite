@@ -5,7 +5,7 @@ import { adminDisplayName, adminHeaders, adminUserId } from './api/adminToken';
 import { knownMembersPrepare, listDatasets } from './api/datasetsList';
 import type { BoardDecision } from './api/decisions';
 import { App } from './ui/App';
-import { strings as s, datasetStrings as d } from './ui/strings';
+import { strings as s, datasetStrings as d, labPreparesStrings as w } from './ui/strings';
 import { datasetTitle } from './ui/datasetPrepare';
 import { findDatasetUpdate } from './ui/reopenDatasetVersion';
 import type { DatasetUpdate } from './ui/datasetVersion';
@@ -21,6 +21,8 @@ import { PrepareScreen } from './ui/entry/PrepareScreen';
 import { CheckScreen, boardSettings } from './ui/entry/CheckScreen';
 import { BoardNotice, decideSettings, noticeStrings } from './ui/entry/BoardNotice';
 import { JoinCard } from './ui/entry/JoinCard';
+import { WaitingForLab } from './ui/entry/WaitingForLab';
+import { isLabPrepares, labPreparesError, projectRefusal, readableRefusal } from './api/labPrepares';
 import { mountUpdateBar } from './ui/UpdateBar';
 import { liveMember, unpackCharts } from './followUpCharts/checkpoint';
 import { fromCanvasV1 } from './state/serialize';
@@ -37,13 +39,29 @@ type Failed = { kind: 'checkpoint' | 'dataset'; id: string };
 // `row`: the released dataset's order code and version, Prepare's title ("Prepare ORD041 · v1"); an upload has none.
 type Row = { orderCode: string; version: number };
 type Check = { name: 'check'; id: string; choices: PreparationChoices; row?: Row; settings: DatasetSettings; session: DatasetSession };
-type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check;
+// waiting: a client member whose client does not prepare, on a dataset the lab has not prepared (F1, 403 lab_prepares).
+type Screen = { name: 'signin' | 'start' | 'status' } | { name: 'waiting'; id: string; row?: Row } | { name: 'prepare'; id: string; choices: PreparationChoices; row?: Row; /** Back from the check: what Prepare confirmed, asked again prefilled. */ saved?: DatasetSettings } | Check;
 // The dataset choices endpoint exposes the workbook's mapped metadata on joins and reopens as well as on Prepare.
 async function datasetChoices(id: string, signal: AbortSignal) {
   const result = await openDatasetSession(id, undefined, signal).catch(() => undefined);
   return result?.status === 'choices' ? result.choices : undefined;
 }
-function canvasFollowUp(id: string, version: number, design: import('./state/nexo').FollowUp, choices?: PreparationChoices, settings?: DatasetSettings): CanvasFollowUp | undefined {
+// W4e review ASTR6: what the follow-up needs of the choices, the sample map by field.
+type SampleMap = Pick<PreparationChoices, 'sampleFields' | 'version'> & Partial<Pick<PreparationChoices, 'availableSamples' | 'sampleGroups'>>;
+// The sample map a restored or joined session names itself (nexo-api api_session_sample_answer): read first, so a board
+// opened without a preparation (a client whose client does not prepare is refused the choices) keeps Day and Patient.
+// W4e second review (ASTR15): only the samples the session's preparation applied (preparedSamples, which the board then
+// follows), each with its group (sampleGroups) for the trajectories' colours.
+function sessionSampleMap(session: unknown): SampleMap | undefined {
+  const answer = session as { sampleFields?: Record<string, Record<string, string>> | null; sampleGroups?: Record<string, string> | null; preparedSamples?: unknown } | null;
+  const fields = answer?.sampleFields;
+  if (!fields || !Object.keys(fields).length) return undefined;
+  const applied = Array.isArray(answer.preparedSamples) ? answer.preparedSamples.filter((x): x is string => typeof x === 'string') : undefined;
+  const only = <T,>(map: Record<string, T>) => applied ? Object.fromEntries(Object.entries(map).filter(([sample]) => applied.includes(sample))) : map;
+  return { sampleFields: Object.fromEntries(Object.entries(fields).map(([field, map]) => [field, only(map)])),
+    ...(answer.sampleGroups && { sampleGroups: only(answer.sampleGroups) }), ...(applied && { availableSamples: applied }) };
+}
+function canvasFollowUp(id: string, version: number, design: import('./state/nexo').FollowUp, choices?: SampleMap, settings?: DatasetSettings): CanvasFollowUp | undefined {
   if (!choices?.sampleFields && !design.samples) return;
   const treatments = settings?.outlierTreatments as Record<string, string> | undefined;
   const samples = (settings?.samples ?? choices?.availableSamples ?? Object.keys(design.samples ?? {})).filter(sample => treatments?.[sample] !== 'remove');
@@ -65,6 +83,8 @@ function Boot() {
   const [, setRoleSeen] = useState(0), following = useRef<(() => void) | null>(null);
   // The linked project exists but has no preparation settings (lost to a restore before PR #76): Prepare fills them.
   const unprepared = useRef(false);
+  // W4e review ASTR4: the sidecar could not say whether the dataset has a project (an answer other than 404, or none).
+  const lookupFailed = useRef(false);
   // A new project's first Canvas after Data and Review gets its starter cards (ui/starterCanvas.ts); a board prepared
   // again for a decision on it is not new.
   const [starter, setStarter] = useState<StarterOpen>('none'), reprepared = useRef(false);
@@ -87,7 +107,7 @@ function Boot() {
     setSession(opened);
   }
   // Signed out of Admin (admin-identity.md): the sign-in screen; any other failure: the status card with its sentence.
-  function fail(e: unknown) { setError(true); setMessage(e instanceof Error ? e.message : String(e)); setScreen({ name: e instanceof AdminSignInRequired ? 'signin' : 'status' }); }
+  function fail(e: unknown) { e = readableRefusal(e); setError(true); setMessage(e instanceof Error ? e.message : String(e)); setScreen({ name: e instanceof AdminSignInRequired ? 'signin' : 'status' }); }
   // A refused call on a link (a board being opened) signs in and goes back to it; a bare page just signs in.
   const signedOutFrom = () => failed ? s.yourBoard : undefined;
   function begin(target: Failed, text: string) {
@@ -109,22 +129,33 @@ function Boot() {
   const creatorName = (project: Project | undefined) => project && (project.createdBy?.displayName ?? noticeStrings.theLab);
   async function projectSettings(dataset: string): Promise<Project | undefined> {
     const base = import.meta.env.VITE_COLLAB_URL as string | undefined, params = new URLSearchParams(location.search), id = params.get('project');
+    lookupFailed.current = false;
     if (!base || params.get('collab') === '0') return undefined;
     if (!id) return datasetProject(base, dataset);
     const response = await fetch(projects(base, id).href, { headers: await adminHeaders(undefined, true) });
     if (response.status === 401) throw new AdminSignInRequired();
-    return response.ok ? (await response.json()) as Project : undefined;
+    if (!response.ok) return undefined;
+    const value = (await response.json()) as Project & { origin?: Failed | null };
+    // W4e second review (ASTR16): a link whose project is of another origin lends neither its settings nor its session:
+    // the link loses that project and this dataset's own project is looked up, as for a bare link.
+    if (value.origin?.kind !== 'dataset' || value.origin.id !== dataset) {
+      const url = new URL(location.href); url.searchParams.delete('project'); history.replaceState(null, '', url); initCollab();
+      return datasetProject(base, dataset);
+    }
+    return value;
   }
-  // 404 is a first open (Prepare, as before); any other failure also opens as before, never blocked on the sidecar.
+  // 404 is a first open (Prepare, as before); any other failure also opens as before, never blocked on the sidecar. W4e
+  // review ASTR4: that failure is remembered (lookupFailed), so a client who waits for the lab is told the sidecar could
+  // not answer, never that nothing is prepared.
   async function datasetProject(base: string, dataset: string): Promise<Project | undefined> {
     try {
       const endpoint = projects(base); endpoint.searchParams.set('dataset', dataset);
       const response = await fetch(endpoint.href, { headers: await adminHeaders(undefined, true) });
-      if (!response.ok) return undefined;
+      if (!response.ok) { lookupFailed.current = response.status !== 404; return undefined; }
       const value = (await response.json()) as Project & { projectId: string };
       const url = new URL(location.href); url.searchParams.set('project', value.projectId); history.replaceState(null, '', url); initCollab();
       return value;
-    } catch { return undefined; }
+    } catch { lookupFailed.current = true; return undefined; }
   }
   // Start's row for this dataset, for the bare link too (the 422 does not name it); none when the list cannot load.
   async function releasedRow(id: string): Promise<Row | undefined> {
@@ -139,9 +170,15 @@ function Boot() {
     const joined = params.get('project');
     if (joined) {
       if (origin.kind === 'dataset' && settings && unprepared.current) {
+        const response = await fetch(`${projects(base, joined).href}/settings`, { method: 'PUT', signal,
+          headers: { 'Content-Type': 'application/json', ...await adminHeaders(signal, true) }, body: JSON.stringify({ settings }) }).catch(() => undefined);
+        // W4e review ASTR5: the sidecar's refusal (lab_prepares: the client no longer prepares) stops the open. Second
+        // review (ASTR5-E): so does any other failure (signed out, no project, a server error, no answer); the settings
+        // count as saved only once the sidecar took them, so Try again writes them again.
+        if (response?.status === 401) throw new AdminSignInRequired();
+        if (response?.status === 403 && isLabPrepares(((await response.json().catch(() => null)) as { error?: string } | null)?.error)) throw labPreparesError();
+        if (!response?.ok) throw new Error(w.notSaved);
         unprepared.current = false;
-        await fetch(`${projects(base, joined).href}/settings`, { method: 'PUT', signal,
-          headers: { 'Content-Type': 'application/json', ...await adminHeaders(signal, true) }, body: JSON.stringify({ settings }) }).catch(() => {});
       }
       return false;
     }
@@ -151,7 +188,7 @@ function Boot() {
       body: JSON.stringify({ origin, workspace: opened.projectWorkspace ?? opened.workspace, ...(settings && { settings }) }) });
     if (response.status === 401) throw new AdminSignInRequired();
     const value = await response.json();
-    if (!response.ok) throw new Error(value.error ?? 'Could not open project.');
+    if (!response.ok) throw projectRefusal(value);
     if (signal.aborted) return true;
     // The origin stays in the link so the next person opens the same content and joins this project.
     const url = new URL(location.href); url.searchParams.set(origin.kind, origin.id); url.searchParams.set('project', value.projectId);
@@ -176,7 +213,8 @@ function Boot() {
       const dataset = (opened as Partial<DatasetSession>).dataset ?? saved;
       const datasetId = dataset?.adminDatasetId ?? url.searchParams.get('dataset');
       const confirmed = validateSavedDesign(opened.nexo?.design)?.followUp;
-      const metadata = datasetId && confirmed ? await datasetChoices(datasetId, attempt.controller.signal) : undefined;
+      // W4e second review (ASTR6-E): the session's own sample map first, also for a checkpoint saved without a receipt.
+      const metadata = confirmed ? sessionSampleMap(opened) ?? (datasetId ? await datasetChoices(datasetId, attempt.controller.signal) : undefined) : undefined;
       if (!attempt.current()) return;
       setFollowUp(confirmed ? canvasFollowUp(datasetId ?? id, dataset?.version ?? metadata?.version ?? 1, confirmed, metadata, dataset?.settings) : undefined);
       setPrepared(undefined); setStarter('none'); show(opened);
@@ -190,14 +228,14 @@ function Boot() {
   // Without settings the API answers with the choices to ask (422): the Prepare screen. With them it opens the prepared session
   // (or takes the one Prepare already opened), creates the project on a first open and shows the board. Failures are thrown.
   // `by`: a joiner's board, prepared by that person (the join card while it opens).
-  async function requestDataset(id: string, settings?: DatasetSettings, opened?: DatasetSession, by?: string, choices?: PreparationChoices) {
+  async function requestDataset(id: string, settings?: DatasetSettings, opened?: DatasetSession, by?: string, choices?: SampleMap) {
     const attempt = begin({ kind: 'dataset', id }, settings && !opened ? d.preparing : d.opening);
     setJoining(by && settings ? { settings, by } : undefined);
     try {
       // An existing board does not depend on the released-only open (review U12, item 6): lab staff whose board's source
       // was retired open it on the project's shared session; a fresh load and a client member keep the refusal.
       const result = opened ? { status: 'ready' as const, session: opened } : await openDatasetSession(id, settings, attempt.controller.signal).catch(async (error: unknown) => {
-        if (!attempt.current() || !opensOnSharedBoard({ board: collab(), view: knownAdminView(), error })) throw error;
+        if (!attempt.current() || !opensOnSharedBoard({ board: collab(), view: knownAdminView(), error, prepared: !unprepared.current })) throw error;
         return { status: 'ready' as const, session: await import('./collab/session').then(m => m.openSharedBoard(collab()!, attempt.controller.signal)) };
       }); if (!attempt.current()) return;
       if (result.status === 'choices') {
@@ -210,7 +248,7 @@ function Boot() {
       const confirmed = saved?.type === 'paired' ? saved.followUp : undefined;
       let followUp = confirmed;
       if (saved && confirmed) {
-        choices ??= await datasetChoices(id, attempt.controller.signal);
+        choices ??= sessionSampleMap(result.session) ?? await datasetChoices(id, attempt.controller.signal);
         if (!attempt.current()) return;
         if (!confirmed.samples && choices?.sampleFields && settings) followUp = withVisitSamples(confirmed, choices.sampleFields, settings.samples);
         result.session.nexo = withSavedDesign(result.session.nexo ?? undefined, { ...saved, followUp });
@@ -227,20 +265,33 @@ function Boot() {
       if (!attempt.current()) return;
       const created = await project({ kind: 'dataset', id }, result.session, attempt.controller.signal, settings); if (!attempt.current()) return;
       setStarter(starterOpen({ kind: 'dataset', collaborating: created || !!collab(), created, reprepared: reprepared.current })); reprepared.current = false;
-      setFollowUp(followUp ? canvasFollowUp(id, result.session.dataset.version, followUp, choices, settings) : undefined);
+      // W4e second review (ASTR14): a restored shared session may name no dataset; the version is then the verified
+      // origin's own (the choices' or Admin's released row for this dataset).
+      const version = followUp ? result.session.dataset?.version ?? choices?.version ?? (await releasedRow(id))?.version ?? 1 : 1;
+      if (!attempt.current()) return;
+      setFollowUp(followUp ? canvasFollowUp(id, version, followUp, choices, settings) : undefined);
       const name = datasetTitle(result.session); if (name) document.title = name; setTitle(name); setPrepared(settings);
       setPreparedBy(by ?? adminDisplayName() ?? noticeStrings.theLab); setJoining(undefined); show(result.session);
       setBoard({ id, membersPrepare: false });
       if (knownAdminView() === 'client') void listDatasets().then(rows => { if (attempt.current()) setBoard({ id, membersPrepare: rows.some(r => r.adminDatasetId === id && r.membersPrepare) || (id.startsWith('upload-') && knownMembersPrepare()) }); }, () => {});
       // A shared board's settings follow the project document (meta.origin.settings): a decision reaches every page.
       if (collab()) void import('./collab/session').then(m => { following.current?.(); following.current = m.followSettings(next => { if (next) setPrepared(next); }); });
-    } catch (e) { if (attempt.current()) throw e; }
+    } catch (e) {
+      // W4e review ASTR4: when the sidecar could not say whether the lab prepared it, a transient error with Try again.
+      if (attempt.current()) { if (isLabPrepares(e)) { if (lookupFailed.current) throw new Error(w.unavailable); return waitForLab(id); } throw e; }
+    }
     finally { attempt.done(); }
+  }
+  // F1: Start's "Waiting for the lab" for this dataset, named by its released row once the list answers.
+  function waitForLab(id: string) {
+    setError(false); setJoining(undefined); setScreen({ name: 'waiting', id });
+    void releasedRow(id).then(row => { if (row) setScreen(now => now.name === 'waiting' && now.id === id ? { ...now, row } : now); });
   }
   async function openDataset(id: string) { try { const project = await projectSettings(id); unprepared.current = !!project && !project.settings; await requestDataset(id, project?.settings, undefined, creatorName(project)); } catch (e) { fail(e); } }
   // "Open the Canvas": the decisions travel in the project's settings (C3); an exclusion was prepared again on the check
   // (CheckScreen rerun), whose session the board opens on.
   function openCanvas(check: Check, decisions: OutlierDecision[], session?: DatasetSession) {
+    lookupFailed.current = false;
     const opened = session ?? check.session, settings = boardSettings(check.settings, decisions, session);
     if (opened.dataset) opened.dataset = { ...opened.dataset, settings, availableSamples: check.choices.availableSamples };
     void requestDataset(check.id, settings, opened, undefined, check.choices).catch(fail);
@@ -262,6 +313,7 @@ function Boot() {
   // then carries both, and the open joins the project.
   async function openProject(id: string) {
     const base = import.meta.env.VITE_COLLAB_URL as string | undefined;
+    lookupFailed.current = false;
     if (!base) return picker();
     try {
       const response = await fetch(projects(base, id).href, { headers: await adminHeaders(undefined, true) });
@@ -270,6 +322,8 @@ function Boot() {
       if (!response.ok || !value.origin) throw new Error(value.error ?? 'Could not open project.');
       const url = new URL(location.href); url.searchParams.delete('checkpoint'); url.searchParams.delete('dataset');
       url.searchParams.set(value.origin.kind, value.origin.id); url.searchParams.set('project', id); history.replaceState(null, '', url); initCollab();
+      // W4e second review (ASTR4-E): whether this board still waits for its settings is this project's, not the last one's.
+      unprepared.current = value.origin.kind === 'dataset' && !value.settings;
       if (value.origin.kind === 'checkpoint') await open(value.origin.id); else await requestDataset(value.origin.id, value.settings, undefined, creatorName(value));
     } catch (e) { fail(e); }
   }
@@ -293,6 +347,11 @@ function Boot() {
     const ticket = ++generation.current; opening.current?.abort(); setFailed(null); setStalled(false); setError(false); setMessage(s.loading); setScreen({ name: 'status' });
     try { await adminHeaders(undefined, true); if (ticket === generation.current) setScreen({ name: 'start' }); } catch (e) { if (ticket === generation.current) fail(e); }
   }
+  // W4e review ASTR7: Back to Start leaves the dataset's link, so a reload opens Start, not the wait again.
+  function backToStart() {
+    const url = new URL(location.href); url.searchParams.delete('dataset'); url.searchParams.delete('project'); url.searchParams.delete('checkpoint');
+    history.replaceState(null, '', url); initCollab(); void picker();
+  }
   const retry = () => failed ? failed.kind === 'checkpoint' ? open(failed.id) : openDataset(failed.id) : picker();
   useEffect(() => { const params = new URLSearchParams(location.search), id = params.get('checkpoint'), dataset = params.get('dataset'), shared = params.get('project'); if (id) void open(id); else if (dataset) void openDataset(dataset); else if (shared) void openProject(shared); else void picker(); }, []);
   if (session) return <App session={session} datasetUpdate={datasetUpdate} followUp={followUp} title={title} starter={starter} notice={prepared && <BoardNotice settings={prepared} preparedBy={preparedBy ?? noticeStrings.theLab}
@@ -306,6 +365,7 @@ function Boot() {
         onPrepared={(settings, _sessionId, opened) => setScreen({ name: 'check', id: screen.id, choices: screen.choices, row: screen.row, settings, session: opened })}/>
     : screen.name === 'check' ? <CheckScreen sessionId={screen.session.sessionId} settings={screen.settings} adminDatasetId={screen.id} name={datasetTitle(screen.session)} onOpenCanvas={(decisions, session) => openCanvas(screen, decisions, session)}
         onBack={() => setScreen({ name: 'prepare', id: screen.id, choices: screen.choices, row: screen.row, saved: screen.settings })}/>
+    : screen.name === 'waiting' ? <WaitingForLab name={screen.row && d.projectTitle(screen.row.orderCode, screen.row.version)} onStart={backToStart}/>
     : joining && !error ? <JoinCard settings={joining.settings} preparedBy={joining.by}/>
     : <div className="entry entry-art-matrix"><section className="picker"><h1>{s.app}</h1><p role={error ? 'alert' : 'status'}>{message}</p>
         {(error || stalled) && failed && <button onClick={() => void retry()}>{s.tryAgain}</button>}{(error || stalled) && <button onClick={() => void picker()}>{s.choose}</button>}</section></div>

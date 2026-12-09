@@ -95,8 +95,10 @@ api_checkpoint_resolve <- function(id, caller = NULL, workspace = NULL) {
   if (!is.character(id) || length(id) != 1L || is.na(id) || !nzchar(id) ||
       grepl("[/\\\\]", id) || grepl("..", id, fixed = TRUE) || grepl("[[:cntrl:]]", id))
     api_abort("api_bad_request", "Invalid checkpointId.")
-  workspaces <- if (is.null(workspace)) api_caller_workspaces(caller) else
-    api_scope_allow(caller, api_storage_project(workspace))
+  # W4e second review (ASTR11): a workspace named outside the caller's scope is not found, as an unknown id.
+  workspaces <- if (is.null(workspace)) api_caller_workspaces(caller) else api_storage_project(workspace)
+  if (!is.null(workspace) && api_caller_member(caller) && !workspaces %in% api_caller_workspaces(caller))
+    api_abort("api_not_found", "Unknown checkpoint.")
   for (workspace in workspaces) {
     matches <- Filter(function(x) identical(x$id, id) && api_checkpoint_source_allowed(x, caller), api_checkpoint_stored(workspace))
     if (length(matches)) return(list(path = api_store()$load(workspace, id),

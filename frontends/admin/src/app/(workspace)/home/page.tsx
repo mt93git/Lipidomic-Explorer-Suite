@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { labPrepareRead } from "@/lib/data/nexo-prepared";
 import { listClients, listOrders } from "@/lib/data/orders";
 import { listSignaturesWaiting } from "@/lib/data/release";
 import { RELEASE_COUNT_DEADLINE_MS, withDeadline } from "@/lib/deadline";
@@ -24,12 +25,16 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   if (session.mock && example === "quiet") return <StaffHome data={{ waiting: [], week: [], unread: [] } satisfies StaffHomeData} />;
   const now = new Date();
   const since = labToday(new Date(now.getTime() - WEEK_MS));
-  const [orders, clients, checkins, signatures, tubes] = await Promise.all([
+  const [orders, clients, checkins, signatures, tubes, prepare] = await Promise.all([
     listOrders().catch(() => null), listClients().catch(() => null),
     listAwaitingCheckin().catch(() => null),
     // Con el mismo plazo que el menú: una cuenta lenta se lee como no leída, nunca retiene la portada.
     withDeadline(listSignaturesWaiting(), RELEASE_COUNT_DEADLINE_MS),
     Promise.all(session.clients.map(async client => ({ client: { id: client.id, name: client.name }, draws: await getRecentTubes(client, since).catch(() => null) }))),
+    // W4d (F1), review ASTR1-5: the versions to prepare in Nexo before the client opens them, and Nexo's own answer,
+    // within one deadline (second review, ASTR13: data/nexo-prepared.ts).
+    labPrepareRead(),
   ]);
-  return <StaffHome data={staffHome({ orders, clients: clients ?? session.clients, now, checkins, signatures, tubes })} />;
+  return <StaffHome data={staffHome({ orders, clients: clients ?? session.clients, now, checkins, signatures, tubes, prepare })} />;
 }
+

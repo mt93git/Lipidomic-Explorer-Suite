@@ -170,7 +170,8 @@ options(lipidomic.admin.http_fetcher = function(method, url, headers, body = NUL
     if (mode == "unauthorized") return(list(status = 401L, body = raw()))
     if (mode == "unauthorized-curl") stop("Admin response refused: HTTP error 401")
     rows <- if (mode == "other-client") list() else list(c(row,
-      list(caller = caller_identity$userId, caller_view = caller_identity$view, client_id = caller_identity$clientId)))
+      list(caller = caller_identity$userId, caller_view = caller_identity$view, client_id = caller_identity$clientId,
+      members_prepare = TRUE)))
     return(list(status = 200L, body = charToRaw(jsonlite::toJSON(rows, auto_unbox = TRUE))))
   }
   stopifnot(headers[["Authorization"]] == "Bearer synthetic-token")

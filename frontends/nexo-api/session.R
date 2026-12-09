@@ -602,8 +602,54 @@ api_session_join <- function(s) {
     engineRevision = s$engineRevision %||% 0L,
     preparation = list(revision = s$revision, check = s$receipt), samples = s$samples, lipids = s$lipids,
     design = api_design_state(s), cards = unname(as.list(s$cards)))
+  out <- c(out, api_session_sample_answer(s))
   if (!is.null(s$dataset)) out$dataset <- s$dataset
   out
+}
+# W4e review ASTR6: the session's sample map, from the Metadata Team confirmed (its external sample metadata): each
+# mapped field but Group1, by sample, as Prepare's choices name them (api_dataset_choices sampleFields). A board opened
+# without a preparation (a restored checkpoint, a joined board) builds its Day and Patient filters from it. Read only.
+# Second review (ASTR15): only the samples the session's preparation applied (api_session_prepared_samples), never one
+# the board left out, and each one's Group1 (`groups`, as the choices' sampleGroups) for the trajectories' colours.
+# NULL when the session has no confirmed Metadata or cannot say which samples it prepared.
+api_session_sample_map <- function(s) tryCatch({
+  meta <- api_read(s, s$shared$external_sample_metadata())
+  data <- meta$data; mappings <- meta$mappings; id <- meta$id_column %||% "FullName"
+  applied <- api_session_prepared_samples(s)
+  if (!is.data.frame(data) || !is.character(id) || !id %in% names(data) || is.null(applied)) return(NULL)
+  rows <- which(as.character(data[[id]]) %in% applied)
+  samples <- as.character(data[[id]])[rows]
+  column <- function(f) as.list(stats::setNames(as.character(data[[mappings[[f]]]])[rows], samples))
+  mapped <- function(f) is.character(mappings[[f]]) && mappings[[f]] %in% names(data)
+  fields <- Filter(mapped, setdiff(names(mappings), "Group1"))
+  list(fields = if (length(fields)) stats::setNames(lapply(fields, column), fields) else NULL,
+    groups = if (mapped("Group1")) column("Group1") else NULL)
+}, error = function(e) NULL)
+api_session_sample_fields <- function(s) api_session_sample_map(s)$fields
+# W4e second review (ASTR9, ASTR15): the samples the session's preparation applied (the sample columns of Team's prepared
+# table), so the sidecar can tell a restored version prepared differently; NULL when it cannot say.
+api_session_prepared_samples <- function(s) tryCatch({
+  df <- api_read(s, s$shared$data_processed_allow_missing())
+  if (is.data.frame(df) && ncol(df) > 1L) as.character(names(df)[-1L]) else NULL
+}, error = function(e) NULL)
+# What a joined or restored session says of its samples (ASTR6, ASTR15): the sample map, each sample's group and the
+# samples it prepared.
+api_session_sample_answer <- function(s) {
+  map <- api_session_sample_map(s)
+  applied <- api_session_prepared_samples(s)
+  list(sampleFields = map$fields, sampleGroups = map$groups, preparedSamples = if (is.null(applied)) NULL else I(applied))
+}
+# W4e second review (ASTR9): a person's design on a session of a client's workspace is a preparation. A client member
+# whose client does not prepare (members_prepare, read again from Admin) is refused it with 403 lab_prepares, after the
+# session's own scope check; lab staff, the switch off and the collaboration sidecar (which decides for a collab
+# session, frontends/nexo-collab/src/commits.mjs) are unchanged.
+api_session_preparing <- function(s, req, caller) {
+  if (is.null(caller) || isTRUE(caller$service) || isTRUE(caller$staff) || isTRUE(caller$anonymous)) return(invisible(TRUE))
+  fresh <- api_admin_caller(api_admin_authorization(req), required = TRUE, fresh = TRUE)
+  if (isTRUE(fresh$staff)) return(invisible(TRUE))
+  prepares <- fresh$clients[vapply(fresh$membersPrepare, isTRUE, logical(1))]
+  if (!api_session_workspace(s, fresh) %in% vapply(prepares, api_client_workspace, character(1))) api_dataset_lab_prepares()
+  invisible(TRUE)
 }
 api_session_lease <- function(s, body) {
   count <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x) && x >= 0 && x == floor(x)

@@ -123,8 +123,11 @@ api_upload_uuid <- function() {
 api_upload_id <- function(id) is.character(id) && length(id) == 1L && !is.na(id) &&
   grepl("^upload-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$", id)
 
+# W4e second review: an upload is a preparation, so the person's rows are read again from Admin (ASTR2-E). ASTR11: a
+# workspace outside the person's clients is not found (404), before lab_prepares (with its sentence) for one of its own
+# clients whose members do not prepare.
 api_dataset_upload_route <- function(req, res) tryCatch({
-  caller <- api_admin_caller(api_admin_authorization(req), required = TRUE)
+  caller <- api_admin_caller(api_admin_authorization(req), required = TRUE, fresh = TRUE)
   parts <- req$body
   part <- function(key) {
     found <- Filter(function(x) is.list(x) && identical(x$name, key), parts)
@@ -134,13 +137,15 @@ api_dataset_upload_route <- function(req, res) tryCatch({
   text <- function(key) { p <- part(key); if (is.null(p)) NULL else rawToChar(p$value) }
   workspace <- text("workspace")
   if (!isTRUE(caller$staff)) {
+    if (!is.null(workspace) && !workspace %in% vapply(caller$clients, api_client_workspace, character(1)))
+      api_dataset_admin_fail(404L, "workspace_not_found")
     allowed <- caller$clients[vapply(caller$membersPrepare, isTRUE, logical(1))]
-    if (!length(allowed)) api_dataset_admin_fail(403L, "lab_prepares")
+    if (!length(allowed)) api_dataset_lab_prepares()
     if (is.null(workspace)) {
       if (length(allowed) != 1L) api_upload_choice("workspace", "Client workspace", vapply(allowed, api_client_workspace, character(1)))
       workspace <- api_client_workspace(allowed[[1L]])
     }
-    if (!workspace %in% vapply(allowed, api_client_workspace, character(1))) api_dataset_admin_fail(403L, "lab_prepares")
+    if (!workspace %in% vapply(allowed, api_client_workspace, character(1))) api_dataset_lab_prepares()
   }
   workspace <- api_storage_project(workspace %||% api_workspace())
   file <- part("file")
@@ -177,17 +182,35 @@ api_dataset_upload_route <- function(req, res) tryCatch({
   # before returning bytes. Staff may open uploads from any workspace.
   api_store()$save(api_dataset_project(), prepared, id, lineage = workspace)
   list(adminDatasetId = record$name)
-}, api_dataset_admin_error = function(e) { res$status <- e$status; list(error = e$error, message = e$error) },
+}, api_dataset_admin_error = function(e) { res$status <- e$status; api_dataset_admin_answer(e) },
  api_dataset_choices = function(e) { res$status <- 422L; e$payload })
 
-api_upload_resolve <- function(id, path, authorization, service = NULL, cache = FALSE) {
-  caller <- if (is.null(service)) api_admin_caller(authorization, required = TRUE) else service
+# preparing (W4e review ASTR2): a person's open prepares the workbook, as for a released dataset (api_dataset_admin): a
+# client member is refused it once the workspace's client no longer lets its members prepare (403 lab_prepares), after
+# the 404 for a workbook outside the person's workspaces and before anything is read. The collab service is not a person.
+api_upload_resolve <- function(id, path, authorization, service = NULL, cache = FALSE, preparing = TRUE) {
+  # W4e second review (ASTR2-E): a person's preparation reads its rows again from Admin, not from the 60 s cache.
+  caller <- if (is.null(service)) api_admin_caller(authorization, required = TRUE, fresh = isTRUE(preparing)) else service
   rows <- Filter(function(x) identical(x$name, id), api_store()$list(api_dataset_project()))
   if (!length(rows)) api_dataset_admin_fail(404L, "dataset_not_found")
   row <- rows[[1L]]
   if (!isTRUE(caller$staff) && !row$lineage %in% api_caller_workspaces(caller)) api_dataset_admin_fail(404L, "dataset_not_found")
+  if (is.null(service) && isTRUE(preparing) && !isTRUE(caller$staff)) {
+    prepares <- caller$clients[vapply(caller$membersPrepare, isTRUE, logical(1))]
+    if (!row$lineage %in% vapply(prepares, api_client_workspace, character(1))) api_dataset_lab_prepares()
+  }
   api_store()$load(api_storage_project(paste0(row$lineage, "-datasets")), row$id, path)
   client <- if (startsWith(row$lineage, "nexo-client-")) sub("^nexo-client-", "", row$lineage) else NULL
   list(adminDatasetId = id, orderCode = "Uploaded workbook", version = 1L,
     openedBy = list(userId = caller$userId %||% caller$actor, view = if (isTRUE(caller$staff)) "staff" else "client", clientId = client))
+}
+
+# GET /uploads/<id> (W4e second review, ASTR12): whether uploaded workbook `id` exists in the service identity's
+# workspace, for the collaboration sidecar before it makes or names a project of it (frontends/nexo-collab/src/
+# projects.mjs). The sidecar only; another workspace's upload, or none, is not found.
+api_upload_answer <- function(id, service) {
+  if (!isTRUE(service$service)) api_abort("api_forbidden_scope", "Upload records are for the collaboration sidecar.")
+  rows <- if (api_upload_id(id)) Filter(function(x) identical(x$name, id), api_store()$list(api_dataset_project())) else list()
+  if (!length(rows) || !identical(rows[[1L]]$lineage, service$workspaces)) api_dataset_admin_fail(404L, "dataset_not_found")
+  list(uploadId = id, workspace = rows[[1L]]$lineage)
 }

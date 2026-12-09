@@ -161,6 +161,28 @@ export function clientNexoLink(datasetId: string | null | undefined, nexoAccess:
   return datasetId ? nexoDatasetLink(base, { id: datasetId, status: "released" }, mayOpenInNexo("client") && nexoAccess) : null;
 }
 
+// Sample sync risks W4d (F1): a client whose members do not prepare datasets in Nexo (members_prepare off, 0024) can
+// open a released version only once the lab has prepared it there (Nexo Collab answers 403 lab_prepares before that).
+// Whether the lab already did lives in Nexo Collab's own store, not in Admin, so the task shows while the switch is off.
+// The link: the same Open in Nexo address, for a client that may open Nexo at all (clientNexoLink); otherwise null.
+export const labPrepareTask = "Prepare in Nexo before the client opens it";
+export type NexoSwitches = { nexoAccess: boolean; membersPrepare: boolean };
+// W4d review ASTR4: what the Release page says about the client's access, from both switches read once: open (its
+// members prepare), lab (the lab prepares first), or unverified (the switches could not be read, or say no Nexo
+// although the portal's rule said yes a moment before). Never access by default.
+export type NexoAccessState = "open" | "lab" | "unverified";
+export function nexoAccessState(switches: NexoSwitches | null | undefined): NexoAccessState {
+  return !switches?.nexoAccess ? "unverified" : switches.membersPrepare ? "open" : "lab";
+}
+export const nexoAccessSentence: Record<NexoAccessState, string> = {
+  open: "the client can open it in Nexo.",
+  lab: "the client can open it in Nexo once the lab has prepared it there.",
+  unverified: "whether the client can open it in Nexo could not be verified.",
+};
+export function labPrepareLink(datasetId: string | null | undefined, switches: NexoSwitches | null | undefined, base: string | undefined = process.env.NEXT_PUBLIC_NEXO_URL): string | null {
+  return switches && !switches.membersPrepare ? clientNexoLink(datasetId, switches.nexoAccess, base) : null;
+}
+
 // A3-17, revisión u21 (hallazgo 5): la versión vigente de un pedido, la misma en Files, en la ficha del pedido del lab y en
 // la del cliente: la publicada y no archivada de número más alto (antes de marcar la anterior como superseded puede haber
 // dos publicadas a la vez), sea cual sea el orden en que lleguen las filas.

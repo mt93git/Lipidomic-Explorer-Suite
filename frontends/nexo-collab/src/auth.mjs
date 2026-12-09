@@ -11,6 +11,10 @@ const refused = reason => Object.assign(new Error(reason), { reason });
 // frontends/nexo-api/storage.R api_scope_allow: lab staff may use any workspace; anyone else (a client member, or a
 // caller without rows) only nexo-client-<client id> of its clients.
 const allows = (caller, workspace) => caller.staff || caller.clients.some(id => workspace === `nexo-client-${id}`);
+// ENTRY-7: whether `who` (caller()) prepares data in `workspace`: lab staff, or a member of the workspace's client when
+// that client has members_prepare on.
+export const preparesIn = (who, workspace) => who.staff || who.rows.some(row =>
+  row.caller_view === 'client' && workspace === `nexo-client-${row.client_id.toLowerCase()}` && row.members_prepare === true);
 
 // An Excel workbook uploaded into Nexo (frontends/nexo-api/dataset_upload.R api_upload_id).
 const upload = /^upload-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -64,7 +68,9 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
   }
 
   // { userId, staff, clients, displayName } for the token, or throws: 'admin_auth_required' (Admin says 401) or 'admin_unavailable'.
-  async function caller(token) {
+  // fresh (W4e second review, ASTR2-E): Admin is asked again whatever the cache holds, before an operation that changes a
+  // preparation, so a revoked members_prepare takes effect at once; the answer refreshes the cache.
+  async function caller(token, { fresh = false } = {}) {
     if (typeof token !== 'string' || !/^\S+$/.test(token)) throw refused('admin_auth_required');
     const now = Date.now();
     // Never past the JWT's exp (decoded as commits.mjs expired() does; an opaque token has none).
@@ -73,7 +79,7 @@ export function createAuth({ restUrl, anonKey, db, log = console.warn }) {
     if (exp <= now) throw refused('admin_auth_required');
     for (const [key, entry] of cache) if (now >= entry.until) cache.delete(key);
     const key = createHash('sha256').update(token).digest('hex');
-    if (cache.has(key)) return cache.get(key).caller;
+    if (!fresh && cache.has(key)) return cache.get(key).caller;
     let response;
     try {
       response = await fetch(`${restUrl.replace(/\/+$/, '')}/rpc/nexo_caller`, {
