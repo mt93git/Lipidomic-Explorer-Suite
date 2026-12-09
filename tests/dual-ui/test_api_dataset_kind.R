@@ -152,11 +152,24 @@ pass("another client's behaviour dataset answers 404 before the kind check; no r
 #    row as other 422s); in a shared project (the collaboration sidecar) it still answers kind_not_supported before any
 #    download. POST /datasets/preview (lipid detection) keeps the 422 kind_not_supported. No session opens.
 behaviour_on()
+# Decision G8.2: behaviour routes exist only in scoped mode (LIPIDOMIC_ADMIN_REQUIRE_USER=1). The behaviour lookup is asked
+# outside the request lock (CANDASTRA-16): the route answers through a pending answer, settled here.
+Sys.setenv(LIPIDOMIC_ADMIN_REQUIRE_USER = "1")
+settle_pending <- function(out) {
+  while (inherits(out, "api_pending")) {
+    done <- FALSE; value <- NULL
+    promises::then(out$promise, function(v) { value <<- v; done <<- TRUE })
+    while (!done) later::run_now(0.05)
+    out <- out$then(value)
+  }
+  out
+}
+api_dataset_route_now <- function(req, res) settle_pending(api_dataset_route(req, res))
 serve(behaviour_only)
 res <- new.env(); res$status <- 200L
 request <- function(body) { req <- new.env(); req$HTTP_CONTENT_TYPE <- "application/json"; req$HTTP_X_NEXO_ADMIN_TOKEN <- "synthetic-person"; req$body <- body; req }
 sessions_before <- ls(api_sessions)
-answer <- api_dataset_route(request(list(adminDatasetId = admin_id)), res)
+answer <- api_dataset_route_now(request(list(adminDatasetId = admin_id)), res)
 stopifnot(res$status == 422L, identical(answer$reason, "dataset_invalid"), identical(answer$check, "provenance_keys"),
   identical(answer$orderCode, "SYN041"), identical(answer$version, 1L), identical(ls(api_sessions), sessions_before),
   any(vapply(requests, function(r) identical(r$method, "GET"), logical(1))))
@@ -164,7 +177,7 @@ refused_body <- list(error = "unprocessable", reason = "kind_not_supported",
   message = "This dataset is not a lipidomics dataset. Nexo cannot open this kind of dataset yet.")
 api_collab_open <- function(req, collab) if (is.null(collab)) NULL else list(service = TRUE, workspaces = collab$workspace)
 res$status <- 200L; requests <- list()
-shared <- api_dataset_route(request(list(adminDatasetId = admin_id, collab = list(workspace = "nexo-pilot", project = "p1"))), res)
+shared <- api_dataset_route_now(request(list(adminDatasetId = admin_id, collab = list(workspace = "nexo-pilot", project = "p1"))), res)
 stopifnot(res$status == 422L, identical(shared, refused_body), identical(ls(api_sessions), sessions_before),
   !any(vapply(requests, function(r) identical(r$method, "GET"), logical(1))))
 api_collab_open <- function(req, collab) NULL
@@ -172,6 +185,7 @@ res$status <- 200L
 preview <- api_dataset_preview_route(request(list(adminDatasetId = admin_id, samples = list("A"), minDetectionPct = 0,
   detectionScope = "global", dropNonDetected = TRUE)), res)
 stopifnot(res$status == 422L, identical(preview, refused_body))
+Sys.unsetenv("LIPIDOMIC_ADMIN_REQUIRE_USER")
 behaviour_off()
 pass("open route: a behaviour row is read by the behaviour reader (shared projects and the preview refuse kind_not_supported)")
 
@@ -226,7 +240,7 @@ pass("the 64 KiB caps of the list and of the dataset lookup are unchanged")
 #    byte more in either is a 503).
 behaviour_row <- replace(list_row, c("dataset_id", "order_code"), list("12345678-1234-4234-8234-123456789abe", "SYN043"))
 # `answers`: each lookup's body, or an HTTP status. `whole`: the whole answer (datasets and any unavailableKinds).
-listed_by_kind <- function(answers, whole = FALSE) {
+listed_by_kind <- function(answers, whole = FALSE, shared = FALSE) {
   rm(list = ls(api_admin_caller_cache), envir = api_admin_caller_cache)
   list_requests <<- list()
   options(lipidomic.admin.http_fetcher = function(method, url, headers, body_sent = NULL) {
@@ -235,12 +249,19 @@ listed_by_kind <- function(answers, whole = FALSE) {
     answer <- if (lookup == "nexo_caller") charToRaw("[]") else answers[[lookup]]
     if (is.numeric(answer)) list(status = as.integer(answer), body = raw()) else list(status = 200L, body = answer)
   })
-  tryCatch({ out <- api_datasets_list(person); if (whole) out else out$datasets }, api_dataset_admin_error = identity)
+  # Decision G8.2: the behaviour list only in scoped mode; it is read outside the request lock (CANDASTRA-16), after the
+  # lipid list and nexo_caller, as a pending answer settled here.
+  if (!shared) { Sys.setenv(LIPIDOMIC_ADMIN_REQUIRE_USER = "1"); on.exit(Sys.unsetenv("LIPIDOMIC_ADMIN_REQUIRE_USER")) }
+  tryCatch({ out <- settle_pending(api_datasets_list(person)); if (whole) out else out$datasets }, api_dataset_admin_error = identity)
 }
 behaviour_on()
 behaviour_json <- as.character(jsonlite::toJSON(list(behaviour_row), auto_unbox = TRUE))
-two_list_requests <- list(rpc_request("nexo_datasets_for_caller"), rpc_request("nexo_behaviour_datasets_for_caller"),
-  rpc_request("nexo_caller"))
+two_list_requests <- list(rpc_request("nexo_datasets_for_caller"), rpc_request("nexo_caller"),
+  rpc_request("nexo_behaviour_datasets_for_caller"))
+# Shared mode (no LIPIDOMIC_ADMIN_REQUIRE_USER): the lipid list alone, as on lab/main, whatever is registered (G8.2).
+alone <- listed_by_kind(list(nexo_datasets_for_caller = charToRaw(row_json), nexo_behaviour_datasets_for_caller = charToRaw(behaviour_json)), shared = TRUE)
+stopifnot(identical(alone, list(c(today(list_row), datasetKind = "lipidomics"))),
+  identical(list_requests, list(rpc_request("nexo_datasets_for_caller"), rpc_request("nexo_caller"))))
 both <- listed_by_kind(list(nexo_datasets_for_caller = charToRaw(row_json), nexo_behaviour_datasets_for_caller = charToRaw(behaviour_json)))
 stopifnot(identical(both, list(c(today(list_row), datasetKind = "lipidomics"), c(today(behaviour_row), datasetKind = "behaviour"))),
   identical(list_requests, two_list_requests))

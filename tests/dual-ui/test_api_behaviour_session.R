@@ -39,6 +39,8 @@ missing_team <- api_missing_team_symbols()
 if (length(missing_team)) stop("Missing test dependency: the production Team port (", paste(missing_team, collapse = ", "), ")")
 source("frontends/nexo-api/engine.R")
 source("frontends/nexo-api/datasets.R")
+# Decision G8.2: over HTTP a behaviour workbook is a behaviour session only while the behaviour lookups are registered.
+api_dataset_lookups <- api_dataset_lookups_registry(behaviour = TRUE)
 api_run_dir <- normalizePath("frontends/nexo-api"); root <- getwd()
 router <- plumber::pr_set_serializer(plumber::plumb(file.path(api_run_dir, "plumber.R")),
   plumber::serializer_unboxed_json(null = "null", na = "null", digits = NA))
@@ -390,7 +392,7 @@ pass("a behaviour checkpoint deletes through the store")
 admin_id <- "12345678-1234-4234-8234-123456789abc"
 Sys.setenv(LIPIDOMIC_ADMIN_SUPABASE_URL = "https://admin.invalid", LIPIDOMIC_ADMIN_ANON_KEY = "synthetic-anon",
   LIPIDOMIC_ADMIN_NEXO_TOKEN = "synthetic-token")
-lipid_lookups <- api_dataset_lookups
+lipid_lookups <- api_dataset_lookups["lipidomics"]
 api_dataset_lookups <- c(lipid_lookups, list(behaviour = c(reader = "nexo_behaviour_dataset", caller = "nexo_behaviour_dataset_for_caller",
   reopen = "nexo_behaviour_dataset_reopen", list = "nexo_behaviour_datasets_for_caller")))
 served <- behaviour_bytes; urls <- character()
@@ -408,15 +410,28 @@ options(lipidomic.admin.http_fetcher = function(method, url, headers, body = NUL
   list(status = 200L, body = served)
 })
 person <- function(body) { req <- new.env(); req$HTTP_CONTENT_TYPE <- "application/json"; req$HTTP_X_NEXO_ADMIN_TOKEN <- "synthetic-person"; req$body <- body; req }
+# Decision G8.2: an Admin behaviour version opens only in scoped mode; its lookup and download run outside the request
+# lock (CANDASTRA-16), so the route answers a pending step, settled here.
+route_now <- function(req, res) {
+  Sys.setenv(LIPIDOMIC_ADMIN_REQUIRE_USER = "1"); on.exit(Sys.unsetenv("LIPIDOMIC_ADMIN_REQUIRE_USER"))
+  out <- api_dataset_route(req, res)
+  while (inherits(out, "api_pending")) {
+    done <- FALSE; value <- NULL
+    promises::then(out$promise, function(v) { value <<- v; done <<- TRUE })
+    while (!done) later::run_now(0.05)
+    out <- out$then(value)
+  }
+  out
+}
 res <- res_new()
-via_admin <- api_dataset_route(person(list(adminDatasetId = admin_id)), res)
+via_admin <- route_now(person(list(adminDatasetId = admin_id)), res)
 a <- api_sessions[[via_admin$sessionId]]
 stopifnot(res$status == 200L, identical(via_admin$datasetKind, "behaviour"), identical(a$dataset$adminDatasetId, admin_id),
   identical(a$dataset$datasetKind, "behaviour"), identical(a$dataset$openedBy$view, "staff"),
   identical(api_checkpoint_source_id(a), admin_id), identical(ask(a, list(route = "summary")), before_answers[[1L]]))
 # In a shared project (the collaboration sidecar), refused before the download as phase 1 did.
 urls <- character(); res <- res_new()
-shared <- api_dataset_route(person(list(adminDatasetId = admin_id, collab = list(workspace = "nexo-pilot", project = "p1"))), res)
+shared <- route_now(person(list(adminDatasetId = admin_id, collab = list(workspace = "nexo-pilot", project = "p1"))), res)
 stopifnot(res$status == 422L, identical(shared$reason, "kind_not_supported"), !any(grepl("/storage/", urls)))
 record <- api_checkpoint_save(a, "behaviour-admin", list(token = "behaviour-admin", state = canvas), nexo)
 stopifnot(identical(Filter(function(x) identical(x$id, record$id), api_store()$list(api_workspace()))[[1L]]$source_dataset_id, admin_id))
@@ -482,7 +497,7 @@ withdrawn <- tryCatch(api_checkpoint_session(record$id, list(staff = TRUE, userI
 options(lipidomic.admin.http_fetcher = before_withdrawn)
 stopifnot(identical(withdrawn$datasetKind, "behaviour"), identical(actors, staff_actor), isFALSE(elsewhere$dirty))
 rm(list = elsewhere$sessionId, envir = api_sessions)
-api_dataset_lookups <- lipid_lookups
+api_dataset_lookups <- api_dataset_lookups_registry(behaviour = TRUE)
 options(lipidomic.admin.http_fetcher = NULL)
 pass("a behaviour Admin row opens a behaviour session (source recorded), refuses a shared project before the download, and its checkpoint reopens through the Admin's behaviour reader, never other bytes")
 
@@ -608,9 +623,12 @@ pass("the envelope refuses scalars, arrays, 1.5 and every mistyped kept field wi
 close_all()
 first_name <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "first-name.xlsx"))
 second_name <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "second-name.xlsx"))
-stopifnot(first_name$status == 200L, second_name$status == 200L, !identical(first_name$body$sessionId, second_name$body$sessionId),
-  identical(second_name$body$dataset$name, "second-name.xlsx"), identical(first_name$body$dataset$name, "first-name.xlsx"))
-pass("identical workbook bytes under another name open their own session with their own name")
+# CANDASTRA-7 (decision G8.5): an upload's own file name never reaches the session; the workbook is named by its bytes, so
+# the second upload can return no other upload's name (the same opener's same bytes are the same dataset).
+neutral <- paste0("behaviour-", substr(digest::digest(file = fixture, algo = "sha256"), 1L, 12L), ".xlsx")
+stopifnot(first_name$status == 200L, second_name$status == 200L,
+  identical(second_name$body$dataset$name, neutral), identical(first_name$body$dataset$name, neutral))
+pass("identical workbook bytes under another name never return an upload's file name")
 
 # P4SOL-5 / P4ASTRA-20 (routes): counts are doubles end to end; a count or a total past 2^31 - 1 stays exact in the
 # answer and in its JSON (no 32-bit narrowing, no exponent).
@@ -667,6 +685,9 @@ close_all()
 # G6.2 (P4R2SOL-1, P4R2ASTRA-1): the workbook is read by a background reader: the open answers through a promise while
 # the API keeps answering other requests; a second open by the same caller meanwhile is a fixed 503 busy.
 resident <- open_upload("behaviour-resident.xlsx")
+# CANDASTRA-7: uploads are named by their bytes, so the same bytes would reuse the clean resident session; held dirty
+# here so the next upload is read again in the background.
+resident$dirty <- TRUE
 pending <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = "behaviour-background.xlsx"), wait = FALSE)
 stopifnot(promises::is.promise(pending))
 meanwhile <- http("GET", session_path(resident, "/behaviour/summary"))
@@ -674,6 +695,7 @@ second <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, 
 done <- settle(pending)
 stopifnot(meanwhile$status == 200L, second$status == 503L, identical(second$body$error, "busy"), as.integer(done$status) == 200L)
 background <- api_sessions[[jsonlite::parse_json(as.character(done$body))$sessionId]]
+resident$dirty <- FALSE
 # The first Cells and Background load too; once loaded, a cell route answers at once.
 first_sample <- d$samples[1L, ]
 cell_body <- list(drawId = first_sample$draw_id, condition = first_sample$condition)
@@ -764,8 +786,9 @@ for (state in list(list(version = "1", libraryHidden = FALSE, nodes = list(a = l
   answer <- http("POST", session_path(auto, "/checkpoints"), list(label = "bad-canvas", canvas = list(token = "bad-1", state = state)))
   stopifnot(answer$status == 400L)
 }
-long_name <- http("POST", "/api/v1/datasets/sessions", form = list(file = fixture, name = paste0(strrep("a", 251L), ".xlsx")))
-stopifnot(long_name$status == 400L)
+# CANDASTRA-7: an upload's own file name (however long) is no longer kept: the workbook is named by its bytes
+# (test_api_behaviour_candidate.R checks the answer and the checkpoint); the 255-byte rule stays for checkpoint names.
+stopifnot(!api_behaviour_name_ok(paste0(strrep("a", 251L), ".xlsx")))
 # P4R2ASTRA-20: closing a session removes its own copy of the workbook at once.
 copy <- auto$data$lazy$path
 stopifnot(file.exists(copy), http("DELETE", session_path(auto))$status == 200L, !file.exists(copy))

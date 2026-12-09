@@ -39,17 +39,57 @@ api_checkpoint_source_id <- function(s) {
 # their scope. A client member only one whose recorded source passes the client rule (caller$sourceAllowed: Admin's
 # nexo_dataset_for_caller with that member's token, released and pseudonymised) or is an upload of its workspace; one
 # without a recorded source (saved before Review 2) is lab staff's.
-api_checkpoint_source_allowed <- function(x, caller) {
+# kind (CANDASTRA-13): a lipid checkpoint asks the lipid lookup alone, exactly as on lab/main; a behaviour one (its stored
+# ZIP names the behaviour member, api_checkpoint_kind, looked at only while the behaviour lookups are registered) asks the
+# behaviour lookup alone, now (CANDASTRA-2, decision G8.3: never a cached answer), and a behaviour lookup that cannot answer
+# leaves that checkpoint out (fail closed), never the others.
+api_checkpoint_source_allowed <- function(x, caller, workspace = NULL, kind = NULL, fresh = TRUE) {
   if (!api_caller_member(caller) || isTRUE(caller$service)) return(TRUE)
   source <- x$source_dataset_id
   if (!is.character(source) || length(source) != 1L || is.na(source)) return(FALSE)
-  api_storage_upload(source) || (is.function(caller$sourceAllowed) && isTRUE(caller$sourceAllowed(source)))
+  if (api_storage_upload(source)) return(TRUE)
+  if (!is.function(caller$sourceAllowed)) return(FALSE)
+  kind <- kind %||% api_checkpoint_kind(workspace, x)
+  if (identical(kind, "behaviour"))
+    return(isTRUE(tryCatch(api_source_ask(caller$sourceAllowed, source, "behaviour", fresh), api_dataset_admin_error = function(e) FALSE)))
+  isTRUE(api_source_ask(caller$sourceAllowed, source, "lipidomics"))
+}
+# api_admin_dataset_allowed with the kind and freshness (a replacement that does not take them is asked as before).
+api_admin_allowed_ask <- function(id, authorization, caller, kind = NULL, fresh = FALSE) {
+  f <- api_admin_dataset_allowed
+  if (all(c("kinds", "fresh") %in% names(formals(f))))
+    f(id, authorization, caller, kinds = kind %||% names(api_dataset_lookups), fresh = fresh) else f(id, authorization, caller)
+}
+# A caller's source rule with the kind and freshness when it takes them (a one-argument rule asks as it always did).
+api_source_ask <- function(f, source, kind, fresh = FALSE) if (length(formals(f)) >= 3L) f(source, kind, fresh) else f(source)
+# A stored record's kind: "behaviour" when its ZIP names the behaviour member, else "lipidomics". Only while the behaviour
+# lookups are registered or the behaviour setting is on (otherwise every record is lipid, as on lab/main, and nothing is read).
+api_checkpoint_kind <- function(workspace, x) {
+  if (is.null(workspace) || !("behaviour" %in% names(api_dataset_lookups) || api_behaviour_setting())) return("lipidomics")
+  path <- tryCatch(api_store()$path(workspace, x$id), error = function(e) NULL)
+  if (is.character(path) && exists("api_behaviour_checkpoint_is", mode = "function") && api_behaviour_checkpoint_is(path))
+    "behaviour" else "lipidomics"
+}
+# Decision G8.3 (CANDASTRA-1): the shared mode (no caller: LIPIDOMIC_ADMIN_REQUIRE_USER unset) never offers a checkpoint of an
+# Admin behaviour version while the behaviour setting is on (lab staff saved it, possibly of an unsigned version, and anyone
+# is the lab here): left out of the list and answered as unknown. A staff upload's is the lab's, as a lipid upload's.
+# With the setting off nothing is looked at (lab/main).
+api_checkpoint_shared_ok <- function(x, caller, workspace) {
+  if (!is.null(caller) || !api_behaviour_setting()) return(TRUE)
+  source <- x$source_dataset_id
+  admin <- is.character(source) && length(source) == 1L && !is.na(source) && !api_storage_upload(source) &&
+    grepl("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", source)
+  !admin || !identical(api_checkpoint_kind(workspace, x), "behaviour")
 }
 # The caller of a person's checkpoint route: api_admin_caller, a member's with the client rule on its own token.
 api_checkpoint_caller <- function(req) {
   authorization <- api_admin_authorization(req)
   caller <- api_admin_caller(authorization)
-  if (api_caller_member(caller)) caller$sourceAllowed <- function(id) api_admin_dataset_allowed(id, authorization, caller)
+  if (api_caller_member(caller)) {
+    caller$sourceAllowed <- function(id, kind = NULL, fresh = FALSE) api_admin_allowed_ask(id, authorization, caller, kind, fresh)
+    # The end of an in-flight behaviour reopen asks Admin again, outside the request lock (behaviour.R, CANDASTRA-3).
+    caller$sourceRecheck <- function(id) api_behaviour_caller_check(id, authorization, caller)
+  }
   caller
 }
 api_checkpoint_record <- function(x, source = "store") c(list(id = x$id, name = x$name,
@@ -74,12 +114,12 @@ api_checkpoint_stored <- function(workspace = api_workspace()) {
 api_checkpoint_list <- function(caller = NULL) {
   if (api_caller_member(caller)) {
     records <- unlist(lapply(api_caller_workspaces(caller), function(workspace)
-      lapply(Filter(function(x) api_checkpoint_source_allowed(x, caller), api_checkpoint_stored(workspace)),
+      lapply(Filter(function(x) api_checkpoint_source_allowed(x, caller, workspace), api_checkpoint_stored(workspace)),
         api_checkpoint_scoped_record, workspace)), recursive = FALSE)
     if (!length(records)) return(list())
     return(records[order(vapply(records, `[[`, character(1), "createdAt"), decreasing = TRUE)])
   }
-  records <- lapply(api_checkpoint_stored(), api_checkpoint_record)
+  records <- lapply(Filter(function(x) api_checkpoint_shared_ok(x, caller, api_workspace()), api_checkpoint_stored()), api_checkpoint_record)
   hashes <- vapply(records, `[[`, character(1), "sha256")
   for (path in api_checkpoint_folder()) {
     sha <- digest::digest(file = path, algo = "sha256")
@@ -99,7 +139,8 @@ api_checkpoint_resolve <- function(id, caller = NULL, workspace = NULL) {
   workspaces <- if (is.null(workspace)) api_caller_workspaces(caller) else
     api_scope_allow(caller, api_storage_project(workspace))
   for (workspace in workspaces) {
-    matches <- Filter(function(x) identical(x$id, id) && api_checkpoint_source_allowed(x, caller), api_checkpoint_stored(workspace))
+    matches <- Filter(function(x) identical(x$id, id) && api_checkpoint_shared_ok(x, caller, workspace) &&
+      api_checkpoint_source_allowed(x, caller, workspace), api_checkpoint_stored(workspace))
     if (length(matches)) return(list(path = api_store()$load(workspace, id),
       record = api_checkpoint_scoped_record(matches[[1L]], workspace), workspace = workspace,
       source = matches[[1L]]$source_dataset_id))
@@ -159,7 +200,15 @@ api_checkpoint_session <- function(id, caller = NULL, workspace = NULL, collab =
   # P4SOL-9: the session is opened for the record's workspace and source (the client's), not assigned them afterwards.
   # Lab staff reopen a behaviour checkpoint through the staff reopen lookup (P4R2ASTRA-16: a withdrawn source too).
   actor <- if (isTRUE(caller$staff) && is.character(caller$userId) && length(caller$userId) == 1L) caller$userId else NULL
-  s <- api_session_for_checkpoint(x$path, context = list(source = x$source, workspace = x$workspace, actor = actor))
+  # A client member's behaviour reopen asks Admin again once its workbook is read (CANDASTRA-3) and says whether the
+  # client's members prepare (CANDASTRA-5); both are read by behaviour.R only.
+  member <- api_caller_member(caller) && !isTRUE(caller$service)
+  recheck <- if (member && is.character(x$source) && !api_storage_upload(x$source) && is.function(caller$sourceRecheck))
+    function() caller$sourceRecheck(x$source)
+  client <- if (startsWith(x$workspace, "nexo-client-")) sub("^nexo-client-", "", x$workspace) else NA_character_
+  prepares <- !member || isTRUE(caller$membersPrepare[[match(client, caller$clients)]])
+  s <- api_session_for_checkpoint(x$path, context = list(source = x$source, workspace = x$workspace, actor = actor,
+    recheck = recheck, membersPrepare = prepares))
   pending_map <- if (exists("api_pending_map", mode = "function")) api_pending_map else function(p, f) f(p)
   pending_map(s, function(s) {
     s$workspace <- x$workspace

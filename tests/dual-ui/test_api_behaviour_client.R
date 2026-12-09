@@ -94,6 +94,12 @@ api_dataset_admin <- function(id, path, authorization = NULL, service = NULL, ..
   read_workspaces[[length(read_workspaces) + 1L]] <<- service$workspaces
   real_dataset_admin(id, path, authorization, service, ...)
 }
+# CANDASTRA-16: a behaviour reopen reads its workbook outside the request lock (behaviour_admin.R): counted the same way.
+real_behaviour_fetch <- api_behaviour_admin_fetch
+api_behaviour_admin_fetch <- function(id, path, authorization = NULL, service = NULL) {
+  read_workspaces[[length(read_workspaces) + 1L]] <<- service$workspaces
+  real_behaviour_fetch(id, path, authorization, service)
+}
 Sys.setenv(LIPIDOMIC_ADMIN_REQUIRE_USER = "1")
 
 # 1. Open, save, list, cold reopen, delete: one source identity and one workspace throughout.

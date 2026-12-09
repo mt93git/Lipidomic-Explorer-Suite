@@ -704,7 +704,7 @@ api_session_get <- function(id, caller = NULL, touch = TRUE) {
     # sidecar named for a checkpoint of it); the workspace alone is not enough. Refused as a session that does not exist.
     source <- s$dataset$adminDatasetId %||% s$collabSource
     if (!isTRUE(caller$service) && !isTRUE(caller$staff) && is.character(source) && length(source) == 1L && !is.na(source) &&
-        !api_upload_id(source) && !(is.function(caller$sourceAllowed) && isTRUE(caller$sourceAllowed(source))))
+        !api_upload_id(source) && !(is.function(caller$sourceAllowed) && isTRUE(api_source_ask(caller$sourceAllowed, source, "lipidomics"))))
       api_abort("api_not_found", "Unknown session.")
   } else if (identical(Sys.getenv("LIPIDOMIC_ADMIN_REQUIRE_USER"), "1")) {
     if (is.null(caller) || isTRUE(caller$anonymous)) api_dataset_admin_fail(401L, "admin_auth_required")
@@ -715,12 +715,14 @@ api_session_get <- function(id, caller = NULL, touch = TRUE) {
     # restore use (storage.R api_checkpoint_source_allowed): a client member whose source Admin no longer allows (or a
     # session restored without a recorded source) is refused as a session that does not exist. Lab staff and the
     # sidecar keep it; a fresh dataset load keeps its own released-only gate.
-    if (isTRUE(s$restored) && !api_checkpoint_source_allowed(list(source_dataset_id = s$checkpointSource), caller))
+    # CANDASTRA-13: the session's own kind's lookup alone (a lipid session never asks the behaviour lookup).
+    kind <- if (identical(s$datasetKind, "behaviour")) "behaviour" else "lipidomics"
+    if (isTRUE(s$restored) && !api_checkpoint_source_allowed(list(source_dataset_id = s$checkpointSource), caller, kind = kind, fresh = FALSE))
       api_abort("api_not_found", "Unknown session.")
     # P4ASTRA-17: a fresh behaviour session follows its source the same way (the same rule, the same 60 s answer cache of
     # api_admin_dataset_allowed): once Admin withdraws the version, a member's reads and saves answer as for no session.
     if (!isTRUE(s$restored) && identical(s$datasetKind, "behaviour") &&
-        !api_checkpoint_source_allowed(list(source_dataset_id = api_checkpoint_source_id(s)), caller))
+        !api_checkpoint_source_allowed(list(source_dataset_id = api_checkpoint_source_id(s)), caller, kind = kind, fresh = FALSE))
       api_abort("api_not_found", "Unknown session.")
   }
   if (touch) s$last_used <- Sys.time()

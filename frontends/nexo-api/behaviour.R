@@ -235,11 +235,16 @@ api_behaviour_pairs <- function(s, body) {
     if (identical(a, b)) api_behaviour_fail("request_invalid", "Expected two different days.")
     rows <- sm[sm$condition == condition & !is.na(sm$day), , drop = FALSE]
     patients <- unique(rows$patient[order(api_behaviour_number(rows$patient))])
+    # The patient's group in this plot is the group of their first exported draw with the condition (decision G7.2,
+    # behaviour-dataset.md section 11), never a later draw's (CANDASTRA-8): a patient whose first draw is Diagnosis pending
+    # stays pending here, out of every group and of the overall summary.
+    first <- api_behaviour_first_draws(sm, condition)
+    first_group <- function(p) sm$group[sm$draw_id == first$draw_id[first$patient == p][[1L]] & sm$condition == condition][[1L]]
     pairs <- Filter(Negate(is.null), lapply(patients, function(p) {
       ra <- rows[rows$patient == p & rows$day == a, , drop = FALSE]; rb <- rows[rows$patient == p & rows$day == b, , drop = FALSE]
       # No day a sample in this condition: no change shown, never imputed.
       if (nrow(ra) != 1L || nrow(rb) != 1L) return(NULL)
-      pair(p, rb$group, rb$draw_id, ra, rb)
+      pair(p, first_group(p), rb$draw_id, ra, rb)
     }))
   }
   change <- vapply(pairs, `[[`, numeric(1), "change")
@@ -345,10 +350,14 @@ api_behaviour_measures_route <- function(s, body) {
   cells <- api_behaviour_cells_of(d, row$sample_id)
   list(measure = measure, unitsNote = unname(api_behaviour_units_notes[[d$provenance$measureUnits]]),
     byBehaviour = lapply(api_behaviour_states, function(b) {
-      values <- cells[[measure]][cells$behaviour == b & !is.na(cells[[measure]])]
+      # Every cell of the behaviour stays (CANDASTRA-10, decision G8.6): a missing measurement is null in `values`, counted
+      # in `missing`, never zero and never dropped; the median and range are over the measured values only.
+      values <- cells[[measure]][cells$behaviour == b]
+      measured <- values[!is.na(values)]
       # The median and range of these cells (section 11, level 1; interface amendments after P5a). Cells of one
       # sample, not people: no "fewer than 3 people" note (the amended interface has none here).
-      c(list(behaviour = b, values = I(values)), api_behaviour_stats(b, values)[c("n", "median", "min", "max")])
+      c(list(behaviour = b, values = I(values), missing = sum(is.na(values))),
+        api_behaviour_stats(b, measured)[c("n", "median", "min", "max")])
     }))
 }
 
@@ -402,12 +411,18 @@ api_behaviour_data_adopt <- function(d) {
 }
 # The reader's run for an open: inline for a direct engine call, else in a background reader (behaviour_job.R): the
 # answer is then pending and `install(data)` runs under the request lock once the reader is done.
-api_behaviour_read_then <- function(path, name, key, install, kept = tempfile("behaviour-data-", fileext = ".xlsx")) {
+# `recheck`: NULL, or a function giving a promise of TRUE/FALSE: whether Admin still lets the person open the version, asked
+# again once the read is done and before the session is installed (CANDASTRA-3, decision G8.3): a version withdrawn (or
+# no longer released to that client) while it was read delivers nothing, answered as a dataset that does not exist.
+api_behaviour_read_then <- function(path, name, key, install, kept = tempfile("behaviour-data-", fileext = ".xlsx"), recheck = NULL) {
   if (!api_behaviour_async()) return(install(api_behaviour_read(path, "behaviour", name, kept)))
   if (!identical(path, kept) && !isTRUE(file.copy(path, kept, overwrite = TRUE))) api_behaviour_invalid("xlsx")
   promise <- tryCatch(api_behaviour_job(paste0("open:", key, ":", api_behaviour_job_state$user), "read",
     list(kept = kept, kind = "behaviour", name = name)), error = function(e) { unlink(kept); stop(e) })
+  if (is.function(recheck)) promise <- promises::then(promise, function(out) if (!isTRUE(out$ok)) out else
+    promises::then(api_pending_safe(recheck()), function(ok) if (isTRUE(ok)) out else list(ok = FALSE, withdrawn = TRUE)))
   api_pending(promise, function(out) {
+    if (isTRUE(out$withdrawn)) { unlink(kept); api_dataset_admin_fail(404L, "dataset_not_found") }
     if (!isTRUE(out$ok)) { unlink(kept); api_behaviour_job_refusal(out, function() api_behaviour_invalid("xlsx")) }
     install(api_behaviour_data_adopt(out$value))
   })
@@ -418,7 +433,10 @@ api_behaviour_read_then <- function(path, name, key, install, kept = tempfile("b
 # reused only for the same bytes, settings, name, Admin dataset and opener (P4ASTRA-11): identical bytes uploaded under
 # another name, or by someone else, never return another upload's session or filename. Reuse and capacity are decided
 # before the workbook is read (P4R2ASTRA-1), and again when the read session is installed.
-api_behaviour_session <- function(path, settings = NULL, name = basename(path), admin = NULL, collab = NULL, store = FALSE, opener = NULL) {
+# `recheck`: see api_behaviour_read_then. `membersPrepare` (decision G8.4, CANDASTRA-5): FALSE when a client member opened it
+# and that client's members do not prepare (the answer says so; Nexo then shows the lab's board or the waiting message).
+api_behaviour_session <- function(path, settings = NULL, name = basename(path), admin = NULL, collab = NULL, store = FALSE, opener = NULL,
+    recheck = NULL, membersPrepare = TRUE) {
   if (!is.null(collab)) api_behaviour_fail("kind_not_supported",
     "Nexo cannot open a behaviour dataset in a shared project yet.")
   settings <- api_behaviour_settings_check(settings)
@@ -442,8 +460,10 @@ api_behaviour_session <- function(path, settings = NULL, name = basename(path), 
   }
   s <- reuse()
   if (!is.null(s)) return(s)
-  # Capacity first (P4ASTRA-16): refused rather than exceeding it or evicting a session with unsaved edits.
-  api_session_make_room(strict = TRUE)
+  # Capacity first (P4ASTRA-16): refused rather than exceeding it or evicting a session with unsaved edits. Only checked here:
+  # a session is closed to make room when the read one is installed, never for an open that is then refused (CANDASTRA-15).
+  api_behaviour_room_check()
+  if (api_behaviour_async()) api_behaviour_job_check()
   install <- function(data) {
     s <- reuse()
     if (!is.null(s)) return(s)
@@ -458,16 +478,18 @@ api_behaviour_session <- function(path, settings = NULL, name = basename(path), 
     s$sessionId <- api_session_id(); s$lineage <- s$sessionId; s$kind <- "legacy"; s$opener <- opener
     if (is.null(s$workspace)) s$workspace <- api_workspace()
     s$sha256 <- key
+    s$membersPrepare <- !identical(membersPrepare, FALSE)
     api_sessions[[s$sessionId]] <- s
     s
   }
-  api_behaviour_read_then(path, name, key, install)
+  api_behaviour_read_then(path, name, key, install, recheck = recheck)
 }
 api_behaviour_session_response <- function(s) api_pending_map(s, api_behaviour_session_answer)
 api_behaviour_session_answer <- function(s) list(sessionId = s$sessionId, workspace = s$workspace,
   projectWorkspace = if (is.null(s$dataset$openedBy$clientId)) s$workspace else api_client_workspace(s$dataset$openedBy$clientId),
   generation = api_session_generation, engineRevision = s$engineRevision %||% 0L, checkpointSha256 = s$sha256,
-  datasetKind = "behaviour", preparation = list(revision = NA, check = s$receipt), settings = s$settings,
+  datasetKind = "behaviour", membersPrepare = !identical(s$membersPrepare, FALSE),
+  preparation = list(revision = NA, check = s$receipt), settings = s$settings,
   canvas = s$canvas, nexo = s$nexo, dataset = s$dataset, summary = api_behaviour_summary(s))
 api_behaviour_session_close <- function(s) {
   s$closed <- TRUE
@@ -662,6 +684,9 @@ api_behaviour_session_for_checkpoint <- function(path, collab = NULL, context = 
   # The envelope check before any classification or kind refusal (P4ASTRA-19).
   checkpoint <- api_behaviour_checkpoint_read(path)
   if (!is.null(collab)) api_behaviour_fail("kind_not_supported", "Nexo cannot open a behaviour dataset in a shared project yet.")
+  # Decision G8.2 (CANDASTRA-1, CANDASTRA-17): over HTTP, only while behaviour is on (registered lookups, scoped mode).
+  if (api_behaviour_async() && !api_behaviour_registered())
+    api_behaviour_fail("kind_not_supported", "Nexo cannot open this kind of dataset here.")
   workspace <- context$workspace %||% api_workspace()
   source <- context$source
   api_behaviour_source_check(checkpoint$dataset, source)
@@ -677,9 +702,44 @@ api_behaviour_session_for_checkpoint <- function(path, collab = NULL, context = 
     }
     NULL
   }
+  # A client member's resident session is reused only once Admin has said now that the member may open its source
+  # (storage.R api_checkpoint_resolve asked with no cached answer, CANDASTRA-2).
   s <- reuse()
   if (!is.null(s)) return(s)
-  api_session_make_room(strict = TRUE)
+  api_behaviour_room_check()
+  if (api_behaviour_async()) {
+    # The workbook's Admin read outside the lock (CANDASTRA-16), then the background reader, then Admin again (CANDASTRA-3).
+    api_behaviour_job_check()
+    user <- api_behaviour_job_state$user
+    ds <- checkpoint$dataset
+    fetched <- tempfile("behaviour-reopen-", fileext = ".xlsx")
+    promise <- if (is.null(ds$adminDatasetId)) promises::promise_resolve(list(admin = NULL)) else
+      api_behaviour_admin_fetch(ds$adminDatasetId, fetched, service = c(list(service = TRUE, workspaces = workspace),
+        if (!is.null(context$actor)) list(actor = context$actor)))
+    return(api_pending(api_pending_safe(promise), function(out) {
+      api_pending_raise(out)
+      if (is.null(ds$adminDatasetId)) tryCatch(api_store()$load(api_dataset_project(), ds$datasetId, fetched), error = function(e) NULL)
+      admin <- if (is.null(out$error)) out$admin else NULL
+      if ((!is.null(ds$adminDatasetId) && (is.null(admin) || !api_behaviour_admin_ok(admin))) || !file.exists(fetched) ||
+          !identical(digest::digest(file = fetched, algo = "sha256"), ds$sha256)) {
+        unlink(fetched)
+        api_abort("api_conflict", "The behaviour dataset this checkpoint was saved from cannot be read as it was saved.")
+      }
+      if (!is.null(admin)) { ds$orderCode <- admin$orderCode; ds$version <- admin$version }
+      ds$datasetKind <- "behaviour"
+      install <- function(data) {
+        s <- reuse()
+        if (!is.null(s)) return(s)
+        api_session_make_room(strict = TRUE)
+        s <- api_behaviour_new_session(data, ds, checkpoint$settings, checkpoint$canvas, checkpoint$nexo)
+        s$sessionId <- api_session_id(); s$kind <- "legacy"; s$workspace <- workspace; s$sha256 <- sha
+        s$membersPrepare <- !identical(context$membersPrepare, FALSE)
+        api_sessions[[s$sessionId]] <- s
+        s
+      }
+      api_behaviour_rescope(user, api_behaviour_read_then(fetched, ds$name, sha, install, kept = fetched, recheck = context$recheck))
+    }))
+  }
   fetched <- api_behaviour_workbook(checkpoint$dataset, workspace, context$actor)
   ds <- checkpoint$dataset
   # The Admin row, not the manifest, names the dataset (P4R2SOL-9, P4R2ASTRA-9, P4ASTRA-1).
@@ -700,3 +760,5 @@ api_behaviour_session_for_checkpoint <- function(path, collab = NULL, context = 
   }
   api_behaviour_read_then(fetched$path, ds$name, sha, install, kept = fetched$path)
 }
+
+source(file.path(if (exists("api_run_dir")) api_run_dir else if (file.exists("behaviour_admin.R")) "." else "frontends/nexo-api", "behaviour_admin.R"))

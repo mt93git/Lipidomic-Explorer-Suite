@@ -227,11 +227,13 @@ def answer(d, q):
                               "lowA": sa["low"], "lowB": sb["low"]})
         else:
             rows = [s for s in samples if s["condition"] == q["condition"] and s["day"] is not None]
+            # The patient's group is the group of their first draw with the condition (decision G7.2, CANDASTRA-8).
+            first_group = {p: find(samples, dr, q["condition"])["group"] for p, dr in first_draw(samples, [q["condition"]])}
             for p in sorted({s["patient"] for s in rows}, key=number):
                 sa = [s for s in rows if s["patient"] == p and s["day"] == q["a"]]
                 sb = [s for s in rows if s["patient"] == p and s["day"] == q["b"]]
                 if len(sa) == 1 and len(sb) == 1:
-                    pairs.append({"patient": p, "group": sb[0]["group"], "drawId": sb[0]["draw_id"], "a": share(sa[0], b),
+                    pairs.append({"patient": p, "group": first_group[p], "drawId": sb[0]["draw_id"], "a": share(sa[0], b),
                                   "b": share(sb[0], b), "change": share(sb[0], b) - share(sa[0], b),
                                   "cellsA": sa[0]["cells"], "cellsB": sb[0]["cells"], "lowA": sa[0]["low"], "lowB": sb[0]["low"]})
         summary = stats(None, [x["change"] for x in pairs if x["group"] != PENDING])
@@ -301,10 +303,11 @@ def answer(d, q):
             return {"refused": "measure_missing"}
         out = []
         for b in STATES:
-            values = [c[m] for c in cells if c["behaviour"] == b and c[m] is not None]
-            st = stats(b, values)
-            out.append({"behaviour": b, "values": values, "n": st["n"], "median": st["median"], "min": st["min"],
-                        "max": st["max"]})
+            # Every cell of the behaviour, a missing measurement as null (CANDASTRA-10); statistics over measured values.
+            values = [c[m] for c in cells if c["behaviour"] == b]
+            st = stats(b, [v for v in values if v is not None])
+            out.append({"behaviour": b, "values": values, "missing": sum(v is None for v in values), "n": st["n"],
+                        "median": st["median"], "min": st["min"], "max": st["max"]})
         return {"measure": m, "unitsNote": UNITS_NOTES[d["prov"]["measure_units"]], "byBehaviour": out}
     raise SystemExit("unknown route " + route)
 

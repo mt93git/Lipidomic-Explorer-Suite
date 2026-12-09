@@ -42,7 +42,8 @@ api_pending <- function(promise, then) structure(list(promise = promise, then = 
 api_pending_map <- function(p, f) {
   if (!inherits(p, "api_pending")) return(f(p))
   then <- p$then
-  p$then <- function(out) f(then(out))
+  # A continuation may answer another pending step (an Admin read, then the reader): `f` maps the final answer.
+  p$then <- function(out) api_pending_map(then(out), f)
   p
 }
 
