@@ -1,4 +1,4 @@
-// 0089: leftovers of the campaign "sample sync risks". Synthetic data only.
+// 0089 and 0090 (its review): leftovers of the campaign "sample sync risks". Synthetic data only.
 // 1. No address in the audit trail: invitations (0015's trigger) and activation emails (0029's function); rows written
 //    before 0089 are not touched (audit_event stays append-only). The invitation side of create, accept and revoke is
 //    also checked in people.test.js ('0015: the audit log holds no token digest').
@@ -58,12 +58,23 @@ describe('0089: no address in the audit trail', () => {
       expect(row.prosecdef, row.proname).toBe(true);
       expect(row.proconfig.join(','), row.proname).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     }
-    const grants = (await db.query(`SELECT r.rolname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,
-      LATERAL aclexplode(p.proacl) a JOIN pg_roles r ON r.oid = a.grantee
-      WHERE n.nspname = 'admin' AND p.proname = 'archive_partner_shipment' AND a.privilege_type = 'EXECUTE' ORDER BY r.rolname`)).rows.map(row => row.rolname);
-    expect(grants).toContain('authenticated');
-    expect(grants).not.toContain('anon');
-    expect(grants).not.toContain('service_role');
+    // Effective privileges (a PUBLIC grant would show here too, through anon and service_role).
+    const may = (await db.query(`SELECT r AS role, has_function_privilege(r, 'admin.archive_partner_shipment(uuid, text)', 'EXECUTE') AS ok
+      FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r ORDER BY r`)).rows;
+    expect(may).toEqual([{ role: 'anon', ok: false }, { role: 'authenticated', ok: true }, { role: 'service_role', ok: false }]);
+  });
+
+  test('0090: a member named from the invited email (0023) is written with no name, as a person without one', async () => {
+    db = await freshDb();
+    await as(db, null);
+    await db.query("UPDATE admin.client_member SET display_name = 'aview@example.test' WHERE user_id = $1", [U.aView]);
+    await db.query("UPDATE admin.lab_staff SET display_name = 'op.name@example.test' WHERE user_id = $1", [U.operator]);
+    await as(db, U.owner);
+    await db.query('SELECT admin.record_activation_email($1)', [U.aView]);
+    await db.query('SELECT admin.record_activation_email($1)', [U.operator]);
+    await as(db, null);
+    expect((await db.query("SELECT after FROM admin.audit_event WHERE entity = 'activation_email' ORDER BY id")).rows.map(row => row.after))
+      .toEqual([{ user_id: U.aView, name: null }, { user_id: U.operator, name: null }]);
   });
 });
 
