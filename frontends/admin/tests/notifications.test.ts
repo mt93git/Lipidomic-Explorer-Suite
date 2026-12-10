@@ -3,7 +3,7 @@
 // the messages and the Resend request. Every transport here is a fake; nothing reaches Resend. Synthetic data only.
 import { describe, expect, it, vi } from "vitest";
 import {
-  OFF_REASON, allowedDomains, buildMessage, defaultRules, eventLabel, labCell, matrixRows, normalizeRule, deliver, kindsFor, notifyConfig, publicOrigin, resendTransport, runNotification, selectRecipients,
+  OFF_REASON, allowedDomains, buildMessage, domainAllowed, defaultRules, eventLabel, labCell, matrixRows, normalizeRule, deliver, kindsFor, notifyConfig, publicOrigin, resendTransport, runNotification, selectRecipients,
   loggedError, loggedSubject, senderFrom, switchesFor, withoutAddresses, type AudiencePerson, type Mail, type NotificationEvent, type NotifyConfig,
 } from "@/lib/notifications";
 
@@ -70,6 +70,15 @@ describe("configuration", () => {
     const config = notifyConfig({ ADMIN_NOTIFY_ENABLED: " true ", ADMIN_NOTIFY_ALLOW: " Example.test, @lab.example.test,, ", RESEND_API_KEY: " re_x ", ADMIN_MAIL_FROM: "lab@lab.example.test", ADMIN_PUBLIC_ORIGIN: "https://lipidomics.example.test/" });
     expect(config).toEqual({ send: true, offReason: OFF_REASON, allow: ["example.test", "lab.example.test"], apiKey: "re_x", from: "Lipidomics · Libreros Lab <lab@lab.example.test>", origin: "https://lipidomics.example.test" });
     expect(allowedDomains(" , ")).toBeNull();
+    // F8: a whole address lets that one mailbox through, never the rest of its domain; domains as before.
+    const allow = allowedDomains("lab.example.test, Desk.Test@Example.org ");
+    expect(allow).toEqual(["lab.example.test", "desk.test@example.org"]);
+    expect(domainAllowed("anyone@lab.example.test", allow)).toBe(true);
+    expect(domainAllowed(" DESK.test@example.ORG", allow)).toBe(true);
+    expect(domainAllowed("someone.else@example.org", allow)).toBe(false);
+    expect(domainAllowed("desk.test@example.org.evil.test", allow)).toBe(false);
+    expect(domainAllowed("anyone@other.test", allow)).toBe(false);
+    expect(domainAllowed("anyone@other.test", null)).toBe(true);
     expect(senderFrom("Lab desk <desk@lab.example.test>")).toBe("Lab desk <desk@lab.example.test>");
     expect(senderFrom("")).toBeNull();
     expect(publicOrigin("javascript:alert(1)")).toBeNull();
