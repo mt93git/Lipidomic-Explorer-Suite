@@ -128,6 +128,7 @@ def other_backups():
         ('Atlas, on the server', ATLAS/'data'/'backups'/'daily', 'atlas-*.sqlite'),
         ('Atlas, copy on disk D', Path('/mnt/d/behaviour-atlas-backups'), 'atlas-*.sqlite'),
         ('Atlas renamed instance, copy on disk D', Path('/mnt/d/behaviour-atlas-renamed-backups'), 'atlas-*.sqlite'),
+        ('Mouse Atlas, copy on disk D', Path('/mnt/d/mouse-atlas-backups'), 'atlas-*.sqlite'),
     ):
         check('Backups', item, lambda: one_backup(item, folder, pattern))   # check() calls it at once
 
@@ -161,7 +162,7 @@ def units():
         r = run(['systemctl'] + scope + ['list-units', '--failed', '--plain', '--no-legend'])
         failed += [line.split()[0] for line in r.stdout.splitlines() if line.strip() and OURS.match(line.split()[0])]
     add('Units', 'Failed now', ', '.join(failed) if failed else 'none', not failed)
-    w = journal_count('behaviour-atlas-watchdog.service', 'UNHEALTHY')
+    w = journal_count('behaviour-atlas-watchdog.service', 'UNHEALTHY') + journal_count('atlas-watchdog@mouse-atlas.service', 'UNHEALTHY')
     g = journal_count('admin-gateway-watch.service', 'reloading nginx', user=True)
     add('Units', 'Restarts in the last 24 h', f'Atlas watchdog {w}, Admin gateway reloads {g}', w == 0 and g == 0)
 
