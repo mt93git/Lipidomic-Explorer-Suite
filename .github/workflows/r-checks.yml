@@ -1,0 +1,52 @@
+name: R checks
+# Team's and Nexo's R tests (tests/dual-ui/run_acceptance.R: the dual-frontend suite, the regression suites and both
+# parity references, PASS / SKIP / FAIL per test, the permission and QC contracts never passing by skipping) and Team's
+# sheet picker (tests/team-ux/test_sheet_picker.R). A workflow of its own, not lab-checks.yml: the run is long (one R
+# process per test), and the deploy gate (frontends/deploy/lab-autodeploy/github_checks.py) waits only for
+# lab-checks.yml's jobs, so a red R run shows on the pull request without holding a deploy.
+on:
+  pull_request:
+    paths: ['R/**', 'tests/**', 'frontends/nexo-api/**', 'www/**', 'DESCRIPTION', '.github/workflows/r-checks.yml']
+  push:
+    branches: [lab/main]
+    paths: ['R/**', 'tests/**', 'frontends/nexo-api/**', 'www/**', 'DESCRIPTION', '.github/workflows/r-checks.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: r-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  r-tests:
+    name: R (Team and Nexo API tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.4'
+          use-public-rspm: true
+      # DESCRIPTION's Imports and Suggests (Bioconductor's limma, variancePartition and BiocParallel resolved by pak).
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: '"all"'
+          cache-version: 1
+      # The version-parity reference compares this checkout with the code production runs.
+      - name: Baseline checkout (lab/production)
+        run: git worktree add "$RUNNER_TEMP/baseline" origin/lab/production
+      - name: Acceptance suite (tests/dual-ui/run_acceptance.R)
+        run: Rscript --vanilla tests/dual-ui/run_acceptance.R "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/r-evidence"
+      - name: Team sheet picker (tests/team-ux/test_sheet_picker.R)
+        if: always()
+        run: Rscript --vanilla tests/team-ux/test_sheet_picker.R
+      - name: Keep the per-test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r-evidence
+          path: ${{ runner.temp }}/r-evidence
+          retention-days: 14
+          if-no-files-found: ignore
