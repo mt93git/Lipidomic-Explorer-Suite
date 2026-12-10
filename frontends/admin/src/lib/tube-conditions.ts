@@ -23,5 +23,9 @@ export function readConditions(text: string): ConditionsReading {
   return { ok: true, conditions };
 }
 
+// Step 4 as tags (the project owner, 2026-12-10): what one Add makes of the typed text. A combined condition is ONE
+// condition, so the spaces around + are dropped ("LTB4 + RvD4" is LTB4+RvD4, never three); the rest splits as before.
+export const conditionPieces = (text: string): string[] => splitConditions(text.replace(/\s*\+\s*/g, "+"));
+
 // The conditions as the receipt and the Ready to save card write them.
 export const conditionsText = (conditions: readonly string[]) => conditions.join(" ");
