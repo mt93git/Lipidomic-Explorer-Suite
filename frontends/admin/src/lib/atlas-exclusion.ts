@@ -55,8 +55,11 @@ export const cleanNote = (text: string): string => text.replace(INVISIBLE, "").r
 
 // Something like an email address (a name, @, a domain with a dot and a letter), after NFKC so a full-width @ counts:
 // admin.looks_like_email_address (0076, review ASTR1). An exclusion's note is shown to the Atlas, so none carries one.
-// 0091: the domain may have more labels before the one starting with a letter ("staff@lab.2.example").
-export const looksLikeEmailAddress = (text: string): boolean => /[^\s@]@[^\s@.]+(?:\.[^\s@.]+)*\.\p{L}/u.test(text.normalize("NFKC"));
+// 0091: the domain may have more labels before the one starting with a letter ("staff@lab.2.example"); those are letters,
+// digits and hyphens ("LC@2.1/QC.csv" is a file, not an address). The classes are PostgreSQL's under pg_c_utf8: alpha is
+// Unicode Alphabetic, space is White_Space, digit is 0-9 only (measured on the same cases: tests/email-detector.test.ts).
+export const looksLikeEmailAddress = (text: string): boolean =>
+  /[^\p{White_Space}@]@[^\p{White_Space}@.]+(?:\.[\p{Alphabetic}0-9-]+)*\.\p{Alphabetic}/u.test(text.normalize("NFKC"));
 
 // The note's problem, never repeating it. Its length in characters (code points), as the database's char_length.
 export function exclusionNoteProblem(text: string): string | null {
