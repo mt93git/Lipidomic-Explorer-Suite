@@ -29,10 +29,13 @@ jobs:
         with:
           r-version: '4.4'
           use-public-rspm: true
-      # DESCRIPTION's Imports and Suggests (Bioconductor's limma, variancePartition and BiocParallel resolved by pak).
+      # DESCRIPTION's Imports and Suggests (Bioconductor's limma, variancePartition and BiocParallel resolved by pak), on
+      # R 4.4 as the server runs (4.4.3). Deriv, needed by variancePartition through pbkrtest and doBy, asks for R 4.5
+      # since its release after 4.2.0: pinned to 4.2.0, the version the server runs.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           dependencies: '"all"'
+          extra-packages: Deriv@4.2.0
           cache-version: 1
       # The version-parity reference compares this checkout with the code production runs.
       - name: Baseline checkout (lab/production)
