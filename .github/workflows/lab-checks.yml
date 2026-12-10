@@ -66,6 +66,37 @@ jobs:
           cache-dependency-path: db/admin/package-lock.json
       - run: npm ci
       - run: npx vitest run --maxWorkers=2
+  # PGlite has one session: races and lock order are checked by these scripts on a real PostgreSQL 17 (db/admin/README.md).
+  admin-db-sessions:
+    name: Admin database (two-session scripts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: PostgreSQL 17 (initdb, pg_ctl, postgres, psql)
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Every db/admin/test/*_two_sessions.sh
+        run: |
+          failed=()
+          for f in db/admin/test/*_two_sessions.sh; do
+            echo "::group::$f"
+            bash "$f" || failed+=("$f")
+            echo "::endgroup::"
+          done
+          [ ${#failed[@]} -eq 0 ] || { printf 'FAILED: %s\n' "${failed[@]}"; exit 1; }
+  # PGlite and the scripts above run as a superuser; staging and production do not (db/admin/test/real_image_migrations.sh).
+  admin-db-image:
+    name: Admin database (migrations on the deployed image)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: bash db/admin/test/real_image_migrations.sh origin/lab/production
   guardrails:
     name: Git guardrails and R syntax
     runs-on: ubuntu-latest

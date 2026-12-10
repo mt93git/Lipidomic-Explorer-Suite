@@ -180,7 +180,20 @@ exclusion from the Atlas, an inclusion that waits for it and a reception of the 
 revision at their own commit, paced by barriers; and a run of the email-log pseudonymisation never says nothing is due
 while another run holds the rows).
 It prints PASS or FAIL per scenario and `N of M two-session scenarios passed`, exits 1 on any failure and removes the
-cluster. Sessions are paced with `pg_sleep`, row locks and, for W3, barriers (about 20 seconds in all). It is not part of `npm test` or CI.
+cluster. Sessions are paced with `pg_sleep`, row locks and, for W3, barriers (about 20 seconds in all). It is not part of
+`npm test`; GitHub runs every `test/*_two_sessions.sh` on PostgreSQL 17 (`.github/workflows/lab-checks.yml`).
+
+PGlite and these scripts apply migrations as a superuser; staging and production do not (`postgres` is not a superuser
+on `supabase/postgres`, which preloads supautils). `test/real_image_migrations.sh` applies the migrations on the image
+of `frontends/deploy/admin-stack/compose.yml`, as `frontends/deploy/lab-autodeploy/autodeploy.sh` does: those
+production already has (`origin/lab/production` by default) one transaction each, then the rest together inside the
+`pg_temp.lab_migrations` wrapper. It fails if a migration fails or a server process ends by a signal. GitHub runs it
+too; by hand it needs docker:
+
+```sh
+bash db/admin/test/real_image_migrations.sh                     # pending against origin/lab/production
+bash db/admin/test/real_image_migrations.sh origin/lab/main     # only what this checkout adds to lab/main
+```
 
 ## Apply to Supabase (staging)
 
