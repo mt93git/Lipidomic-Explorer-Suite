@@ -26,6 +26,9 @@ if (nzchar(fixtures)) {
   writexl::write_xlsx(list(Notes = notes, Data = data_sheet, Other = other), file.path(fixtures, "multi.xlsx"))
   writexl::write_xlsx(list(Data = data_sheet), file.path(fixtures, "single.xlsx"))
   writexl::write_xlsx(list(Info = notes, Long = long), file.path(fixtures, "rows.xlsx"))
+  # An Admin dataset workbook (its five sheets in order): never combined (W4c review round 2, ASTR9).
+  writexl::write_xlsx(list(Abundance = data_sheet, Metadata = data.frame(FullName = c("Ctrl-1", "Ctrl-2"), qc_excluded = c(FALSE, TRUE)),
+                           Internal_Standards = data_sheet[0, ], QC_Injections = notes, Provenance = notes), file.path(fixtures, "admin-dataset.xlsx"))
 }
 
 app_read <- function(fp, name) {

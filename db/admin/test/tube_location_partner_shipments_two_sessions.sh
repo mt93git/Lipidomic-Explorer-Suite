@@ -314,5 +314,30 @@ verdict "ASTR17: merge, tube page and Receive shipment on one sample and one cel
       AND NOT EXISTS (SELECT FROM admin.shipment_tube WHERE sample_id = '$(uid 1612)')" \
   t m "c:holds a received tube"
 
+# 0089: archiving a shipment recorded by mistake and confirming its receipt, at once. Both lock the shipment's row: the
+# second waits for the first, then is refused, so one shipment is never both archived and confirmed.
+tube 1800 P-81
+tube 1810 P-82
+s1=$(sql -c "$AS_OP $(ship 'Synthetic Centre North' "{$(uid 1801)}" '{}')" | tail -1)
+s2=$(sql -c "$AS_OP $(ship 'Synthetic Centre North' "{$(uid 1811)}" '{}')" | tail -1)
+session a "$AS_OP BEGIN; SELECT admin.archive_partner_shipment('$s1', 'Synthetic shipment recorded twice'); SELECT public.wait_gate('a9'); COMMIT;"
+seen a Timeout
+session b "$AS_OP SELECT admin.confirm_partner_shipment_receipt('$s1', DATE '2026-03-04', 'Synthetic desk');"
+seen b Lock; open a9
+verdict "0089: archive and confirm one shipment at once: the confirmation waits and is refused" \
+  "SELECT archived_at IS NOT NULL AND receipt_confirmed_on IS NULL
+          AND NOT EXISTS (SELECT FROM admin.partner_shipment_item WHERE shipment_id = '$s1' AND archived_at IS NULL)
+     FROM admin.partner_shipment WHERE id = '$s1'" \
+  a "b:This shipment is archived"
+session a "$AS_OP BEGIN; SELECT admin.confirm_partner_shipment_receipt('$s2', DATE '2026-03-04', 'Synthetic desk'); SELECT public.wait_gate('a10'); COMMIT;"
+seen a Timeout
+session b "$AS_OP SELECT admin.archive_partner_shipment('$s2', 'Synthetic shipment recorded twice');"
+seen b Lock; open a10
+verdict "0089: confirm and archive one shipment at once: the archive waits and is refused" \
+  "SELECT archived_at IS NULL AND receipt_confirmed_on = DATE '2026-03-04'
+          AND EXISTS (SELECT FROM admin.partner_shipment_item WHERE shipment_id = '$s2' AND archived_at IS NULL)
+     FROM admin.partner_shipment WHERE id = '$s2'" \
+  a "b:confirmed the receipt of this shipment"
+
 echo "$((scenarios - failures)) of $scenarios two-session scenarios passed on $(postgres --version)"
 [ $failures = 0 ]

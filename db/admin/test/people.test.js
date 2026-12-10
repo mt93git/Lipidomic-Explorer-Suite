@@ -365,11 +365,19 @@ describe('0015: the audit log holds no token digest', () => {
     for (const row of rows) {
       expect(row.after).not.toHaveProperty('token_sha256');
       if (row.before) expect(row.before).not.toHaveProperty('token_sha256');
-      expect(row.after).toHaveProperty('email');
+      // 0089: nor the invited email (lab staff read the audit log; only Owners and Admins read invitations).
+      expect(row.after).not.toHaveProperty('email');
+      if (row.before) expect(row.before).not.toHaveProperty('email');
+      expect(row.after).toHaveProperty('client_role');
     }
     const digests = [sha(used), sha(revoked), 'c'.repeat(64)];
     const leaks = await db.query("SELECT count(*)::int AS n FROM admin.audit_event a, unnest($1::text[]) d WHERE coalesce(a.after::text, '') || coalesce(a.before::text, '') LIKE '%' || d || '%'", [digests]);
     expect(leaks.rows[0].n).toBe(0);
+    // No invitation row names an address. (The member who accepted is named from the invited email by 0023, so the
+    // client_member rows carry it as their name, which lab staff read in client_member itself.)
+    const addresses = ['digest.used@example.test', 'digest.revoked@example.test', 'invitee@example.test'];
+    const named = await db.query("SELECT count(*)::int AS n FROM admin.audit_event a, unnest($1::text[]) d WHERE a.entity = 'invitation' AND coalesce(a.after::text, '') || coalesce(a.before::text, '') LIKE '%' || d || '%'", [addresses]);
+    expect(named.rows[0].n).toBe(0);
   });
 });
 

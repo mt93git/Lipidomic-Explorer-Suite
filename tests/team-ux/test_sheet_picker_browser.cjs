@@ -148,6 +148,17 @@ const clickButton = (page, label) => page.click(`#team-sheet-dialog button:text-
     ok('.tsv only: one upload, converted, the sheet picker not involved', u.length === 8 && u[7].length === 1 && u[7][0].name === 'only.tsv.csv' &&
        !(await page.evaluate(() => document.getElementById('team-sheet-dialog').open)) && !(await page.evaluate(() => window.TeamSheetPicker.state().active)));
 
+    // 9c. An Admin dataset workbook: its sheets, no "All sheets combined"; its Abundance sheet loads (W4c review round 2, ASTR9).
+    await page.setInputFiles(input, fx('admin-dataset.xlsx'));
+    await dialogOpen(page);
+    const bookLabels = await page.$$eval('#team-sheet-dialog label', ls => ls.map(l => l.textContent));
+    ok('admin dataset workbook: its five sheets, no all-sheets option', bookLabels.join('|') === 'Abundance|Metadata|Internal_Standards|QC_Injections|Provenance');
+    ok('admin dataset workbook: the dialog names the Abundance sheet as the abundance table', /Admin workbook: its abundance table is the Abundance sheet/.test(await dialogText(page)));
+    await clickButton(page, 'Load sheet');
+    u = await waitUploads(page, 9); await idle(page);
+    ok('admin dataset workbook: the Abundance sheet loads, read identical() to the sheet saved alone', u.length === 9 && u[8].length === 1 &&
+       u[8][0].name === 'admin-dataset [Abundance].csv' && u[8][0].same_as_single === true);
+
     // 10. A browser that cannot move files between inputs: workbooks are refused, never passed on.
     const page2 = await browser.newPage();
     await page2.addInitScript(() => { window.DataTransfer = undefined; });

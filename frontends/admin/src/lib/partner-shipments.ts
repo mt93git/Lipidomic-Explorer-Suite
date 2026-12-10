@@ -1,8 +1,8 @@
 // Shipments to the partner centre (0082, risk 16): what left, when and how (the partner centre, date sent, carrier,
 // tracking number, the tubes and aliquots it contained, who packed it) and the partner's confirmation of receipt (date
 // and who confirmed it, or "Not confirmed yet"). Lab staff only. Pure functions: the checks the page makes before the
-// store (the database checks them again in admin.create_partner_shipment and admin.confirm_partner_shipment_receipt) and
-// the demo's version of both. Data layer: data/partner-shipments.ts.
+// store (the database checks them again in admin.create_partner_shipment, admin.confirm_partner_shipment_receipt and
+// admin.archive_partner_shipment, 0089) and the demo's version of each. Data layer: data/partner-shipments.ts.
 import { looksLikeEmailAddress } from "./atlas-exclusion";
 import { isCalendarDate } from "./atlas-file-name";
 import { DataError } from "./samples";
@@ -89,6 +89,10 @@ export function receiptProblem(receivedOn: string, confirmedBy: string, sentOn: 
   return freeText(confirmedBy, "Who confirmed it", MAX_PARTNER, "Enter who confirmed the receipt.");
 }
 
+// 0089: archiving a shipment recorded by mistake needs a reason, under the rules of the shipment's other texts.
+export const archiveProblem = (reason: string): string | null =>
+  freeText(reason, "The reason", MAX_PARTNER, "Enter why the shipment is archived.");
+
 // The shipments whose receipt is not confirmed yet, oldest first.
 export const unconfirmed = (shipments: readonly PartnerShipment[]) =>
   shipments.filter(item => !item.receiptConfirmedOn).sort((a, b) => a.sentOn.localeCompare(b.sentOn) || a.partner.localeCompare(b.partner));
@@ -128,4 +132,13 @@ export function confirmDemoReceipt(shipments: readonly PartnerShipment[], id: st
   if (!shipment) throw new DataError("Shipment not found.");
   if (shipment.receiptConfirmedOn) throw new DataError(`The receipt of this shipment was already confirmed on ${shipment.receiptConfirmedOn}.`);
   return shipments.map(item => item.id === id ? { ...item, receiptConfirmedOn: receivedOn, receiptConfirmedBy: confirmedBy.trim() } : item);
+}
+
+// The demo's admin.archive_partner_shipment (0089): a live shipment not confirmed yet leaves the list, so its tubes may
+// leave again (the demo keeps live shipments only).
+export function archiveDemoShipment(shipments: readonly PartnerShipment[], id: string): PartnerShipment[] {
+  const shipment = shipments.find(item => item.id === id);
+  if (!shipment) throw new DataError("Shipment not found.");
+  if (shipment.receiptConfirmedOn) throw new DataError("The partner confirmed the receipt of this shipment: it cannot be archived.");
+  return shipments.filter(item => item.id !== id);
 }
