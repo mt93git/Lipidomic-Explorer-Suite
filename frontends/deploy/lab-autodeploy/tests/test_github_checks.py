@@ -13,7 +13,8 @@ import github_checks as gc  # noqa: E402
 SHA = '0123456789abcdef0123456789abcdef01234567'
 REPO = 'https://github.com/example-org/example-repo'
 WORKFLOW = HERE.parent.parent.parent/'.github'/'workflows'/'lab-checks.yml'
-LAB = ['Nexo (vitest, tsc, build)', 'Admin (ingest build, tsc, vitest)', 'Admin database (PGlite migrations)', 'Git guardrails and R syntax']
+LAB = ['Nexo (vitest, tsc, build)', 'Admin (ingest build, tsc, vitest)', 'Admin database (PGlite migrations)',
+       'Admin database (two-session scripts)', 'Admin database (migrations on the deployed image)', 'Git guardrails and R syntax']
 
 def run(name, status='completed', conclusion='success', id=1):
     return {'id': id, 'name': name, 'status': status, 'conclusion': conclusion if status == 'completed' else None}
@@ -33,7 +34,7 @@ class RequiredJobs(unittest.TestCase):
 class Verdict(unittest.TestCase):
     def test_all_lab_checks_passed(self):
         runs = [run(n, id=i) for i, n in enumerate(LAB)] + [run('Other app', conclusion='failure', id=99)]
-        self.assertEqual(gc.verdict(runs, LAB), (0, 'ok: 4 checks passed'))   # another app's check is not the lab's
+        self.assertEqual(gc.verdict(runs, LAB), (0, f'ok: {len(LAB)} checks passed'))   # another app's check is not the lab's
 
     def test_another_check_finishing_first_is_not_enough(self):
         code, line = gc.verdict([run('Other app')], LAB)
@@ -88,7 +89,7 @@ class Main(unittest.TestCase):
     def test_reads_an_answer_and_the_workflow_from_files(self):
         with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
             json.dump({'check_runs': [run(n, id=i) for i, n in enumerate(LAB)]}, f)
-        self.assertEqual(self.call([REPO, SHA, '--workflow', str(WORKFLOW), '--json', f.name]), (0, 'ok: 4 checks passed'))
+        self.assertEqual(self.call([REPO, SHA, '--workflow', str(WORKFLOW), '--json', f.name]), (0, f'ok: {len(LAB)} checks passed'))
         Path(f.name).unlink()
 
     def test_a_requested_workflow_that_is_missing_or_names_no_job_waits(self):
