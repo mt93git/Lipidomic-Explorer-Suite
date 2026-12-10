@@ -8,7 +8,8 @@
 // recorded the step); the client's admins; the requester (the client member who asked for the order); every member of the
 // order's client (0040, viewers too). The lab-only events never reach a client's people (0040). Everyone may still
 // turn a kind off for themselves (no row in admin.notification_pref = on). Sending happens only with
-// ADMIN_NOTIFY_ENABLED=true; ADMIN_NOTIFY_ALLOW (comma-separated email domains) limits who receives mail, on staging say;
+// ADMIN_NOTIFY_ENABLED=true; ADMIN_NOTIFY_ALLOW (comma-separated email domains, or whole addresses for one mailbox
+// each) limits who receives mail, on staging say;
 // every recipient gets one log row: sent, failed or skipped, with why.
 import { BASE_PATH } from "./base-path";
 import type { View } from "./models";
@@ -205,11 +206,18 @@ export function publicOrigin(value: string | undefined): string | null {
     return null;
   }
 }
+// The allowlist's entries: a domain ("lab.example.test", "@lab.example.test") lets every address of it through; a whole
+// address ("desk@lab.example.test") lets that one mailbox through and no one else of its domain (F8: a test mailbox on
+// staging, whose database also holds real people of common domains).
 export function allowedDomains(value: string | undefined): string[] | null {
   const domains = (value ?? "").split(",").map(item => item.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
   return domains.length ? domains : null;
 }
-export const domainAllowed = (email: string, allow: readonly string[] | null) => !allow || allow.includes(email.slice(email.lastIndexOf("@") + 1).toLowerCase());
+export const domainAllowed = (email: string, allow: readonly string[] | null) => {
+  if (!allow) return true;
+  const address = email.trim().toLowerCase();
+  return allow.includes(address.slice(address.lastIndexOf("@") + 1)) || (address.includes("@") && allow.includes(address));
+};
 
 export function notifyConfig(env: Env = process.env): NotifyConfig {
   return {
