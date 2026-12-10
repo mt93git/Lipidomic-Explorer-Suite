@@ -11,7 +11,7 @@ import {
 import { createAdminClient } from "../supabase/server";
 import { initialDemoPlacements, storedSlots } from "../storage";
 import { readDemoPlacements, readDemoState, writeDemoState } from "./demo-store";
-import { notifyReceiptDiscrepancy } from "./notifications";
+import { notifyReceiptDiscrepancy, sendQueued } from "./notifications";
 
 // Receive shipment, tube by tube. Live mode reads the order's received shipments through the signed-in user's own
 // client (RLS) and the manifest through admin.shipment_checkin (lab staff); writes go through check_in_tube and
@@ -179,10 +179,10 @@ type ReceiptCounts = { expected: number; checked_in: number; missing: number; da
 export async function confirmReceipt(orderCode: string, shipmentId: string, note: string): Promise<void> {
   if (live()) {
     const db = await admin();
-    const { data, error } = await db.rpc("confirm_shipment_receipt", { p_shipment_id: shipmentId, p_note: note, p_storage_temperature: STORAGE_TEMPERATURE });
+    // 0086 (ASTR1): the receipt and, with a discrepancy, the client's email in one transaction (the note is read when sent).
+    const { data, error } = await db.rpc("confirm_shipment_receipt_notify", { p_shipment_id: shipmentId, p_note: note, p_storage_temperature: STORAGE_TEMPERATURE });
     if (error) throw refusal(error);
-    const counts = data as ReceiptCounts | null;
-    if (counts) await notifyReceiptDiscrepancy(orderCode, { expected: counts.expected, checkedIn: counts.checked_in, missing: counts.missing, notIntact: counts.damaged, note: note.trim() || null });
+    sendQueued((data as (ReceiptCounts & { outbox: string | null }) | null)?.outbox);
     return;
   }
   const { state, order } = await demoOrder(orderCode);

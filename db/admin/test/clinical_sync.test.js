@@ -96,11 +96,13 @@ describe('0046: the automatic sync', () => {
     await as(db, U.admin);
     await rpc('set_client_clinical_source', C.B, 'https://synthetic2-my.sharepoint.com/personal/synthetic_person_2', '0a1b2c3d-0000-4000-8000-000000000002', true);
     await asService();
-    expect(await rpc('note_clinical_sync_refused', C.A)).toBe(true);
-    expect(await rpc('note_clinical_sync_refused', C.A)).toBe(false);
-    expect(await rpc('note_clinical_sync_refused', C.B)).toBe(true);
+    // 0086 (ASTR11): queue_clinical_sync_refused answers the first refusal's outbox row, NULL after; the older
+    // note_clinical_sync_refused queues the same way and always answers false (an older Admin never sends it itself).
+    expect(await rpc('queue_clinical_sync_refused', C.A)).toEqual(expect.any(String));
+    expect(await rpc('queue_clinical_sync_refused', C.A)).toBeNull();
+    expect(await rpc('note_clinical_sync_refused', C.B)).toBe(false);
     await rpc('note_clinical_sync', C.A, '1'.repeat(64));
-    expect(await rpc('note_clinical_sync_refused', C.A)).toBe(true);
+    expect(await rpc('queue_clinical_sync_refused', C.A)).toEqual(expect.any(String));
 
     await as(db, null);
     const columns = (await db.query("SELECT column_name FROM information_schema.columns WHERE table_schema = 'admin' AND table_name = 'client_clinical_sync' ORDER BY ordinal_position")).rows.map((r) => r.column_name);

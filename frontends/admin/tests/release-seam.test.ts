@@ -239,7 +239,10 @@ describe("live seam: the release contract through rpc and storage", () => {
     await signDataset({ datasetId: "ds-uuid", role: "reviewed", note: "ok", actorId: "ignored-in-live" });
     expect(rpc).toHaveBeenLastCalledWith("sign_dataset", { p_dataset_id: "ds-uuid", p_role: "reviewed", p_note: "ok" });
     await withdrawDataset({ datasetId: "ds-uuid", reason: "wrong metadata" });
-    expect(rpc).toHaveBeenLastCalledWith("withdraw_dataset", { p_dataset_id: "ds-uuid", p_reason: "wrong metadata" });
+    expect(rpc).toHaveBeenLastCalledWith("withdraw_dataset", { p_dataset_id: "ds-uuid", p_reason: "wrong metadata", p_hide_order_files: false });
+    // 0085 (risk 24): the lab's choice to hide the order's own files too.
+    await withdrawDataset({ datasetId: "ds-uuid", reason: "wrong metadata", hideOrderFiles: true });
+    expect(rpc).toHaveBeenLastCalledWith("withdraw_dataset", { p_dataset_id: "ds-uuid", p_reason: "wrong metadata", p_hide_order_files: true });
     await supersedeDataset({ datasetId: "ds-uuid", newDatasetId: "ds-2" });
     expect(rpc).toHaveBeenLastCalledWith("supersede_dataset", { p_dataset_id: "ds-uuid", p_new_dataset_id: "ds-2" });
     await setReleasePolicy({ eligibleSigners: ["u-owner", "u-admin"], requiredSignatures: 2 });
@@ -349,11 +352,12 @@ describe("live seam: the release contract through rpc and storage", () => {
     expect(view.me).toEqual({ userId: "u-admin", name: "Lab Admin", role: "admin" });
     expect(view.demoActors).toBeNull();
 
-    rpc.mockImplementationOnce(async () => ({ data: null, error: null }));
+    // 0086 (ASTR1): the release and its email's outbox row in one transaction (release_dataset_notify answers the row).
+    rpc.mockImplementationOnce(async () => ({ data: "00000000-0000-4000-8000-0000000000aa", error: null }));
     await releaseDataset({ datasetId: "ds-uuid" });
     // Team is retired (0030): nothing is copied anywhere; the release only records the companion path.
     expect(uploads).toHaveLength(3);
-    expect(rpc).toHaveBeenLastCalledWith("release_dataset", {
+    expect(rpc).toHaveBeenLastCalledWith("release_dataset_notify", {
       p_dataset_id: "ds-uuid", p_companion_path: `client-uuid/ORD048/datasets/${sha(uploads[2].bytes)}/companion.xlsx`,
     });
   });

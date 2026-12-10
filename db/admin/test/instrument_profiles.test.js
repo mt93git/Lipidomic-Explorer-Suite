@@ -30,7 +30,7 @@ describe('0035: the table and the functions', () => {
     expect(rows.map((r) => r.proname).sort()).toEqual([...RPCS].sort());
     for (const r of rows) {
       expect(r, r.proname).toMatchObject({ prosecdef: true, app: true, anon: false });
-      expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     }
     const helpers = (await db.query("SELECT proname FROM pg_proc WHERE pronamespace = 'admin'::regnamespace AND proname = ANY($1) AND has_function_privilege('authenticated', oid, 'EXECUTE')", [['refuse_taken_profile_name', 'check_profile_count', 'lock_live_profile']])).rows;
     expect(helpers).toEqual([]);

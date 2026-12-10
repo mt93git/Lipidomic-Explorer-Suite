@@ -54,8 +54,9 @@ describe("recipient selection", () => {
 describe("switches", () => {
   it("each view sees its own kinds, on unless turned off", () => {
     // 0040: the lab-only events (order requested, gate failed, results missing, access requested) have no client switch.
-    expect(kindsFor("client")).toEqual(["shipment_received", "batch_acquired", "dataset_released", "request_answered"]);
-    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested", "clinical_workbook_changed"]);
+    // 0085: a withdrawn dataset and shared files, for both.
+    expect(kindsFor("client")).toEqual(["shipment_received", "batch_acquired", "dataset_released", "dataset_withdrawn", "files_shared", "request_answered"]);
+    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "dataset_withdrawn", "files_shared", "order_requested", "request_answered", "access_requested", "clinical_workbook_changed"]);
     expect(switchesFor("client", ["dataset_released", "request_answered"]).filter(s => !s.enabled).map(s => s.kind)).toEqual(["dataset_released", "request_answered"]);
     expect(switchesFor("staff", []).every(s => s.enabled)).toBe(true);
   });
@@ -229,6 +230,8 @@ describe("the event x audience matrix (0036)", () => {
       ["Batch acquired", "Operator", false, true],
       ["No results TXT 3 days after acquisition", "Operator, Admin", false, false],
       ["Dataset released", "Operator", true, true],
+      ["Dataset withdrawn", "Operator", true, true], // 0085: the release email's audience
+      ["Files shared with the client", "Operator", true, true],
       ["Order requested", "Operator, Admin, Owner", false, false],
       ["Order request answered", "—", false, true],
       ["Access requested", "Operator, Admin, Owner", false, false],

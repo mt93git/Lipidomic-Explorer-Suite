@@ -287,7 +287,7 @@ describe('function definitions', () => {
       const f = (await db.query(`SELECT prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS app,
         has_function_privilege('anon', oid, 'EXECUTE') AS anon FROM pg_proc WHERE oid = '${sig}'::regprocedure`)).rows[0];
       expect(f.prosecdef, sig).toBe(true);
-      expect(f.proconfig.join(), sig).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(f.proconfig.join(), sig).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect({ app: f.app, anon: f.anon }, sig).toEqual({ app: true, anon: false });
     }
     const lock = (await db.query("SELECT has_function_privilege('authenticated', 'admin.lock_pending_order(uuid)', 'EXECUTE') AS app")).rows[0];

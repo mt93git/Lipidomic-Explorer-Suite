@@ -131,8 +131,20 @@ INSERT INTO storage.objects(bucket_id, name, owner, metadata)
     JOIN admin."order" o ON o.id = t.oid::uuid;
 SQL
 obj_path() { sql -c "SELECT o.client_id || '/' || o.code || '/00000000-0000-4000-8000-0000000009$2/00000000-0000-4000-8000-0000000009$2-$3.txt' FROM admin.\"order\" o WHERE o.id = '$1'"; }
+# 0081 (W4c round 2, ASTR5): a review records which sample each injection is (summary samplePairs), as the Admin server
+# fixes them: the order's injections in the batch's live version, or, with no batch, the order's live samples.
+pairs() {
+  if [ "$2" = NULL ]; then
+    sql -c "SELECT coalesce(jsonb_agg(jsonb_build_object('sampleName', s.sample_code, 'sampleCode', s.sample_code) ORDER BY s.sample_code), '[]') FROM admin.sample s WHERE s.order_id = '$1' AND s.archived_at IS NULL"
+  else
+    sql -c "SELECT coalesce(jsonb_agg(jsonb_build_object('sampleName', i.sample_name, 'sampleCode', s.sample_code) ORDER BY i.sample_name), '[]')
+              FROM admin.injection i JOIN admin.aliquot a ON a.id = i.aliquot_id JOIN admin.sample s ON s.id = a.sample_id
+             WHERE i.batch_version_id = (SELECT id FROM admin.batch_version WHERE batch_id = $2 AND archived_at IS NULL ORDER BY version DESC LIMIT 1)
+               AND i.sample_type = 'Unknown' AND i.archived_at IS NULL AND i.requeued_at IS NULL AND s.order_id = '$1' AND s.archived_at IS NULL"
+  fi
+}
 # 0074 (ASTR1): the Admin server records a review (service role, the person as p_user): record_review <user> <order> <batch|NULL> <tag> <sha>.
-record_review() { echo "SET ROLE service_role; SELECT admin.record_result_review('$1', '$2', $3, '$(obj_path $2 $4 $5)', '$5', 'run.txt', '3.4.5', 'Global v1', '{\"checks\": []}'::jsonb); RESET ROLE;"; }
+record_review() { echo "SET ROLE service_role; SELECT admin.record_result_review('$1', '$2', $3, '$(obj_path $2 $4 $5)', '$5', 'run.txt', '3.4.5', 'Global v1', jsonb_build_object('checks', '[]'::jsonb, 'samplePairs', '$(pairs $2 $3)'::jsonb)); RESET ROLE;"; }
 pending() { echo "(SELECT id FROM admin.result_review WHERE order_id = '$1' AND created_by = '$2' AND status = 'pending')"; }
 accept_review() { echo "SELECT admin.accept_result_review($(pending $1 $2), '');"; }
 

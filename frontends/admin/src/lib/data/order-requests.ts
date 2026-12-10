@@ -7,7 +7,7 @@ import { DataError } from "../samples";
 import { applyDemoState } from "../samples-demo";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, writeDemoState } from "./demo-store";
-import { demoRequesterId, notify } from "./notifications";
+import { demoRequesterId, notify, sendQueued } from "./notifications";
 import { listPanels } from "./orders";
 
 // Client order requests (0019), the lab's shipping instructions and its contact for clients (0023). Live mode calls
@@ -44,16 +44,17 @@ export async function requestOrder(clientId: string, input: RequestInput, actor:
     return { code: order.code };
   }
   const db = await admin();
-  const { data, error } = await db.rpc("request_order", {
+  // 0086 (ASTR1): the request and the lab's email (Owner, Admin and Operator, 0028) in one transaction.
+  const { data, error } = await db.rpc("request_order_notify", {
     p_client_id: clientId, p_panel_id: input.panelId, p_title: input.title, p_matrix: input.matrix,
     p_expected_samples: input.expectedSamples, p_billing_ref: input.billingRef, p_notes: input.notes,
   });
   if (error) throw refusal(error);
-  const created = await db.from("order").select("code, title, client:client(name)").eq("id", String(data)).maybeSingle();
+  const answer = data as { orderId: string; outbox: string } | null;
+  sendQueued(answer?.outbox);
+  const created = await db.from("order").select("code, title, client:client(name)").eq("id", String(answer?.orderId)).maybeSingle();
   if (created.error || !created.data) throw new DataError("Your request was sent, but its code could not be read. It is in your orders.");
-  const row = created.data as unknown as { code: string; title: string | null; client: One<{ name: string }> };
-  // The lab's Owner, Admin and Operator are told (0028), after the response.
-  await notify({ kind: "order_requested", orderId: String(data), code: row.code, title: row.title, clientId, clientName: one(row.client)?.name ?? "A client" });
+  const row = created.data as unknown as { code: string };
   return { code: row.code };
 }
 
@@ -74,19 +75,16 @@ export async function answerOrderRequest(code: string, answer: Answer): Promise<
     return;
   }
   const db = await admin();
-  const found = await db.from("order").select("id, title, client_id, requested_by, client:client(name)").eq("code", code).is("archived_at", null).maybeSingle();
+  const found = await db.from("order").select("id").eq("code", code).is("archived_at", null).maybeSingle();
   if (found.error) throw refusal(found.error);
   if (!found.data) throw new DataError(`Order ${code} was not found or is archived.`);
-  const order = found.data as unknown as { id: string; title: string | null; client_id: string; requested_by: string | null; client: One<{ name: string }> };
-  const { error } = answer.accept
-    ? await db.rpc("accept_order", { p_order_id: order.id, p_panel_id: answer.panelId })
-    : await db.rpc("decline_order", { p_order_id: order.id, p_reason: answer.reason });
+  const order = found.data as unknown as { id: string };
+  // 0086 (ASTR1): the answer and the requester's email (0028) in one transaction.
+  const { data, error } = answer.accept
+    ? await db.rpc("accept_order_notify", { p_order_id: order.id, p_panel_id: answer.panelId })
+    : await db.rpc("decline_order_notify", { p_order_id: order.id, p_reason: answer.reason });
   if (error) throw refusal(error);
-  // The person who asked is told (0028), after the response.
-  await notify({
-    kind: "request_answered", orderId: order.id, code, title: order.title, clientId: order.client_id, clientName: one(order.client)?.name ?? "your client",
-    requestedBy: order.requested_by, accepted: answer.accept, reason: answer.accept ? null : answer.reason.trim(),
-  });
+  sendQueued(data);
 }
 
 // ---------------------------------------------------------------- shipping instructions

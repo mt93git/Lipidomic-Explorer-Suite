@@ -25,7 +25,7 @@ vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
 vi.mock("@/lib/session", () => ({ getAppSession: vi.fn(), requireWorkspace: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceClient: vi.fn() }));
-vi.mock("@/lib/data/notifications", () => ({ notifyNow: vi.fn() }));
+vi.mock("@/lib/data/notifications", () => ({ drainOutbox: vi.fn() }));
 vi.mock("@/lib/action-redirect", () => ({ redirectAfterAction: async (url: string) => { throw new Error(`redirect:${url}`); } }));
 
 const CEDAR = "example-cedar";
@@ -116,7 +116,7 @@ describe("A3-18 review: the clinical workbook never dates a donor's visit", () =
       if (fn === "clinical_sync_snapshot") return { data: snapshot, error: null };
       if (fn === "note_clinical_sync") return { data: true, error: null };
       if (fn === "note_clinical_sync_rows" || fn === "note_clinical_sync_ok") return { data: null, error: null }; // 0069
-      if (fn === "sync_clinical_workbook") return { data: { unchanged: false, completed: [], patients_updated: 0, visits_dated: 1, times_set: 0, conflicts: 0, complete: 0, unknown: 0 }, error: null };
+      if (fn === "sync_clinical_workbook_notify") return { data: { unchanged: false, completed: [], patients_updated: 0, visits_dated: 1, times_set: 0, conflicts: 0, complete: 0, unknown: 0 }, error: null };
       return { data: null, error: { code: "42883", message: "unknown function" } };
     });
     const book = new ExcelJS.Workbook();
@@ -124,9 +124,9 @@ describe("A3-18 review: the clinical workbook never dates a donor's visit", () =
     sheet.addRow(["Patient ID", "ED arrival date", "Collection date"]);
     for (const code of ["SYN-010", "Donor-6"]) sheet.addRow([code, new Date("2026-10-20T00:00:00Z"), new Date("2026-11-01T09:15:00Z")]);
     const bytes = new Uint8Array(await book.xlsx.writeBuffer());
-    const result = await syncOnce({ rpc, getBytes: async () => bytes, notify: vi.fn(), log: () => undefined });
+    const result = await syncOnce({ rpc, getBytes: async () => bytes, send: vi.fn(), log: () => undefined });
     expect(result.status).toBe("applied");
-    const rows = calls.find(call => call.fn === "sync_clinical_workbook")!.args.p_rows as { patient: string; visit_days: { visit_id: string; day: number }[] }[];
+    const rows = calls.find(call => call.fn === "sync_clinical_workbook_notify")!.args.p_rows as { patient: string; visit_days: { visit_id: string; day: number }[] }[];
     expect(rows.find(row => row.patient === "SYN-010")!.visit_days).toEqual([{ visit_id: "v-1", day: 12 }]);
     expect(rows.find(row => row.patient === "Donor-6")?.visit_days ?? []).toEqual([]);
   });

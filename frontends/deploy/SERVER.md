@@ -18,6 +18,7 @@ timer or service. Every timer's service also gets the failure-alert drop-in (`la
 | Auto-deploy, both environments | `lab-autodeploy@.service`, `.timer`, `autodeploy.sh`, `github_checks.py`, `restore-db-dump.sh` | `lab-autodeploy/` |
 | Results check, hourly | `admin-results-check@.service`, `.timer` | `results-check/` |
 | Old notification addresses, daily | `admin-notification-privacy@.service`, `.timer` (same env files as the results check) | `notification-privacy/` |
+| Email outbox, every minute | `admin-notification-outbox@.service`, `.timer` (same env files as the results check) | `notification-outbox/` |
 | Clinical workbook sync, hourly at :17 | `admin-clinical-sync@.service`, `.timer` (same env files as the results check) | `clinical-sync/` |
 | Gateway watch, every 5 minutes | `admin-gateway-watch.service`, `.timer`, `admin-gateway-watch.sh` (in `~/lab-deploy/bin/`) | `gateway-watch/` |
 | Admin production backup, copies on other disks, monthly restore test | `lipidomic-admin-prod-backup`, `admin-backup-offsite`, `admin-backup-restore-test` | `admin-backup/` |
@@ -43,6 +44,21 @@ with the failure-alert drop-in. Installed by the coordinator after the merge, pe
 (`notification-privacy/README.md`): `systemctl --user enable --now admin-notification-privacy@staging.timer`, then,
 once 0076 is applied to production, `systemctl --user enable --now admin-notification-privacy@production.timer`;
 `systemctl --user list-timers 'admin-notification-privacy@*'` shows both.
+
+**Email outbox, every minute.** Since migration 0085 (risk 9) every Admin email is written to
+`admin.notification_outbox` before it is sent, so a restart no longer loses it. Admin's
+`POST /api/cron/notification-outbox` sends what is due: one row at a time under a 15-minute reservation (two runs never
+take the same row), each recipient with Resend's `Idempotency-Key` `<row>:<person>` and its own log row, failed sends
+retried (six attempts, never more than 23 hours after the first). Protected like the results check (`Authorization:
+Bearer <ADMIN_CRON_SECRET>`; 404 without it, 401 with a wrong one, 500 when the database refuses), it answers 200 with
+`{"claimed": n, "done": n, "retry": n}`. The timer is `admin-notification-outbox@.timer` (`OnCalendar=*-*-* *:*:00`,
+`AccuracySec=5s`, `Persistent=false`), one instance per environment, which starts `admin-notification-outbox@<env>.service`
+(a POST that must answer HTTP 200 and the route's JSON; Admin not answering while it restarts, curl 7 or HTTP 502/503,
+is left to the next minute; env file `~/.config/admin-results-check/<env>.env`) with the failure-alert drop-in.
+Installed by the coordinator after the merge, per environment, once the migration is applied there
+(`notification-outbox/README.md`): `systemctl --user enable --now admin-notification-outbox@staging.timer`, then
+`systemctl --user enable --now admin-notification-outbox@production.timer`; `systemctl --user list-timers
+'admin-notification-outbox@*'` shows both.
 
 ## Only on the server, on purpose
 

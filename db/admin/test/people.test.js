@@ -47,7 +47,7 @@ describe('0015: grants', () => {
     const access = {};
     for (const row of rows) {
       expect(row.prosecdef, row.proname).toBe(true);
-      expect(row.proconfig.join(','), row.proname).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(row.proconfig.join(','), row.proname).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(row.acl, row.proname).not.toMatch(/(^|[{,])=X/); // nothing granted to PUBLIC
       access[row.proname] = [row.anon, row.app, row.service];
     }

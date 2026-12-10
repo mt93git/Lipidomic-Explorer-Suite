@@ -22,7 +22,7 @@ describe('0029: definitions and grants', () => {
     expect(rows.map((r) => [r.proname, r.prosecdef, r.anon, r.app, r.service])).toEqual([
       ['account_state', true, false, true, false], ['record_activation_email', true, false, true, false],
     ]);
-    for (const r of rows) expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin$/);
+    for (const r of rows) expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
   });
 });
 

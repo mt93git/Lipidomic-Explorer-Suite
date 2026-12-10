@@ -47,7 +47,7 @@ describe('step 0: the clinical values of a patient never reach the audit trail, 
     expect((await one("SELECT tgfoid::regprocedure::text AS f FROM pg_trigger WHERE tgrelid = 'admin.patient'::regclass AND tgname = 'zz_audit'")).f)
       .toBe('admin.record_patient_audit()');
     expect(await one("SELECT prosecdef, proconfig FROM pg_proc WHERE oid = 'admin.record_patient_audit()'::regprocedure"))
-      .toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, admin'] });
+      .toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, admin, pg_temp'] });
     await db.query(`UPDATE admin.patient SET diagnosis = 'Synthetic diagnosis Iota', age = 51, care_level = 'Synthetic ward Rho' WHERE id = $1`, [id(116)]);
     const audit = await lastPatientAudit(id(116));
     for (const key of CLINICAL) {
@@ -286,7 +286,7 @@ describe('ASTR2, ASTR13: no address in the subject or the error of the email log
     await insertLog(id(2011), "now() - interval '1 month'", { subject: 'New order request ORD003 from first+tag@example.test' });
     const before = await logRows();
     expect(before.find(r => r.id === id(2010)).subject).toMatch(/"q"@example/);
-    await applyMigrations(db, '0077');
+    await applyMigrations(db, '0077', '0078');
     await asRole('service_role');
     expect((await one('SELECT admin.notification_addresses_due() AS d')).d).toBe(true);
     expect((await one('SELECT admin.pseudonymise_notification_addresses(500) AS n')).n).toBe(ADDRESSES.length + 1);

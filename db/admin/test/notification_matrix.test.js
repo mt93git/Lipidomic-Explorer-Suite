@@ -41,7 +41,7 @@ describe('0036: definitions and grants', () => {
       .toEqual({ set_notification_rule: [false, true, false], claim_results_missing: [false, false, true] });
     for (const r of rows) {
       expect(r.prosecdef, r.proname).toBe(true);
-      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin(, ?pg_temp)?$/); // 0086 (ASTR16): pg_temp last
       expect(r.acl, r.proname).not.toMatch(/(^|[{,])=X/);
     }
   });
@@ -63,6 +63,9 @@ describe('0036: definitions and grants', () => {
       // 0045: the clinical workbook check, lab only.
       { kind: 'clinical_workbook_changed', lab_roles: ['admin', 'operator'], step_owner: false, client_admin: false, requester: false, days: null },
       { kind: 'dataset_released', lab_roles: ['operator'], step_owner: false, client_admin: true, requester: true, days: null },
+      // 0085: a withdrawn dataset and a shared file start as the release email's row.
+      { kind: 'dataset_withdrawn', lab_roles: ['operator'], step_owner: false, client_admin: true, requester: true, days: null },
+      { kind: 'files_shared', lab_roles: ['operator'], step_owner: false, client_admin: true, requester: true, days: null },
       { kind: 'gate_failed', lab_roles: [], step_owner: true, client_admin: false, requester: false, days: null },
       { kind: 'order_requested', lab_roles: ['owner', 'admin', 'operator'], step_owner: false, client_admin: false, requester: false, days: null },
       { kind: 'request_answered', lab_roles: [], step_owner: false, client_admin: false, requester: true, days: null },
@@ -76,7 +79,7 @@ describe('0036: the matrix', () => {
   test('lab staff read it, client people and a lab Member do not', async () => {
     for (const who of [U.owner, U.admin, U.operator]) {
       await as(db, who);
-      expect((await rules()).length, who).toBe(9); // 8, plus 0045's clinical_workbook_changed
+      expect((await rules()).length, who).toBe(11); // 8, plus 0045's clinical_workbook_changed, plus 0085's two
     }
     for (const who of [U.member, U.aAdmin, U.aReq]) {
       await as(db, who);

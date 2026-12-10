@@ -34,11 +34,12 @@ describe("live seam: the wave 2 database contract", () => {
     vi.mocked(getEnvironment).mockReturnValue(live);
     vi.mocked(createAdminClient).mockResolvedValue({ schema } as never);
   });
-  it("calls admin.receive_shipment with the contract's argument names and returns the new shipment id", async () => {
-    rpc.mockResolvedValueOnce({ data: "11111111-1111-4111-8111-111111111111", error: null });
+  // 0086 (ASTR1): admin.receive_shipment_notify records the shipment and queues its emails in one transaction.
+  it("calls admin.receive_shipment_notify with the contract's argument names and returns the new shipment id", async () => {
+    rpc.mockResolvedValueOnce({ data: { shipmentId: "11111111-1111-4111-8111-111111111111", outbox: [] }, error: null });
     await expect(receiveShipment({ ...shipment, orderId: "order-uuid" })).resolves.toEqual({ shipmentId: "11111111-1111-4111-8111-111111111111" });
     expect(schema).toHaveBeenCalledWith("admin");
-    expect(rpc).toHaveBeenCalledExactlyOnceWith("receive_shipment", {
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("receive_shipment_notify", {
       p_order_id: "order-uuid", p_carrier: "FedEx", p_tracking_number: "7489 0000 0001", p_condition: "ok", p_box_count: 1, p_notes: null,
     });
   });

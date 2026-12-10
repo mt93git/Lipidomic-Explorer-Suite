@@ -4,9 +4,11 @@ import { demoClients, demoClientSession, demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
 import type { AppSession } from "../models";
 import {
-  DEMO_OFF_REASON, defaultRules, loggedError, loggedSubject, matrixRows, normalizeRule, notifyConfig, notificationKinds, resendTransport, runNotification, runNotificationOutcome, storedRule, switchesFor,
-  type AudiencePerson, type Checkin, type LogEntry, type LogKind, type NotificationEvent, type NotificationKind, type NotificationRule, type NotifyConfig, type NotifyDeps, type Transport,
+  AUDIENCE_PAGE, DEMO_OFF_REASON, SEND_GAP_MS, defaultRules, isNotificationKind, loggedError, loggedSubject, matrixRows, normalizeRule, notifyConfig, notificationKinds, resendTransport, runNotification,
+  runOutboxRow, storedRule, switchesFor,
+  type AudiencePerson, type Checkin, type LogEntry, type LogKind, type NotificationEvent, type NotificationKind, type NotificationRule, type NotifyConfig, type NotifyDeps, type OutboxDeps, type OutboxResult, type OutboxRow, type Transport,
 } from "../notifications";
+import { runDeclineRow, type DeclineOutboxRow } from "../activation";
 import { demoPeopleSeed } from "../people";
 import { clientRoleNames } from "../roles";
 import { conditionLabels, DataError, type Condition } from "../samples";
@@ -15,29 +17,192 @@ import { createServiceClient } from "../supabase/service";
 import { applyDemoState } from "../samples-demo";
 import { readDemoNotifications, readDemoPeople, readDemoState, writeDemoNotifications } from "./demo-store";
 
-// The server side of email notifications (0028). notify() is called by the data functions right after the event's
-// RPC succeeded. Live, the whole step (audience, Resend, log) runs in after(), once the person's response is sent, with
-// the service-role client: admin.notification_audience and INSERT on admin.notification_log are the service role's
-// only. Nothing it does can fail or slow the action. The demo sends nothing: it writes skipped rows to the browser's
-// demo log at once (no network, and after() could not set the demo cookie).
+// The server side of email notifications (0028; the outbox since 0085, risk 9). notify() is called by the data
+// functions right after the event's RPC succeeded: live, it queues the event in admin.notification_outbox
+// (admin.queue_notification, service role) before the response, and only the send runs in after(). A restart (every
+// deploy) between the two no longer loses the email: the server's timer (POST /api/cron/notification-outbox,
+// frontends/deploy/notification-outbox) sends what is left. Some events are queued by the database itself, in the
+// event's own transaction (a withdrawn dataset, a file shown to the client, the results check, a refused clinical
+// session). 0086 (ASTR1): the events this database writes (a release, an order request and its answer, an access
+// request, a shipment's arrival and receipt) are queued by the event's own function, in its transaction, with a stable
+// key; notify() is left for the events the app still queues itself (a run's failed gate) and for the demo. 0087 (ASTR1,
+// ASTR9): a batch acquired and an applied clinical workbook are queued by the database too (acquire_batch_notify,
+// sync_clinical_workbook_notify, and triggers behind the old signatures), and the access declined email
+// (decline_access_request_notify). The worker (drainOutbox) takes one row at a time with a 15-minute reservation, reads the
+// audience a page at a time and each recipient again right before their email, emails each recipient with an
+// idempotency key per row and person, and logs each recipient right after its send. Nothing it does can fail the
+// action. The demo sends nothing: it writes skipped rows to the browser's demo log at once (no network, and after()
+// could not set the demo cookie).
 const live = () => !getEnvironment().mock;
 const DEMO_LOG_LIMIT = 100;
+
+function serviceOrThrow() {
+  const service = createServiceClient();
+  if (!service) throw new Error("this server has no service key");
+  return service;
+}
+
+// admin.queue_notification: the event as the email builder reads it; the outbox row's id.
+async function queueEvent(event: NotificationEvent): Promise<string> {
+  const { data, error } = await serviceOrThrow().rpc("queue_notification", { p_event: event });
+  if (error) throw new Error(`queue_notification failed (${error.code ?? "no code"})`);
+  return String(data);
+}
 
 export async function notify(event: NotificationEvent): Promise<void> {
   try {
     if (!live()) { await demoNotify(event); return; }
-    const deps = liveDeps();
-    after(async () => { await runNotification(event, deps); });
+    const id = await queueEvent(event);
+    sendSoon(id);
   } catch (error) {
-    console.error(`[notifications] ${event.kind}: not scheduled (${error instanceof Error ? error.message : error})`);
+    console.error(`[notifications] ${event.kind}: not queued (${error instanceof Error ? error.message : error})`);
   }
 }
 
-// The hourly clinical workbook sync (its script or its cron route) runs outside a person's request, where after() does
-// not exist: it sends now and waits. Errors are the caller's (they name a step, never a workbook value).
-export async function notifyNow(event: NotificationEvent): Promise<void> {
-  if (!live()) { await demoNotify(event); return; }
-  await runNotification(event, liveDeps());
+// After the response: the given outbox row (or any due row) is sent by this process, if it still runs. Never throws.
+// The outbox ids an event's function answered (one, several or none): each is sent after the response.
+export function sendQueued(ids: unknown): void {
+  for (const id of (Array.isArray(ids) ? ids : [ids])) if (typeof id === "string" && id) sendSoon(id);
+}
+export function sendSoon(only: string | null = null): void {
+  if (!live()) return;
+  try {
+    after(async () => {
+      try {
+        await drainOutbox({ only });
+      } catch (error) {
+        console.error(`[notifications] outbox: not sent now (${error instanceof Error ? error.message : error}); the timer sends it`);
+      }
+    });
+  } catch (error) {
+    console.error(`[notifications] outbox: not scheduled (${error instanceof Error ? error.message : error}); the timer sends it`);
+  }
+}
+
+// ---------------------------------------------------------------- the outbox worker (0085, 0086)
+
+export const OUTBOX_MAX_ROWS = 50;
+export const OUTBOX_MAX_MS = 90_000;
+export const OUTBOX_EXPIRE_BATCH = 100;
+// 0086 (ASTR12): what SQL did with each row this run took (admin.close_notification_outbox's answer): done (every
+// recipient sent or skipped, or nobody to email), retry (left for a later run), postponed (a results reminder while
+// sending is off, or one that reached nobody yet), released (given back: the reservation no longer held, the run ran
+// out of time, or the event changed under it), lost (another worker holds it now). failed (the timer's run only,
+// admin.expire_notification_outbox, 0087): every row given up or expired and not yet acknowledged, and every release or
+// withdrawal email still undelivered after six attempts or a day ("<outbox id>:gave_up", ":expired" or ":overdue"), by
+// id only, each at most once an hour until acknowledged or delivered (ASTR12, ASTR19, round 2), whoever closed it.
+export type OutboxRun = { claimed: number; done: number; retry: number; postponed: number; released: number; lost: number; failed: string[] };
+type TakenRow = { id: string; kind: string; event: unknown; attempts: number; claim_token: string; claimed_until: string; done_users: string[] | null; idem_key: string | null };
+const emptyRun = (): OutboxRun => ({ claimed: 0, done: 0, retry: 0, postponed: 0, released: 0, lost: 0, failed: [] });
+export class OutboxUnconfigured extends Error {
+  constructor(message: string) { super(message); this.name = "OutboxUnconfigured"; }
+}
+
+// One run: takes one row at a time (only: that row, once), sends, logs, closes; stops after maxRows rows or maxMs, also
+// in the middle of a row (ASTR15: the row is given back with its attempt); then (expire: the timer's run only) closes
+// the exhausted rows and reports what is pending alert, the rows this run gave up included. Throws OutboxUnconfigured when this
+// server cannot reach its database (no Supabase settings, no service key), and an Error when a take fails; a row's own
+// failures are reported and retried later.
+export async function drainOutbox(options: { only?: string | null; maxRows?: number; maxMs?: number; now?: () => number; expire?: boolean } = {}): Promise<OutboxRun> {
+  const run = emptyRun();
+  if (!live()) {
+    if (options.expire) throw new OutboxUnconfigured(getEnvironment().adminMock === true ? "this is the example workspace" : "this server's Supabase settings are incomplete");
+    return run;
+  }
+  const { only = null, maxRows = OUTBOX_MAX_ROWS, maxMs = OUTBOX_MAX_MS, now = Date.now } = options;
+  const service = createServiceClient();
+  if (!service) throw new OutboxUnconfigured("this server has no service key");
+  const deps = liveDeps(service);
+  const pause = deps.pause ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  // Resend's pace across rows: the gap counts from the last request actually made.
+  let lastSend = -Infinity;
+  const transport: Transport = mail => { lastSend = Date.now(); return deps.transport(mail); };
+  const paced = async () => { const left = lastSend + SEND_GAP_MS - Date.now(); if (left > 0) await pause(left); };
+  const started = now();
+  const deadline = started + maxMs;
+  // The alert runs even when a take fails (that failure is still thrown after it).
+  let failure: unknown = null;
+  try {
+    while (run.claimed < (only ? 1 : maxRows) && now() < deadline) {
+      const { data, error } = await service.rpc("take_notification_outbox_row", { p_id: only });
+      if (error) throw new Error(`take_notification_outbox_row failed (${error.code ?? "no code"})`);
+      const taken = ((data ?? []) as TakenRow[])[0];
+      if (!taken) break;
+      run.claimed++;
+      let result: OutboxResult = "retry";
+      const event = taken.event as NotificationEvent | null;
+      const held = { claimToken: taken.claim_token, claimedUntil: Date.parse(taken.claimed_until), idemKey: taken.idem_key ?? taken.id };
+      if (isNotificationKind(taken.kind) && event && event.kind === taken.kind) {
+        const row: OutboxRow = { id: taken.id, kind: taken.kind, event, attempts: taken.attempts, doneUsers: taken.done_users ?? [], ...held };
+        ({ result } = await runOutboxRow(row, { ...deps, transport, now, deadline, record: recordFor(service), paced }));
+      } else if (taken.kind === "access_declined" && event && (event as { kind?: unknown }).kind === "access_declined") {
+        // 0087: the answer to a declined access requester, by reference (the note and the address read when it is sent).
+        const row: DeclineOutboxRow = { id: taken.id, event: event as unknown as DeclineOutboxRow["event"], ...held };
+        ({ result } = await runDeclineRow(row, {
+          config: deps.config, transport, now, deadline, paced, record: recordFor(service),
+          requester: async () => {
+            const answer = await service.rpc("notification_outbox_requester", { p_id: row.id, p_token: row.claimToken, p_event: taken.event });
+            if (answer.error) throw new Error(`notification_outbox_requester failed (${answer.error.code ?? "no code"})`);
+            const [first] = (answer.data ?? []) as { held: boolean; fresh: boolean | null; done: boolean | null; email: string | null }[];
+            if (!first?.held) return { held: false };
+            if (!first.fresh) return { held: true, fresh: false };
+            return { held: true, fresh: true, done: first.done === true, email: first.email };
+          },
+        }));
+      } else {
+        console.error(`[notifications] outbox: a row of an unknown kind is left for a newer Admin (${taken.kind})`);
+      }
+      const closed = await service.rpc("close_notification_outbox", { p_id: taken.id, p_token: taken.claim_token, p_result: result === "stale" ? "release" : result });
+      const state = closed.error ? null : closed.data;
+      if (state === "done") run.done++;
+      else if (state === "retry") run.retry++;
+      else if (state === "postponed") run.postponed++;
+      else if (state === "released") {
+        // Given back with its attempt. Stale: the next take builds the row again (or cancels it), in this run. Otherwise
+        // the reservation lapsed or the run is out of time (ASTR15): the row is free for the next run, and this run stops.
+        run.released++;
+        if (result !== "stale") break;
+      }
+      else if (state === "gave_up") {
+        // Pending alert in the database (0087, ASTR12): the timer's run reports it, hourly, until acknowledged.
+        console.error(`[notifications] outbox: row ${taken.id} (${taken.kind}) given up after its last attempt`);
+      } else if (state === "lost") {
+        run.lost++;
+        console.error(`[notifications] outbox: row ${taken.id} (${taken.kind}) is held by another worker; this run's result was not recorded`);
+      } else {
+        run.lost++;
+        console.error(`[notifications] ${taken.kind}: the outbox row could not be closed (${closed.error?.code ?? "unexpected answer"}); its reservation runs out`);
+      }
+    }
+  } catch (error) {
+    failure = error;
+  }
+  if (options.expire) {
+    try {
+      const expired = await service.rpc("expire_notification_outbox", { p_limit: OUTBOX_EXPIRE_BATCH });
+      if (expired.error) throw new Error(`expire_notification_outbox failed (${expired.error.code ?? "no code"})`);
+      for (const row of (expired.data ?? []) as { id: string; kind: string; outcome: string }[]) {
+        run.failed.push(`${row.id}:${row.outcome}`);
+        console.error(`[notifications] outbox: row ${row.id} (${row.kind}) ${row.outcome === "gave_up" ? "given up after its last attempt" : row.outcome === "overdue" ? "still undelivered (a release or withdrawal email)" : "expired unsent"}`);
+      }
+    } catch (error) {
+      if (!failure) throw error;
+      console.error(`[notifications] outbox: the alert was not read (${error instanceof Error ? error.message : error})`);
+    }
+  }
+  if (failure) throw failure;
+  return run;
+}
+
+// The recipient's log row, with its outbox row (service role). 23505: that person already has a sent or skipped row
+// for it (logged by another worker): nothing to add.
+function recordFor(service: NonNullable<ReturnType<typeof createServiceClient>>) {
+  return async (entry: LogEntry, outboxId: string): Promise<"recorded" | "duplicate"> => {
+    const { error } = await service.from("notification_log").insert({ ...logRow(entry), outbox_id: outboxId });
+    if (!error) return "recorded";
+    if (error.code === "23505") return "duplicate";
+    throw new Error(`insert failed (${error.code ?? "no code"})`);
+  };
 }
 
 type AudienceRow = { user_id: string; email: string | null; lab_role: string | null; client_role: string | null; off: string[] | null };
@@ -68,21 +233,35 @@ const fromRow = (row: RuleRow) => normalizeRule({
 });
 const RULE_COLUMNS = "kind, lab_roles, step_owner, client_admin, requester, client_members, days";
 
-function liveDeps(): NotifyDeps {
-  const service = createServiceClient();
-  const need = () => { if (!service) throw new Error("this server has no service key"); return service; };
+const person = (row: AudienceRow): AudiencePerson => ({ userId: row.user_id, email: row.email ?? "", labRole: row.lab_role, clientRole: row.client_role, off: row.off ?? [] });
+type Service = NonNullable<ReturnType<typeof createServiceClient>>;
+
+function liveDeps(service: Service): Omit<OutboxDeps, "record" | "paced" | "now"> & { pause?: NotifyDeps["pause"] } {
+  const { config, transport } = mailDeps();
   return {
-    ...mailDeps(),
+    config, transport,
     // The event's row of the matrix (0036); a read failure sends nothing rather than guess who wanted the email.
     rule: async kind => {
-      const { data, error } = await need().from("notification_rule").select(RULE_COLUMNS).eq("kind", kind).maybeSingle();
+      const { data, error } = await service.from("notification_rule").select(RULE_COLUMNS).eq("kind", kind).maybeSingle();
       if (error) throw new Error(`notification_rule failed (${error.code ?? "no code"})`);
       return (data && fromRow(data as RuleRow)) || defaultRules[kind];
     },
-    audience: async clientId => {
-      const { data, error } = await need().rpc("notification_audience", { p_client_id: clientId });
-      if (error) throw new Error(`notification_audience failed (${error.code ?? "no code"})`);
-      return ((data ?? []) as AudienceRow[]).map(row => ({ userId: row.user_id, email: row.email ?? "", labRole: row.lab_role, clientRole: row.client_role, off: row.off ?? [] }));
+    // 0086 (ASTR5): a page of the audience by user id.
+    audiencePage: async (clientId, after) => {
+      const { data, error } = await service.rpc("notification_audience_page", { p_client_id: clientId, p_after: after, p_limit: AUDIENCE_PAGE });
+      if (error) throw new Error(`notification_audience_page failed (${error.code ?? "no code"})`);
+      return ((data ?? []) as AudienceRow[]).map(person);
+    },
+    // 0087 (ASTR5, ASTR6, ASTR15, ASTR21): right before each email, while the reservation holds: the event as the rows
+    // are now, the matrix row in force and the person.
+    recipient: async (row, clientId, userId) => {
+      const { data, error } = await service.rpc("notification_outbox_person", { p_id: row.id, p_token: row.claimToken, p_event: row.event, p_client_id: clientId, p_user_id: userId });
+      if (error) throw new Error(`notification_outbox_person failed (${error.code ?? "no code"})`);
+      const rows = (data ?? []) as (Partial<AudienceRow> & { held: boolean; fresh: boolean | null; rule: RuleRow | null })[];
+      if (!rows.length || rows.some(item => item.held === false)) return { held: false };
+      if (rows.some(item => item.fresh === false)) return { held: true, fresh: false };
+      const rule = rows[0].rule ? fromRow(rows[0].rule) ?? null : null;
+      return { held: true, fresh: true, rule, rows: rows.filter(item => item.user_id).map(item => person(item as AudienceRow)) };
     },
   };
 }
@@ -252,41 +431,26 @@ export async function notifyBatch(kind: "batch_acquired" | "gate_failed", batch:
 
 // Runs from the hourly timer (POST /api/cron/results-missing with ADMIN_CRON_SECRET, frontends/deploy/results-check) and
 // when lab staff open the Pipeline (checkResultsMissing, at most once every 10 minutes per server process, after the
-// response). admin.claim_results_missing (service role) hands out each due order to one caller at a time; the order is
-// marked sent (mark_results_missing_sent) only once at least one of its emails actually went out, so a failed send,
-// skipped-only emails (sending off) or a stopped server are retried by a later run once the 15-minute claim runs out
-// (0040; risk 35, 2026-12-08). While sending is off on this server (ADMIN_NOTIFY_ENABLED is not true) a run claims
-// nothing and logs nothing: the reminders stay due and go out on the first run after sending is turned on (ASTR3,
-// 2026-12-08; otherwise each reclaim would add one skipped row per order and person to the append-only log).
-// Live only: the example workspace has no acquisition dates, so it never runs there.
+// response). 0085 (ASTR2, ASTR4): admin.queue_results_missing (service role) marks each due order announced and queues
+// its own outbox row in one statement (an expired claim of an older Admin only while still due under the current
+// rule); the run then drains the outbox, which claims each row right before its send, with an idempotency key per
+// order and recipient, and retries a failed send (outbox rules). While sending is off on this server
+// (ADMIN_NOTIFY_ENABLED is not true) a run queues nothing: the reminders stay due and go out on the first run after
+// sending is turned on (ASTR3, 2026-12-08). Live only: the example workspace has no acquisition dates.
 export const RESULTS_CHECK_EVERY_MS = 10 * 60 * 1000;
 let lastResultsCheck = 0;
-type ClaimRow = { order_id: string; code: string; title: string | null; client_id: string; client_name: string | null; requested_by: string | null; acquired_at: string; days: number };
-// sendingOff: the run did not claim anything because sending is off on this server.
+// claimed: orders queued by this run; sent and retry: the outbox rows this run finished and left for later (any kind).
+// sendingOff: the run did not queue anything because sending is off on this server.
 export type ResultsCheck = { claimed: number; sent: number; retry: number; sendingOff?: true };
 
-// One run, awaited: claims, emails, marks. Throws when the claim itself fails.
+// One run, awaited: queues, then drains the outbox. Throws when queueing or a claim fails.
 export async function runResultsMissingCheck(): Promise<ResultsCheck> {
   if (!live()) return { claimed: 0, sent: 0, retry: 0 };
-  const deps = liveDeps();
-  if (!deps.config.send) return { claimed: 0, sent: 0, retry: 0, sendingOff: true };
-  const service = createServiceClient();
-  if (!service) throw new Error("this server has no service key");
-  const { data, error } = await service.rpc("claim_results_missing");
-  if (error) throw new Error(`claim_results_missing failed (${error.code ?? "no code"})`);
-  const rows = (data ?? []) as ClaimRow[];
-  let sent = 0;
-  for (const row of rows) {
-    const { done } = await runNotificationOutcome({
-      kind: "results_missing", orderId: row.order_id, code: row.code, title: row.title, clientId: row.client_id, clientName: row.client_name ?? "the client",
-      requestedBy: row.requested_by, days: row.days, acquiredAt: row.acquired_at,
-    }, deps);
-    if (!done) continue;
-    const marked = await service.rpc("mark_results_missing_sent", { p_order_id: row.order_id });
-    if (marked.error) console.error(`[notifications] results_missing: ${row.code} sent but not marked (${marked.error.code ?? "no code"}); it may be sent again`);
-    else sent++;
-  }
-  return { claimed: rows.length, sent, retry: rows.length - sent };
+  if (!notifyConfig().send) return { claimed: 0, sent: 0, retry: 0, sendingOff: true };
+  const { data, error } = await serviceOrThrow().rpc("queue_results_missing");
+  if (error) throw new Error(`queue_results_missing failed (${error.code ?? "no code"})`);
+  const run = await drainOutbox();
+  return { claimed: typeof data === "number" ? data : 0, sent: run.done, retry: run.retry };
 }
 
 // 0075 (risk 32): the email log keeps no address older than 12 months. admin.pseudonymise_notification_addresses

@@ -446,7 +446,7 @@ describe('wave 2 contract functions', () => {
     expect([...new Set(rows.map((r) => r.proname))].sort()).toEqual([...CONTRACT].sort()); // release_dataset has two forms (0030)
     for (const r of rows) {
       expect(r.prosecdef, r.proname).toBe(true);
-      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(r.app, r.proname).toBe(true);
       expect(r.acl, r.proname).not.toMatch(/(^|[{,])=X/); // no PUBLIC execute
     }

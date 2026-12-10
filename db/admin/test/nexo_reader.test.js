@@ -79,7 +79,7 @@ describe('0009: nexo_reader', () => {
         has_function_privilege('anon', oid, 'EXECUTE') AS anon, pg_get_function_result(oid) AS result
       FROM pg_proc WHERE oid = 'admin.nexo_dataset(uuid)'::regprocedure`)).rows[0];
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect(f.acl).not.toMatch(/(^|[{,])=X/);
     expect({ nexo: f.nexo, app: f.app, anon: f.anon }).toEqual({ nexo: true, app: false, anon: false });
     // 0057 adds client_id (test/nexo_dataset_client.test.js).
@@ -105,7 +105,7 @@ describe('0009: nexo_reader', () => {
       'admin.nexo_behaviour_dataset(uuid)', 'admin.nexo_behaviour_dataset_reopen(uuid,uuid)', 'admin.nexo_dataset(uuid)', 'admin.nexo_dataset_reopen(uuid,uuid)']);
     const helper = (await db.query("SELECT prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS app FROM pg_proc WHERE oid = 'admin.is_nexo_object(text)'::regprocedure")).rows[0];
     expect(helper.prosecdef).toBe(true);
-    expect(helper.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(helper.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect(helper.app).toBe(false);
     const storage = (await db.query(`SELECT
         has_table_privilege('nexo_reader', 'storage.objects', 'SELECT') AS read,

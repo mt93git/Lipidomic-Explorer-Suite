@@ -288,7 +288,7 @@ describe('risk 31: the audit keeps which clinical fields changed, never their va
        WHERE table_schema = 'admin' AND table_name = 'audit_redaction' AND grantee IN ('authenticated', 'anon', 'service_role', 'PUBLIC') ORDER BY 1, 2`)).rows;
     expect(grants).toEqual([{ grantee: 'authenticated', privilege_type: 'SELECT' }]);
     const fn = await one(`SELECT prosecdef, proconfig FROM pg_proc WHERE oid = 'admin.record_audit()'::regprocedure`);
-    expect(fn).toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, admin'] });
+    expect(fn).toEqual({ prosecdef: true, proconfig: ['search_path=pg_catalog, admin, pg_temp'] });
     // 0003's search_path has no pg_temp, so a caller's temporary type named like a built-in one would come first: every
     // type of the new body is written with its schema, and the audit still works under such a shadow (the two types of
     // atlas_bridge.test.js R5; a temporary uuid would break the test stub's auth.uid() itself).

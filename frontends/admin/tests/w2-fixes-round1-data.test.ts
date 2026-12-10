@@ -161,13 +161,13 @@ describe("ASTR39, ASTR33: the decline email greets nobody by name and its log ke
 
 describe("ASTR40: the requester comes from the decline itself", () => {
   it("live: the decline answers who to email, even when the request is not on the listed page", async () => {
-    const rpc = vi.fn(async (name: string) => name === "decline_access_request"
-      ? { data: { email: "robin@larch.example.test", full_name: "Robin Example", reference: "AR-0011" }, error: null }
+    const rpc = vi.fn(async (name: string) => name === "decline_access_request_notify"
+      ? { data: { email: "robin@larch.example.test", full_name: "Robin Example", reference: "AR-0011", outbox: "ob-1" }, error: null }
       : { data: [], error: null });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc }) } as never);
     expect(await declineAccessRequest({ requestId: "r1", reason: "Synthetic: not a service we offer" }))
-      .toEqual({ email: "robin@larch.example.test", fullName: "Robin Example", reference: "AR-0011" });
-    expect(rpc).toHaveBeenCalledWith("decline_access_request", { p_request_id: "r1", p_reason: "Synthetic: not a service we offer" });
+      .toEqual({ email: "robin@larch.example.test", fullName: "Robin Example", reference: "AR-0011", outbox: "ob-1" });
+    expect(rpc).toHaveBeenCalledWith("decline_access_request_notify", { p_request_id: "r1", p_reason: "Synthetic: not a service we offer", p_note: null });
     expect(rpc).not.toHaveBeenCalledWith("list_access_requests");
   });
 });
@@ -181,8 +181,8 @@ describe("ASTR43: the real decline action sends the note, never the internal rea
     vi.stubEnv("ADMIN_NOTIFY_ALLOW", "");
     const request = { id: "r1", reference: "AR-0011", created_at: "2099-03-01T00:00:00Z", status: "pending", full_name: "Robin Example", email: "robin@larch.example.test",
       organisation: "Example Larch", kind: "company", message: null, decided_at: null, decided_by: null, decline_reason: null, client_id: null, invitation_id: null, erased_at: null, matching_client_id: null };
-    const rpc = vi.fn(async (name: string) => name === "decline_access_request"
-      ? { data: { email: request.email, full_name: request.full_name, reference: request.reference }, error: null }
+    const rpc = vi.fn(async (name: string) => name === "decline_access_request_notify"
+      ? { data: { email: request.email, full_name: request.full_name, reference: request.reference, outbox: "ob-1" }, error: null }
       : { data: [request], error: null });
     vi.mocked(createAdminClient).mockResolvedValue({ schema: () => ({ rpc }) } as never);
     const insert = vi.fn(async () => ({ error: null }));
@@ -194,10 +194,13 @@ describe("ASTR43: the real decline action sends the note, never the internal rea
     form.set("requestId", "r1");
     form.set("reason", "INTERNAL-ONLY synthetic reason");
     form.set("note", "Synthetic note for the requester");
-    expect(await answerAccessAction({} as never, form)).toMatchObject({ requestId: "r1", declined: true, emailed: true });
-    expect(sent).toHaveLength(1);
-    expect(sent[0].to).toEqual(["robin@larch.example.test"]);
-    for (const body of [sent[0].text, sent[0].html]) {
+    // 0087: live, the decline keeps the note with the request and queues the email in its transaction (by reference); it
+    // is sent after the answer (or by the outbox timer), from the request's note: never the internal reason.
+    expect(await answerAccessAction({} as never, form)).toMatchObject({ requestId: "r1", declined: true, emailed: false, emailNote: expect.stringContaining("queued") });
+    expect(rpc).toHaveBeenCalledWith("decline_access_request_notify", { p_request_id: "r1", p_reason: "INTERNAL-ONLY synthetic reason", p_note: "Synthetic note for the requester" });
+    expect(sent).toHaveLength(0);
+    const message = declineEmailMessage({ reference: request.reference, note: "Synthetic note for the requester" });
+    for (const body of [message.text, message.html]) {
       expect(body).toContain("Synthetic note for the requester");
       expect(body).not.toContain("INTERNAL-ONLY");
     }

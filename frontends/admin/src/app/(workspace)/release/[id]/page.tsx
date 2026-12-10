@@ -227,11 +227,12 @@ export default async function ReleaseDatasetPage({ params, searchParams }: { par
         {dataset.status === "released" && <section className="panel" aria-labelledby="withdraw-title">
           <div className="eyebrow">If this version must be pulled</div>
           <h2 id="withdraw-title">Withdraw</h2>
-          <p className="muted">Withdrawing freezes this version as withdrawn, with your reason, for everyone who can see it.</p>
+          <p className="muted">Withdrawing freezes this version as withdrawn, with your reason, for everyone who can see it. The client&apos;s people are emailed the reason (the requester, the client&apos;s admins and members, as for a release).</p>
           <ActionForm action={withdrawDatasetAction} submit="Withdraw" pendingLabel="Withdrawing…" disabled={!canRetire} secondary className={styles.form}>
             <input type="hidden" name="datasetId" value={dataset.id} />
             <ActorField label="Withdraw as" actors={demoActors} defaultActor={demoReleaser?.userId ?? ""} />
             <label>Reason<textarea name="reason" maxLength={2000} required placeholder="Why this version is withdrawn" /></label>
+            <label><input type="checkbox" name="hideOrderFiles" /> Also hide this order&apos;s own files from the client (files not attached to a version)</label>
           </ActionForm>
           {newer.length > 0 && <ActionForm action={supersedeDatasetAction} submit="Mark as superseded" pendingLabel="Saving…" disabled={!canRetire} secondary className={styles.form}>
             <input type="hidden" name="datasetId" value={dataset.id} />

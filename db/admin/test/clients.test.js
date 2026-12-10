@@ -16,7 +16,7 @@ describe('0014: client RPCs', () => {
     expect(rows.map(r => r.proname).sort()).toEqual(names.sort());
     for (const row of rows) {
       expect(row.prosecdef).toBe(true);
-      expect(row.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(row.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(row.app).toBe(true);
       expect(row.acl).not.toMatch(/(^|[{,])=X/);
     }

@@ -13,6 +13,7 @@ import { getAppSession, requireWorkspace } from "../session";
 import { createAdminClient } from "../supabase/server";
 import { createServiceClient } from "../supabase/service";
 import { readDemoDeliverables, readDemoState, writeDemoDeliverables, type DemoDeliverable } from "./demo-store";
+import { notify, orderFacts } from "./notifications";
 import { uploadThenRecord } from "./upload-then-record";
 
 // Deliverables (0021). Live mode works with the signed-in user's own token only: the lab writer uploads to admin-files
@@ -220,6 +221,12 @@ export async function addDeliverable(code: string, file: CheckedUpload, options:
       confirmedAt: checked ? new Date().toISOString() : null, versionPseudonymised: version ? version.pseudonymised : null,
     };
     await writeDemoDeliverables([item, ...stored].slice(0, DEMO_MAX_FILES));
+    // F12 (0085): live, the database queues the share email when the client can see the file (grouped by order and
+    // hour); the demo logs it at once.
+    if (ok === "added-visible") {
+      const [fact] = await orderFacts([order.code]).catch(() => []);
+      if (fact) await notify({ kind: "files_shared", ...fact, files: [file.title], count: 1 });
+    }
     return ok;
   }
   const client = await db();

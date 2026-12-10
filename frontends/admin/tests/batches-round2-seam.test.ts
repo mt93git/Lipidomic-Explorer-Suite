@@ -6,9 +6,9 @@ import { fakePostgrest } from "./helpers/fake-postgrest";
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: () => ({ mock: false, url: "https://example.test", anonKey: "example" }) }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
-vi.mock("@/lib/data/notifications", () => ({ notifyBatch: vi.fn() }));
+vi.mock("@/lib/data/notifications", () => ({ notifyBatch: vi.fn(), sendQueued: vi.fn() }));
 import { createAdminClient } from "@/lib/supabase/server";
-import { notifyBatch } from "@/lib/data/notifications";
+import { notifyBatch, sendQueued } from "@/lib/data/notifications";
 import { getBatch, markBatchAcquired } from "@/lib/data/batches";
 import { canArchiveBatch } from "@/lib/batch-run";
 
@@ -21,7 +21,7 @@ const batchRow = {
     injection: [sample("ORD041", 1), sample("ORD042", 2)] }],
 };
 function setup(resultFiles: Row[], acquired: string[] = []) {
-  const rpc = vi.fn(async (name: string) => name === "acquire_batch" ? { data: acquired, error: null } : { data: null, error: { message: `unexpected rpc ${name}` } });
+  const rpc = vi.fn(async (name: string) => name === "acquire_batch_notify" ? { data: { codes: acquired, outbox: acquired.map(code => `ob-${code}`) }, error: null } : { data: null, error: { message: `unexpected rpc ${name}` } });
   const files = fakePostgrest({ result_file: resultFiles });
   const chain: Record<string, unknown> = { eq: () => chain, is: () => chain, maybeSingle: async () => ({ data: batchRow, error: null }) };
   const from = vi.fn((table: string) => table === "batch" ? { select: () => chain } : files.from(table));
@@ -30,12 +30,15 @@ function setup(resultFiles: Row[], acquired: string[] = []) {
 }
 beforeEach(() => vi.mocked(notifyBatch).mockReset());
 
-test("ASTR15: the orders told are the ones acquire_batch moved in its transaction, not the page's earlier read", async () => {
-  // ORD042's only sample was re-queued between the page's read and the acquisition: the database leaves it out.
+test("ASTR15, ASTR1 (0087): the acquisition and its emails are one transaction; the orders told are the ones it moved", async () => {
+  // ORD042's only sample was re-queued between the page's read and the acquisition: the database leaves it out, and
+  // queues the emails itself (admin.acquire_batch_notify); the page only sends the rows it answered, after the response.
   const { rpc } = setup([], ["ORD041"]);
   await markBatchAcquired("B2026-044");
-  expect(rpc).toHaveBeenCalledWith("acquire_batch", { p_batch_id: "batch-id" });
-  expect(notifyBatch).toHaveBeenCalledExactlyOnceWith("batch_acquired", "B2026-044", ["ORD041"]);
+  expect(rpc).toHaveBeenCalledWith("acquire_batch_notify", { p_batch_id: "batch-id" });
+  expect(rpc).not.toHaveBeenCalledWith("acquire_batch", expect.anything());
+  expect(sendQueued).toHaveBeenCalledExactlyOnceWith(["ob-ORD041"]);
+  expect(notifyBatch).not.toHaveBeenCalled();
 });
 
 test.each([

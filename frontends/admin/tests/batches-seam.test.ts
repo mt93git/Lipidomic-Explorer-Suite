@@ -141,7 +141,7 @@ test("live: mark exported sends the SHA-256 of the sequence file built from the 
     { seq: 2, sample_type: "Unknown", sample_name: "ORD041-S001", client_id: "c1", aliquot_id: "a1", plate: "Plate 1", vial: "B1" },
   ] });
   await markBatchAcquired("B2026-044");
-  expect(rpc).toHaveBeenLastCalledWith("acquire_batch", { p_batch_id: "batch-id" });
+  expect(rpc).toHaveBeenLastCalledWith("acquire_batch_notify", { p_batch_id: "batch-id" });
   rpc.mockResolvedValue({ data: null, error: { message: "batch B2026-044 is planned; export its sequence first" } });
   await expect(markBatchAcquired("B2026-044")).rejects.toThrow("Batch B2026-044 is planned; export its sequence first.");
   maybeSingle.mockResolvedValue({ data: null, error: null });

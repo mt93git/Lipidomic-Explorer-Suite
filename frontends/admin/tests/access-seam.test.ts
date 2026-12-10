@@ -73,10 +73,11 @@ test("live: submits with the service key only; maps PT409 and 54000; a failure s
   vi.mocked(getEnvironment).mockReturnValue({ mock: false, url: "https://example.test", anonKey: "anon-example" });
   vi.mocked(createServiceClient).mockReturnValue(null);
   await expect(submitAccessRequest(clean)).rejects.toThrow(/not configured/);
-  const rpc = vi.fn().mockResolvedValue({ data: "AR-0042", error: null });
+  // 0086 (ASTR1, ASTR9): the request and the lab's email (the request's id only) in one transaction.
+  const rpc = vi.fn().mockResolvedValue({ data: { reference: "AR-0042", outbox: null }, error: null });
   vi.mocked(createServiceClient).mockReturnValue({ schema: vi.fn(() => ({ rpc })) } as never);
   expect(await submitAccessRequest(clean)).toBe("AR-0042");
-  expect(rpc).toHaveBeenLastCalledWith("submit_access_request", { p_full_name: "Ada Example", p_email: "ada@birch.example.test", p_organisation: "Example Birch", p_kind: "company", p_message: null });
+  expect(rpc).toHaveBeenLastCalledWith("submit_access_request_notify", { p_full_name: "Ada Example", p_email: "ada@birch.example.test", p_organisation: "Example Birch", p_kind: "company", p_message: null });
   expect(createAdminClient).not.toHaveBeenCalled();
   rpc.mockResolvedValueOnce({ data: null, error: { code: "PT409", message: "already waiting" } });
   await expect(submitAccessRequest(clean)).rejects.toMatchObject({ code: "pending" });
@@ -99,7 +100,7 @@ test("live: the lab's calls with the user's token; an Operator gets no list and 
   await approveAccessRequest({ requestId: "r-2", target: { clientId: "c-1" }, role: "requester" });
   expect(rpc).toHaveBeenLastCalledWith("approve_access_request", { p_request_id: "r-2", p_client_id: "c-1", p_new_client_name: null, p_new_client_kind: null, p_client_role: "requester" });
   await declineAccessRequest({ requestId: "r-3", reason: "Synthetic" });
-  expect(rpc).toHaveBeenLastCalledWith("decline_access_request", { p_request_id: "r-3", p_reason: "Synthetic" });
+  expect(rpc).toHaveBeenLastCalledWith("decline_access_request_notify", { p_request_id: "r-3", p_reason: "Synthetic", p_note: null });
   rpc.mockResolvedValueOnce({ data: 4, error: null });
   expect(await pendingAccessCount()).toBe(4);
   rpc.mockResolvedValueOnce({ data: null, error: { code: "PT409", message: "Access request AR-0003 was already answered: it is approved" } });

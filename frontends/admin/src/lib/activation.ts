@@ -138,6 +138,50 @@ export async function sendDeclineEmail(input: DeclineMail & { email: string }, d
   return outcome;
 }
 
+// 0087: the same answer through admin.notification_outbox, by reference. The row holds the request's id only; when a
+// worker takes it the database builds {reference, note} from the request as it is then, and right before the email
+// admin.notification_outbox_requester checks the reservation, that the event is unchanged, that it was not already
+// sent or skipped, and reads the address (none once the request is erased after 90 days: nothing to send). One email,
+// with Resend's idempotency key "<row's identity>:requester"; logged as above, with the outbox row.
+export type DeclineOutboxRow = { id: string; event: { kind: "access_declined"; requestId: string; reference: string | null; note: string | null }; claimToken: string; claimedUntil: number; idemKey: string };
+export type DeclineRequester = { held: false } | { held: true; fresh: false } | { held: true; fresh: true; done: boolean; email: string | null };
+export type DeclineRowDeps = {
+  config: NotifyConfig; transport: Transport;
+  requester: () => Promise<DeclineRequester>;
+  record: (entry: LogEntry, outboxId: string) => Promise<"recorded" | "duplicate">;
+  paced?: () => Promise<void>; now?: () => number; deadline?: number; report?: Report;
+};
+export async function runDeclineRow(row: DeclineOutboxRow, deps: DeclineRowDeps): Promise<{ entries: LogEntry[]; result: "done" | "retry" | "release" | "stale" }> {
+  const report = deps.report ?? (message => console.error(message));
+  const now = deps.now ?? Date.now;
+  const outOfTime = () => now() > row.claimedUntil - 60_000 || (deps.deadline !== undefined && now() > deps.deadline);
+  if (outOfTime()) return { entries: [], result: "release" };
+  await deps.paced?.();
+  if (outOfTime()) return { entries: [], result: "release" };
+  let who: DeclineRequester;
+  try {
+    who = await deps.requester();
+  } catch (error) {
+    report(`[account email] access declined: the requester could not be read (${say(error)})`);
+    return { entries: [], result: "retry" };
+  }
+  if (!who.held) return { entries: [], result: "release" };
+  if (!who.fresh) return { entries: [], result: "stale" };
+  if (who.done || !who.email) return { entries: [], result: "done" };
+  const mail = { reference: row.event.reference, note: row.event.note };
+  const outcome = blocked(who.email, deps.config)
+    ?? await sendOne(who.email, declineEmailMessage(mail), deps.config, deps.transport, `${row.idemKey}:requester`.slice(0, 256));
+  const logged = { ...outcome, error: outcome.error === null ? null : outcome.error.split(who.email).join("the requester").replace(/[^\s@]+@[^\s@]+/g, "an address") };
+  const logEntry: LogEntry = { ...entry("access_declined", null, declineLogRecipient(mail.reference), DECLINE_SUBJECT, logged, null), reference: mail.reference };
+  try {
+    await deps.record(logEntry, row.id);
+  } catch (error) {
+    report(`[account email] access declined: the send log could not be written (${say(error)})`);
+    return { entries: [logEntry], result: "retry" };
+  }
+  return { entries: [logEntry], result: outcome.status === "failed" ? "retry" : "done" };
+}
+
 // The person as People lists them, with their account state (null: not readable).
 export type ActivationTarget = { userId: string; kind: PersonKind; name: string; email: string | null; target: string; clientId: string | null; activation: Activation | null };
 export type ActivationDeps = {

@@ -75,7 +75,7 @@ export async function withdrawDatasetAction(_previous: ActionState, form: FormDa
   if (!datasetId || !ID.test(datasetId)) return { error: "The dataset is missing. Reload the page." };
   if (!reason) return { error: "Give the reason for withdrawing this dataset." };
   return run(async () => {
-    await withdrawDataset({ datasetId, reason, actorId: actor(form) });
+    await withdrawDataset({ datasetId, reason, hideOrderFiles: form.get("hideOrderFiles") === "on", actorId: actor(form) });
     return `/release/${datasetId}?withdrawn=1`;
   });
 }

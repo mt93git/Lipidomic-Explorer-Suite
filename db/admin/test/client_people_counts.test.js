@@ -75,7 +75,7 @@ describe('0037: admin.client_people', () => {
     expect(rows.map((r) => r.proname)).toEqual(['client_people', 'record_dataset_counts']);
     for (const r of rows) {
       expect(r.prosecdef, r.proname).toBe(true);
-      expect(r.proconfig, r.proname).toEqual(['search_path=pg_catalog, admin']);
+      expect(r.proconfig, r.proname).toEqual(['search_path=pg_catalog, admin, pg_temp']);
       expect(r.app, r.proname).toBe(true);
       expect(r.anon, r.proname).toBe(false);
     }

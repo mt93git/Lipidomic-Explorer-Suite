@@ -54,10 +54,11 @@ describe('0007: build, withdraw, supersede', () => {
   test('the new functions are SECURITY DEFINER, pin search_path, run for authenticated but not PUBLIC', async () => {
     const names = ['build_dataset', 'withdraw_dataset', 'supersede_dataset', 'is_pending_analysis_path'];
     const rows = (await db.query("SELECT proname, prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS app, proacl::text AS acl FROM pg_proc WHERE pronamespace = 'admin'::regnamespace AND proname = ANY($1)", [names])).rows;
-    expect(rows.map((r) => r.proname).sort()).toEqual([...names].sort());
+    // 0085: withdraw_dataset also takes the choice to hide the order's own files (both forms meet the same rules).
+    expect([...new Set(rows.map((r) => r.proname))].sort()).toEqual([...names].sort());
     for (const r of rows) {
       expect(r.prosecdef, r.proname).toBe(true);
-      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin(, ?pg_temp)?$/); // 0086 (ASTR16): pg_temp last
       expect(r.app, r.proname).toBe(true);
       expect(r.acl, r.proname).not.toMatch(/(^|[{,])=X/);
     }

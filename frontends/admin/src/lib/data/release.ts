@@ -22,8 +22,8 @@ import { applyDemoState, demoOrderSamples, type DemoState } from "../samples-dem
 import { requireWorkspace } from "../session";
 import { createAdminClient } from "../supabase/server";
 import { collisionProblem, orderPseudonymRequest, pseudonymCollisions, pseudonymNumberIn, withPseudonyms, type OrderRegistryEntry, type PseudonymRequest } from "../pseudonym";
-import { readDemoState, readDemoWorkbook, storeDemoWorkbook, writeDemoState, writeDemoStudies } from "./demo-store";
-import { notify, requesterOf } from "./notifications";
+import { readDemoDeliverables, readDemoState, readDemoWorkbook, storeDemoWorkbook, writeDemoDeliverables, writeDemoState, writeDemoStudies } from "./demo-store";
+import { notify, requesterOf, sendQueued } from "./notifications";
 import { assignLivePseudonyms, demoClientPseudonyms, visitPatients } from "./pseudonyms";
 import { recordCheckedWorkbook } from "./checked-workbook";
 import { identifierHits, identifierProblem } from "../identifier-check";
@@ -728,14 +728,9 @@ export async function releaseDataset(input: { datasetId: string; actorId?: strin
   if (order.error) throw refusal(order.error);
   const code = (order.data as unknown as OrderRow | null)?.code;
   if (!code) throw new DataError("The order of this dataset was not found.");
-  await rpc("release_dataset", { p_dataset_id: dataset.id, p_companion_path: filePaths(dataset, code).companion });
-  // Who is told is the Notifications matrix's row (0036: lab Operators, the client's admins and the requester), after
-  // the response.
-  const owner = await db.from("client").select("name").eq("id", dataset.client_id).maybeSingle();
-  await notify({
-    kind: "dataset_released", datasetId: dataset.id, orderId: dataset.order_id, code, version: dataset.version, clientId: dataset.client_id,
-    clientName: (owner.data as { name: string } | null)?.name ?? "your client", requestedBy: await requesterOf(dataset.order_id, "id"),
-  });
+  // 0086 (ASTR1): the release and its email (the Notifications matrix's row, 0036: lab Operators, the client's admins
+  // and the requester) are written in one transaction; it is sent after the response, else by the outbox timer.
+  sendQueued(await rpc("release_dataset_notify", { p_dataset_id: dataset.id, p_companion_path: filePaths(dataset, code).companion }));
 }
 
 // ---------------------------------------------------------------- A3-17: el libro de análisis en Files for the client
@@ -861,15 +856,41 @@ export async function releasedWorkbookShare(dataset: Pick<DatasetRecord, "orderC
   return workbookShare(items, dataset.version, dataset.analysis.sha256);
 }
 
-// admin.withdraw_dataset(p_dataset_id, p_reason)
-export async function withdrawDataset(input: { datasetId: string; reason: string; actorId?: string }): Promise<void> {
-  if (!live()) await demoWrite((state, actor) => ({ state: recordWithdrawal(state, { datasetId: input.datasetId, actor, reason: input.reason, now: new Date() }), result: undefined }), input.actorId);
-  else {
+// admin.withdraw_dataset(p_dataset_id, p_reason, p_hide_order_files) (0085, risk 24): the database queues the
+// "dataset_withdrawn" email with the reason in the same transaction (the requester, the client's admins and members as
+// for a release, under the matrix), and on request hides the order's own files (those not joined to a version); this
+// process sends the email after the response, else the server's outbox timer does.
+export async function withdrawDataset(input: { datasetId: string; reason: string; hideOrderFiles?: boolean; actorId?: string }): Promise<void> {
+  const hideOrderFiles = input.hideOrderFiles === true;
+  if (!live()) {
+    const dataset = await demoWrite((state, actor) => ({
+      state: recordWithdrawal(state, { datasetId: input.datasetId, actor, reason: input.reason, now: new Date() }),
+      result: (state.datasets ?? []).find(item => item.id === input.datasetId),
+    }), input.actorId);
+    if (dataset) await demoWithdrawn(dataset, input.reason.trim(), hideOrderFiles);
+  } else {
     await staffSession();
-    await rpc("withdraw_dataset", { p_dataset_id: input.datasetId, p_reason: input.reason.trim() });
+    const queued = await rpc("withdraw_dataset", { p_dataset_id: input.datasetId, p_reason: input.reason.trim(), p_hide_order_files: hideOrderFiles });
+    sendQueued(queued);
   }
   // Revisión u21 (hallazgo 3): su libro de análisis en Files deja de verse y descargarse.
   await retirePulledWorkbook(input.datasetId, version => `Dataset v${version.version} was withdrawn.`);
+}
+
+// The demo: the order's own visible files hidden on request, and the email logged as the demo logs every email.
+async function demoWithdrawn(dataset: { id: string; orderCode: string; version: number; clientId: string }, reason: string, hideOrderFiles: boolean): Promise<void> {
+  let hidden = 0;
+  if (hideOrderFiles) {
+    const stored = (await readDemoDeliverables()) ?? [];
+    const next = stored.map(item => item.orderCode === dataset.orderCode && item.datasetVersion === null && !item.retiredAt && item.visibleToClient
+      ? (hidden++, { ...item, visibleToClient: false }) : item);
+    if (hidden) await writeDemoDeliverables(next);
+  }
+  await notify({
+    kind: "dataset_withdrawn", datasetId: dataset.id, orderId: dataset.orderCode, code: dataset.orderCode, version: dataset.version, clientId: dataset.clientId,
+    clientName: demoClients.find(client => client.id === dataset.clientId)?.name ?? "your client", requestedBy: await requesterOf(dataset.orderCode, "code"),
+    reason, filesHidden: hidden > 0,
+  });
 }
 
 // admin.supersede_dataset(p_dataset_id, p_new_dataset_id)
