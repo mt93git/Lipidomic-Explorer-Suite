@@ -40,9 +40,15 @@ describe("sign-in as in the mock-up", () => {
     const box = screen.getByRole("form", { name: "Demo access" });
     for (const name of ["Enter example workspace", "Enter as an example client"]) expect(within(box).getByRole("button", { name })).toHaveClass("link-button");
   });
-  it("the page puts the art beside the form, a band above it on a phone", () => {
+  // The project owner, 2026-12-10 ("vuélvela como estaba antes, como fondo"): the art is behind the whole page again,
+  // as on the other access pages, with the form on its card; the rest of step 5 stays.
+  it("the page puts the art behind the whole page, under the form's card", () => {
+    const page = readFileSync(resolve(process.cwd(), "src/app/sign-in/page.tsx"), "utf8");
+    expect(page).toMatch(/<main className="auth-page"><Companion screen="sign-in" \/>\s*<section className="auth-card"/);
+    expect(page).not.toMatch(/auth-split|auth-art|auth-tagline/);
     const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
-    expect(css).toMatch(/\n\.auth-split \{ display: grid; grid-template-columns: minmax\(0, 1\.1fr\) minmax\(0, 1fr\);/);
-    expect(css).toMatch(/\n {2}\.auth-split \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows: 180px auto;/);
+    expect(css).not.toMatch(/\.auth-split|\.auth-art|\.auth-tagline/);
+    expect(css).toMatch(/\n\.auth-page \{[^}]*background: var\(--subtle\) var\(--auth-art\) center bottom \/ cover no-repeat;/);
+    expect(css).toMatch(/\n\.auth-card \{[^}]*background: var\(--surface\);/);
   });
 });
