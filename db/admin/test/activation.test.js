@@ -83,7 +83,8 @@ describe('0029: account_state', () => {
 describe('0029: record_activation_email', () => {
   const audit = () => db.query("SELECT actor, entity, entity_id, action, after FROM admin.audit_event WHERE entity = 'activation_email' ORDER BY id").then((r) => r.rows);
 
-  test('a lab Owner or Admin writes one audit row naming the person (lab name, client member name, else email)', async () => {
+  // 0089: else no name (0029 fell back to the account's email, which every lab staff member reads in the audit log).
+  test('a lab Owner or Admin writes one audit row naming the person (lab name, client member name, else no name)', async () => {
     await as(db, null);
     await db.query("UPDATE admin.client_member SET display_name = 'Avery Viewer' WHERE user_id = $1", [U.aView]);
     await as(db, U.owner);
@@ -95,7 +96,7 @@ describe('0029: record_activation_email', () => {
     expect(await audit()).toEqual([
       { actor: U.owner, entity: 'activation_email', entity_id: U.operator, action: 'INSERT', after: { user_id: U.operator, name: 'operator' } },
       { actor: U.admin, entity: 'activation_email', entity_id: U.aView, action: 'INSERT', after: { user_id: U.aView, name: 'Avery Viewer' } },
-      { actor: U.admin, entity: 'activation_email', entity_id: U.aReq, action: 'INSERT', after: { user_id: U.aReq, name: 'areq@example.test' } },
+      { actor: U.admin, entity: 'activation_email', entity_id: U.aReq, action: 'INSERT', after: { user_id: U.aReq, name: null } },
     ]);
   });
 
