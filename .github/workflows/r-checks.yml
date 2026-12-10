@@ -37,6 +37,10 @@ jobs:
           dependencies: '"all"'
           extra-packages: Deriv@4.2.0
           cache-version: 1
+      # The tests run with Rscript --vanilla, which skips the Renviron file where setup-r names the package library: the
+      # library paths go to the environment (R_LIBS), which --vanilla keeps, for the tests and the R processes they start.
+      - name: Package library for --vanilla runs
+        run: echo "R_LIBS=$(Rscript -e 'cat(paste(.libPaths(), collapse = ":"))')" >> "$GITHUB_ENV"
       # The version-parity reference compares this checkout with the code production runs.
       - name: Baseline checkout (lab/production)
         run: git worktree add "$RUNNER_TEMP/baseline" origin/lab/production
