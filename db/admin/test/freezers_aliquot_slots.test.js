@@ -35,7 +35,7 @@ describe('freezer-catalog', () => {
     const rows = (await db.query("SELECT proname, prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS app, has_function_privilege('anon', oid, 'EXECUTE') AS anon FROM pg_proc WHERE pronamespace = 'admin'::regnamespace AND proname = ANY($1)", [fns])).rows;
     expect(rows.map((r) => r.proname).sort()).toEqual([...fns].sort());
     for (const r of rows) expect({ name: r.proname, definer: r.prosecdef, path: r.proconfig.join(','), app: r.app, anon: r.anon })
-      .toEqual({ name: r.proname, definer: true, path: 'search_path=pg_catalog, admin', app: true, anon: false });
+      .toEqual({ name: r.proname, definer: true, path: 'search_path=pg_catalog, admin, pg_temp', app: true, anon: false });
     for (const t of ['freezer', 'freezer_rack', 'storage_box_location']) {
       const priv = async (p) => (await db.query(`SELECT has_table_privilege('authenticated', 'admin.${t}', $1) AS ok`, [p])).rows[0].ok;
       expect([await priv('SELECT'), await priv('INSERT'), await priv('UPDATE'), await priv('DELETE')], t).toEqual([true, false, false, false]);

@@ -86,7 +86,7 @@ describe('0060: admin.nexo_dataset_reopen, the function', () => {
         has_function_privilege('anon', oid, 'EXECUTE') AS anon, has_function_privilege('service_role', oid, 'EXECUTE') AS service
       FROM pg_proc WHERE oid = 'admin.nexo_dataset_reopen(uuid, uuid)'::regprocedure`)).rows[0];
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect(f.acl).not.toMatch(/(^|[{,])=X/); // not PUBLIC
     expect({ nexo: f.nexo, app: f.app, anon: f.anon, service: f.service }).toEqual({ nexo: true, app: false, anon: false, service: false });
     expect(f.args).toBe('p_dataset_id uuid, p_actor uuid'); // the names datasets.R posts

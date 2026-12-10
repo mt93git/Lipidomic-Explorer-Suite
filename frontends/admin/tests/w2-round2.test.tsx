@@ -28,7 +28,7 @@ vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn(() => ({ mock: true 
 vi.mock("@/lib/session", () => ({ getAppSession: vi.fn(async () => null), requireWorkspace: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceClient: vi.fn() }));
-vi.mock("@/lib/data/notifications", () => ({ notifyNow: vi.fn() }));
+vi.mock("@/lib/data/notifications", () => ({ drainOutbox: vi.fn() }));
 
 beforeEach(() => { vi.mocked(getEnvironment).mockReturnValue({ mock: true } as never); });
 
@@ -104,13 +104,15 @@ describe("ASTR47: the preview and the sync read the corrected fields", () => {
       if (fn === "clinical_sync_sources") return { data: [{ client_id: A, client_name: "Synthetic Lab Alpha", site: "https://synthetic-my.sharepoint.com/personal/a", file_id: "0a1b2c3d-0000-4000-8000-000000000001" }], error: null };
       if (fn === "clinical_sync_snapshot") return { data: { client: { id: A, name: "Synthetic Lab Alpha" }, patients: [{ id: "p-1", code: "SYN-001", status: "pending_clinical", ...blank, held: ["age"] }], visits: [] }, error: null };
       if (fn === "note_clinical_sync") return { data: true, error: null };
-      if (fn === "sync_clinical_workbook") { sent.push(args); return { data: { unchanged: false, completed: [], patients_updated: 0, visits_dated: 0, times_set: 0, conflicts: 1, complete: 0, unknown: 0 }, error: null }; }
+      if (fn === "sync_clinical_workbook_notify") { sent.push(args); return { data: { unchanged: false, completed: [], patients_updated: 0, visits_dated: 0, times_set: 0, conflicts: 1, complete: 0, unknown: 0, outbox: "ob-1" }, error: null }; }
       return { data: null, error: null };
     });
-    const notify = vi.fn();
-    await syncOnce({ rpc, getBytes: async () => bytes, notify, log: () => undefined });
+    const send = vi.fn();
+    await syncOnce({ rpc, getBytes: async () => bytes, send, log: () => undefined });
     expect((sent[0].p_rows as { patient_id: string }[])[0].patient_id).toBe("p-1");
-    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ patients: 0, conflicts: [{ patient: "SYN-001", fields: ["Age"] }] }));
+    // 0087: the conflicts go with the apply (by pseudonym and field name); the database queues the email.
+    expect(sent[0].p_conflicts).toEqual([{ patient: "SYN-001", fields: ["Age"] }]);
+    expect(send).toHaveBeenCalledWith("ob-1");
   });
 });
 

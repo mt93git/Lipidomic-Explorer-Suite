@@ -14,6 +14,13 @@ import { DataError, demoActorOf, listPeople, previewInvitation } from "./people"
 // within 5 s or the send counts as failed), because People shows at once whether the email went. Live: Resend and the
 // service role's log insert (mailDeps), GoTrue's generate_link with the service role, and the audit row with the
 // sender's own token. The demo sends nothing and makes no link: it logs a skipped row to the browser's demo log.
+// 0086 (ASTR1): the invitation and activation emails stay out of admin.notification_outbox. The invitation's link
+// carries its token, which the database keeps only as a digest (0015 admin.token_digest): queueing the email would
+// store the bearer secret in another table. The activation email commits nothing before it is sent (generate_link makes
+// a one-time token, and the audit row is written only after a sent email), so a stop loses no event: the Owner sees the
+// failure and sends again. 0087: the access declined email goes through the outbox, by reference (the lab's note is
+// kept with the request and read, with the address, when it is sent: lib/activation.ts runDeclineRow); emailDecline
+// below is the example workspace's, which sends nothing.
 const live = () => !getEnvironment().mock;
 type Outcome = EmailOutcome & { email: string };
 

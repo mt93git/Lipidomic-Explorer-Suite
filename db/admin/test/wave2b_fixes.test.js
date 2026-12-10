@@ -125,7 +125,7 @@ describe('finding 7: the version written into the files is the version the datab
     expect(await priv("to_regprocedure('admin.build_dataset(uuid, uuid, text, text, text, bigint, text, bigint)') IS NULL")).toBe(true);
     const r = (await db.query("SELECT prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS app, proacl::text AS acl FROM pg_proc WHERE oid = 'admin.build_dataset(uuid, uuid, int, text, text, text, bigint, text, bigint)'::regprocedure")).rows[0];
     expect(r.prosecdef).toBe(true);
-    expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect(r.app).toBe(true);
     expect(r.acl).not.toMatch(/(^|[{,])=X/);
   });

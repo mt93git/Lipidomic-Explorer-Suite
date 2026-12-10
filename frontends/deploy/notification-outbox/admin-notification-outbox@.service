@@ -1,0 +1,23 @@
+[Unit]
+Description=Admin email outbox: send the emails a stopped process left, and the ones due now (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# The same env file as the results check: ADMIN_URL and ADMIN_CRON_SECRET of that environment.
+EnvironmentFile=%h/.config/admin-results-check/%i.env
+# 0086 (ASTR8): how many runs in a row found Admin not answering, per environment (~/.local/state/...). 0087 (ASTR8,
+# round 2): required; without it, or when the count cannot be written there, the unit fails (never a count that
+# silently starts again at zero).
+StateDirectory=admin-notification-outbox/%i
+# The secret goes to curl on stdin (--config -), so it never shows in the process list. $$ and %% reach sh as $ and %.
+# A run takes at most 50 rows or 90 s (0085); --max-time leaves it room. 0086 (ASTR8, ASTR12): curl's exit, the HTTP
+# status and the body are checked separately. Success is curl exit 0, HTTP 200 and a body of exactly one line that is
+# the route's answer {"claimed":n,"done":n,"retry":n,"postponed":n,"released":n,"lost":n,"failed":[...]} with failed
+# empty (printed to the journal unless nothing was claimed). failed not empty (rows given up or expired and not yet
+# acknowledged, or release and withdrawal emails overdue: 0087 reports each again every hour until it is acknowledged
+# or delivered, by id) fails the unit with those ids, so the failure-alert drop-in mails them. Admin not answering (curl 7: connection refused,
+# or the gateway's 502/503 while it restarts, which every deploy does) is left to the next run, up to 9 runs in a row;
+# the 10th fails. Admin's own 503 {"error":"incomplete_configuration"} (no Supabase settings or service key) fails at
+# once. Anything else (a redirect, which is never followed, 401, 404, 500, another body) fails the unit.
+ExecStart=/bin/sh -c 'body=$$(mktemp) || exit 1; trap "rm -f \\"$$body\\"" EXIT; [ -n "$${STATE_DIRECTORY:-}" ] && [ -d "$$STATE_DIRECTORY" ] && [ -w "$$STATE_DIRECTORY" ] || { echo "notification-outbox failed (no writable state directory: StateDirectory= keeps the count of runs without Admin)" >&2; exit 1; }; down="$$STATE_DIRECTORY/unavailable"; code=$$(printf "header = \\"Authorization: Bearer %%s\\"\\n" "$$ADMIN_CRON_SECRET" | curl --silent --show-error --max-time 120 --max-redirs 0 --config - --output "$$body" --write-out "%%{http_code}" -X POST "$$ADMIN_URL/api/cron/notification-outbox"); rc=$$?; if [ "$$rc" = 7 ] || { [ "$$rc" = 0 ] && { [ "$$code" = 502 ] || { [ "$$code" = 503 ] && ! grep -q incomplete_configuration "$$body"; }; }; }; then n=$$(( $$(cat "$$down" 2>/dev/null || echo 0) + 1 )); echo "$$n" > "$$down" || { echo "notification-outbox failed (the count of runs without Admin could not be written)" >&2; exit 1; }; if [ "$$n" -ge 10 ]; then echo "notification-outbox: Admin has not answered for $$n runs (curl $$rc, HTTP $$code)" >&2; exit 1; fi; echo "notification-outbox: Admin is not answering (curl $$rc, HTTP $$code, run $$n of 10); the next run sends" >&2; exit 0; fi; rm -f "$$down"; [ "$$rc" = 0 ] || { echo "notification-outbox failed (curl exit $$rc)" >&2; exit 1; }; [ "$$code" = 200 ] || { echo "notification-outbox failed (HTTP status $$code)" >&2; exit 1; }; [ "$$(wc -l < "$$body" | tr -d " ")" = 0 ] || { echo "notification-outbox failed (the answer is not one line)" >&2; exit 1; }; out=$$(cat "$$body"); printf "%%s\\n" "$$out" | grep -Eqx "[{]\\"claimed\\":[0-9]+,\\"done\\":[0-9]+,\\"retry\\":[0-9]+,\\"postponed\\":[0-9]+,\\"released\\":[0-9]+,\\"lost\\":[0-9]+,\\"failed\\":\\[(\\"[0-9a-f-]{36}:(gave_up|expired|overdue)\\"(,\\"[0-9a-f-]{36}:(gave_up|expired|overdue)\\")*)?\\][}]" || { echo "notification-outbox failed (unexpected answer)" >&2; exit 1; }; case "$$out" in *"\\"failed\\":[]}") ;; *) printf "%%s\\n" "$$out"; echo "notification-outbox: rows given up, expired or overdue (their ids above)" >&2; exit 1;; esac; case "$$out" in "{\\"claimed\\":0,"*) ;; *) printf "%%s\\n" "$$out";; esac'

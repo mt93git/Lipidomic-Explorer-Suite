@@ -35,7 +35,7 @@ describe('0027: the functions and the table grants', () => {
       const r = (await db.query(`SELECT prosecdef, proconfig, proacl::text AS acl, has_function_privilege('authenticated', oid, 'EXECUTE') AS app,
         has_function_privilege('anon', oid, 'EXECUTE') AS anon FROM pg_proc WHERE oid = $1::regprocedure`, [signature])).rows[0];
       expect(r.prosecdef, signature).toBe(true);
-      expect(r.proconfig.join(','), signature).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(','), signature).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(r.app, signature).toBe(!signature.includes('lock_order_for_exclusions'));
       expect(r.anon, signature).toBe(false);
       expect(r.acl, signature).not.toMatch(/(^|[{,])=X/);

@@ -26,7 +26,7 @@ describe('0033: the functions and the tables', () => {
     expect(rows.map((r) => r.proname).sort()).toEqual([...RPCS].sort());
     for (const r of rows) {
       expect(r, r.proname).toMatchObject({ prosecdef: true, app: true, anon: false });
-      expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     }
     expect((await one("SELECT has_function_privilege('authenticated', 'admin.lock_open_order_draft(uuid)', 'EXECUTE') AS app")).app).toBe(false);
   });

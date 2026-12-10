@@ -175,8 +175,9 @@ describe('0047: the client\'s clinical metadata source', () => {
     const applied = await rpc('sync_clinical_workbook', C.A, JSON.stringify([{ patient: 'SYN-001', disease_category: 'Type A' }]), 'f'.repeat(64));
     expect(applied).toMatchObject({ unchanged: false, patients_updated: 1, unknown: 0 });
     expect(await rpc('sync_clinical_workbook', C.A, '[]', 'f'.repeat(64))).toEqual({ unchanged: true });
-    expect(await rpc('note_clinical_sync_refused', C.A)).toBe(true);
-    expect(await rpc('note_clinical_sync_refused', C.A)).toBe(false);
+    // 0086 (ASTR11): the first refusal's outbox row, NULL after.
+    expect(await rpc('queue_clinical_sync_refused', C.A)).toEqual(expect.any(String));
+    expect(await rpc('queue_clinical_sync_refused', C.A)).toBeNull();
     await as(db, null);
     expect(await one("SELECT after ->> 'by' AS by, entity_id FROM admin.audit_event WHERE entity = 'workbook_sync'")).toEqual([{ by: 'workbook-sync', entity_id: C.A }]);
   });

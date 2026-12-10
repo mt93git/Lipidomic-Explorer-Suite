@@ -96,7 +96,7 @@ describe('0023: a client member is named when the invitation is accepted', () =>
       has_function_privilege('anon', oid, 'EXECUTE') AS anon, has_function_privilege('service_role', oid, 'EXECUTE') AS service
       FROM pg_proc WHERE oid = 'admin.name_client_member()'::regprocedure`)).rows[0];
     expect(f).toMatchObject({ prosecdef: true, app: false, anon: false, service: false });
-    expect(f.proconfig.join()).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join()).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     for (const u of [U.owner, U.aAdmin]) {
       await as(db, u);
       await expect(db.query("UPDATE admin.client_member SET display_name = 'Direct' WHERE client_id = $1", [C.A]), u).rejects.toThrow(/permission denied/);
@@ -224,7 +224,7 @@ describe('0023: the lab\'s contact for clients', () => {
       const f = (await db.query(`SELECT prosecdef, proconfig, proacl::text AS acl, has_function_privilege('authenticated', oid, 'EXECUTE') AS app,
         has_function_privilege('anon', oid, 'EXECUTE') AS anon FROM pg_proc WHERE oid = '${sig}'::regprocedure`)).rows[0];
       expect(f.prosecdef, sig).toBe(true);
-      expect(f.proconfig.join(), sig).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(f.proconfig.join(), sig).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(f.acl, sig).not.toMatch(/(^|[{,])=X/);
       access[sig] = { app: f.app, anon: f.anon };
     }

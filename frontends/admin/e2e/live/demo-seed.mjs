@@ -372,12 +372,13 @@ async function seedDemo() {
   const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const steps = {
     async request(ctx) {
-      const id = await rpc(as[ctx.client.key], "request_order", { p_client_id: ctx.clientId, p_panel_id: panelId, ...orderRequest(ctx.plan) });
+      // 0086/0087 (ASTR1): the *_notify functions, as Admin calls them: the event and its email in one transaction.
+      const { orderId: id } = await rpc(as[ctx.client.key], "request_order_notify", { p_client_id: ctx.clientId, p_panel_id: panelId, ...orderRequest(ctx.plan) });
       [ctx.row] = await db(as.staff, `order?select=id,code,title,stage,review,archived_at,client_id&id=eq.${id}`);
     },
-    accept: ctx => rpc(as.staff, "accept_order", { p_order_id: ctx.row.id, p_panel_id: null }),
-    decline: ctx => rpc(as.staff, "decline_order", { p_order_id: ctx.row.id, p_reason: ctx.plan.declineReason }),
-    receive: ctx => rpc(as.staff, "receive_shipment", {
+    accept: ctx => rpc(as.staff, "accept_order_notify", { p_order_id: ctx.row.id, p_panel_id: null }),
+    decline: ctx => rpc(as.staff, "decline_order_notify", { p_order_id: ctx.row.id, p_reason: ctx.plan.declineReason }),
+    receive: ctx => rpc(as.staff, "receive_shipment_notify", {
       p_order_id: ctx.row.id, p_carrier: "Synthetic Courier (demo)", p_tracking_number: `DEMO-${ctx.row.code}`, p_condition: "ok", p_box_count: 1,
       p_notes: "Arrived on dry ice; synthetic shipment (demo).",
     }),
@@ -486,7 +487,7 @@ async function seedDemo() {
       await ensureSigners();
       const [dataset] = await liveDatasets(ctx.row.id);
       const paths = datasetPaths(dataset.client_id, ctx.row.code, { full: dataset.sha256, analysis: dataset.analysis_sha256, companion: dataset.companion_sha256 });
-      await rpc(as.staff, "release_dataset", { p_dataset_id: dataset.id, p_companion_path: paths.companion });
+      await rpc(as.staff, "release_dataset_notify", { p_dataset_id: dataset.id, p_companion_path: paths.companion });
     },
     async deliverable(ctx) {
       const [dataset] = (await liveDatasets(ctx.row.id)).filter(d => d.status === "released");

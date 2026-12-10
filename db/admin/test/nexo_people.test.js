@@ -61,7 +61,7 @@ test('definition is pinned SECURITY DEFINER, authenticated only, and has no e-ma
     has_function_privilege('nexo_reader', oid, 'EXECUTE') AS reader
     FROM pg_proc WHERE oid = 'admin.nexo_people(uuid)'::regprocedure`);
   expect(f.prosecdef).toBe(true);
-  expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+  expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
   expect(f.result).toBe('TABLE(user_id uuid, display_name text, kind text)');
   expect([f.app, f.anon, f.reader]).toEqual([true, false, false]);
 });

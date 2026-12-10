@@ -35,7 +35,7 @@ describe('0028: definitions and grants', () => {
     expect(access).toEqual({ set_my_notification_pref: [false, true, false], notification_audience: [false, false, true], refuse_notification_log_change: [false, false, false] });
     for (const r of rows.filter((r) => r.proname !== 'refuse_notification_log_change')) {
       expect(r.prosecdef, r.proname).toBe(true);
-      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(r.acl, r.proname).not.toMatch(/(^|[{,])=X/);
     }
   });
@@ -49,7 +49,8 @@ describe('0028: definitions and grants', () => {
     ]);
     const triggers = (await db.query("SELECT tgname FROM pg_trigger WHERE tgrelid = 'admin.notification_log'::regclass AND NOT tgisinternal ORDER BY 1")).rows.map((r) => r.tgname);
     // 0077 (ASTR2, ASTR13): clean_text takes every address out of a new row's subject and error.
-    expect(triggers).toEqual(['clean_text', 'refuse_change', 'refuse_truncate']);
+    // 0086 (ASTR3): results_missing_sent marks a results reminder announced on its first accepted email.
+    expect(triggers).toEqual(['clean_text', 'refuse_change', 'refuse_truncate', 'results_missing_sent']);
   });
 });
 

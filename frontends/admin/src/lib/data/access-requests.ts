@@ -15,7 +15,7 @@ import { createAdminClient } from "../supabase/server";
 import { createServiceClient } from "../supabase/service";
 import { createClient as createClientRecord, listClientRecords } from "./clients";
 import { readDemoAccess, readDemoPeople, writeDemoAccess, writeDemoPeople } from "./demo-store";
-import { notify } from "./notifications";
+import { notify, sendQueued } from "./notifications";
 
 export { AccessRefusal, DataError };
 
@@ -64,7 +64,9 @@ export async function submitAccessRequest(input: CleanAccessForm): Promise<strin
   }
   const service = createServiceClient();
   if (!service) throw new DataError("Access requests are not configured on this server.");
-  const { data, error } = await service.schema("admin").rpc("submit_access_request", {
+  // 0086 (ASTR1, ASTR9): the request and the lab's email (Owner, Admin and Operator, 0028) in one transaction; the
+  // outbox keeps the request's id only, and the email reads the name and organisation when it is sent.
+  const { data, error } = await service.schema("admin").rpc("submit_access_request_notify", {
     p_full_name: input.fullName, p_email: input.email, p_organisation: input.organisation, p_kind: input.kind, p_message: input.message,
   });
   if (error?.code === "PT409") throw new AccessRefusal("pending", error.message);
@@ -73,9 +75,9 @@ export async function submitAccessRequest(input: CleanAccessForm): Promise<strin
     console.error("[access-request] submit failed", { code: error.code }); // never the person's data
     throw new DataError("Your request could not be sent.");
   }
-  // The lab's Owner, Admin and Operator are told (0028), after the response.
-  await notify({ kind: "access_requested", reference: data as string, fullName: input.fullName, organisation: input.organisation });
-  return data as string;
+  const answer = data as { reference: string; outbox: string | null };
+  sendQueued(answer.outbox);
+  return answer.reference;
 }
 
 // ---------------------------------------------------------------- the lab
@@ -156,17 +158,22 @@ export async function approveAccessRequest(input: { requestId: string; target: A
 }
 
 // Returns who asked (0069, risk 34: the decline email goes to them); null when unreadable. ASTR40 (0070): live, from
-// admin.decline_access_request itself (the row it locked and declined), never from a separate, paged list.
-export type DeclinedRequester = { email: string | null; fullName: string | null; reference: string | null };
-export async function declineAccessRequest(input: { requestId: string; reason: string; actorId?: string }): Promise<DeclinedRequester | null> {
+// admin.decline_access_request itself (the row it locked and declined), never from a separate, paged list. 0087: live,
+// admin.decline_access_request_notify keeps the lab's note to the requester (one line, 500 characters at most) with the
+// request and queues the email in the same transaction, by reference; outbox is that row (sendQueued sends it after the
+// response, else the outbox timer). The demo has no outbox (outbox undefined).
+export type DeclinedRequester = { email: string | null; fullName: string | null; reference: string | null; outbox?: string | null };
+export const declineNote = (note: string | null | undefined): string | null => note?.replace(/\s+/g, " ").trim().slice(0, 500) || null;
+export async function declineAccessRequest(input: { requestId: string; reason: string; note?: string | null; actorId?: string }): Promise<DeclinedRequester | null> {
   const session = await requireWorkspace("staff");
   const of = (row: { email: string | null; fullName: string | null; reference?: string | null } | undefined): DeclinedRequester | null =>
     row ? { email: row.email, fullName: row.fullName, reference: row.reference ?? null } : null;
   if (live()) {
-    const { data, error } = await (await db()).rpc("decline_access_request", { p_request_id: input.requestId, p_reason: input.reason });
+    const { data, error } = await (await db()).rpc("decline_access_request_notify", { p_request_id: input.requestId, p_reason: input.reason, p_note: declineNote(input.note) });
     if (error) throw new DataError(error.message);
-    const answer = data && typeof data === "object" ? data as { email?: string | null; full_name?: string | null; reference?: string | null } : null;
-    return answer ? of({ email: answer.email ?? null, fullName: answer.full_name ?? null, reference: answer.reference ?? null }) : null;
+    const answer = data && typeof data === "object" ? data as { email?: string | null; full_name?: string | null; reference?: string | null; outbox?: string | null } : null;
+    const outbox = typeof answer?.outbox === "string" ? answer.outbox : null;
+    return answer ? { ...of({ email: answer.email ?? null, fullName: answer.full_name ?? null, reference: answer.reference ?? null })!, outbox } : null;
   }
   const state = await demoState();
   const listed = listDemoAccess(state, []).find(item => item.id === input.requestId);

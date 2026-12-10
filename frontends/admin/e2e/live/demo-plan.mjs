@@ -50,10 +50,10 @@ export const POINTS = {
 // The steps, in the order an order takes them. Each is one real admin.* RPC (plus, for results, build and deliverable,
 // the upload to admin-files the app makes first), called with the token of the person named.
 export const STEPS = {
-  request: { who: "member", rpc: "request_order" },
-  accept: { who: "staff", rpc: "accept_order" },
-  decline: { who: "staff", rpc: "decline_order" },
-  receive: { who: "staff", rpc: "receive_shipment" },
+  request: { who: "member", rpc: "request_order_notify" },
+  accept: { who: "staff", rpc: "accept_order_notify" },
+  decline: { who: "staff", rpc: "decline_order_notify" },
+  receive: { who: "staff", rpc: "receive_shipment_notify" },
   register: { who: "staff", rpc: "register_samples" },
   batch: { who: "staff", rpc: "create_batch" },
   store: { who: "staff", rpc: "place_aliquot" },
@@ -63,7 +63,7 @@ export const STEPS = {
   build: { who: "staff", rpc: "build_dataset" },
   sign_prepared: { who: "staff", rpc: "sign_dataset" },
   sign_approved: { who: "approver", rpc: "sign_dataset" },
-  release: { who: "staff", rpc: "release_dataset" },
+  release: { who: "staff", rpc: "release_dataset_notify" },
   deliverable: { who: "staff", rpc: "add_deliverable" },
 };
 const PATH = ["request", "accept", "receive", "register", "batch", "store", "export", "acquire", "results", "build", "sign_prepared", "sign_approved", "release", "deliverable"];

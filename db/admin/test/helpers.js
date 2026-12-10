@@ -55,7 +55,7 @@ export const ALL_TABLES = [
   'clinical_field_hold', 'result_review', 'public_rate_limit',
   'audit_redaction', 'notification_pseudonym_key', 'atlas_registry_revision_log',
   'checked_behaviour_workbook', 'behaviour_dataset', 'behaviour_draw', 'behaviour_change', 'behaviour_signature', 'checked_behaviour_bytes',
-  'visit_box_position', 'partner_shipment', 'partner_shipment_item',
+  'visit_box_position', 'partner_shipment', 'partner_shipment_item', 'notification_outbox',
 ];
 // Append-only records with their own refusal triggers and no zz_audit (audit_event since 0003, notification_log 0028).
 export const APPEND_ONLY = ['audit_event', 'notification_log'];
@@ -70,8 +70,9 @@ export const APPEND_ONLY = ['audit_event', 'notification_log'];
 // counters of the public forms, keyed by hashes.
 // notification_pseudonym_key (0075): the salt of the notification pseudonyms, never copied into the audit trail;
 // atlas_registry_revision_log (0076): the first revision of each transaction that moved it, written by the bump trigger.
+// notification_outbox (0085): pending emails, whose event text is cleared once sent (an audit copy would keep it).
 export const UNAUDITED = [...APPEND_ONLY, 'atlas_registry_revision', 'visit_comment', 'reception_request', 'visit_condition', 'lipidomics_request_move',
-  'clinical_field_hold', 'result_review', 'public_rate_limit', 'notification_pseudonym_key', 'atlas_registry_revision_log'];
+  'clinical_field_hold', 'result_review', 'public_rate_limit', 'notification_pseudonym_key', 'atlas_registry_revision_log', 'notification_outbox'];
 
 const migrations = () => readdirSync(root + 'migrations').filter((f) => f.endsWith('.sql')).sort();
 

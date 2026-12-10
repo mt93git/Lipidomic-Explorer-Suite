@@ -10,6 +10,7 @@ import { POST as upload } from "@/app/(workspace)/orders/[code]/deliverables/rou
 import { GET as download } from "@/app/(workspace)/deliverables/[id]/route";
 import { confirmDeliverable, countClientDeliverables, listClientDeliverables, listOrderDeliverables, retireDeliverable, setDeliverableVisibility } from "@/lib/data/deliverables";
 import { clientNexoAccess, setClientNexoAccess } from "@/lib/data/clients";
+import { readDemoNotifications } from "@/lib/data/demo-store";
 
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/environment", () => ({ getEnvironment: vi.fn() }));
@@ -67,6 +68,15 @@ describe("upload route", () => {
       ["Study report", "Study-report.pdf", "report", false, "example-cedar"], ["Figure 1", "figure-1.png", "figure", true, "example-cedar"],
     ]));
     expect(items[0].storagePath).toMatch(/^example-cedar\/ORD040\/deliverables\/[0-9a-f]{64}\//);
+  });
+
+  test("F12 (0085): a file added visible logs the demo's share email for the order; a hidden one logs nothing", async () => {
+    await post("ORD040", { name: "Study report.pdf", bytes: PDF, type: "application/pdf" }, { title: "Study report" });
+    expect((await readDemoNotifications()).log.filter(row => row.kind === "files_shared")).toEqual([]);
+    await post("ORD040", { name: "figure 1.png", bytes: PNG, type: "image/png" }, { title: "Figure 1", kind: "figure", visible: "1" });
+    const shared = (await readDemoNotifications()).log.filter(row => row.kind === "files_shared");
+    expect(shared.length).toBeGreaterThan(0);
+    expect(new Set(shared.map(row => [row.subject, row.status, row.reference].join("|")))).toEqual(new Set(["New file on ORD040|skipped|ORD040"]));
   });
 
   test("refusals come back as notice keys; nothing is added", async () => {

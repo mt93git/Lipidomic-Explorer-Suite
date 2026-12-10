@@ -7,6 +7,7 @@ import { declineEmailMessage, emailNote, type EmailOutcome } from "@/lib/activat
 import { withBasePath } from "@/lib/base-path";
 import { approveAccessRequest, declineAccessRequest } from "@/lib/data/access-requests";
 import { emailDecline, emailInvitation, sendActivation } from "@/lib/data/activation";
+import { sendQueued } from "@/lib/data/notifications";
 import { archiveMember, createInvitation, DataError, revokeInvitation, setRole } from "@/lib/data/people";
 import { invitePath, type PersonKind } from "@/lib/people";
 import { getAppSession } from "@/lib/session";
@@ -86,12 +87,19 @@ async function decline(form: FormData): Promise<AccessAnswerState> {
   await authorize();
   const requestId = value(form, "requestId");
   try {
-    const requester = await declineAccessRequest({ requestId, reason: value(form, "reason"), actorId: actor(form) });
-    revalidatePath("/people");
     // 0069 (risk 34): a short answer to the requester, with the lab's optional note to them (never the internal reason).
     const note = value(form, "note") || null;
-    const outcome = requester ? await emailDecline({ ...requester, note }) : null;
+    const requester = await declineAccessRequest({ requestId, reason: value(form, "reason"), note, actorId: actor(form) });
+    revalidatePath("/people");
     const declineText = declineEmailMessage({ reference: requester?.reference ?? null, note }).text;
+    // 0087: live, the email was queued with the decline (by reference); it is sent after this answer, else by the timer.
+    if (requester && requester.outbox !== undefined) {
+      sendQueued(requester.outbox);
+      return { requestId, declined: true, declineText, emailed: false, emailNote: requester.outbox
+        ? "The email to the requester is queued: it goes out within a minute, and the Notifications log says when it went."
+        : "Not emailed: the request's email could not be read." };
+    }
+    const outcome = requester ? await emailDecline({ ...requester, note }) : null;
     return { requestId, declined: true, declineText, ...(outcome
       ? { emailNote: emailNote(outcome, outcome.email), emailed: outcome.status === "sent" }
       : { emailNote: "Not emailed: the request's email could not be read.", emailed: false }) };

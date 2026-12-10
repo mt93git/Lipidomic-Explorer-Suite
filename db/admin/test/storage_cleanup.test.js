@@ -46,7 +46,7 @@ describe('0012: the helper and the policies', () => {
   test('is_referenced_admin_file is SECURITY DEFINER, pins search_path, runs for authenticated only', async () => {
     const f = (await db.query("SELECT prosecdef, proconfig, proacl::text AS acl, has_function_privilege('authenticated', oid, 'EXECUTE') AS app, has_function_privilege('anon', oid, 'EXECUTE') AS anon FROM pg_proc WHERE oid = 'admin.is_referenced_admin_file(text)'::regprocedure")).rows[0];
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect({ app: f.app, anon: f.anon }).toEqual({ app: true, anon: false });
     expect(f.acl).not.toMatch(/(^|[{,])=X/);
   });

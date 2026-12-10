@@ -11,7 +11,7 @@ import { applyDemoState } from "../samples-demo";
 import { seedDemoStudies } from "../study";
 import { createAdminClient } from "../supabase/server";
 import { readDemoState, readDemoStudies, writeDemoState } from "./demo-store";
-import { notifyBatch } from "./notifications";
+import { notifyBatch, sendQueued } from "./notifications";
 import { listClients, listPanels } from "./orders";
 import { readPaged } from "./study-intake";
 
@@ -274,20 +274,19 @@ export async function markBatchExported(name: string): Promise<void> {
 export async function markBatchAcquired(name: string): Promise<void> {
   const batch = await getBatch(name);
   if (!batch) throw new DataError(`Batch ${name} was not found.`);
-  let codes: string[];
-  if (!live()) {
-    await writeDemoState(recordAcquired(await readDemoState(), name, new Date()));
-    codes = acquiredOrderCodes(batch);
-  } else {
-    // The orders told come from the acquisition's own transaction (0074, ASTR15): a sample re-queued after this page
-    // read the batch is not announced.
-    const { data, error } = await (await admin()).rpc("acquire_batch", { p_batch_id: batch.id });
+  if (live()) {
+    // 0087 (ASTR1): the acquisition and its emails in one transaction (admin.acquire_batch_notify): the lab once and
+    // each order with a live, not re-queued injection once (0074, ASTR15), by reference; sent after the response, else
+    // by the outbox timer.
+    const { data, error } = await (await admin()).rpc("acquire_batch_notify", { p_batch_id: batch.id });
     if (error) throw refusal(error);
-    codes = (Array.isArray(data) ? data : []).map(String).sort();
+    sendQueued((data as { outbox?: unknown } | null)?.outbox);
+    return;
   }
+  await writeDemoState(recordAcquired(await readDemoState(), name, new Date()));
   // Who is told is the Notifications matrix's row (0036): the lab once, each order's client for its own order; an order
   // whose samples were all re-queued is not told its samples were acquired (review of 0072, ASTR15).
-  await notifyBatch("batch_acquired", name, codes);
+  await notifyBatch("batch_acquired", name, acquiredOrderCodes(batch));
 }
 
 

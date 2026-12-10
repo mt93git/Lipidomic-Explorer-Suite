@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Admin email outbox (%i) every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+# A missed minute needs no catch-up: the next run sends everything still due.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

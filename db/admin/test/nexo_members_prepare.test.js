@@ -98,7 +98,7 @@ describe('0024: admin.client.members_prepare', () => {
   test('set_client_members_prepare is SECURITY DEFINER with a pinned search_path, for authenticated only', async () => {
     const f = await definition('admin.set_client_members_prepare(uuid, boolean)');
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect(f.acl).not.toMatch(/(^|[{,])=X/);
     expect({ app: f.app, anon: f.anon, nexo: f.nexo }).toEqual({ app: true, anon: false, nexo: false });
   });
@@ -110,7 +110,7 @@ describe('0024: admin.nexo_datasets_for_caller (definition)', () => {
   test('is SECURITY DEFINER, pins search_path, takes no argument, has the contract result type (no e-mail) and runs for authenticated only', async () => {
     const f = await definition('admin.nexo_datasets_for_caller()');
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect(f.acl).not.toMatch(/(^|[{,])=X/);
     expect({ app: f.app, anon: f.anon, nexo: f.nexo }).toEqual({ app: true, anon: false, nexo: false });
     expect(f.provolatile).toBe('s');
@@ -125,7 +125,7 @@ describe('0024: admin.nexo_datasets_for_caller (definition)', () => {
     expect(scope.result).toBe('TABLE(caller uuid, caller_view text, client_id uuid, members_prepare boolean)');
     for (const f of [one, scope]) {
       expect(f.prosecdef).toBe(true);
-      expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(f.acl).not.toMatch(/(^|[{,])=X/);
       expect({ app: f.app, anon: f.anon, nexo: f.nexo }).toEqual({ app: true, anon: false, nexo: false });
       expect(f.provolatile).toBe('s');

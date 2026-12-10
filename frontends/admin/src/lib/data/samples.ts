@@ -11,7 +11,7 @@ import { getAppSession, requireWorkspace } from "../session";
 import { createAdminClient } from "../supabase/server";
 import { demoEvents, liveContext } from "./audit";
 import { readDemoState, writeDemoState } from "./demo-store";
-import { notifyShipment } from "./notifications";
+import { notifyShipment, sendQueued } from "./notifications";
 import { demoPseudonyms, readLivePseudonyms, samplePseudonyms, visitPatients } from "./pseudonyms";
 import type { DemoStudyState } from "../study";
 import { exampleStudySample } from "../demo-sample-catalogue";
@@ -278,14 +278,15 @@ function demoSampleVisit(studies: DemoStudyState, code: string): SampleVisit | n
 export async function receiveShipment(input: ShipmentInput): Promise<{ shipmentId: string }> {
   if (live()) {
     const db = await admin();
-    const { data, error } = await db.rpc("receive_shipment", {
+    // 0086 (ASTR1): the arrival, "Shipment received" and (not intact) "Gate failed", the recorder owning the step, in one
+    // transaction; sent after the response, else by the outbox timer.
+    const { data, error } = await db.rpc("receive_shipment_notify", {
       p_order_id: input.orderId, p_carrier: input.carrier, p_tracking_number: input.trackingNumber, p_condition: input.condition, p_box_count: input.boxCount, p_notes: input.notes,
     });
     if (error) throw refusal(error);
-    // Who is told is the Notifications matrix's row (0036), after the response.
-    const recorder = await getAppSession().then(session => session?.userId ?? null, () => null);
-    await notifyShipment(input.orderId, { boxCount: input.boxCount, condition: input.condition }, recorder);
-    return { shipmentId: String(data) };
+    const answer = data as { shipmentId: string; outbox: string[] };
+    sendQueued(answer.outbox);
+    return { shipmentId: String(answer.shipmentId) };
   }
   const { state, order } = await demoOrder(input.orderId);
   const result = recordShipment(state, { order, shipment: input, actor: demoActor, now: new Date(), id: crypto.randomUUID() });

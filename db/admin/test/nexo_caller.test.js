@@ -56,7 +56,7 @@ describe('0010: admin.nexo_dataset_for_caller (definition)', () => {
         has_function_privilege('nexo_reader', oid, 'EXECUTE') AS nexo, pg_get_function_result(oid) AS result
       FROM pg_proc WHERE oid = 'admin.nexo_dataset_for_caller(uuid)'::regprocedure`)).rows[0];
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
     expect(f.acl).not.toMatch(/(^|[{,])=X/); // not PUBLIC
     expect({ app: f.app, anon: f.anon, nexo: f.nexo }).toEqual({ app: true, anon: false, nexo: false });
     expect(f.provolatile).toBe('s');

@@ -77,7 +77,8 @@ describe('0057: admin.nexo_dataset answers the dataset\'s client', () => {
         has_function_privilege('anon', oid, 'EXECUTE') AS anon, has_function_privilege('service_role', oid, 'EXECUTE') AS service
       FROM pg_proc WHERE oid = 'admin.nexo_dataset(uuid)'::regprocedure`)).rows[0];
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    // 0087 adds pg_temp last; 0057 applied again alone puts its own path back.
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin(, pg_temp)?$/);
     expect(f.acl).not.toMatch(/(^|[{,])=X/);
     expect({ nexo: f.nexo, app: f.app, anon: f.anon, service: f.service }).toEqual({ nexo: true, app: false, anon: false, service: false });
     expect(f.result).toBe('TABLE(dataset_id uuid, order_code text, version integer, storage_path text, sha256 text, client_id uuid)');

@@ -37,7 +37,7 @@ describe('0020: grants and table access', () => {
     const access = {};
     for (const r of rows) {
       expect(r.prosecdef, r.proname).toBe(true);
-      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin$/);
+      expect(r.proconfig.join(','), r.proname).toMatch(/^search_path=pg_catalog, ?admin, pg_temp$/);
       expect(r.acl, r.proname).not.toMatch(/(^|[{,])=X/);
       access[r.proname] = [r.anon, r.app, r.service];
     }

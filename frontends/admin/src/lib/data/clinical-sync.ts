@@ -2,11 +2,10 @@ import "server-only";
 import { PATIENT_FIELD_NAMES, type ClinicalConflict, type PatientField } from "../clinical-sheet";
 import { MAX_ROWS, readWorkbook, sha256 } from "../clinical-workbook";
 import { getEnvironment } from "../environment";
-import type { NotificationEvent } from "../notifications";
 import { createServiceClient } from "../supabase/service";
 import { ChromeUnreachable, fetchWorkbookBytes, MAX_SYNC_BYTES, SessionRefused } from "../workbook-cdp";
 import { previewFor, snapshotFromSync, type SyncSnapshotRow } from "./clinical-import";
-import { notifyNow } from "./notifications";
+import { drainOutbox } from "./notifications";
 
 // The automatic clinical workbook sync (0046, per client since 0047), one pass: run hourly on the RTX by
 // scripts/sync-clinical-workbook.ts, or by POST /api/cron/clinical-workbook. For every client whose clinical metadata
@@ -38,7 +37,9 @@ export type SyncDeps = {
   env?: Env;
   getBytes?: (source: { site: string; fileId: string }) => Promise<Uint8Array>;
   rpc?: Rpc;
-  notify?: (event: NotificationEvent) => Promise<void>;
+  // 0087 (ASTR1, ASTR9): sends the applied workbook's email, queued by admin.sync_clinical_workbook_notify in the
+  // apply's own transaction (by reference: counts, patient ids, field names). Default: this outbox row, now.
+  send?: (outboxId: string) => Promise<void>;
   log?: (line: SyncLine) => void;
 };
 const URGENCY: SyncStatus[] = ["error", "session_refused", "chrome_unreachable", "applied", "unchanged"];
@@ -72,9 +73,8 @@ async function call<T>(rpc: Rpc, fn: string, args: Record<string, unknown>): Pro
 }
 
 async function syncClient(source: SyncSource, rpc: Rpc, deps: SyncDeps, env: Env): Promise<ClientSyncResult> {
-  const notify = deps.notify ?? notifyNow;
+  const send = deps.send ?? (async (only: string) => { await drainOutbox({ only }); });
   const clientId = source.client_id;
-  const facts = { orderId: null, code: source.client_name, clientId, clientName: source.client_name } as const;
   const where = { site: source.site, fileId: source.file_id };
 
   let bytes: Uint8Array;
@@ -82,9 +82,12 @@ async function syncClient(source: SyncSource, rpc: Rpc, deps: SyncDeps, env: Env
     bytes = await (deps.getBytes ?? (async (target: typeof where) => (await fetchWorkbookBytes(target, env)).bytes))(where);
   } catch (error) {
     if (error instanceof SessionRefused) {
-      const first = await call<boolean>(rpc, "note_clinical_sync_refused", { p_client_id: clientId });
-      if (first) await notify({ kind: "clinical_workbook_changed", ...facts, sync: "session_refused" });
-      return { clientId, status: "session_refused", notified: first };
+      // 0085: the first refusal's mark and the lab's email are written together by the database (the outbox), so the
+      // mark never counts without the email queued; the server's outbox timer sends it. In the demo nothing is queued.
+      // 0086 (ASTR11): queue_clinical_sync_refused answers the first refusal's outbox row (null after); the old
+      // note_clinical_sync_refused answers false to an older Admin, which then never sends the email itself.
+      const queued = await call<string | null>(rpc, "queue_clinical_sync_refused", { p_client_id: clientId });
+      return { clientId, status: "session_refused", notified: typeof queued === "string" };
     }
     if (error instanceof ChromeUnreachable) return { clientId, status: "chrome_unreachable" };
     throw error;
@@ -116,16 +119,27 @@ async function syncClient(source: SyncSource, rpc: Rpc, deps: SyncDeps, env: Env
     await call<null>(rpc, "note_clinical_sync_ok", { p_client_id: clientId });
     return unchanged;
   }
-  const applied = await call<{ unchanged: boolean; completed?: string[]; patients_updated?: number; visits_dated?: number; times_set?: number; conflicts?: number; complete?: number; unknown?: number }>(
-    rpc, "sync_clinical_workbook", { p_client_id: clientId, p_rows: preview.rows, p_sha256: sha, p_force: !changed });
+  // 0087 (ASTR1, ASTR9): the apply and its email in one transaction. The database queues the email when the apply
+  // changed or completed something, or when a changed workbook has conflicts (those of a workbook that did not change
+  // were announced when it was first applied), by reference: the patients' ids and the field names, never a code, a
+  // name or a value; codes and the client's name are read when it is sent. Its size is capped there, so an applied
+  // workbook is never undone by its email.
+  const conflicts = conflictFields(preview.conflicts, snapshot.stored.map(patient => patient.code));
+  const applied = await call<{ unchanged: boolean; completed?: string[]; patients_updated?: number; visits_dated?: number; times_set?: number; conflicts?: number; complete?: number; unknown?: number; outbox?: string | null }>(
+    rpc, "sync_clinical_workbook_notify", { p_client_id: clientId, p_rows: preview.rows, p_sha256: sha, p_force: !changed, p_conflicts: conflicts });
   if (applied.unchanged) return unchanged;
 
-  const conflicts = conflictFields(preview.conflicts, snapshot.stored.map(patient => patient.code));
   const completed = applied.completed ?? [];
   const counts = { patients: applied.patients_updated ?? 0, visits: applied.visits_dated ?? 0, times: applied.times_set ?? 0 };
-  // The conflicts of a workbook that did not change were announced when it was first applied.
-  const notified = counts.patients + counts.visits + counts.times > 0 || completed.length > 0 || (changed && conflicts.length > 0);
-  if (notified) await notify({ kind: "clinical_workbook_changed", ...facts, sync: "applied", ...counts, completed, conflicts });
+  const notified = typeof applied.outbox === "string" && applied.outbox !== "";
+  if (notified) {
+    try {
+      await send(applied.outbox as string);
+    } catch (error) {
+      // Queued with the apply: the server's outbox timer sends it (a step's name and a code, never a workbook value).
+      console.error(`[clinical-sync] the email was not sent now (${error instanceof Error ? error.name : "error"}); the outbox timer sends it`);
+    }
+  }
   return {
     clientId, status: "applied", sha: short(sha), patientsUpdated: counts.patients, visitsDated: counts.visits, timesSet: counts.times,
     conflicts: conflicts.reduce((sum, item) => sum + item.fields.length, 0), complete: completed.length, unknown: applied.unknown ?? 0, notified, ...limit,

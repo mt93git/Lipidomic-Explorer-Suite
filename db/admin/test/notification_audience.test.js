@@ -60,7 +60,8 @@ describe('0040 item 2: the Client members column', () => {
   test('a new boolean, on by default for dataset_released only', async () => {
     await as(db, null);
     const on = (await db.query('SELECT kind FROM admin.notification_rule WHERE client_members ORDER BY kind')).rows.map((r) => r.kind);
-    expect(on).toEqual(['dataset_released']);
+    // 0085: the withdrawn-dataset and shared-file rows start as the release email's row.
+    expect(on).toEqual(['dataset_released', 'dataset_withdrawn', 'files_shared']);
   });
 
   test('an Owner or Admin turns it on or off for a client-facing event (audited); refused for a lab-only one', async () => {

@@ -34,8 +34,9 @@ describe("item 1: lab-only events", () => {
   });
 
   it("a client's people get no switch for them; lab staff still do", () => {
-    expect(kindsFor("client")).toEqual(["shipment_received", "batch_acquired", "dataset_released", "request_answered"]);
-    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested", "clinical_workbook_changed"]);
+    // 0085: a withdrawn dataset and shared files reach a client's people too.
+    expect(kindsFor("client")).toEqual(["shipment_received", "batch_acquired", "dataset_released", "dataset_withdrawn", "files_shared", "request_answered"]);
+    expect(kindsFor("staff")).toEqual(["shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "dataset_withdrawn", "files_shared", "order_requested", "request_answered", "access_requested", "clinical_workbook_changed"]);
   });
 
   it("the demo mirrors it: a stored demo row with a client cell on a lab-only event falls back to its default", () => {
@@ -49,8 +50,8 @@ describe("item 1: lab-only events", () => {
 });
 
 describe("item 2: the Client members column", () => {
-  it("is on by default for Dataset released only", () => {
-    expect(matrixRows([]).filter(row => row.clientMembers).map(row => row.kind)).toEqual(["dataset_released"]);
+  it("is on by default for Dataset released and, with its audience (0085), a withdrawn dataset and shared files only", () => {
+    expect(matrixRows([]).filter(row => row.clientMembers).map(row => row.kind)).toEqual(["dataset_released", "dataset_withdrawn", "files_shared"]);
   });
 
   it("a released dataset reaches every member of the client, viewers too; each person's own switch still applies", () => {

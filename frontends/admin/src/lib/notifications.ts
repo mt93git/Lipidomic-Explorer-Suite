@@ -13,10 +13,11 @@
 import { BASE_PATH } from "./base-path";
 import type { View } from "./models";
 
-// In the order the matrix shows them: the five pipeline events, then the 0028 requests, then the clinical workbook (0045).
+// In the order the matrix shows them: the five pipeline events with a withdrawn dataset and a shared file after a
+// released one (0085), then the 0028 requests, then the clinical workbook (0045).
 export const notificationKinds = [
-  "shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "order_requested", "request_answered", "access_requested",
-  "clinical_workbook_changed",
+  "shipment_received", "gate_failed", "batch_acquired", "results_missing", "dataset_released", "dataset_withdrawn", "files_shared", "order_requested",
+  "request_answered", "access_requested", "clinical_workbook_changed",
 ] as const;
 export type NotificationKind = (typeof notificationKinds)[number];
 export const isNotificationKind = (value: unknown): value is NotificationKind => notificationKinds.includes(value as NotificationKind);
@@ -33,6 +34,8 @@ export const kindInfo: Record<NotificationKind, { label: string; event: string; 
   batch_acquired: { label: "A batch is acquired", event: "Batch acquired", description: "When a batch with an order's samples is marked acquired on the instrument.", views: ["staff", "client"] },
   results_missing: { label: "Results are late", event: "No results TXT N days after acquisition", description: "When an order is still waiting for its results TXT some days after it was acquired.", views: ["staff"] },
   dataset_released: { label: "A dataset is released", event: "Dataset released", description: "When the lab releases a dataset to a client.", views: ["staff", "client"] },
+  dataset_withdrawn: { label: "A dataset is withdrawn", event: "Dataset withdrawn", description: "When the lab withdraws a released dataset, with its reason and whether the order's other files were hidden too.", views: ["staff", "client"] },
+  files_shared: { label: "Files are shared", event: "Files shared with the client", description: "When the lab makes files visible to the client on an order: files shared within a few minutes go in one email, at most one an hour per order.", views: ["staff", "client"] },
   order_requested: { label: "A client requests an order", event: "Order requested", description: "When a client asks for a new order. You accept or decline it on the order.", views: ["staff"] },
   request_answered: { label: "My order request is answered", event: "Order request answered", description: "When the lab accepts or declines an order you asked for. A decline gives the lab's reason; an accept links to the shipping instructions.", views: ["staff", "client"] },
   access_requested: { label: "Someone requests access", event: "Access requested", description: "When someone asks for access on the public Request access page. A lab Owner or Admin answers it in People.", views: ["staff"] },
@@ -59,6 +62,9 @@ export const defaultRules: Record<NotificationKind, NotificationRule> = {
   batch_acquired: rule("batch_acquired", ["operator"], false, false, true),
   results_missing: rule("results_missing", ["operator", "admin"], false, false, false, DEFAULT_RESULTS_DAYS),
   dataset_released: rule("dataset_released", ["operator"], false, true, true, null, true),
+  // 0085: the release email's audience.
+  dataset_withdrawn: rule("dataset_withdrawn", ["operator"], false, true, true, null, true),
+  files_shared: rule("files_shared", ["operator"], false, true, true, null, true),
   order_requested: rule("order_requested", ["operator", "admin", "owner"], false, false, false),
   request_answered: rule("request_answered", [], false, false, true),
   access_requested: rule("access_requested", ["operator", "admin", "owner"], false, false, false),
@@ -116,6 +122,11 @@ export type Checkin = { expected: number; checkedIn: number; missing: number; no
 export type NotificationEvent =
   | ({ kind: "request_answered"; title: string | null; accepted: boolean; reason: string | null } & OrderFacts & { requestedBy: string | null })
   | ({ kind: "dataset_released"; datasetId: string; version: number } & OrderFacts)
+  // 0085 (risk 24): a released version withdrawn, with the lab's reason; filesHidden: the order's own files were hidden too.
+  // 0086 (ASTR7): scope "lab" for a version the client's people may not read (not pseudonymised).
+  | ({ kind: "dataset_withdrawn"; datasetId: string; version: number; reason: string; filesHidden: boolean; scope?: Scope } & OrderFacts)
+  // 0085 (F12): files made visible to the client on an order (titles: the first 20; count: all of them).
+  | ({ kind: "files_shared"; title: string | null; files: string[]; count: number } & OrderFacts)
   | ({ kind: "order_requested"; title: string | null } & OrderFacts)
   | { kind: "access_requested"; reference: string; fullName: string; organisation: string }
   | ({ kind: "shipment_received"; title: string | null; boxes: number | null; condition: string | null; checkin?: Checkin } & OrderFacts)
@@ -127,7 +138,10 @@ export type NotificationEvent =
   // names of the fields left as they were (conflicts); never a workbook value. Or it could not read the workbook because
   // SharePoint refused the RTX browser's session.
   | ({ kind: "clinical_workbook_changed"; orderId: null; code: string; clientId: string; clientName: string; requestedBy?: null }
-    & ({ sync: "applied"; patients: number; visits: number; times: number; completed: string[]; conflicts: { patient: string; fields: string[] }[] } | { sync: "session_refused" }));
+    // 0087 (ASTR9): built when sent from the outbox row's patient ids (at most 200 completed and 50 with conflicts, 12
+    // field names each); completedMore and conflictsMore count the rest.
+    & ({ sync: "applied"; patients: number; visits: number; times: number; completed: string[]; conflicts: { patient: string; fields: string[] }[]; completedMore?: number; conflictsMore?: number }
+      | { sync: "session_refused" }));
 
 // The client whose members may be recipients (admin.notification_audience's argument); none for an access request or
 // for the lab's copy of a batch event.
@@ -233,6 +247,22 @@ export function buildMessage(event: NotificationEvent, origin: string | null, ba
       body = [[`The lab released version ${event.version} of the dataset for order ${event.code} to ${event.clientName}.`],
         [origin ? "Open it in Lipidomics Admin:" : "Open it in Lipidomics Admin."], link(`/orders/${encodeURIComponent(event.code)}`)];
       break;
+    case "dataset_withdrawn":
+      subject = `Dataset withdrawn: ${event.code} version ${event.version}`;
+      body = [[`The lab withdrew version ${event.version} of the dataset for order ${event.code} of ${event.clientName}. It can no longer be opened.`],
+        [`The lab's reason: ${oneLine(event.reason ?? "") || "none given"}`],
+        // 0086 (ASTR7): the choice hides the order's own files, those not part of a dataset version.
+        event.filesHidden ? ["The order's own files (those not part of a dataset version) are hidden from the client as well, until the lab shares them again."] : [],
+        [origin ? "See the order in Lipidomics Admin:" : "See the order in Lipidomics Admin."], link(`/orders/${encodeURIComponent(event.code)}`)];
+      break;
+    case "files_shared": {
+      const more = event.count - event.files.length;
+      subject = event.count === 1 ? `New file on ${event.code}` : `${event.count} new files on ${event.code}`;
+      body = [[`The lab shared ${event.count === 1 ? "a file" : `${event.count} files`} on order ${withTitle(event.code, event.title)} of ${event.clientName}: `
+        + `${event.files.map(oneLine).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`],
+        [origin ? "Open them on the order:" : "Open them on the order in Lipidomics Admin."], link(`/orders/${encodeURIComponent(event.code)}`)];
+      break;
+    }
     case "order_requested":
       subject = `New order request ${event.code} from ${oneLine(event.clientName)}`;
       body = [[`${event.clientName} asked for a new order: ${withTitle(event.code, event.title)}.`],
@@ -281,8 +311,9 @@ export function buildMessage(event: NotificationEvent, origin: string | null, ba
       subject = `Clinical workbook synced for ${oneLine(event.clientName)}`;
       body = [[`The hourly sync read a new version of the clinical workbook of ${event.clientName} and applied what did not conflict: `
         + `${event.patients} ${event.patients === 1 ? "patient" : "patients"} updated, ${event.visits} ${event.visits === 1 ? "visit got its" : "visits got their"} day, ${event.times} ${event.times === 1 ? "collection time" : "collection times"} set.`]];
-      if (event.completed.length) body.push([`Now complete: ${event.completed.map(oneLine).join(", ")}.`]);
-      if (event.conflicts.length) body.push([`Not applied, for you to decide (two different values in the workbook, or a value already stored): ${event.conflicts.map(item => `${oneLine(item.patient)} (${item.fields.map(oneLine).join(", ")})`).join("; ")}.`]);
+      const more = (n: number | undefined) => n && n > 0 ? `, and ${n} more` : "";
+      if (event.completed.length) body.push([`Now complete: ${event.completed.map(oneLine).join(", ")}${more(event.completedMore)}.`]);
+      if (event.conflicts.length || (event.conflictsMore ?? 0) > 0) body.push([`Not applied, for you to decide (two different values in the workbook, or a value already stored): ${event.conflicts.map(item => `${oneLine(item.patient)} (${item.fields.map(oneLine).join(", ")})`).join("; ")}${more(event.conflictsMore)}.`]);
       body.push([origin ? "The client's clinical page:" : "The client's clinical page is in Lipidomics Admin."], link(`/clients/${encodeURIComponent(event.clientId)}/clinical`));
       break;
     case "access_requested":
@@ -305,7 +336,9 @@ export function renderMessage(subject: string, paragraphs: Part[][], greeting = 
 
 // ---------------------------------------------------------------- delivery and the log
 
-export type Mail = { from: string; to: string; subject: string; text: string; html: string };
+// idempotencyKey (0085): "<outbox row>:<user>", sent as Resend's Idempotency-Key header, so a retry of an email the
+// provider already accepted is answered without sending it again (Resend keeps a key 24 hours).
+export type Mail = { from: string; to: string; subject: string; text: string; html: string; idempotencyKey?: string };
 // Sends one email; throws with a short reason when it was not accepted.
 export type Transport = (mail: Mail) => Promise<void>;
 export type LogStatus = "sent" | "failed" | "skipped";
@@ -335,9 +368,14 @@ export const withoutAddresses = (text: string): string => text.replace(ADDRESS, 
 // A delivery error is one of these controlled texts (round 2, ASTR2): never a provider's or an exception's own words.
 export const SEND_TIMEOUT_ERROR = `No answer from Resend within ${SEND_TIMEOUT_MS / 1000} s`;
 export const SEND_FAILED = "Sending failed";
+// 0086 (ASTR17): Resend answered 409 invalid_idempotent_request: the key was already used within 24 hours by a request
+// with another body (an earlier attempt of this email, accepted, then the address or text changed): nothing is sent
+// again. 0087 (ASTR17, round 2): a 409 concurrent_idempotent_requests (the first request is still in flight and may
+// still fail) or any other 409 is a failed send, retried later with the same key.
+export const ALREADY_ACCEPTED = "Already accepted by Resend under this idempotency key";
 export const ACTIVATION_LINK_FAILED = "The activation link could not be created";
 const CONTROLLED_ERRORS = new Set([OFF_REASON, DEMO_OFF_REASON, "Not on ADMIN_NOTIFY_ALLOW", "RESEND_API_KEY or ADMIN_MAIL_FROM is not set",
-  "Turned off by the recipient", SEND_TIMEOUT_ERROR, SEND_FAILED, ACTIVATION_LINK_FAILED, "ADMIN_PUBLIC_ORIGIN is not set, so the email would have no link"]);
+  "Turned off by the recipient", SEND_TIMEOUT_ERROR, SEND_FAILED, ALREADY_ACCEPTED, ACTIVATION_LINK_FAILED, "ADMIN_PUBLIC_ORIGIN is not set, so the email would have no link"]);
 // The error as the log keeps it: a controlled text as it is, "Resend answered <status>" (without what followed), or
 // SEND_FAILED for anything else.
 export function loggedError(error: string): string {
@@ -354,15 +392,31 @@ const reasonOf = (error: unknown) => {
   return error instanceof Error ? loggedError(error.message) : SEND_FAILED;
 };
 
+export class IdempotencyConflict extends Error {
+  constructor() { super(ALREADY_ACCEPTED); this.name = "IdempotencyConflict"; }
+}
+
+// Resend's error name (https://resend.com/docs/api-reference/errors), or null when the body is not its JSON.
+async function resendErrorName(response: Response): Promise<string | null> {
+  try {
+    const body = await response.json() as { name?: unknown };
+    return typeof body?.name === "string" ? body.name : null;
+  } catch {
+    return null;
+  }
+}
+
 // POST https://api.resend.com/emails with the API key; no SDK. fetchImpl is injected by tests.
 export function resendTransport(apiKey: string, fetchImpl: typeof fetch = fetch, timeoutMs = SEND_TIMEOUT_MS): Transport {
   return async mail => {
     const response = await fetchImpl(RESEND_URL, {
-      method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", ...(mail.idempotencyKey ? { "Idempotency-Key": mail.idempotencyKey } : {}) },
       body: JSON.stringify({ from: mail.from, to: [mail.to], subject: mail.subject, text: mail.text, html: mail.html }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.ok) return;
+    if (response.status === 409 && mail.idempotencyKey && await resendErrorName(response) === "invalid_idempotent_request") throw new IdempotencyConflict();
     // The status only: Resend's own message often repeats the recipient (ASTR2).
     throw new Error(`Resend answered ${response.status}`);
   };
@@ -371,8 +425,9 @@ export function resendTransport(apiKey: string, fetchImpl: typeof fetch = fetch,
 const related = (event: NotificationEvent) => ({
   clientId: event.kind === "access_requested" ? null : event.clientId,
   orderId: event.kind === "access_requested" ? null : event.orderId,
-  datasetId: event.kind === "dataset_released" ? event.datasetId : null,
-  reference: (event.kind === "access_requested" ? event.reference : event.code).slice(0, 40),
+  datasetId: event.kind === "dataset_released" || event.kind === "dataset_withdrawn" ? event.datasetId : null,
+  // 0086 (ASTR13): a clinical workbook's reference is its client id, never the client's free name.
+  reference: (event.kind === "access_requested" ? event.reference : event.kind === "clinical_workbook_changed" ? event.clientId : event.code).slice(0, 40),
 });
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -385,12 +440,14 @@ export function blocked(email: string, config: NotifyConfig): { status: "skipped
   return null;
 }
 
-// One email, after blocked() said yes: sent, or failed with a short reason. Never throws.
-export async function sendOne(to: string, message: Message, config: NotifyConfig, transport: Transport): Promise<{ status: "sent" | "failed"; error: string | null }> {
+// One email, after blocked() said yes: sent, or failed with a short reason (skipped when the provider already holds
+// its idempotency key). Never throws.
+export async function sendOne(to: string, message: Message, config: NotifyConfig, transport: Transport, idempotencyKey?: string): Promise<{ status: "sent" | "failed" | "skipped"; error: string | null }> {
   try {
-    await transport({ from: config.from as string, to, subject: message.subject, text: message.text, html: message.html });
+    await transport({ from: config.from as string, to, subject: message.subject, text: message.text, html: message.html, ...(idempotencyKey ? { idempotencyKey } : {}) });
     return { status: "sent", error: null };
   } catch (error) {
+    if (error instanceof IdempotencyConflict) return { status: "skipped", error: ALREADY_ACCEPTED };
     return { status: "failed", error: reasonOf(error) };
   }
 }
@@ -454,4 +511,113 @@ export async function runNotificationOutcome(event: NotificationEvent, deps: Not
     report(`[notifications] ${event.kind}: nothing sent (${error instanceof Error ? error.message : error})`);
     return { entries: [], done: false };
   }
+}
+
+// ---------------------------------------------------------------- the outbox (0085, risk 9)
+
+// A row of admin.notification_outbox as admin.take_notification_outbox_row (0087, 0088) hands it out: reserved for 15 minutes for
+// this worker (claimToken, claimedUntil: epoch ms), its event built from the database's rows at that moment, with the
+// recipients already logged sent or skipped for it (doneUsers), and its logical identity (idemKey: the event's key, a
+// results reminder's order, else the row's id), which a row recreated for the same event keeps (ASTR17, round 2).
+export type OutboxRow = { id: string; kind: NotificationKind; event: NotificationEvent; attempts: number; claimToken: string; claimedUntil: number; doneUsers: readonly string[]; idemKey: string };
+// Resend's Idempotency-Key: the row's logical identity and the person (1 to 256 characters).
+export const idempotencyKey = (identity: string, userId: string) => `${identity}:${userId}`.slice(0, 256);
+// 0086 (ASTR5): the audience is read a page of people at a time, by user id.
+export const AUDIENCE_PAGE = 200;
+// 0086 (ASTR15): no email is started with less than this left on the reservation (the database checks the same).
+export const HOLD_MARGIN_MS = 60_000;
+// admin.notification_outbox_person (0087), right before each email: held false (the reservation no longer holds for a
+// minute), fresh false (the event built now is no longer the one taken: a file hidden, a dataset withdrawn, a clinical
+// session no longer refused; ASTR6, ASTR21), else the matrix row in force (null: the default; ASTR5) and the person as
+// the audience has them now (no row: no longer in it).
+export type HeldRecipient = { held: false } | { held: true; fresh: false } | { held: true; fresh: true; rule: NotificationRule | null; rows: AudiencePerson[] };
+export type OutboxDeps = Omit<NotifyDeps, "log" | "pause" | "audience"> & {
+  // admin.notification_audience_page: the people after `after` (AUDIENCE_PAGE of them, every row of each), by user id.
+  audiencePage: (clientId: string | null, after: string | null) => Promise<AudiencePerson[]>;
+  // admin.notification_outbox_person: see HeldRecipient.
+  recipient: (row: OutboxRow, clientId: string | null, userId: string) => Promise<HeldRecipient>;
+  // Writes one recipient's log row with the outbox row's id; "duplicate" when that person already has a sent or skipped
+  // row for it (another worker logged it first). Throws when it could not be written.
+  record: (entry: LogEntry, outboxId: string) => Promise<"recorded" | "duplicate">;
+  // Called before each email that is actually sent (the worker keeps Resend's pace across rows).
+  paced?: () => Promise<void>;
+  now?: () => number;
+  // The run's end (epoch ms, ASTR15): no email starts after it; the row is given back.
+  deadline?: number;
+};
+// What the worker asks admin.close_notification_outbox to do with the row: done; retry later (a send or log row
+// failed, or the audience could not be read); postpone (a results reminder while sending is off on this server: the
+// attempt is given back and nothing is logged, ASTR3); release (the reservation no longer holds, or the run is out of
+// time: stop at once, the attempt given back, ASTR15); stale (the event changed under the worker: the row is given back,
+// attempt included, and the next take builds it again or cancels it; ASTR6, ASTR21).
+export type OutboxResult = "done" | "retry" | "postpone" | "release" | "stale";
+
+// One outbox row: its matrix row as it is now, the audience a page at a time, each recipient read again right before
+// their email (still in the audience, their address, their switch) while the reservation holds, sent with its
+// idempotency key and logged right after its send (so a stop loses at most the log row of the email in flight, and the
+// provider answers its retry without sending). Never throws; reports without any address.
+export async function runOutboxRow(row: OutboxRow, deps: OutboxDeps): Promise<{ entries: LogEntry[]; result: OutboxResult }> {
+  const report = deps.report ?? (message => console.error(message));
+  const now = deps.now ?? Date.now;
+  const event = row.event;
+  const entries: LogEntry[] = [];
+  if (event.kind === "results_missing" && !deps.config.send) return { entries, result: "postpone" };
+  const clientId = eventClientId(event);
+  let matrixRow: NotificationRule;
+  try {
+    matrixRow = deps.rule ? await deps.rule(event.kind) : defaultRules[event.kind];
+  } catch (error) {
+    report(`[notifications] ${event.kind}: nothing sent (${error instanceof Error ? error.message : error})`);
+    return { entries, result: "retry" };
+  }
+  const message = buildMessage(event, deps.config.origin);
+  let done = true;
+  let after: string | null = null;
+  for (;;) {
+    let page: AudiencePerson[];
+    try {
+      page = await deps.audiencePage(clientId, after);
+    } catch (error) {
+      report(`[notifications] ${event.kind}: the audience could not be read (${error instanceof Error ? error.message : error})`);
+      return { entries, result: "retry" };
+    }
+    const users = [...new Set(page.map(person => person.userId))];
+    for (const candidate of selectRecipients(event, page, matrixRow).filter(person => !row.doneUsers.includes(person.userId))) {
+      const outOfTime = () => now() > row.claimedUntil - HOLD_MARGIN_MS || (deps.deadline !== undefined && now() > deps.deadline);
+      if (outOfTime()) return { entries, result: "release" };
+      // Resend's pace first, then everything is checked again after the wait (ASTR15, round 2).
+      await deps.paced?.();
+      if (outOfTime()) return { entries, result: "release" };
+      let current: Recipient | undefined;
+      try {
+        const taken = await deps.recipient(row, clientId, candidate.userId);
+        if (!taken.held) return { entries, result: "release" };
+        if (!taken.fresh) return { entries, result: "stale" };
+        // The matrix row in force with this person (ASTR5, round 2): a rule changed during the run applies at once.
+        current = selectRecipients(event, taken.rows, taken.rule ?? defaultRules[event.kind])[0];
+      } catch (error) {
+        done = false;
+        report(`[notifications] ${event.kind}: a recipient could not be read again (${error instanceof Error ? error.message : error})`);
+        continue;
+      }
+      if (!current) continue; // no longer in the audience, without an address, or no longer named by the matrix
+      const base = { kind: event.kind, userId: current.userId, email: current.email, subject: message.subject, ...related(event) };
+      let outcome: Pick<LogEntry, "status" | "error">;
+      const stop = current.enabled ? blocked(current.email, deps.config) : { status: "skipped" as const, error: "Turned off by the recipient" };
+      if (stop) outcome = stop;
+      else outcome = await sendOne(current.email, message, deps.config, deps.transport, idempotencyKey(row.idemKey, current.userId));
+      const entry: LogEntry = { ...base, ...outcome };
+      entries.push(entry);
+      if (entry.status === "failed") done = false;
+      try {
+        await deps.record(entry, row.id);
+      } catch (error) {
+        done = false;
+        report(`[notifications] ${event.kind}: the send log could not be written (${error instanceof Error ? error.message : error})`);
+      }
+    }
+    if (users.length < AUDIENCE_PAGE) break;
+    after = users[users.length - 1];
+  }
+  return { entries, result: done ? "done" : "retry" };
 }
