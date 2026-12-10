@@ -53,7 +53,8 @@ jobs:
   admin-db:
     name: Admin database (PGlite migrations)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Runs take 15-20 min; a timeout cancels the check and the deploy gate waits on cancelled checks.
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: db/admin
