@@ -80,6 +80,9 @@ describe('0091: a sample follows the dates of its shipped aliquots', () => {
     const { result } = await one('SELECT admin.assign_order_visits($1) AS result', [id(101)]);
     const code = (await owner('SELECT sample_code FROM admin.sample WHERE id = $1', [shipped]))[0].sample_code;
     expect(result.refused).toEqual([{ sample_code: code, reason: REFUSED }]);
+    // Kept for the lab until a later link succeeds (0067, ASTR9).
+    expect(await owner('SELECT reason, refused_by FROM admin.sample_link_refusal WHERE sample_id = $1 AND cleared_at IS NULL', [shipped]))
+      .toEqual([{ reason: REFUSED, refused_by: U.operator }]);
     expect(await sampleTube(shipped)).toBeNull();
     expect(await sampleTube(sibling)).toBe(target);
   });
@@ -132,7 +135,7 @@ describe('0091 and the Atlas', () => {
     await one("SELECT admin.set_visit_atlas_exclusion($1, true, 'other', 'Synthetic: ask staff@lab.2.example', true) AS saved", [tube.visit_id]);
     const before = await revision(); const logBefore = await logRows();
     await as(db, null);
-    await applyMigrations(db, '0091');
+    await applyMigrations(db, '0091', '0092');
     const after = await revision();
     expect(BigInt(after.revision)).toBeGreaterThan(BigInt(before.revision));
     expect(after.export_definition).not.toBe(before.export_definition);
@@ -141,7 +144,7 @@ describe('0091 and the Atlas', () => {
     const row = (await owner('SELECT admin.atlas_expectations() AS r'))[0].r.rows.find(r => r.token === tube.tube_token);
     expect(row.admin_exclusion).toMatchObject({ reason: 'other', note: null });
     await as(db, null);
-    await applyMigrations(db, '0091');
+    await applyMigrations(db, '0091', '0092');
     expect(await revision()).toEqual(after);
     expect(await logRows()).toBe(logBefore);
   });
@@ -158,7 +161,7 @@ describe('0091 and the Atlas', () => {
     await db.query("INSERT INTO admin.visit_atlas_exclusion(client_id, visit_id, seq, excluded, reason, note, note_for_atlas) VALUES ($1, $2, 1, true, 'other', 'Synthetic: owner@example.test', true)", [C.A, other.visit_id]);
     const before = await revision(); const logBefore = await logRows();
     await as(db, null);
-    await applyMigrations(db, '0091');
+    await applyMigrations(db, '0091', '0092');
     const after = await revision();
     expect(after.revision).toBe(before.revision);
     expect(after.export_definition).not.toBe(before.export_definition);

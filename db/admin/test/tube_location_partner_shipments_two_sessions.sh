@@ -391,5 +391,19 @@ verdict "0091: the order's link draws two samples while their aliquots are shipp
       AND (SELECT count(*) = 2 FROM admin.sample WHERE id IN ('$(uid 1941)', '$(uid 1943)') AND visit_id = '$(uid 1951)')" \
   a "b:comes from a tube received on"
 
+# 0092: a shipment locks its aliquots FOR NO KEY UPDATE: a batch's injection, whose foreign key takes the aliquot FOR
+# KEY SHARE, does not wait for it (with FOR UPDATE it did, and a batch taking several aliquots in another order could
+# make a wait cycle with the shipment).
+aliquot 1960
+session a "$AS_OP BEGIN; $(ship 'Synthetic Centre North' '{}' "{$(uid 1962)}") SELECT public.wait_gate('a14'); COMMIT;"
+seen a Timeout
+session b "BEGIN; SELECT FROM admin.aliquot WHERE id = '$(uid 1962)' FOR KEY SHARE; COMMIT;"
+for i in $(seq 1 200); do [ -f "$work/b.rc" ] && break; sleep 0.05; done
+[ -f "$work/b.rc" ] || problems+=("session b waited for the shipment's lock on the aliquot")
+open a14
+verdict "0092: a foreign key's lock on an aliquot (a batch's injection) does not wait for a shipment holding it" \
+  "SELECT EXISTS (SELECT FROM admin.partner_shipment_item WHERE aliquot_id = '$(uid 1962)' AND archived_at IS NULL)" \
+  a b
+
 echo "$((scenarios - failures)) of $scenarios two-session scenarios passed on $(postgres --version)"
 [ $failures = 0 ]
