@@ -108,9 +108,12 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, var
   const [conditionTags, setConditionTags] = useState<string[]>([]);
   const [conditionText, setConditionText] = useState("");
   const conditionInput = useRef<HTMLInputElement>(null);
+  const conditionError = useRef<HTMLParagraphElement>(null);
   const conditionReading = askConditions ? readConditions(conditionsText([...conditionTags, ...conditionPieces(conditionText)])) : null;
   const addConditions = () => {
-    if (!conditionPieces(conditionText).length || !conditionReading?.ok) return;
+    if (!conditionPieces(conditionText).length) return;
+    // A condition that cannot be added shows its reason in view; on a phone above the sticky Confirm bar (2026-12-10).
+    if (!conditionReading?.ok) { conditionError.current?.scrollIntoView?.({ block: "nearest" }); return; }
     setConditionTags(conditionReading.conditions);
     setConditionText("");
   };
@@ -477,7 +480,7 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, var
           </div>
           <button type="button" className="button secondary" aria-label="Add condition" disabled={saving || !conditionText.trim()} onClick={addConditions}>Add</button>
         </div>
-        {!conditionReading.ok && conditionText.trim() && <p className="field-error" role="alert">{conditionReading.error}</p>}
+        {!conditionReading.ok && conditionText.trim() && <p ref={conditionError} className={`field-error ${styles.conditionError}`} role="alert">{conditionReading.error}</p>}
       </Step>}
       {footer}
       {readySlot ? createPortal(readyCard, readySlot) : confirmRow}
