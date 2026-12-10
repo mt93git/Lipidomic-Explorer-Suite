@@ -191,6 +191,8 @@
 .conditionField input { flex: 1 1 12ch; min-width: 12ch; padding: 0 6px; border: 0; background: transparent; box-shadow: none; color: var(--ink); font-size: 16px; }
 .conditionField input:focus-visible { outline: none; }
 .conditionRow > button { flex: none; min-height: 50px; }
+/* A refused condition is scrolled into view (2026-12-10); the margin keeps it above the phone's sticky Confirm bar. */
+.conditionError { scroll-margin-bottom: 112px; }
 /* The Label step before a label is read (the project owner, 2026-12-05: "no se ve un buen padding"): one grid of two
    equal columns, 12 px between every control, the field and the buttons 48 px tall. The field (full width, or beside
    its suggestion), then Use this ID and Scan barcode, then Photo and its note; notices take a whole row. */
