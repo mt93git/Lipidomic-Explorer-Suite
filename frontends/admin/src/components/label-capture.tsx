@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { looksLikeRecordNumber } from "@/lib/atlas-file-name";
 import { formatSampleLabel, readSampleLabel, type LabelNearMiss, type LabelReading, type SampleLabel } from "@/lib/sample-label";
 import { kindLabel, NO_DAY_DONOR, patientKind, type PatientKind } from "@/lib/study-intake";
-import { conditionsText, readConditions } from "@/lib/tube-conditions";
+import { conditionPieces, conditionsText, readConditions } from "@/lib/tube-conditions";
 import styles from "./study.module.css";
 
 // Reads a tube label by camera (the browser's BarcodeDetector, when it has one) or by typing/pasting, then always shows
@@ -103,8 +103,26 @@ function barcodeDetector(): BarcodeDetectorCtor | undefined {
 
 export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, variant, readPhoto, onRead, kinds, sameDraw, focusFirst, saving = false, offer = null, existing = null,
   dayChoices, describe, initial, footer, readySlot = null, ready, conditions: askConditions = false }: Props) {
+  // Step 4 as tags (the project owner, 2026-12-10): the conditions added one at a time, and the one still being typed,
+  // which counts too, so nothing typed is lost. The same reading as before decides (lib/tube-conditions.ts).
+  const [conditionTags, setConditionTags] = useState<string[]>([]);
   const [conditionText, setConditionText] = useState("");
-  const conditionReading = askConditions ? readConditions(conditionText) : null;
+  const conditionInput = useRef<HTMLInputElement>(null);
+  const conditionReading = askConditions ? readConditions(conditionsText([...conditionTags, ...conditionPieces(conditionText)])) : null;
+  const addConditions = () => {
+    if (!conditionPieces(conditionText).length || !conditionReading?.ok) return;
+    setConditionTags(conditionReading.conditions);
+    setConditionText("");
+  };
+  const removeCondition = (index: number) => {
+    setConditionTags(tags => tags.filter((_, at) => at !== index));
+    conditionInput.current?.focus();
+  };
+  const onConditionKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" || event.key === ",") { event.preventDefault(); addConditions(); }
+    else if (event.key === "Backspace" && !conditionText && conditionTags.length) { event.preventDefault(); setConditionTags(tags => tags.slice(0, -1)); }
+  };
   // What a text reads as for this client: a stored code that is the whole label first (P31D5 is not P-31 on day 5), else
   // the label reader with the kind chosen; and a label named by its stored spelling.
   // ASTR29 (0070): a stored code that is the label up to leading zeros (P31D5 for P31D05) while the label also reads as
@@ -443,10 +461,22 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, var
         {again && <p className="notice warning" role="status">{again}</p>}
       </Step>}
       {conditionReading && <Step n={first + 2} done={conditionReading.ok} title={<label htmlFor="label-capture-conditions">Conditions</label>}
-        hint={<span id="label-capture-conditions-hint">The assay&apos;s conditions, printed on the label, e.g. Vehicle TL0259. Letters, digits and + only, separated by spaces.</span>}>
-        <input id="label-capture-conditions" className="mono" autoComplete="off" value={conditionText} disabled={saving} placeholder="e.g. Vehicle TL0259"
-          aria-describedby="label-capture-conditions-hint" aria-invalid={!conditionReading.ok && !!conditionText.trim()}
-          onChange={event => setConditionText(event.target.value)} />
+        hint={<span id="label-capture-conditions-hint">The assay&apos;s conditions, printed on the label. Add them one at a time with Enter or Add. A combined condition is one: LTB4+RvD4. Letters, digits and + only.</span>}>
+        <div className={styles.conditionRow}>
+          <div className={styles.conditionField}>
+            <ul className={styles.conditionTags} aria-label="Conditions added">
+              {conditionTags.map((condition, index) => <li key={`${index}-${condition}`} className={styles.conditionTag}>
+                <span className="mono">{condition}</span>
+                <button type="button" aria-label={`Remove ${condition}`} disabled={saving} onClick={() => removeCondition(index)}><span aria-hidden="true">×</span></button>
+              </li>)}
+            </ul>
+            <input id="label-capture-conditions" ref={conditionInput} className="mono" autoComplete="off" value={conditionText} disabled={saving}
+              placeholder={conditionTags.length ? "Add another" : "e.g. Vehicle"} enterKeyHint="enter"
+              aria-describedby="label-capture-conditions-hint" aria-invalid={!conditionReading.ok && !!conditionText.trim()}
+              onChange={event => setConditionText(event.target.value)} onKeyDown={onConditionKey} />
+          </div>
+          <button type="button" className="button secondary" aria-label="Add condition" disabled={saving || !conditionText.trim()} onClick={addConditions}>Add</button>
+        </div>
         {!conditionReading.ok && conditionText.trim() && <p className="field-error" role="alert">{conditionReading.error}</p>}
       </Step>}
       {footer}
