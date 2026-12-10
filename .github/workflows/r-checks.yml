@@ -1,0 +1,66 @@
+name: R checks
+# Team's and Nexo's R tests (tests/dual-ui/run_acceptance.R: the dual-frontend suite, the regression suites and both
+# parity references, PASS / SKIP / FAIL per test, the permission and QC contracts never passing by skipping) and Team's
+# sheet picker (tests/team-ux/test_sheet_picker.R). A workflow of its own, not lab-checks.yml: the run is long (one R
+# process per test), and the deploy gate (frontends/deploy/lab-autodeploy/github_checks.py) waits only for
+# lab-checks.yml's jobs, so a red R run shows on the pull request without holding a deploy.
+on:
+  pull_request:
+    paths: ['R/**', 'tests/**', 'frontends/nexo-api/**', 'www/**', 'DESCRIPTION', '.github/workflows/r-checks.yml']
+  push:
+    branches: [lab/main]
+    paths: ['R/**', 'tests/**', 'frontends/nexo-api/**', 'www/**', 'DESCRIPTION', '.github/workflows/r-checks.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: r-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  r-tests:
+    name: R (Team and Nexo API tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.4'
+          use-public-rspm: true
+      # DESCRIPTION's Imports and Suggests (Bioconductor's limma, variancePartition and BiocParallel resolved by pak), on
+      # R 4.4 as the server runs (4.4.3). Deriv, needed by variancePartition through pbkrtest and doBy, asks for R 4.5
+      # since its release after 4.2.0: pinned to 4.2.0, the version the server runs.
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: '"all"'
+          extra-packages: Deriv@4.2.0
+          cache-version: 1
+      # The tests run with Rscript --vanilla, which skips the Renviron file where setup-r names the package library: the
+      # library paths go to the environment (R_LIBS), which --vanilla keeps, for the tests and the R processes they start.
+      - name: Package library for --vanilla runs
+        run: echo "R_LIBS=$(Rscript -e 'cat(paste(.libPaths(), collapse = ":"))')" >> "$GITHUB_ENV"
+      # The version-parity reference (tests/integration/compare_versions.R) compares this checkout with the pinned
+      # original (docs/integration/block-1-review.md) and asserts its intended differences, the paired-missingness p-value
+      # and the explicit QC removal: production already carries those fixes, so it cannot be the baseline.
+      - name: Baseline checkout (pinned original d48933ca)
+        run: |
+          mkdir -p "$RUNNER_TEMP/baseline"
+          git archive d48933ca20e59e67def18f29bc3cf035b81e1ca2 | tar -x -C "$RUNNER_TEMP/baseline"
+      - name: Acceptance suite (tests/dual-ui/run_acceptance.R)
+        env:
+          LIPIDOMIC_COMPANION_AI: '0'
+          LIPIDOMIC_ALLOW_DEPENDENCY_INSTALL: '0'
+        run: Rscript --vanilla tests/dual-ui/run_acceptance.R "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/r-evidence"
+      - name: Team sheet picker (tests/team-ux/test_sheet_picker.R)
+        if: always()
+        run: Rscript --vanilla tests/team-ux/test_sheet_picker.R
+      - name: Keep the per-test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r-evidence
+          path: ${{ runner.temp }}/r-evidence
+          retention-days: 14
+          if-no-files-found: ignore
