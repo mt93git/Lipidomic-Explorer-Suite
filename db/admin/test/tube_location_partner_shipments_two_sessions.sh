@@ -339,5 +339,57 @@ verdict "0089: confirm and archive one shipment at once: the archive waits and i
      FROM admin.partner_shipment WHERE id = '$s2'" \
   a "b:confirmed the receipt of this shipment"
 
+# 0091: a sample never moves to a tube received after one of its aliquots left (admin.refuse_sample_after_shipment).
+# (a) A reception date written while the sample moves to that tube: the move waits for the date (the tube's row: the
+# foreign key's lock, since received_on is in a unique index, and the trigger's FOR SHARE), then sees it and is refused.
+tube 1900 P-83
+aliquot 1910
+sql >/dev/null <<SQL
+UPDATE admin.sample SET visit_id = '$(uid 1901)' WHERE id = '$(uid 1911)';
+INSERT INTO admin.visit(id, client_id, patient_id, day) VALUES ('$(uid 1905)', '$CL', '$(uid 1900)', 2);
+SQL
+sql -c "$AS_OP $(ship 'Synthetic Centre North' '{}' "{$(uid 1912)}")" >/dev/null
+session a "BEGIN; UPDATE admin.visit SET received_on = DATE '2026-03-03' WHERE id = '$(uid 1905)'; SELECT public.wait_gate('a11'); COMMIT;"
+seen a Timeout
+session b "UPDATE admin.sample SET visit_id = '$(uid 1905)' WHERE id = '$(uid 1911)';"
+seen b Lock; open a11
+verdict "0091: a reception date and a sample's move to that tube at once: the move waits and is refused" \
+  "SELECT visit_id = '$(uid 1901)' FROM admin.sample WHERE id = '$(uid 1911)'" \
+  a "b:left for the partner centre before this tube was received"
+# (b) A shipment of a sample's aliquot recorded while the sample is drawn at a tube received after it: the shipment
+# holds the sample (FOR SHARE, before its tubes), the link waits for it, then sees it and is refused.
+aliquot 1920
+tube 1930 P-84
+sql -c "UPDATE admin.visit SET received_on = DATE '2026-03-03' WHERE id = '$(uid 1931)'" >/dev/null
+session a "$AS_OP BEGIN; $(ship 'Synthetic Centre North' '{}' "{$(uid 1922)}") SELECT public.wait_gate('a12'); COMMIT;"
+seen a Timeout
+session b "UPDATE admin.sample SET visit_id = '$(uid 1931)' WHERE id = '$(uid 1921)';"
+seen b Lock; open a12
+verdict "0091: a shipment of an aliquot and its sample's link to a later tube at once: the link waits and is refused" \
+  "SELECT (SELECT visit_id IS NULL FROM admin.sample WHERE id = '$(uid 1921)')
+      AND EXISTS (SELECT FROM admin.partner_shipment_item WHERE aliquot_id = '$(uid 1922)' AND archived_at IS NULL)" \
+  a "b:left for the partner centre before this tube was received"
+
+# (c) The order's link holds two samples (FOR NO KEY UPDATE, in id order) and draws them at a tube received after the
+# date sent of a shipment recorded meanwhile with both their aliquots: the shipment waits for the samples (FOR SHARE,
+# in id order: no wait cycle), then checks the tube they are drawn at now (0084, ASTR8) and is refused. Without the
+# samples' lock it read them undrawn and both committed.
+aliquot 1940
+sql >/dev/null <<SQL
+INSERT INTO admin.sample(id, client_id, order_id, full_name) VALUES ('$(uid 1943)', '$CL', '$(uid 1940)', 'Synthetic sample 1940 b');
+INSERT INTO admin.aliquot(id, client_id, sample_id) VALUES ('$(uid 1944)', '$CL', '$(uid 1943)');
+SQL
+tube 1950 P-85
+sql -c "UPDATE admin.visit SET received_on = DATE '2026-03-03' WHERE id = '$(uid 1951)'" >/dev/null
+session a "BEGIN; SELECT FROM admin.sample WHERE id IN ('$(uid 1941)', '$(uid 1943)') ORDER BY id FOR NO KEY UPDATE; UPDATE admin.sample SET visit_id = '$(uid 1951)' WHERE id = '$(uid 1941)'; SELECT public.wait_gate('a13'); UPDATE admin.sample SET visit_id = '$(uid 1951)' WHERE id = '$(uid 1943)'; COMMIT;"
+seen a Timeout
+both="{$(uid 1942),$(uid 1944)}"
+session b "$AS_OP $(ship 'Synthetic Centre North' '{}' "$both")"
+seen b Lock; open a13
+verdict "0091: the order's link draws two samples while their aliquots are shipped: the shipment waits, checks the new tube and is refused" \
+  "SELECT NOT EXISTS (SELECT FROM admin.partner_shipment_item WHERE aliquot_id IN ('$(uid 1942)', '$(uid 1944)'))
+      AND (SELECT count(*) = 2 FROM admin.sample WHERE id IN ('$(uid 1941)', '$(uid 1943)') AND visit_id = '$(uid 1951)')" \
+  a "b:comes from a tube received on"
+
 echo "$((scenarios - failures)) of $scenarios two-session scenarios passed on $(postgres --version)"
 [ $failures = 0 ]

@@ -1,0 +1,129 @@
+{
+ "about": "0091: admin.looks_like_email_address and its browser copy (frontends/admin/src/lib/atlas-exclusion.ts) answer these the same; the expected values were measured on PostgreSQL's pg_c_utf8. Synthetic text only.",
+ "cases": [
+  {
+   "text": "staff@lab.2.example",
+   "address": true
+  },
+  {
+   "text": "a@x.co.uk",
+   "address": true
+  },
+  {
+   "text": "name@lab.example",
+   "address": true
+  },
+  {
+   "text": "name\uff20lab.example",
+   "address": true
+  },
+  {
+   "text": "write to a.b@c.d.e.f",
+   "address": true
+  },
+  {
+   "text": "x@1.2.example",
+   "address": true
+  },
+  {
+   "text": "no address here",
+   "address": false
+  },
+  {
+   "text": "3@4.5",
+   "address": false
+  },
+  {
+   "text": "a@b",
+   "address": false
+  },
+  {
+   "text": "ratio 1@2.3",
+   "address": false
+  },
+  {
+   "text": "user@ example.com",
+   "address": false
+  },
+  {
+   "text": "@lab.example",
+   "address": false
+  },
+  {
+   "text": "lab.2.example",
+   "address": false
+  },
+  {
+   "text": "LC@2.1/QC.csv",
+   "address": false
+  },
+  {
+   "text": "LC@2.1_x.csv",
+   "address": false
+  },
+  {
+   "text": "x@lab.2.\u093e",
+   "address": true
+  },
+  {
+   "text": "x@lab.\u0663.example",
+   "address": false
+  },
+  {
+   "text": "x@lab.\u00b2.example",
+   "address": true
+  },
+  {
+   "text": "x@lab.\u2167.example",
+   "address": true
+  },
+  {
+   "text": "x@lab.\u0301a.example",
+   "address": false
+  },
+  {
+   "text": "x@lab.\u0301",
+   "address": false
+  },
+  {
+   "text": "a\u0085b@c.de",
+   "address": true
+  },
+  {
+   "text": "a@\u0085c.de",
+   "address": false
+  },
+  {
+   "text": "a\ufeff@c.de",
+   "address": true
+  },
+  {
+   "text": "x@lab.\u00e9cole.fr",
+   "address": true
+  },
+  {
+   "text": "x@lab.2.\u00e9",
+   "address": true
+  },
+  {
+   "text": "x@lab.a_b.example",
+   "address": true
+  },
+  {
+   "text": "x@lab.-.example",
+   "address": true
+  },
+  {
+   "text": "x@d\u00e9.\u0661\u0662.example",
+   "address": false
+  },
+  {
+   "text": "x@lab.\u2460.example",
+   "address": true
+  },
+  {
+   "text": "x@lab.\u00bd.example",
+   "address": false
+  }
+ ]
+}
