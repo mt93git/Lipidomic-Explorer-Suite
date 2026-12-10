@@ -37,13 +37,13 @@ sql -f "$here/auth_stub.sql" >/dev/null
 sql -f "$here/pilot_stub.sql" >/dev/null
 sql -f "$here/storage_stub.sql" >/dev/null
 # 0087 (ASTR20, round 2): the migrations before the outbox's run one by one as the superuser; the data is loaded on that
-# schema; then the outbox's migrations (0085 on, renumbered at merge) run as staging and production run them: together,
+# schema; then the outbox's migrations (0085 on) run as staging and production run them: together,
 # in one transaction, inside frontends/deploy/lab-autodeploy/autodeploy.sh's pg_temp.lab_migrations wrapper, as a
 # migration owner that is not a superuser and owns the admin schema (admin_owner here).
 round=()
 for f in "$migrations"/*.sql; do
   n=$(basename "$f"); n=${n%%_*}
-  if [ "$n" -ge 78 ]; then round+=("$f"); else sql --single-transaction -f "$f" >/dev/null; fi
+  if [ "$n" -ge 85 ]; then round+=("$f"); else sql --single-transaction -f "$f" >/dev/null; fi
 done
 # One client with two accepted orders; O2 acquired four days ago (the results check's default waits three).
 sql >/dev/null <<SQL

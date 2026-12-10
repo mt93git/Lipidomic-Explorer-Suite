@@ -58,7 +58,7 @@ describe('0080 ASTR1: the catalogue reason', () => {
     const r = (await db.query(`SELECT prosecdef, proconfig, has_function_privilege('authenticated', oid, 'EXECUTE') AS app,
       has_function_privilege('anon', oid, 'EXECUTE') AS anon FROM pg_proc WHERE oid = 'admin.add_exclusion(uuid, text, text)'::regprocedure`)).rows[0];
     expect(r.prosecdef).toBe(true);
-    expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(r.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin(, ?pg_temp)?$/); // 0087 (ASTR16): pg_temp last
     expect({ app: r.app, anon: r.anon }).toEqual({ app: true, anon: false });
   });
 

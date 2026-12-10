@@ -52,7 +52,7 @@ describe('0079: admin.nexo_dataset_signers (definition)', () => {
         pg_get_function_result(oid) AS result
       FROM pg_proc WHERE oid = 'admin.nexo_dataset_signers(uuid)'::regprocedure`)).rows[0];
     expect(f.prosecdef).toBe(true);
-    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin$/);
+    expect(f.proconfig.join(',')).toMatch(/^search_path=pg_catalog, ?admin(, ?pg_temp)?$/); // 0087 (ASTR16): pg_temp last
     expect(f.acl).not.toMatch(/(^|[{,])=X/); // not PUBLIC
     expect({ app: f.app, anon: f.anon, nexo: f.nexo, service: f.service }).toEqual({ app: true, anon: false, nexo: false, service: false });
     expect(f.provolatile).toBe('s');
