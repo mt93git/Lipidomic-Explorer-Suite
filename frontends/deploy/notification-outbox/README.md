@@ -31,12 +31,14 @@ from the gateway while Admin restarts) is left to the next minute up to 9 runs i
 directory, or when the count cannot be written there, the unit fails (0087): the count never restarts at zero unseen. Anything else, a
 redirect too (never followed), fails the unit and the failure-alert drop-in mails it.
 Safe to run again at any time, also by hand or twice at once.
+Known and accepted: during a deploy, an Admin of the previous version still serving requests may queue the email of an
+acquired batch or of an applied clinical workbook a second time, so that one email can arrive twice.
 
 It uses the results check's env files (`~/.config/admin-results-check/<env>.env`: `ADMIN_URL`, `ADMIN_CRON_SECRET`).
 Example only: nothing installs it. To install for one environment (as the user that runs the services), after the
-results check (`../results-check/README.md`) and the failure alerts (`../lab-alerts/README.md`), once migrations 0085,
-0086 and 0087 (renumbered at merge; the deploy applies them together, in one transaction) are applied to that
-environment's database (0086 defines `admin.expire_notification_outbox`, and 0087 the alert it now returns):
+results check (`../results-check/README.md`) and the failure alerts (`../lab-alerts/README.md`), once migrations 0085
+to 0088 (one change: the deploy applies them together, in one transaction) are applied to that environment's database
+(0086 defines `admin.expire_notification_outbox`, 0087 the alert it now returns, and 0088 completes 0087):
 
 ```bash
 cp admin-notification-outbox@.service admin-notification-outbox@.timer ~/.config/systemd/user/

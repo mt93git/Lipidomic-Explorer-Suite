@@ -4,6 +4,13 @@
 # Required libraries (assumed loaded in global.R or per project standards, 
 # but calling specific package functions for safety)
 
+# An Admin dataset workbook (dataset format v1, docs/integration/admin-dataset-session.md): its first sheets are these,
+# in this order (frontends/nexo-api/datasets.R api_dataset_sheets). Its abundance table is the Abundance sheet; combining
+# every sheet would read Metadata's columns (the QC pair among them) as samples and Internal_Standards' rows as lipids
+# (campaign "sample sync risks", W4c review round 2, ASTR9).
+admin_dataset_sheets <- c("Abundance", "Metadata", "Internal_Standards", "QC_Injections", "Provenance")
+is_admin_dataset_book <- function(sheet_names) identical(utils::head(as.character(sheet_names), length(admin_dataset_sheets)), admin_dataset_sheets)
+
 #' Load a single Excel file and handle duplicates
 #' @param file_path Path to the excel file
 #' @param file_name Name of the file for reporting
@@ -23,6 +30,9 @@ load_one_file <- function(file_path, file_name) {
         sprintf("Found %d sheet(s) in '%s': %s", length(sheet_names), file_name, paste(sheet_names, collapse = ", ")),
         list(sheet_count = length(sheet_names), sheets = sheet_names)
       )
+    }
+    if (is_admin_dataset_book(sheet_names)) {
+      stop("this is an Admin dataset workbook: load its Abundance sheet (Team asks which sheet), never all sheets combined.", call. = FALSE)
     }
     sheets <- lapply(sheet_names, function(s) readxl::read_excel(file_path, s, na=c("N/A","NA","")))
     combined <- dplyr::bind_rows(sheets)

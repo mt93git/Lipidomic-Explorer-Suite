@@ -121,6 +121,27 @@ wide <- xlsx(list(A = data.frame(L = sprintf("PC(%d)", seq_along(x)), V = x), B 
 invisible(team_sheet_extract(wide, "precision.xlsx", "A", file.path(tmp, "p.csv")))
 check("5,000 random doubles: identical() after the .csv route", identical(app_read(file.path(tmp, "p.csv")), app_read(xlsx(list(A = data.frame(L = sprintf("PC(%d)", seq_along(x)), V = x)), "precision-alone.xlsx"))))
 
+# 9a. An Admin dataset workbook (W4c review round 2, ASTR9): recognised by its five sheets in order; never combined
+#     (load_one_file refuses it, so "All sheets combined" cannot read Metadata's columns as samples); its Abundance sheet
+#     loads as the abundance table, exactly as that sheet saved alone.
+abundance <- data.frame(Lipid = c("PC(16:0/18:1)", "TG(52:2)"), `S-1` = c(1.5, 2), `S-2` = c(3, 4), check.names = FALSE)
+metadata <- data.frame(FullName = c("S-1", "S-2"), Group = c("A", "B"), qc_excluded = c(FALSE, TRUE), qc_exclusion_reason = c(NA, "Haemolysed"))
+book <- xlsx(list(Abundance = abundance, Metadata = metadata, Internal_Standards = abundance[0, ], QC_Injections = data.frame(Injection = "QC-1"),
+                  Provenance = data.frame(key = "dataset_format", value = "1")), "admin-dataset.xlsx")
+check("admin dataset workbook: recognised by its five sheets in order", is_admin_dataset_book(team_sheet_list(book, "admin-dataset.xlsx")))
+check("admin dataset workbook: other workbooks are not (other names, another order, fewer sheets)",
+      !is_admin_dataset_book(c("Notes", "Data", "Other")) && !is_admin_dataset_book(c("Metadata", "Abundance", "Internal_Standards", "QC_Injections", "Provenance")) &&
+        !is_admin_dataset_book(c("Abundance", "Metadata")) && is_admin_dataset_book(c(admin_dataset_sheets, "Notes")))
+said <- NULL
+showNotification <- function(ui, ...) { said <<- ui; invisible(NULL) }
+check("admin dataset workbook: the shared reader refuses it whole, and says to load its Abundance sheet",
+      is.null(load_one_file(book, "admin-dataset.xlsx")) && grepl("Admin dataset workbook: load its Abundance sheet", said, fixed = TRUE))
+showNotification <- function(...) invisible(NULL)
+invisible(team_sheet_extract(book, "admin-dataset.xlsx", "Abundance", file.path(tmp, "book.csv")))
+check("admin dataset workbook: its Abundance sheet loads as that sheet saved alone, without Metadata's columns",
+      identical(app_read(file.path(tmp, "book.csv")), app_read(xlsx(list(Abundance = abundance), "abundance-alone.xlsx"))) &&
+        !any(c("qc_excluded", "FullName", "Group") %in% names(app_read(file.path(tmp, "book.csv")))))
+
 # 9. Optional: Paula's real abundance sheet, inside a workbook with an extra notes sheet.
 ckpt <- Sys.getenv("TEAM_PAULA_CKPT")
 if (nzchar(ckpt) && file.exists(ckpt)) {
