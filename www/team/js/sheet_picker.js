@@ -106,9 +106,9 @@
     inbox.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  // Resolves to the chosen sheet name, '' for all sheets combined, or null to cancel. An Admin dataset
-  // workbook (datasetBook, from the server) is never combined: its abundance table is the Abundance sheet.
-  function chooseSheet(name, sheets, datasetBook) {
+  // Resolves to the chosen sheet name, '' for all sheets combined, or null to cancel. An Admin workbook
+  // (adminBook, from the server) is never combined: its abundance table is the Abundance sheet.
+  function chooseSheet(name, sheets, adminBook) {
     return new Promise(function (resolve) {
       var form = el('fieldset'); form.appendChild(el('legend', '', 'Sheet to load'));
       var group = 'tsp-sheet-' + (++counter);
@@ -117,13 +117,13 @@
         lab.appendChild(r); lab.appendChild(document.createTextNode(label)); form.appendChild(lab);
       }
       sheets.forEach(function (s, i) { option('s' + i, s, i === 0); });
-      if (!datasetBook) option('all', 'All sheets combined into one table', false, 'tsp-all');
+      if (!adminBook) option('all', 'All sheets combined into one table', false, 'tsp-all');
       var done = false;
       function end(v) { if (done) return; done = true; dialog.removeEventListener('cancel', onCancel); close(); resolve(v); }
       function onCancel(e) { e.preventDefault(); end(null); }
       show(name + ' has ' + sheets.length + ' sheets', [
-        el('p', '', datasetBook
-          ? 'This is an Admin dataset workbook: its abundance table is the Abundance sheet. Only the sheet you choose is loaded.'
+        el('p', '', adminBook
+          ? 'This is an Admin workbook: its abundance table is the Abundance sheet, and its Metadata sheet is imported as the sample table. Only the sheet you choose is loaded.'
           : 'Choose the sheet that holds the abundance table. Only that sheet is loaded.'), form
       ], [
         { label: 'Cancel', onClick: function () { end(null); } },
@@ -149,7 +149,7 @@
     books.reduce(function (chain, b) {
       return chain.then(function (ok) {
         if (!ok || b.sheets.length < 2) return ok;
-        return chooseSheet(b.name, b.sheets, b.datasetBook === true).then(function (sheet) {
+        return chooseSheet(b.name, b.sheets, b.adminBook === true).then(function (sheet) {
           if (sheet === null) return false;
           if (sheet !== '') choices.push({ index: b.index, sheet: sheet });
           return true;

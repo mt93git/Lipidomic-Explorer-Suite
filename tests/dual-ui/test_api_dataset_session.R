@@ -48,13 +48,16 @@ team <- local({
 stopifnot(is.data.frame(team$data), nrow(team$data) > 2L, !is.null(team$applied))
 cat("PASS Team reference path prepares the synthetic dataset\n")
 
-# --- Why the API reads only the Abundance sheet: Team's reader would bind every sheet of a workbook, so it refuses a
-# whole v1 workbook (W4c review round 2, ASTR9: "All sheets combined" read Metadata's columns as samples). ---
+# --- The API and Team read the same matrix: Team's reader bound every sheet of a workbook; it now reads a whole v1
+# workbook from its Abundance sheet alone (W4c review round 2, ASTR9: Metadata's columns were read as samples). ---
 local({
   mock <- shiny::MockShinySession$new(); on.exit(mock$close())
-  all_sheets <- shiny::withReactiveDomain(mock, suppressWarnings(load_one_file(fixture, basename(fixture))))
-  stopifnot(is.null(all_sheets), is_admin_dataset_book(readxl::excel_sheets(fixture)))
-  cat("PASS load_one_file refuses a whole v1 workbook (its abundance table is the Abundance sheet)\n")
+  whole <- shiny::withReactiveDomain(mock, suppressWarnings(load_one_file(fixture, basename(fixture))))
+  abundance <- readxl::read_excel(fixture, sheet = "Abundance", na = c("N/A", "NA", ""))
+  stopifnot(is_admin_workbook(readxl::excel_sheets(fixture)), nrow(whole) == nrow(abundance),
+    identical(names(whole), c("Lipid_Name", names(abundance)[-1])),
+    !"Cer(d18:1/17:0) (IS)" %in% whole$Lipid_Name, !"PooledQC_1" %in% names(whole))
+  cat("PASS load_one_file reads a whole v1 workbook from its Abundance sheet alone (no Internal_Standards rows, no QC columns)\n")
 })
 
 # --- Missing choices: a typed 422 listing exactly what Nexo must ask for. ---

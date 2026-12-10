@@ -9,8 +9,8 @@
 #   * Here: workbooks over 50 MB are refused; sheet names are listed with readxl::excel_sheets
 #     (no cells read). A workbook with one sheet is handed on as the user's own file, unchanged.
 #   * With several sheets the browser shows the names and the user picks one (or, explicitly,
-#     all sheets combined as before; never for an Admin dataset workbook, is_admin_dataset_book in
-#     R/utils_data.R, whose abundance table is its Abundance sheet: load_one_file refuses it whole). Only the chosen sheet is read (readxl::read_excel(sheet=),
+#     all sheets combined as before; never for an Admin workbook, is_admin_workbook in R/utils_data.R,
+#     whose abundance table is its Abundance sheet: load_one_file reads that sheet alone). Only the chosen sheet is read (readxl::read_excel(sheet=),
 #     at most team_sheet_max_rows rows; a longer sheet is refused, never cut). It is handed on as
 #     a .csv, and only if the shared .csv reader gives exactly what the shared Excel reader gives
 #     for that sheet saved alone (checked with identical(); otherwise the sheet is refused).
@@ -182,7 +182,7 @@ team_sheet_picker_server <- function(input, session, out_dir = tempdir()) {
     pending <<- list(batch = batch, paths = f$datapath, names = f$name, sheets = sheets)
     send("team-sheet-list", batch, errors = list(),
          files = lapply(seq_len(nrow(f)), function(i) list(index = i - 1L, name = f$name[i], sheets = as.list(sheets[[i]]),
-                                                           datasetBook = is_admin_dataset_book(sheets[[i]]))))
+                                                           adminBook = is_admin_workbook(sheets[[i]]))))
   }, ignoreInit = TRUE)
 
   # Step 2: the user's choice for every workbook with several sheets: {batch, choices: [{index, sheet}]}.
@@ -229,8 +229,8 @@ team_sheet_picker_server <- function(input, session, out_dir = tempdir()) {
       if (!team_sheet_is_excel(f$name[i])) next
       sheets <- tryCatch(readxl::excel_sheets(f$datapath[i]), error = function(e) character(0))
       n <- length(sheets)
-      # An Admin dataset workbook is refused whole by the shared reader (load_one_file), which says so.
-      if (n > 1L && !is_admin_dataset_book(sheets)) shiny::showNotification(sprintf("%s: all %d sheets of this workbook are combined into one table.", f$name[i], n),
+      # An Admin workbook is never combined: the shared reader (load_one_file) reads its Abundance sheet and says so.
+      if (n > 1L && !is_admin_workbook(sheets)) shiny::showNotification(sprintf("%s: all %d sheets of this workbook are combined into one table.", f$name[i], n),
                                          type = "warning", duration = NULL, session = session)
     }
   }, ignoreInit = TRUE)

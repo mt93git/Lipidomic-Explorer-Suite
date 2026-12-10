@@ -183,7 +183,8 @@ export async function confirmPartnerShipmentReceipt(id: string, receivedOn: stri
   await writeDemoShipments(confirmDemoReceipt(shipments, id, receivedOn, confirmedBy));
 }
 // 0089: a shipment recorded by mistake, not confirmed yet, is archived with a reason; its tubes and aliquots may leave
-// again, and wait for a box in Storage (the places they held when it was recorded are not restored).
+// again. The places they held when it was recorded are not restored: a tube is placed again from its tube page, an
+// aliquot waits for a box in Storage.
 export async function archivePartnerShipment(id: string, reason: string): Promise<void> {
   const problem = archiveProblem(reason);
   if (problem) throw new DataError(problem);

@@ -72,7 +72,8 @@ describe("0089: archive a shipment recorded by mistake", () => {
     expect(after.candidates.map(item => item.visitId)).toContain(visit);
 
     render(await PartnerShipmentsPage({ searchParams: Promise.resolve({ done: "archived" }) }));
-    expect(screen.getByRole("status")).toHaveTextContent("Shipment archived. Its tubes and aliquots wait for a box in Storage and may be recorded in another shipment.");
+    expect(screen.getByRole("status")).toHaveTextContent("Shipment archived. Its tubes can be placed again from their tube page, and its aliquots wait for a box in Storage; each may be recorded in another shipment.");
+    expect(within(screen.getByRole("status")).getByRole("link", { name: "Storage" })).toHaveAttribute("href", expect.stringMatching(/\/storage$/));
   });
 
   it("demo: a confirmed shipment is refused", async () => {

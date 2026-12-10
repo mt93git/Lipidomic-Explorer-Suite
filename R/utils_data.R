@@ -4,12 +4,16 @@
 # Required libraries (assumed loaded in global.R or per project standards, 
 # but calling specific package functions for safety)
 
-# An Admin dataset workbook (dataset format v1, docs/integration/admin-dataset-session.md): its first sheets are these,
-# in this order (frontends/nexo-api/datasets.R api_dataset_sheets). Its abundance table is the Abundance sheet; combining
-# every sheet would read Metadata's columns (the QC pair among them) as samples and Internal_Standards' rows as lipids
-# (campaign "sample sync risks", W4c review round 2, ASTR9).
-admin_dataset_sheets <- c("Abundance", "Metadata", "Internal_Standards", "QC_Injections", "Provenance")
-is_admin_dataset_book <- function(sheet_names) identical(utils::head(as.character(sheet_names), length(admin_dataset_sheets)), admin_dataset_sheets)
+# An Admin workbook starts with its Abundance and Metadata sheets, in this order (any case): the dataset v1 workbook
+# (then Internal_Standards, QC_Injections, Provenance: frontends/nexo-api/datasets.R api_dataset_sheets) and the analysis
+# file Team's library receives (those two alone: frontends/admin/src/lib/release-build.ts ANALYSIS_SHEETS). Its abundance
+# table is the Abundance sheet, as Team's own path reads it (tests/dual-ui/test_api_dataset_session.R); its Metadata is
+# the sample table, imported on its own. Combining every sheet read Metadata's columns (the QC pair among them) as
+# samples and Internal_Standards' rows as lipids (campaign "sample sync risks", W4c review round 2, ASTR9).
+admin_workbook_first_sheets <- c("Abundance", "Metadata")
+is_admin_workbook <- function(sheet_names) {
+  identical(tolower(utils::head(as.character(sheet_names), length(admin_workbook_first_sheets))), tolower(admin_workbook_first_sheets))
+}
 
 #' Load a single Excel file and handle duplicates
 #' @param file_path Path to the excel file
@@ -31,8 +35,13 @@ load_one_file <- function(file_path, file_name) {
         list(sheet_count = length(sheet_names), sheets = sheet_names)
       )
     }
-    if (is_admin_dataset_book(sheet_names)) {
-      stop("this is an Admin dataset workbook: load its Abundance sheet (Team asks which sheet), never all sheets combined.", call. = FALSE)
+    if (is_admin_workbook(sheet_names)) {
+      # Only its Abundance sheet: the matrix, never combined with Metadata or the companion sheets.
+      sheet_names <- sheet_names[1]
+      if (exists("log_ingestion_event")) {
+        log_ingestion_event("2a_ADMIN_WORKBOOK", "INFO", sprintf("'%s' is an Admin workbook: only its Abundance sheet is read", file_name), list(sheet = sheet_names))
+      }
+      showNotification(paste(file_name, "is an Admin workbook: only its Abundance sheet is loaded. Import its Metadata sheet as the sample table."), type = "message")
     }
     sheets <- lapply(sheet_names, function(s) readxl::read_excel(file_path, s, na=c("N/A","NA","")))
     combined <- dplyr::bind_rows(sheets)

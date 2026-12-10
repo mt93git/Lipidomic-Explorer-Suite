@@ -41,7 +41,7 @@ export default async function PartnerShipmentsPage({ searchParams }: { searchPar
     </div>
     {done === "recorded" && <p className="notice success" role="status"><strong>Shipment recorded.</strong> It waits for the partner&apos;s confirmation below.</p>}
     {done === "confirmed" && <p className="notice success" role="status"><strong>Receipt confirmed.</strong></p>}
-    {done === "archived" && <p className="notice success" role="status"><strong>Shipment archived.</strong> Its tubes and aliquots wait for a box in <Link href="/storage">Storage</Link> and may be recorded in another shipment.</p>}
+    {done === "archived" && <p className="notice success" role="status"><strong>Shipment archived.</strong> Its tubes can be placed again from their tube page, and its aliquots wait for a box in <Link href="/storage">Storage</Link>; each may be recorded in another shipment.</p>}
     <section className="panel" aria-labelledby="unconfirmed-title">
       <h2 id="unconfirmed-title">Not confirmed yet</h2>
       {waiting.length === 0 ? <p className="empty-state">Every shipment&apos;s receipt is confirmed.</p>

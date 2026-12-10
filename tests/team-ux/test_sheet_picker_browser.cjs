@@ -153,7 +153,7 @@ const clickButton = (page, label) => page.click(`#team-sheet-dialog button:text-
     await dialogOpen(page);
     const bookLabels = await page.$$eval('#team-sheet-dialog label', ls => ls.map(l => l.textContent));
     ok('admin dataset workbook: its five sheets, no all-sheets option', bookLabels.join('|') === 'Abundance|Metadata|Internal_Standards|QC_Injections|Provenance');
-    ok('admin dataset workbook: the dialog names the Abundance sheet as the abundance table', /Admin dataset workbook: its abundance table is the Abundance sheet/.test(await dialogText(page)));
+    ok('admin dataset workbook: the dialog names the Abundance sheet as the abundance table', /Admin workbook: its abundance table is the Abundance sheet/.test(await dialogText(page)));
     await clickButton(page, 'Load sheet');
     u = await waitUploads(page, 9); await idle(page);
     ok('admin dataset workbook: the Abundance sheet loads, read identical() to the sheet saved alone', u.length === 9 && u[8].length === 1 &&

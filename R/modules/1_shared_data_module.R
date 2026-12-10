@@ -1018,6 +1018,8 @@ shared_data_server <- function(id, external_settings = reactive(NULL), welcome_l
           } else if (ftype == "mediator") {
                allSheets <- tryCatch(readxl::excel_sheets(fp), error = function(e) character(0))
                if(length(allSheets) == 0) return(NULL)
+               # An Admin workbook (R/utils_data.R) is read from its Abundance sheet alone, whatever its sample names.
+               if (is_admin_workbook(allSheets)) return(load_one_file(fp, fname))
                
                sheet_dfs <- lapply(allSheets, function(sht) {
                    df_raw <- tryCatch(readxl::read_xlsx(fp, sheet = sht, col_names = TRUE, .name_repair = "unique"), error = function(e) NULL)
