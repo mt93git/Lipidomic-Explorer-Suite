@@ -17,9 +17,8 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const nexo = nexoReturnPath(returnTo);
   return <>
     <header className="topbar"><Link className="brand" href="/"><LabLogo /><span className="brand-name">Lipidomic Explorer</span><span className="badge">ADMIN</span></Link></header>
-    {/* Step 5 of the prototype plan (2026-12-05): the sign-in art beside the form (a band above it on a phone). */}
-    <main className="auth-page auth-split"><Companion screen="sign-in" />
-      <div className="auth-art"><p className="auth-tagline"><strong>Lipidomic Explorer</strong>Orders, tubes and results of the lipidomics service, in one place.</p></div>
+    {/* The project owner, 2026-12-10: the illustration behind the whole page again, as on the other access pages. */}
+    <main className="auth-page"><Companion screen="sign-in" />
       <section className="auth-card" aria-labelledby="sign-in-title">
       <div className="eyebrow">Libreros Lab · Lipidomics service</div>{mock && <span className="example-label">Example data</span>}
       <h1 id="sign-in-title">Sign in</h1><p className="muted">Sign in to follow your orders or to work in the lab.</p>

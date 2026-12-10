@@ -280,13 +280,8 @@ progress::-webkit-progress-value { background: var(--blue); }
 .auth-forgot { text-align: center; font-size: var(--text-sm); margin: 12px 0 0; }
 .trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .sso-note { text-align: center; font-size: var(--text-xs); color: var(--muted); margin: 10px 0 0; }
-/* Step 5 of the prototype plan (2026-12-05): sign-in as the art beside one clear form (the art a band on a phone),
-   Show password inside the field, and the demo entries as quiet links in a dashed box. Sign-in only (.auth-split). */
-.auth-split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); padding: 0; background: var(--paper); }
-.auth-split .auth-art { display: flex; align-items: flex-start; padding: 40px; background: var(--subtle) var(--auth-art) 0% 100% / cover no-repeat; }
-.auth-tagline { max-width: 420px; margin: 0; padding: 18px 20px; border-radius: 16px; background: rgb(255 255 255 / 86%); color: #15202b; font-size: 16px; }
-.auth-tagline strong { display: block; margin-bottom: 6px; font-family: var(--font-title), "Cormorant Garamond", Georgia, serif; font-size: 28px; font-weight: 600; line-height: 1.1; }
-.auth-split .auth-card { align-self: center; max-width: 460px; margin: 0 auto; padding: 40px; border: 0; background: transparent; box-shadow: none; }
+/* Step 5 of the prototype plan (2026-12-05): Show password inside the field, and the demo entries as quiet links in a
+   dashed box. The art beside the form went back behind the whole page (the project owner, 2026-12-10). */
 .password-field { position: relative; }
 .password-field input { padding-right: 76px; }
 .password-toggle { position: absolute; top: 0; right: 0; bottom: 0; min-width: 64px; border: 0; background: transparent; color: var(--blue); font-weight: 700; font-size: var(--text-sm); }
@@ -365,10 +360,6 @@ progress::-webkit-progress-value { background: var(--blue); }
   .panel { padding: 20px; }
   .auth-page { padding: 30px 16px; }
   .auth-card { padding: 24px; }
-  .auth-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: 180px auto; padding: 0; }
-  .auth-split .auth-art { padding: 16px; background-position: center bottom; }
-  .auth-tagline { display: none; }
-  .auth-split .auth-card { padding: 22px 18px 30px; }
   .placeholder { padding: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
