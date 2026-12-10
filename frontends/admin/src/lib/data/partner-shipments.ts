@@ -5,7 +5,7 @@ import { getEnvironment } from "../environment";
 import { labToday } from "../lab-time";
 import { demoPeopleSeed } from "../people";
 import {
-  confirmDemoReceipt, createDemoShipment, receiptProblem, shipmentProblem,
+  archiveDemoShipment, archiveProblem, confirmDemoReceipt, createDemoShipment, receiptProblem, shipmentProblem,
   type PartnerShipment, type ShipmentCandidate, type ShipmentInput,
 } from "../partner-shipments";
 import { DataError } from "../samples";
@@ -16,8 +16,9 @@ import { adminDb, demoStudyState, LAB_STAFF_ROLES, readPaged } from "./study-int
 
 // Shipments to the partner centre (0082, risk 16), for /partner-shipments (lab staff). Live mode reads
 // admin.partner_shipment and admin.partner_shipment_item (RLS: lab staff only) with the tubes' patients and the
-// aliquots' codes, and writes only through admin.create_partner_shipment and admin.confirm_partner_shipment_receipt (the
-// roles that receive tubes; the database checks the role, the dates, the contents and the record-number rule again).
+// aliquots' codes, and writes only through admin.create_partner_shipment, admin.confirm_partner_shipment_receipt and
+// admin.archive_partner_shipment (0089) (the roles that receive tubes; the database checks the role, the dates, the
+// contents and the record-number rule again).
 // Demo mode keeps this browser's shipments in the demo store.
 const live = () => !getEnvironment().mock;
 type Clients = readonly { id: string; name: string }[];
@@ -180,4 +181,16 @@ export async function confirmPartnerShipmentReceipt(id: string, receivedOn: stri
   const problem = receiptProblem(receivedOn, confirmedBy, shipments.find(item => item.id === id)?.sentOn ?? null, labToday());
   if (problem) throw new DataError(problem);
   await writeDemoShipments(confirmDemoReceipt(shipments, id, receivedOn, confirmedBy));
+}
+// 0089: a shipment recorded by mistake, not confirmed yet, is archived with a reason; its tubes and aliquots may leave
+// again, and wait for a box in Storage (the places they held when it was recorded are not restored).
+export async function archivePartnerShipment(id: string, reason: string): Promise<void> {
+  const problem = archiveProblem(reason);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const { error } = await (await adminDb()).rpc("archive_partner_shipment", { p_shipment_id: id, p_reason: reason });
+    if (error) throw writeRefusal(error);
+    return;
+  }
+  await writeDemoShipments(archiveDemoShipment(await demoShipments(), id));
 }

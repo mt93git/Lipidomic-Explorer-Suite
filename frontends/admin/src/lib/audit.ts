@@ -1,6 +1,7 @@
 // The audit log's reading of admin.audit_event (db/admin/migrations/0001, 0003): a one-line human summary and the
 // changed fields of each event. Pure: no React, no server imports; both sides of the data seam (data/audit.ts) use it.
 import { accessReference } from "./access-requests";
+import { looksLikeEmailAddress } from "./atlas-exclusion";
 import { formatLabInstant, LAB_TIME_ZONE } from "./lab-time";
 import { stages } from "./models";
 import { isNotificationKind, kindInfo } from "./notifications";
@@ -98,7 +99,11 @@ function specific(event: AuditEvent, ctx: AuditContext): string | null {
       const kind = text(row.kind);
       return `Email "${kind && isNotificationKind(kind) ? kindInfo[kind].label : kind ?? "notification"}" turned ${row.enabled ? "on" : "off"}`;
     }
-    case "activation_email": return `Activation email sent to ${text(row.name) ?? personName(row.user_id, ctx) ?? "a person"}`;
+    case "activation_email": {
+      // 0089: a row written before it may name the person by their account's email: not shown (People names them).
+      const name = text(row.name);
+      return `Activation email sent to ${(name && !looksLikeEmailAddress(name) ? name : null) ?? personName(row.user_id, ctx) ?? "a person"}`;
+    }
     case "audit_export": {
       const rows = typeof row.rows === "number" ? `${plural(row.rows, "row")}${row.truncated ? " (more existed)" : ""}` : "rows";
       const filter = [text(row.entity) ? `entity ${entityLabel(row.entity as string).toLowerCase()}` : null, text(row.order)].filter(Boolean);
@@ -155,6 +160,11 @@ const fieldLabels: Record<string, string> = {
 // fields); the after row lists the names of those that changed. Shown as one line, and only when some did.
 const REDACTED = "redacted_fields_changed";
 const noPrivateChange = (key: string, value: unknown) => key === REDACTED && Array.isArray(value) && value.length === 0;
+// 0089: no address in the audit log, which every lab staff member reads (only Owners and Admins read invitations).
+// Rows written before 0089 kept an invitation's email and an activation email's name when it was the account's email;
+// neither is shown (nor exported: the CSV is these rows).
+const hiddenAddress = (event: AuditEvent, key: string, value: unknown) =>
+  (event.entity === "invitation" && key === "email") || (event.entity === "activation_email" && key === "name" && typeof value === "string" && looksLikeEmailAddress(value));
 // The client's Nexo switches (0021, 0024) read on/off, not true/false.
 const switches = new Set(["nexo_access", "members_prepare"]);
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
@@ -187,11 +197,12 @@ export function auditChanges(event: AuditEvent, ctx: AuditContext): AuditChange[
   const field = (key: string) => fieldLabels[key] ?? humanize(key);
   if (event.action === "INSERT") {
     return Object.entries(after)
-      .filter(([key, value]) => !skippedOnInsert.has(key) && value !== null && value !== undefined && !noPrivateChange(key, value))
+      .filter(([key, value]) => !skippedOnInsert.has(key) && value !== null && value !== undefined && !noPrivateChange(key, value) && !hiddenAddress(event, key, value))
       .map(([key, value]) => ({ field: field(key), before: null, after: shown(key, value, ctx) }));
   }
   const before = event.before ?? {};
-  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(key => key !== REDACTED);
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter(key => key !== REDACTED && !hiddenAddress(event, key, before[key]) && !hiddenAddress(event, key, after[key]));
   const changes: AuditChange[] = keys.filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
     .map(key => ({ field: field(key), before: shown(key, before[key], ctx), after: shown(key, after[key], ctx) }));
   if (Object.hasOwn(after, REDACTED) && !noPrivateChange(REDACTED, after[REDACTED])) changes.push({ field: field(REDACTED), before: null, after: shown(REDACTED, after[REDACTED], ctx) });

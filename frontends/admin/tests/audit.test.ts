@@ -94,6 +94,21 @@ describe("auditSummary: one human line per event", () => {
     expect(auditEntities).toContainEqual({ value: "activation_email", label: "Activation email" });
   });
 
+  it("shows no address of a row written before 0089: an invitation's email, an activation email's name that is an address", () => {
+    const invited = { id: "i1", email: "someone@example.test", lab_role: "operator", client_id: null, client_role: null, revoked_at: null };
+    const insert = auditChanges(event({ entity: "invitation", entityId: "i1", after: invited }), ctx);
+    expect(insert.map(change => change.field)).toContain("Lab role");
+    expect(JSON.stringify(insert)).not.toContain("example.test");
+    const revoke = auditChanges(event({ entity: "invitation", entityId: "i1", action: "UPDATE", before: invited, after: { ...invited, revoked_at: "2026-11-08T15:00:00Z" } }), ctx);
+    expect(revoke).toHaveLength(1);
+    expect(JSON.stringify(revoke)).not.toContain("example.test");
+    const sent = event({ entity: "activation_email", entityId: PAULA, after: { user_id: PAULA, name: "paula@example.test" } });
+    expect(auditSummary(sent, ctx)).toBe("Activation email sent to Paula (simulated)");
+    expect(JSON.stringify(auditChanges(sent, ctx))).not.toContain("example.test");
+    // A name that is not an address is shown as before (0089 writes no address; a member may be named otherwise).
+    expect(auditChanges(event({ entity: "activation_email", entityId: PAULA, after: { user_id: PAULA, name: "Kai Sample" } }), ctx).map(change => change.after)).toContain("Kai Sample");
+  });
+
   it("names an audit log export (0042) by its row count and filter; listed in the entity menu", () => {
     expect(auditSummary(event({ entity: "audit_export", entityId: null, after: { entity: "order", order: "ORD080", rows: 12, truncated: false } }), ctx)).toBe("Audit log exported: 12 rows, entity order, ORD080");
     expect(auditSummary(event({ entity: "audit_export", entityId: null, after: { entity: "box_position", order: null, rows: 1, truncated: false } }), ctx)).toBe("Audit log exported: 1 row, entity box position");

@@ -2,15 +2,15 @@
 
 import { revalidatePath } from "next/cache";
 import { redirectAfterAction } from "@/lib/action-redirect";
-import { confirmPartnerShipmentReceipt, createPartnerShipment } from "@/lib/data/partner-shipments";
+import { archivePartnerShipment, confirmPartnerShipmentReceipt, createPartnerShipment } from "@/lib/data/partner-shipments";
 import { aliquotCodes, type ShipmentInput } from "@/lib/partner-shipments";
 import { DataError } from "@/lib/samples";
 import { getAppSession } from "@/lib/session";
 
 // Shipments to the partner centre (0082, risk 16): record one (what left, when, how, who packed it) and confirm its
-// receipt. Lab staff only; the data seam and the database check the role, the dates, the contents and the record-number
-// rule again. A refusal comes back with the typed values and the tubes ticked (0083, ASTR7); on success the page reopens
-// with a confirmation.
+// receipt, or archive one recorded by mistake (0089). Lab staff only; the data seam and the database check the role,
+// the dates, the contents and the record-number rule again. A refusal comes back with the typed values and the tubes
+// ticked (0083, ASTR7); on success the page reopens with a confirmation.
 export type PartnerShipmentState = { error?: string; values?: Record<string, string>; visitIds?: string[] };
 const ID = /^[A-Za-z0-9-]{1,64}$/;
 const text = (form: FormData, name: string) => String(form.get(name) ?? "").slice(0, 2000);
@@ -57,4 +57,19 @@ export async function confirmPartnerReceiptAction(_previous: PartnerShipmentStat
   }
   revalidatePath("/partner-shipments");
   return redirectAfterAction("/partner-shipments?done=confirmed");
+}
+
+export async function archivePartnerShipmentAction(_previous: PartnerShipmentState, form: FormData): Promise<PartnerShipmentState> {
+  await staff();
+  const id = text(form, "shipment");
+  const values = { reason: text(form, "reason") };
+  if (!ID.test(id)) return { error: "That shipment is not valid. Reload the page.", values };
+  try {
+    await archivePartnerShipment(id, values.reason);
+  } catch (error) {
+    if (error instanceof DataError) return { error: error.message, values };
+    throw error;
+  }
+  revalidatePath("/partner-shipments");
+  return redirectAfterAction("/partner-shipments?done=archived");
 }

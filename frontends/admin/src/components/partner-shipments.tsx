@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { confirmPartnerReceiptAction, createPartnerShipmentAction, type PartnerShipmentState } from "@/app/(workspace)/partner-shipments/actions";
+import { archivePartnerShipmentAction, confirmPartnerReceiptAction, createPartnerShipmentAction, type PartnerShipmentState } from "@/app/(workspace)/partner-shipments/actions";
 import type { Requester } from "@/lib/atlas-request";
 import { shownRecipient, type ShipmentCandidate } from "@/lib/partner-shipments";
 
@@ -70,4 +70,22 @@ export function ConfirmReceiptForm({ shipment, label, today }: { shipment: strin
     <div><button className="button secondary" disabled={saving}>{saving ? "Saving…" : "Confirm receipt"}</button></div>
     {state.error && <p className="field-error" role="alert">{state.error}</p>}
   </form>;
+}
+
+// 0089: a shipment recorded by mistake, not confirmed yet, is archived with a reason. Folded away so the receipt stays
+// the usual action; opened again after a refusal, with the reason typed.
+export function ArchiveShipmentForm({ shipment, label }: { shipment: string; label: string }) {
+  const [state, action, saving] = useActionState<PartnerShipmentState, FormData>(archivePartnerShipmentAction, {});
+  const v = state.values ?? {};
+  return <details open={!!state.error}>
+    <summary>Recorded by mistake?</summary>
+    <form action={action} aria-label={`Archive ${label}`} style={{ display: "grid", gap: 6 }}>
+      <input type="hidden" name="shipment" value={shipment} />
+      <label className="field-label" htmlFor={`archive-reason-${shipment}`}>Why it is archived</label>
+      <input id={`archive-reason-${shipment}`} name="reason" maxLength={200} required defaultValue={v.reason ?? ""} aria-describedby={`archive-hint-${shipment}`} />
+      <small id={`archive-hint-${shipment}`}>Its tubes and aliquots go back to waiting for a box in Storage and may be recorded in another shipment. Never a record number.</small>
+      <div><button className="button secondary" disabled={saving}>{saving ? "Archiving…" : "Archive shipment"}</button></div>
+      {state.error && <p className="field-error" role="alert">{state.error}</p>}
+    </form>
+  </details>;
 }
