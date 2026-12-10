@@ -1,5 +1,5 @@
 {
- "about": "0091: admin.looks_like_email_address and its browser copy (frontends/admin/src/lib/atlas-exclusion.ts) answer these the same; the expected values were measured on PostgreSQL's pg_c_utf8. Synthetic text only.",
+ "about": "0091 and 0092: admin.looks_like_email_address and its browser copy (frontends/admin/src/lib/atlas-exclusion.ts) answer these the same; the expected values were measured on PostgreSQL's pg_c_utf8. \"LC@run/QC.csv\" is an address since 0076's rule (a pre-existing case kept as it is). Synthetic text only.",
  "cases": [
   {
    "text": "staff@lab.2.example",
@@ -124,6 +124,34 @@
   {
    "text": "x@lab.\u00bd.example",
    "address": false
+  },
+  {
+   "text": "LC@run/QC.2.csv",
+   "address": false
+  },
+  {
+   "text": "LC@run/QC.csv",
+   "address": true
+  },
+  {
+   "text": "a@b-c.2.example",
+   "address": true
+  },
+  {
+   "text": "a@lab.2.-x",
+   "address": false
+  },
+  {
+   "text": "x@lab..example",
+   "address": false
+  },
+  {
+   "text": "x@l.2",
+   "address": false
+  },
+  {
+   "text": "x@lab.2.3.example",
+   "address": true
   }
  ]
 }
