@@ -3,6 +3,7 @@
 // wording of the 0015 database functions they stand in for; who may do what comes from roles.ts.
 import { createHash } from "node:crypto";
 import type { AccountFacts, Activation } from "./activation";
+import { looksLikeEmailAddress } from "./atlas-exclusion";
 import { demoClients } from "./demo";
 import { LAB_TIME_ZONE } from "./lab-time";
 import { demoLabStaff } from "./release-demo";
@@ -174,10 +175,16 @@ export function previewDemoInvitation(state: PeopleState, token: string, now: Da
 // trimmed, 1 to 120 characters): it names them in orders and Nexo instead of their email.
 export const DISPLAY_NAME_MAX = 120;
 export const cleanDisplayName = (name: string) => name.replace(/\s+/g, " ").trim();
+// 0094: a name that is an address (admin.looks_like_email_address, or any "@" after NFKC) is refused like a blank one.
+export const nameIsAddress = (name: string) => looksLikeEmailAddress(name) || name.normalize("NFKC").includes("@");
 export function displayNameProblem(name: string): string | null {
   const clean = cleanDisplayName(name);
-  return !clean ? "Write your name." : clean.length > DISPLAY_NAME_MAX ? `Your name is ${DISPLAY_NAME_MAX} characters at most.` : null;
+  if (!clean) return "Write your name.";
+  if (clean.length > DISPLAY_NAME_MAX) return `Your name is ${DISPLAY_NAME_MAX} characters at most.`;
+  return nameIsAddress(clean) ? "Write your name, not an email address." : null;
 }
+// 0094: the name the database gives a client member who has none ("Member <word> <word>", a number once all are taken).
+export const isRandomMemberName = (name: string) => /^Member [A-Z][a-z]+ [A-Z][a-z]+(?: [0-9]+)?$/.test(name);
 
 // accept_invitation for a person who has just set a password (the demo creates no account and keeps no password).
 // nameFor: the full name of the access request an invitation came from (0023: the member is named after it, else the

@@ -12,7 +12,7 @@ import {
 } from "./notifications";
 import { formatLabInstant } from "./lab-time";
 import { activatePath } from "./password-reset";
-import { INVITATION_DAYS, invitePath, type PersonKind } from "./people";
+import { INVITATION_DAYS, invitePath, isRandomMemberName, type PersonKind } from "./people";
 import { DataError } from "./samples";
 
 // ---------------------------------------------------------------- who, which state, how often
@@ -79,7 +79,9 @@ export function activationMessage(input: ActivationMail, origin: string, basePat
     : [intro,
       ["Choose your password at this link. It works once, for one hour:"], [link],
       ["If the link has expired, ask the lab to send a new one, or use Forgot password on the sign-in page."]];
-  return renderMessage(activationSubject(input.hasPassword), [...body, [IGNORE], [SENDER_NAME]], `Hello ${input.name},`);
+  // A random name (0094) is how the lab tells the member apart, not a name to greet them by.
+  const greeting = isRandomMemberName(input.name) ? "Hello," : `Hello ${input.name},`;
+  return renderMessage(activationSubject(input.hasPassword), [...body, [IGNORE], [SENDER_NAME]], greeting);
 }
 
 // ---------------------------------------------------------------- sending, logging, auditing

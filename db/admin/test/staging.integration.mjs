@@ -1254,9 +1254,9 @@ try {
   const cnAcceptedPlain = typeof cnInvited.body === 'string' ? await serviceRpc('accept_invitation', { p_token: cnInvited.body, p_user_id: cnPlain.id }) : cnInvited;
   const cnRead = await pgCall(await api(operatorToken, `client_member?select=user_id,display_name&client_id=eq.${clientA}&user_id=in.(${cnNamed.id},${cnPlain.id})`));
   const cnName = (user) => cnRead.body?.find?.(r => r.user_id === user.id)?.display_name;
-  check('0023: accepting an invitation names the member (the access request\'s full name, else the invited email); the Operator reads both names',
+  check('0023 and 0094: accepting an invitation names the member (the access request\'s full name, else a random name, never the invited email); the Operator reads both names',
     cnSent.ok && cnApproved.ok && cnAccepted.ok && cnInvited.ok && cnAcceptedPlain.ok && cnRead.ok
-      && cnName(cnNamed) === `${run} Named Person` && cnName(cnPlain) === cnPlain.email,
+      && cnName(cnNamed) === `${run} Named Person` && /^Member [A-Z][a-z]+ [A-Z][a-z]+$/.test(cnName(cnPlain) ?? ''),
     [cnSent, cnApproved, cnAccepted, cnInvited, cnAcceptedPlain, cnRead].map(show).join(' | '));
 
   const cnByOperator = await rpc(operatorToken, 'set_client_contact', { p_body: `${run} operator text` });

@@ -162,9 +162,12 @@ const REDACTED = "redacted_fields_changed";
 const noPrivateChange = (key: string, value: unknown) => key === REDACTED && Array.isArray(value) && value.length === 0;
 // 0089: no address in the audit log, which every lab staff member reads (only Owners and Admins read invitations).
 // Rows written before 0089 kept an invitation's email and an activation email's name when it was the account's email;
-// neither is shown (nor exported: the CSV is these rows).
+// neither is shown (nor exported: the CSV is these rows). 0094: nor a client member's name that was their email (0023
+// named members so until 0094 renamed them), on either side of a change.
+const isAddress = (value: unknown) => typeof value === "string" && (looksLikeEmailAddress(value) || value.normalize("NFKC").includes("@"));
 const hiddenAddress = (event: AuditEvent, key: string, value: unknown) =>
-  (event.entity === "invitation" && key === "email") || (event.entity === "activation_email" && key === "name" && typeof value === "string" && looksLikeEmailAddress(value));
+  (event.entity === "invitation" && key === "email") || (event.entity === "activation_email" && key === "name" && typeof value === "string" && looksLikeEmailAddress(value))
+  || (event.entity === "client_member" && key === "display_name" && isAddress(value));
 // The client's Nexo switches (0021, 0024) read on/off, not true/false.
 const switches = new Set(["nexo_access", "members_prepare"]);
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;

@@ -129,4 +129,7 @@ describe("F10: the invited person's name", () => {
     expect(displayNameProblem("x".repeat(121))).toBe("Your name is 120 characters at most.");
     expect(displayNameProblem("  Robin   Example ")).toBeNull();
   });
+  it("is not an email address (0094), full-width @ and single-label domains included", () => {
+    for (const address of ["kai@cedar.example.test", " kai＠localhost ", "kai@localhost"]) expect(displayNameProblem(address), address).toBe("Write your name, not an email address.");
+  });
 });

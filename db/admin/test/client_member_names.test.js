@@ -47,14 +47,15 @@ describe('0023: a client member is named when the invitation is accepted', () =>
     expect(await nameOf(C.B, robin)).toBe('Robin Example');
   });
 
-  test('from a plain invitation: the invited email; accept_my_invitation names the member too', async () => {
+  // 0094 replaced the invited email with a random name (client_member_random_name.test.js).
+  test('from a plain invitation: a random name, never the invited email; accept_my_invitation names the member too', async () => {
     db = await freshDb();
     const kai = await newUser(801, 'kai@cedar.example.test');
     await as(db, U.admin);
     const token = await invite('kai@cedar.example.test', C.B, 'viewer');
     await as(db, kai);
     await db.query('SELECT admin.accept_my_invitation($1)', [token]);
-    expect(await nameOf(C.B, kai)).toBe('kai@cedar.example.test');
+    expect(await nameOf(C.B, kai)).toMatch(/^Member [A-Z][a-z]+ [A-Z][a-z]+$/);
   });
 
   test('a member who comes back on a plain invitation keeps the name they had; a lab invitation names no client member', async () => {

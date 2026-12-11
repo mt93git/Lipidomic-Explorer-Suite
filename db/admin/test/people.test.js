@@ -163,9 +163,9 @@ describe('0015: preview and accept', () => {
     const used = await invitationOf(clientToken);
     expect(used).toMatchObject({ accepted_by: viewer, accepted_at: expect.any(Date) });
     expect((await db.query("SELECT action FROM admin.audit_event WHERE entity = 'invitation' AND entity_id = $1 ORDER BY id", [used.id])).rows.map(r => r.action)).toEqual(['INSERT', 'UPDATE']);
-    // The membership is inserted, then named from the invitation (0023): two audited writes.
+    // The membership is inserted, then named (0023; a random name, never the invited email, since 0094): two audited writes.
     expect((await db.query("SELECT action, after->>'display_name' AS name FROM admin.audit_event WHERE entity = 'client_member' AND after->>'user_id' = $1 ORDER BY id", [viewer])).rows)
-      .toEqual([{ action: 'INSERT', name: null }, { action: 'UPDATE', name: 'new.viewer@example.test' }]);
+      .toEqual([{ action: 'INSERT', name: null }, { action: 'UPDATE', name: expect.stringMatching(/^Member [A-Z][a-z]+ [A-Z][a-z]+$/) }]);
 
     await asRole('service_role');
     await expect(accept(clientToken, viewer)).rejects.toThrow(/already used/);
