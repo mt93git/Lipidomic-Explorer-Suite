@@ -422,7 +422,10 @@ UPDATE admin.sample SET archived_at = now(), archived_reason = 'Synthetic duplic
 SQL
 session c "BEGIN; INSERT INTO admin.patient(client_id, code) VALUES ('$CL', 'P-86'); SELECT public.wait_gate('c15'); ROLLBACK;"
 seen c Timeout
-session a "$AS_OP SELECT admin.assign_order_visits('$(uid 2000)');"
+# The link's answer counts only the samples it locked: H linked, the restored L in no list.
+session a "$AS_OP DO \$\$ DECLARE r jsonb := admin.assign_order_visits('$(uid 2000)'); BEGIN
+  IF r->>'linked' <> '1' OR r->'without_patient' <> '[]'::jsonb OR r->'without_day' <> '[]'::jsonb OR r ? 'refused' THEN
+    RAISE EXCEPTION 'unexpected answer: %', r; END IF; END \$\$;"
 seen a Lock
 sql -c "UPDATE admin.sample SET archived_at = NULL, archived_reason = NULL WHERE id = '$(uid 2001)'" >/dev/null
 both="{$(uid 2002),$(uid 2004)}"
