@@ -266,7 +266,7 @@ describe('F10: accept_invitation names the new member', () => {
     expect((await db.query('SELECT display_name FROM admin.lab_staff WHERE user_id = $1', [staff])).rows[0].display_name).toBe('Alex Example');
   });
 
-  test('the two-argument call still works (the email names the member); a bad name is refused and nothing is accepted', async () => {
+  test('the two-argument call still works (a random name, never the email, names the member: 0094); a bad name is refused and nothing is accepted', async () => {
     const member = await invite('viewer', null, 'plain@example.test');
     await asService();
     for (const bad of ['   ', 'n'.repeat(121)]) {
@@ -277,7 +277,7 @@ describe('F10: accept_invitation names the new member', () => {
     await asService();
     await rpc('accept_invitation', TOKEN, member);
     await as(db, null);
-    expect((await db.query('SELECT display_name FROM admin.client_member WHERE user_id = $1', [member])).rows[0].display_name).toBe('plain@example.test');
+    expect((await db.query('SELECT display_name FROM admin.client_member WHERE user_id = $1', [member])).rows[0].display_name).toMatch(/^Member [A-Z][a-z]+ [A-Z][a-z]+$/);
   });
 
   test('only the service role accepts for someone else', async () => {

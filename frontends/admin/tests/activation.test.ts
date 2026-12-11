@@ -138,6 +138,12 @@ describe("the wording", () => {
     expect(message.text.indexOf("/sign-in")).toBeLessThan(message.text.indexOf("/activate"));
   });
 
+  it("a random member name (0094) is not used to greet the person", () => {
+    const base = { email: "kai@cedar.example.test", target: "Viewer at Example Cedar", labStaff: false, hasPassword: false, sender: "Robin Admin", tokenHash: HASH };
+    for (const name of ["Member Azure Heron", "Member Teal Wren 812"]) expect(activationMessage({ ...base, name }, "https://x.example.test", "/admin").text.startsWith("Hello,\n\nRobin Admin set up")).toBe(true);
+    expect(activationMessage({ ...base, name: "Member Of Staff Kai" }, "https://x.example.test", "/admin").text.startsWith("Hello Member Of Staff Kai,")).toBe(true);
+  });
+
   it("names are escaped in the HTML", () => {
     const message = activationMessage({ name: "<b>Kai</b>", email: "kai@cedar.example.test", target: "Viewer at A & B", labStaff: false, hasPassword: false, sender: "Robin", tokenHash: HASH }, "https://x.example.test", "/admin");
     expect(message.html).toContain("Hello &lt;b&gt;Kai&lt;/b&gt;,");

@@ -107,6 +107,13 @@ describe("auditSummary: one human line per event", () => {
     expect(JSON.stringify(auditChanges(sent, ctx))).not.toContain("example.test");
     // A name that is not an address is shown as before (0089 writes no address; a member may be named otherwise).
     expect(auditChanges(event({ entity: "activation_email", entityId: PAULA, after: { user_id: PAULA, name: "Kai Sample" } }), ctx).map(change => change.after)).toContain("Kai Sample");
+    // 0094: a client member's name that was their email (0023), on either side of a change, in the log and the CSV.
+    const member = { user_id: PAULA, client_id: "c1", role: "viewer" };
+    const renamed = auditChanges(event({ entity: "client_member", entityId: "m1", action: "UPDATE", before: { ...member, display_name: "paula＠localhost" }, after: { ...member, display_name: "Member Azure Heron" } }), ctx);
+    expect(JSON.stringify(renamed)).not.toContain("localhost");
+    const named = auditChanges(event({ entity: "client_member", entityId: "m1", action: "UPDATE", before: { ...member, display_name: null }, after: { ...member, display_name: "paula@example.test" } }), ctx);
+    expect(JSON.stringify(named)).not.toContain("example.test");
+    expect(auditChanges(event({ entity: "client_member", entityId: "m1", action: "UPDATE", before: { ...member, display_name: "Member Azure Heron" }, after: { ...member, display_name: "Paula Example" } }), ctx).map(change => change.after)).toContain("Paula Example");
   });
 
   it("names an audit log export (0042) by its row count and filter; listed in the entity menu", () => {
