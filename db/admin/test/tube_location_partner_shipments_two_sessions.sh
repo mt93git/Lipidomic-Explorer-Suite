@@ -405,5 +405,63 @@ verdict "0092: a foreign key's lock on an aliquot (a batch's injection) does not
   "SELECT EXISTS (SELECT FROM admin.partner_shipment_item WHERE aliquot_id = '$(uid 1962)' AND archived_at IS NULL)" \
   a b
 
+# 0093 (review of 0091, round 2, H1): the order's link works only on the samples it locked. Order $(uid 2000) has an
+# archived sample L $(uid 2001) and a live one H $(uid 2003) of a new patient P-86 (L before H in id order), each with
+# an aliquot. A third session holds an uncommitted P-86 (the patients' unique index), so the link, having locked H,
+# waits while it resolves the patient. L is restored meanwhile, and a shipment of both aliquots takes L (FOR SHARE) and
+# waits for H. Then the third session rolls back. Before 0093 the link read L again, linked it and waited for the
+# shipment: a wait cycle, and PostgreSQL aborted one of them (40P01). Now L is left for the next link: both end.
+sql >/dev/null <<SQL
+INSERT INTO admin.study(id, client_id, title) VALUES ('$(uid 1990)', '$CL', 'Synthetic follow-up');
+INSERT INTO admin."order"(id, client_id, study_id, title) VALUES ('$(uid 2000)', '$CL', '$(uid 1990)', 'Synthetic order');
+INSERT INTO admin.sample(id, client_id, order_id, full_name, patient_term, time_point_term) VALUES
+  ('$(uid 2001)', '$CL', '$(uid 2000)', 'Synthetic sample L', 'P-86', 'D1'),
+  ('$(uid 2003)', '$CL', '$(uid 2000)', 'Synthetic sample H', 'P-86', 'D1');
+INSERT INTO admin.aliquot(id, client_id, sample_id) VALUES ('$(uid 2002)', '$CL', '$(uid 2001)'), ('$(uid 2004)', '$CL', '$(uid 2003)');
+UPDATE admin.sample SET archived_at = now(), archived_reason = 'Synthetic duplicate' WHERE id = '$(uid 2001)';
+SQL
+session c "BEGIN; INSERT INTO admin.patient(client_id, code) VALUES ('$CL', 'P-86'); SELECT public.wait_gate('c15'); ROLLBACK;"
+seen c Timeout
+# The link's answer counts only the samples it locked: H linked, the restored L in no list.
+session a "$AS_OP DO \$\$ DECLARE r jsonb := admin.assign_order_visits('$(uid 2000)'); BEGIN
+  IF r->>'linked' <> '1' OR r->'without_patient' <> '[]'::jsonb OR r->'without_day' <> '[]'::jsonb OR r ? 'refused' THEN
+    RAISE EXCEPTION 'unexpected answer: %', r; END IF; END \$\$;"
+seen a Lock
+sql -c "UPDATE admin.sample SET archived_at = NULL, archived_reason = NULL WHERE id = '$(uid 2001)'" >/dev/null
+both="{$(uid 2002),$(uid 2004)}"
+session b "$AS_OP $(ship 'Synthetic Centre North' '{}' "$both")"
+seen b Lock; open c15
+verdict "0093: a sample restored while the order's link resolves its patients waits for the next link: no wait cycle with a shipment" \
+  "SELECT (SELECT visit_id IS NULL FROM admin.sample WHERE id = '$(uid 2001)')
+      AND (SELECT p.code = 'P-86' AND v.day = 1 FROM admin.sample x JOIN admin.visit v ON v.id = x.visit_id
+            JOIN admin.patient p ON p.id = v.patient_id WHERE x.id = '$(uid 2003)')
+      AND (SELECT count(*) = 2 FROM admin.partner_shipment_item WHERE aliquot_id IN ('$(uid 2002)', '$(uid 2004)') AND archived_at IS NULL)" \
+  a b c
+
+# 0093 (review of 0091, round 2, #12): the real calls, the aliquots in the opposite id order to their samples. The
+# shipment of both aliquots holds the samples (FOR SHARE); the order's link waits for them, then finds that the
+# aliquots left before P-87's tube of day 1 was received: both samples are refused and stay where they were, and the
+# refusals are kept for the lab.
+sql >/dev/null <<SQL
+INSERT INTO admin.patient(id, client_id, code) VALUES ('$(uid 2010)', '$CL', 'P-87');
+INSERT INTO admin.visit(id, client_id, patient_id, day, received_on) VALUES ('$(uid 2011)', '$CL', '$(uid 2010)', 1, '2026-03-03');
+INSERT INTO admin."order"(id, client_id, study_id, title) VALUES ('$(uid 2012)', '$CL', '$(uid 1990)', 'Synthetic order');
+INSERT INTO admin.sample(id, client_id, order_id, full_name, patient_term, time_point_term) VALUES
+  ('$(uid 2013)', '$CL', '$(uid 2012)', 'Synthetic sample 2013', 'P-87', 'D1'),
+  ('$(uid 2014)', '$CL', '$(uid 2012)', 'Synthetic sample 2014', 'P-87', 'D1');
+INSERT INTO admin.aliquot(id, client_id, sample_id) VALUES ('$(uid 2016)', '$CL', '$(uid 2013)'), ('$(uid 2015)', '$CL', '$(uid 2014)');
+SQL
+both="{$(uid 2015),$(uid 2016)}"
+session a "$AS_OP BEGIN; $(ship 'Synthetic Centre North' '{}' "$both") SELECT public.wait_gate('a16'); COMMIT;"
+seen a Timeout
+session b "$AS_OP SELECT admin.assign_order_visits('$(uid 2012)');"
+seen b Lock; open a16
+verdict "0093: a shipment and the order's link (the real calls, aliquots in the opposite id order): the link waits, refuses both samples and keeps the refusals" \
+  "SELECT (SELECT count(*) = 2 FROM admin.sample WHERE id IN ('$(uid 2013)', '$(uid 2014)') AND visit_id IS NULL)
+      AND (SELECT count(*) = 2 FROM admin.sample_link_refusal WHERE sample_id IN ('$(uid 2013)', '$(uid 2014)') AND cleared_at IS NULL
+             AND reason LIKE 'An aliquot of this sample left for the partner centre before this tube was received%' AND refused_by = '$OP')
+      AND (SELECT count(*) = 2 FROM admin.partner_shipment_item WHERE aliquot_id IN ('$(uid 2015)', '$(uid 2016)') AND archived_at IS NULL)" \
+  a b
+
 echo "$((scenarios - failures)) of $scenarios two-session scenarios passed on $(postgres --version)"
 [ $failures = 0 ]
