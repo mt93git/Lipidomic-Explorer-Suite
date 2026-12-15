@@ -418,7 +418,7 @@ describe("POST /api/cron/notification-outbox", () => {
 
 describe("the outbox timer (frontends/deploy/notification-outbox)", () => {
   const deploy = join(__dirname, "..", "..", "deploy");
-  const read = (...parts: string[]) => readFileSync(join(deploy, ...parts), "utf8");
+  const read = (...parts: string[]) => readFileSync(join(deploy, ...parts), "utf8").replace(/\r\n/g, "\n");
   const CRON = "synthetic-cron-value";
   const ID = "00000000-0000-4000-8000-000000000042";
   const command = () => {
@@ -436,7 +436,8 @@ describe("the outbox timer (frontends/deploy/notification-outbox)", () => {
     if (answer === "closed") await new Promise<void>(resolve => server.close(() => resolve()));
     const result = await new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
       const env = { PATH: process.env.PATH, ADMIN_URL: `http://127.0.0.1:${port}/admin`, ADMIN_CRON_SECRET: CRON, ...(stateDirectory === null ? {} : { STATE_DIRECTORY: stateDirectory }) } as unknown as NodeJS.ProcessEnv;
-      execFile("/bin/sh", ["-c", command()], { env, timeout: 20_000, encoding: "utf8" },
+      // Windows has no /bin/sh: the sh of Git for Windows, on the PATH.
+      execFile(process.platform === "win32" ? "sh" : "/bin/sh", ["-c", command()], { env, timeout: 20_000, encoding: "utf8" },
         (error: ExecFileException | null, stdout: string, stderr: string) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr }));
     });
     if (answer !== "closed") await new Promise<void>(resolve => server.close(() => resolve()));
@@ -490,9 +491,12 @@ describe("the outbox timer (frontends/deploy/notification-outbox)", () => {
     expect(ok.code).not.toBe(0);
     chmodSync(state, 0o500);
     try {
-      const readOnly = await run("closed");
-      expect(readOnly.code).not.toBe(0);
-      expect(readOnly.stderr).toContain("no writable state directory");
+      // Windows has no read-only directory mode; GitHub runs this check on Linux.
+      if (process.platform !== "win32") {
+        const readOnly = await run("closed");
+        expect(readOnly.code).not.toBe(0);
+        expect(readOnly.stderr).toContain("no writable state directory");
+      }
     } finally {
       chmodSync(state, 0o700);
     }

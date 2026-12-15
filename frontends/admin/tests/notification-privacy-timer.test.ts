@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const deploy = join(__dirname, "..", "..", "deploy");
-const read = (...parts: string[]) => readFileSync(join(deploy, ...parts), "utf8");
+const read = (...parts: string[]) => readFileSync(join(deploy, ...parts), "utf8").replace(/\r\n/g, "\n");
 
 describe("ASTR4: the daily timer of POST /api/cron/pseudonymise-notifications", () => {
   it("runs daily, catches up a missed day, and fails loudly on any answer but 2xx", () => {
@@ -56,7 +56,8 @@ describe("ASTR4 round 2: the timer's command needs HTTP 200 and the route's JSON
     const { port } = server.address() as AddressInfo;
     const result = await new Promise<{ code: number; stdout: string; stderr: string }>(resolve => {
       const env = { PATH: process.env.PATH, ADMIN_URL: `http://127.0.0.1:${port}/admin`, ADMIN_CRON_SECRET: CRON } as unknown as NodeJS.ProcessEnv;
-      execFile("/bin/sh", ["-c", command()], { env, timeout: 20_000, encoding: "utf8" },
+      // Windows has no /bin/sh: the sh of Git for Windows, on the PATH.
+      execFile(process.platform === "win32" ? "sh" : "/bin/sh", ["-c", command()], { env, timeout: 20_000, encoding: "utf8" },
         (error: ExecFileException | null, stdout: string, stderr: string) => resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr }));
     });
     await new Promise<void>(resolve => server.close(() => resolve()));
