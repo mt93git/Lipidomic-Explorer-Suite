@@ -14,7 +14,7 @@ import { DAY_ALREADY_SET, DONOR_NO_DAY, KEEP_DATED, KEEP_TOKEN, mergeDemoVisits,
 
 vi.mock("@/app/(workspace)/patients/[pseudonym]/actions", () => ({ setAtlasAction: vi.fn(), setVisitRequestAction: vi.fn(), setVisitReceivedOnAction: vi.fn(),
   requestLipidomicsAction: vi.fn(), saveAtlasExclusionAction: vi.fn(), saveTubeCommentAction: vi.fn() }));
-vi.mock("@/app/(workspace)/patients/[pseudonym]/visit-fix-actions", () => ({ setVisitDayAction: vi.fn(async () => ({})), mergeVisitsAction: vi.fn(async () => ({})) }));
+vi.mock("@/app/(workspace)/patients/[pseudonym]/visit-fix-actions", () => ({ setVisitDayAction: vi.fn(async () => ({})), mergeVisitsAction: vi.fn(async () => ({})), editTubeLabelAction: vi.fn(async () => ({})) }));
 vi.mock("@/app/(workspace)/orders/[code]/actions", () => ({ addToStudyAction: vi.fn(), relinkOrderAction: vi.fn(async () => ({ done: "2 samples linked to 1 visit · 0 without a day" })) }));
 
 const REASON = "Synthetic correction after checking";

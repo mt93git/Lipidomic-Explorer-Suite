@@ -5,6 +5,7 @@ import { clinicalComplete, correctionReasonProblem, readCorrection } from "../cl
 import type { AtlasRegistryLag } from "../atlas-status";
 import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, otherPatientCodes, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
 import { mergeAwayProblem, mergeDemoVisits, parseDay, reasonProblem, receptionAfterShipment, setDemoVisitDay, DAY_INVALID, MERGE_TRY_AGAIN } from "../visit-fix";
+import { editDemoLabel, type LabelEdit } from "../tube-label-edit";
 import { isCalendarDate, RECORD_NUMBER_HIDDEN, shownPatientTerm, shownTerm } from "../atlas-file-name";
 import { demoOrders } from "../demo";
 import { getEnvironment } from "../environment";
@@ -416,6 +417,10 @@ export async function getPatientOverview(client: { id: string; name: string }, p
   const commentRows = tubes.length ? await db.from("visit_comment").select("visit_id, comment, comment_by, comment_at").in("visit_id", tubes.map(item => item.id)) : none;
   if (commentRows.error) throw refusal(commentRows.error);
   const comments = new Map(((commentRows.data ?? []) as CommentRow[]).map(item => [item.visit_id, item]));
+  // Each tube's conditions (0065, lab-only), shown and edited on the tube (0095).
+  const conditionRows = tubes.length ? await db.from("visit_condition").select("visit_id, conditions").in("visit_id", tubes.map(item => item.id)) : none;
+  if (conditionRows.error) throw refusal(conditionRows.error);
+  const conditions = new Map(((conditionRows.data ?? []) as { visit_id: string; conditions: string[] }[]).map(item => [item.visit_id, item.conditions]));
   const sampleRows = tubes.length ? await db.from("sample").select(SAMPLE_COLUMNS).in("visit_id", tubes.map(item => item.id)).is("archived_at", null) : none;
   if (sampleRows.error) throw refusal(sampleRows.error);
   const rows = (sampleRows.data ?? []) as SampleRow[];
@@ -438,6 +443,7 @@ export async function getPatientOverview(client: { id: string; name: string }, p
     return {
       ...toVisit(item, orders),
       ...(note ? { comment: note.comment, commentBy: note.comment_by, commentAt: note.comment_at } : {}),
+      ...(conditions.has(item.id) ? { conditions: conditions.get(item.id) } : {}),
       ...(exclusions.has(item.id) ? { atlasExclusions: exclusions.get(item.id) } : {}),
       // 0084 (ASTR21): a failed read is not "no place": the page shows it and offers no change until a read succeeds.
       ...(places ? { location: places.get(item.id) ?? null } : { locationUnread: true }),
@@ -665,6 +671,28 @@ export async function setVisitDay(clientId: string, patientCode: string, visitId
   const state = await demoState();
   const { patient } = demoVisit(state, clientId, patientCode, visitId);
   await writeDemoStudies({ ...state, visits: setDemoVisitDay(state.visits, patient.code, visitId, day) });
+}
+
+// "Edit label" (0095, admin.edit_tube_label): what changed on the tube's label, saved together with a reason: its day,
+// reception date and conditions (lab writers) and its patient's name (the whole patient; lab Owner or Admin). Only a
+// visit of THAT patient of THAT client, as above. Answers the patient's name as stored, for the page to open.
+export async function editTubeLabel(clientId: string, patientCode: string, visitId: string, edit: LabelEdit, reason: string): Promise<string> {
+  const problem = reasonProblem(reason);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const db = await liveVisitOf(clientId, patientCode, visitId);
+    const { data, error } = await db.rpc("edit_tube_label", { p_visit: visitId, p_code: edit.code ?? null, p_day: edit.day ?? null,
+      p_received_on: edit.receivedOn ?? null, p_conditions: edit.conditions ?? null, p_reason: reason });
+    if (error) throw atlasRefusal(error);
+    return (data as { code?: string } | null)?.code ?? edit.code ?? patientCode;
+  }
+  const state = await demoState();
+  const { visit, patient } = demoVisit(state, clientId, patientCode, visitId);
+  const sentOn = (await demoShippedVisits()).get(visitId);
+  if (sentOn && edit.receivedOn && edit.receivedOn > sentOn) throw new DataError(receptionAfterShipment(sentOn));
+  const next = editDemoLabel(state.patients, state.visits, visit.id, edit);
+  await writeDemoStudies({ ...state, ...next });
+  return edit.code ?? patient.code;
 }
 
 // "Merge into..." (0066, admin.merge_visits; lab writers): the duplicate tube (dropId) is merged into the one that stays

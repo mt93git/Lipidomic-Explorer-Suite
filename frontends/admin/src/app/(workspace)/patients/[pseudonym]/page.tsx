@@ -12,7 +12,7 @@ import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
 import { kindLabel, patientKind } from "@/lib/study-intake";
 
-type Props = { params: Promise<{ pseudonym: string }>; searchParams: Promise<{ client?: string | string[] }> };
+type Props = { params: Promise<{ pseudonym: string }>; searchParams: Promise<{ client?: string | string[]; edited?: string | string[] }> };
 const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -48,6 +48,6 @@ export default async function PatientPage({ params, searchParams }: Props) {
       {/* Step 3 of the prototype plan: Receive a tube with this patient already read. */}
       <div className="heading-actions"><Link className={`button ${styles.wrap}`} href={`/receive?client=${encodeURIComponent(client.id)}&patient=${encodeURIComponent(overview.patient.code)}`}>Receive a tube for {overview.patient.code}</Link></div>
     </div>
-    <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} canCorrect={session.role === "Owner" || session.role === "Admin"} freezers={freezers} />
+    <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} canCorrect={session.role === "Owner" || session.role === "Admin"} freezers={freezers} edited={one(query.edited)} />
   </>;
 }

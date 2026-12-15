@@ -13,7 +13,8 @@ export const VISIT = /^[A-Za-z0-9-]{1,64}$/;
 // only, a visit of a client of the session, the write, then the page read again and back to the tube.
 // The store writes only a visit of this patient of this client (review A1, S5), and says nothing raw (review A12).
 // anchor: the tube the page goes back to (default: the visit written; a merge goes to the tube that stays).
-export async function visitAction(form: FormData, write: (client: string, patient: string, visit: string, userId: string) => Promise<void>, anchor?: string): Promise<VisitState> {
+// write may answer the page to open instead (0095: the patient under its new name).
+export async function visitAction(form: FormData, write: (client: string, patient: string, visit: string, userId: string) => Promise<void | string>, anchor?: string): Promise<VisitState> {
   const session = await getAppSession();
   if (!session) return redirectAfterAction("/sign-in");
   if (session.view !== "staff") return redirectAfterAction("/client/home");
@@ -21,13 +22,14 @@ export async function visitAction(form: FormData, write: (client: string, patien
   const patient = String(form.get("patient") ?? "").trim();
   const visit = String(form.get("visit") ?? "");
   if (!VISIT.test(visit) || !session.clients.some(item => item.id === client) || !patient) return { error: "That visit is not valid." };
+  let next: void | string;
   try {
-    await write(client, patient, visit, session.userId);
+    next = await write(client, patient, visit, session.userId);
   } catch (error) {
     if (error instanceof DataError) return { error: error.message };
     throw error;
   }
   revalidatePath(`/patients/${encodeURIComponent(patient)}`);
   revalidatePath("/studies/[code]", "page");
-  return redirectAfterAction(`${patientHref(client, patient)}#visit-${anchor ?? visit}`);
+  return redirectAfterAction(next || `${patientHref(client, patient)}#visit-${anchor ?? visit}`);
 }
