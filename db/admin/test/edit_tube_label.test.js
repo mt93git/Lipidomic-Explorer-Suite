@@ -68,7 +68,7 @@ test('refuses a taken name in any spelling, a text that is no ID, a record numbe
   }
   await expect(edit(tube.visit_id, { code: 'someone' })).rejects.toMatchObject({ code: '22023', message: 'A patient ID is letters and a number, like Yale-012' });
   await expect(edit(tube.visit_id, { code: 'P-12345678' })).rejects.toMatchObject({ code: '22023', message: 'Use a patient pseudonym without a medical record number' });
-  await expect(edit(tube.visit_id, { code: 'Donor-19' })).rejects.toMatchObject({ code: '22023', message: 'A patient cannot become a donor, or a donor a patient, by editing a label' });
+  await expect(edit(tube.visit_id, { code: 'Donor-19' })).rejects.toMatchObject({ code: '22023', message: 'A patient cannot become a donor by editing a label' });
   expect(await stored(tube.visit_id)).toMatchObject({ code: 'P-19' });
 });
 
@@ -85,6 +85,23 @@ test('refuses a day the patient has, a donor\'s day, a day outside 0-999 with a 
     await expect(edit(target.visit_id, change), message).rejects.toMatchObject({ message });
   }
   expect(await stored(tube.visit_id)).toMatchObject({ day: 5, conditions: null });
+});
+
+test('0097: a donor received by mistake becomes a patient, with a day in the same edit or later, and keeps the Atlas token', async () => {
+  await as(db, U.admin);
+  const donor = await receive('Donor-26', null, { for: ['behaviour_atlas'] });
+  const other = await receive('Donor-27', null, { for: ['behaviour_atlas'] });
+  await expect(edit(donor.visit_id, { day: 0 })).rejects.toMatchObject({ message: "A donor's tube has no day" });
+  await edit(donor.visit_id, { code: 'P-37', day: 0 });
+  await edit(other.visit_id, { code: 'P-39' });
+  expect(await stored(donor.visit_id)).toMatchObject({ code: 'P-37', day: 0, tube_token: donor.tube_token });
+  expect(await stored(other.visit_id)).toMatchObject({ code: 'P-39', day: null });
+  const rows = (await registry()).rows;
+  expect(rows.find(row => row.token === donor.tube_token)).toMatchObject({ label: 'P-37-D0', state: 'expected' });
+  expect(rows.find(row => row.token === other.tube_token)).toMatchObject({ label: 'P-39' });
+  await as(db, U.admin);
+  await db.query('SELECT admin.move_patient_to_client($1, $2, $3)', [donor.patient_id, C.B, REASON]);
+  expect((await registry()).rows.find(row => row.token === donor.tube_token)).toMatchObject({ label: 'P-37-D0', state: 'expected' });
 });
 
 test('the Atlas token stays, and the Atlas reads the new label with a later revision', async () => {

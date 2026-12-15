@@ -3,6 +3,7 @@
 // Synthetic data only.
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EditTubeLabel } from "@/components/edit-tube-label";
 import { PatientTimeline } from "@/components/patient-timeline";
 import { auditSummary } from "@/lib/audit";
 import { seedDemoStudies, type Patient, type Visit } from "@/lib/study";
@@ -43,7 +44,12 @@ describe("the demo's edit (as admin.edit_tube_label)", () => {
     expect(next.visits[0]).toMatchObject({ day: 6, conditions: ["Vehicle"] });
     expect(next.visits[1]).toEqual(visits[1]);
   });
-  it("refuses a taken name or day, a donor's day and a change of kind", () => {
+  it("a donor becomes a patient, with a day in the same edit", () => {
+    const next = editDemoLabel(patients, visits, "d", { code: "P-37", day: 0 });
+    expect(next.patients[2].code).toBe("P-37");
+    expect(next.visits[2].day).toBe(0);
+  });
+  it("refuses a taken name or day, a donor's day and a patient turned into a donor", () => {
     expect(() => editDemoLabel(patients, visits, "a", { code: "P-91" })).toThrow("Another patient of this client is already called P-91");
     expect(() => editDemoLabel(patients, visits, "a", { day: 7 })).toThrow("This patient already has a tube of day 7");
     expect(() => editDemoLabel(patients, visits, "d", { day: 1 })).toThrow("A donor's tube has no day");
@@ -73,6 +79,17 @@ describe("the action", () => {
     session.role = "Operator";
     expect(await editTubeLabelAction({}, form({ code: "SYN-091", reason: REASON }))).toEqual({ error: "Only a lab Owner or Admin can rename a patient." });
     expect(editTubeLabel).not.toHaveBeenCalled();
+  });
+});
+
+it("a donor's form offers the day once the new name is a patient's", () => {
+  render(<EditTubeLabel client="c" patient="Donor-26" visit="v" heading="No day (donor)" day={null} receivedOn="2099-03-01" conditions={[]} tubes={1} donor canRename />);
+  fireEvent.click(screen.getByText("Edit label"));
+  return screen.findByLabelText("Patient name").then(name => {
+    expect(screen.queryByLabelText("Day of the draw")).toBeNull();
+    fireEvent.change(name, { target: { value: "P-37" } });
+    fireEvent.change(screen.getByLabelText("Day of the draw"), { target: { value: "0" } });
+    expect(screen.getByText("P-37-D0")).toBeInTheDocument();
   });
 });
 
