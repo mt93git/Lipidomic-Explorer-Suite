@@ -16,10 +16,25 @@ from pathlib import Path
 HOME = Path.home()
 NOW = datetime.datetime.now(datetime.timezone.utc)
 ADMIN = HOME/'lipidomic-admin-prod'
-ATLAS = HOME/'behaviour-atlas'
+ATLAS = HOME/'behaviour-atlas'   # the first instance; since 15-12-2026 the archive (atlas-archive.libreros-lab.com)
 PROD_DB = 'lipidomic-admin-prod-db-1'
 OURS = re.compile(r'^(lab-|admin-|lipidomic-|nexo-|atlas-|behaviour-atlas)')   # the units this mail is about
 rows = []   # (section, item, value, ok)
+
+
+def working_atlas():
+    """The Atlas instance the registry sync runs for (its unit's WorkingDirectory is <instance>/app): since 15-12-2026
+    the renamed instance, the lab's working atlas. Falls back to ATLAS if systemd does not say."""
+    try:
+        wd = subprocess.run(['systemctl', 'show', 'atlas-registry-sync.service', '-p', 'WorkingDirectory', '--value'],
+                            capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:
+        wd = ''
+    root = Path(wd).parent if wd.endswith('/app') else ATLAS
+    return root if (root/'data'/'atlas.sqlite').exists() else ATLAS
+
+WORK = working_atlas()
+WORK_NAME = 'Atlas' if WORK == ATLAS else f'Atlas, {WORK.name.removeprefix("behaviour-atlas-")}'
 
 def add(section, item, value, ok=True): rows.append((section, item, value, ok))
 
@@ -92,15 +107,15 @@ def patient_db():
     add('Sources', "Patient database (Atlas)", f'last good read {when(t)} (runs every 30 min, 07:00 to 23:30)', fresh(t, 2))
 
 def registry():
-    r = run(['sqlite3', '-readonly', str(ATLAS/'data'/'atlas.sqlite'), 'select read_at, coalesce(failure, "") from registry_meta;'])
+    r = run(['sqlite3', '-readonly', str(WORK/'data'/'atlas.sqlite'), 'select read_at, coalesce(failure, "") from registry_meta;'])
     if r.returncode: raise RuntimeError(r.stderr.strip()[:120])
     read_at, failure = r.stdout.strip().split('|', 1)
     t = datetime.datetime.fromisoformat(read_at.replace('Z', '+00:00')) if read_at else None
-    add('Sources', 'Sample registry from the Admin (Atlas)', f'last good read {when(t)}' + (f'; last failure: {failure[:80]}' if failure else ''), fresh(t, 1) and not failure)
+    add('Sources', f'Sample registry from the Admin ({WORK_NAME})', f'last good read {when(t)}' + (f'; last failure: {failure[:80]}' if failure else ''), fresh(t, 1) and not failure)
 
 def listing():
     t = journal_last('behaviour-atlas-movie-watcher.service', '"m":"listed"')
-    add('Sources', 'OneDrive movie folder (Atlas watcher)', f'last good listing {when(t)} (runs Mon to Fri, 19:00 to 22:55)', fresh(t, 80))
+    add('Sources', 'OneDrive movie folder (Atlas watcher)', f'last good listing {when(t)} (runs every hour)', fresh(t, 80))
 
 # ---- backups
 def admin_backups():
@@ -125,8 +140,9 @@ def one_backup(item, folder, pattern):
 def other_backups():
     for item, folder, pattern in (
         ('Nexo collaboration', HOME/'backups'/'nexo-collab-daily', '*'),
-        ('Atlas, on the server', ATLAS/'data'/'backups'/'daily', 'atlas-*.sqlite'),
-        ('Atlas, copy on disk D', Path('/mnt/d/behaviour-atlas-backups'), 'atlas-*.sqlite'),
+        ('Atlas archive (main), on the server', ATLAS/'data'/'backups'/'daily', 'atlas-*.sqlite'),
+        ('Atlas archive (main), copy on disk D', Path('/mnt/d/behaviour-atlas-backups'), 'atlas-*.sqlite'),
+        ('Atlas renamed instance, on the server', HOME/'behaviour-atlas-renamed'/'data'/'backups'/'daily', 'atlas-*.sqlite'),
         ('Atlas renamed instance, copy on disk D', Path('/mnt/d/behaviour-atlas-renamed-backups'), 'atlas-*.sqlite'),
         ('Mouse Atlas, copy on disk D', Path('/mnt/d/mouse-atlas-backups'), 'atlas-*.sqlite'),
     ):
@@ -140,21 +156,26 @@ def admin_deploys():
         add('Deploys', f'Admin and Nexo {env}', f"{s.get('state')}: {s.get('step', '')} ({str(s.get('commit', ''))[:8]}, {when(t)})",
             s.get('state') not in ('failed', 'broken', 'rolled-back'))
 
-def atlas_deploy():
-    d = env_file(ATLAS/'DEPLOYED.txt')
+def one_atlas_deploy(item, root):
+    d = env_file(root/'DEPLOYED.txt')
     # The newest deploy or rollback line (the log also holds restore test notes written by hand, RUNBOOK section 7).
-    history = [l for l in (ATLAS/'deploy-history.log').read_text().splitlines() if re.search(r'\s(deploy|rollback)\s', l)]
+    history = [l for l in (root/'deploy-history.log').read_text().splitlines() if re.search(r'\s(deploy|rollback)\s', l)]
     last = history[-1] if history else ''
-    add('Deploys', 'Atlas', f"{d.get('sha', '')[:8]} since {d.get('updated_at', '?')}; last deploy run: {' '.join(last.split()[:2])} {'OK' if ' OK' in last else last.split()[-1] if last else '?'}",
+    add('Deploys', item, f"{d.get('sha', '')[:8]} since {d.get('updated_at', '?')}; last deploy run: {' '.join(last.split()[:2])} {'OK' if ' OK' in last else last.split()[-1] if last else '?'}",
         ' OK' in last)
+
+def atlas_deploy():
+    instances = [(WORK_NAME, WORK)] + ([('Atlas archive (main)', ATLAS)] if WORK != ATLAS else [])
+    for item, root in instances:
+        check('Deploys', item, lambda: one_atlas_deploy(item, root))   # check() calls it at once
 
 # ---- keys and units
 def atlas_key():
-    path = Path(env_file(ATLAS/'atlas.env').get('ATLAS_REGISTRY_JWT_FILE') or ATLAS/'registry-reader.jwt')
+    path = Path(env_file(WORK/'atlas.env').get('ATLAS_REGISTRY_JWT_FILE') or WORK/'registry-reader.jwt')
     payload = path.read_text().strip().split('.')[1]
     exp = datetime.datetime.fromtimestamp(json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))['exp'], datetime.timezone.utc)
     days = (exp - NOW).days
-    add('Keys', 'Atlas reader key (atlas_reader)', f'expires {exp.astimezone().strftime("%Y-%m-%d")}, in {days} days', days > 30)
+    add('Keys', f'Atlas reader key (atlas_reader, {WORK.name})', f'expires {exp.astimezone().strftime("%Y-%m-%d")}, in {days} days', days > 30)
 
 def units():
     failed = []
@@ -162,7 +183,8 @@ def units():
         r = run(['systemctl'] + scope + ['list-units', '--failed', '--plain', '--no-legend'])
         failed += [line.split()[0] for line in r.stdout.splitlines() if line.strip() and OURS.match(line.split()[0])]
     add('Units', 'Failed now', ', '.join(failed) if failed else 'none', not failed)
-    w = journal_count('behaviour-atlas-watchdog.service', 'UNHEALTHY') + journal_count('atlas-watchdog@mouse-atlas.service', 'UNHEALTHY')
+    w = sum(journal_count(u, 'UNHEALTHY') for u in ('behaviour-atlas-watchdog.service', 'behaviour-atlas-renamed-watchdog.service',
+                                                     'atlas-watchdog@mouse-atlas.service'))
     g = journal_count('admin-gateway-watch.service', 'reloading nginx', user=True)
     add('Units', 'Restarts in the last 24 h', f'Atlas watchdog {w}, Admin gateway reloads {g}', w == 0 and g == 0)
 
