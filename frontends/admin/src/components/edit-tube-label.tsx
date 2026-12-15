@@ -5,6 +5,7 @@ import { editTubeLabelAction } from "@/app/(workspace)/patients/[pseudonym]/visi
 import type { VisitState } from "@/app/(workspace)/patients/[pseudonym]/visit-action";
 import { tubeLabelText } from "@/app/(workspace)/receive/label/label-layout";
 import { standardName } from "@/lib/sample-label";
+import { patientKind } from "@/lib/study-intake";
 import { conditionPieces, conditionsText } from "@/lib/tube-conditions";
 import { RENAME_ROLE } from "@/lib/tube-label-edit";
 import { parseDay } from "@/lib/visit-fix";
@@ -38,6 +39,8 @@ function LabelForm({ client, patient, visit, heading, day, receivedOn, condition
     onChange: (event: { target: { value: string } }) => setFields(current => ({ ...current, [key]: event.target.value })),
   });
   const code = changed("code") ? standardName(fields.code)?.code ?? fields.code.trim() : patient;
+  // 0097: a donor renamed to a patient takes a day.
+  const noDay = donor && patientKind(code) === "donor";
   const preview = tubeLabelText(code, parseDay(fields.day), conditionPieces(fields.conditions));
   return <form action={action} className={styles.exclusionForm} aria-label={`Edit the label of ${heading}`}>
     <input type="hidden" name="client" value={client} />
@@ -47,7 +50,7 @@ function LabelForm({ client, patient, visit, heading, day, receivedOn, condition
     <input {...field("code")} className="mono" autoComplete="off" maxLength={80} required disabled={!canRename} aria-describedby={canRename ? undefined : `label-role-${visit}`} />
     {!canRename && <small id={`label-role-${visit}`}>{RENAME_ROLE}</small>}
     {changed("code") && <p className="notice warning" role="status">{patient} becomes {code} on {tubes === 1 ? "its tube" : `all ${tubes} of its tubes`}, and on its samples. Change it in the client&apos;s clinical workbook too, and print the labels again.</p>}
-    {!donor && <>
+    {!noDay && <>
       <label className="field-label" htmlFor={`label-day-${visit}`}>Day of the draw</label>
       <input {...field("day")} className="mono" inputMode="numeric" pattern="-?[0-9]{1,5}" size={6} required={day !== null} />
     </>}

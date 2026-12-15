@@ -15,7 +15,7 @@ export const NOTHING_CHANGED = "Nothing changed on this label";
 export const NAME_INVALID = "A patient ID is letters and a number, like Yale-012";
 export const NAME_RECORD_NUMBER = "Use a patient pseudonym without a medical record number";
 export const RENAME_ROLE = "Only a lab Owner or Admin can rename a patient.";
-export const KIND_CHANGE = "A patient cannot become a donor, or a donor a patient, by editing a label";
+export const KIND_CHANGE = "A patient cannot become a donor by editing a label";
 export const nameTaken = (code: string) => `Another patient of this client is already called ${code}`;
 export const labelDayTaken = (day: number) => `This patient already has a tube of day ${day}`;
 
@@ -57,12 +57,13 @@ export function editDemoLabel(patients: readonly Patient[], visits: readonly Vis
   if (!visit || !patient) throw new DataError("That visit is not a visit of this patient.");
   const { code, day } = edit;
   if (code !== undefined && code !== patient.code) {
-    if (patientKind(code) !== patientKind(patient.code)) throw new DataError(KIND_CHANGE);
+    // 0097: a donor registered by mistake becomes a patient; never the other way (a donor's tube has no day).
+    if (patientKind(code) === "donor" && patientKind(patient.code) !== "donor") throw new DataError(KIND_CHANGE);
     if (patients.some(other => other.id !== patient.id && other.clientId === patient.clientId
       && (personKey(other.code) === personKey(code) || patientCodeKey(other.code) === patientCodeKey(code)))) throw new DataError(nameTaken(code));
   }
   if (day !== undefined && day !== visit.day) {
-    if (patientKind(patient.code) === "donor") throw new DataError(DONOR_NO_DAY);
+    if (patientKind(code ?? patient.code) === "donor") throw new DataError(DONOR_NO_DAY);
     if (visit.tubeToken && (day < 0 || day > 999)) throw new DataError(TOKEN_DAY_RANGE);
     if (visits.some(other => other.id !== visit.id && other.patientId === visit.patientId && other.day === day)) throw new DataError(labelDayTaken(day));
   }
