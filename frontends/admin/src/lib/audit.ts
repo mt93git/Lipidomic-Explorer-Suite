@@ -36,13 +36,14 @@ export const AUDIT_PAGE_SIZE = 50;
 // audit_export (0042): no table, a row written by admin.record_audit_export each time Export CSV is downloaded.
 // visit_day and visit_merge (0066): no table, a row written by admin.set_visit_day and admin.merge_visits with the reason.
 // tube_label (0095): likewise, written by admin.edit_tube_label with both labels and the reason.
+// patient_client (0096): likewise, by admin.move_patient_to_client with both clients and the reason.
 const entityLabels: Record<string, string> = {
   order: "Order", shipment: "Shipment", sample: "Sample", aliquot: "Aliquot", box_position: "Box position", exclusion: "Exclusion",
   batch: "Batch", batch_version: "Batch version", injection: "Injection", result_file: "Results file", name_map: "Name dictionary entry",
   dataset: "Dataset", signature: "Signature", release_policy: "Release policy", shipping_instructions: "Shipping instructions", client_contact: "Contact for clients", job: "Job",
   client: "Client", client_member: "Client member", lab_staff: "Lab staff", instrument: "Instrument", panel: "Panel",
   access_request: "Access request", deliverable: "Deliverable", notification_pref: "Email notification", activation_email: "Activation email",
-  audit_export: "Audit log export", visit_day: "Tube day set by hand", visit_merge: "Tubes merged", tube_label: "Tube label edited",
+  audit_export: "Audit log export", visit_day: "Tube day set by hand", visit_merge: "Tubes merged", tube_label: "Tube label edited", patient_client: "Patient moved to another client",
 };
 export const auditEntities = Object.entries(entityLabels).map(([value, label]) => ({ value, label }));
 
@@ -112,6 +113,7 @@ function specific(event: AuditEvent, ctx: AuditContext): string | null {
     }
     case "visit_day": return typeof row.day === "number" ? `Tube dated by hand: day ${row.day}` : "Tube dated by hand";
     case "visit_merge": return `Two tubes merged${typeof row.samples_moved === "number" ? ` (${plural(row.samples_moved, "sample")} moved)` : ""}${typeof row.day === "number" ? `, day ${row.day}` : ""}`;
+    case "patient_client": return `Patient moved to another client${typeof row.tubes === "number" ? ` (${plural(row.tubes, "tube")})` : ""}`;
     case "tube_label": {
       const parts = ([["code", "name"], ["day", "day"], ["received_on", "date received"], ["conditions", "conditions"]] as const)
         .filter(([key]) => changed(event, key)).map(([, label]) => label);

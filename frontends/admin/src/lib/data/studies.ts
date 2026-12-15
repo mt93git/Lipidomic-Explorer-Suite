@@ -5,6 +5,7 @@ import { clinicalComplete, correctionReasonProblem, readCorrection } from "../cl
 import type { AtlasRegistryLag } from "../atlas-status";
 import { clearDemoAtlasRequest, isAtlasRequested, isUuid, CORRECTION_NEEDS_DATE, PENDING_DATE_TAKEN, readRefusalMessage, refusalMessage, otherPatientCodes, requestDemoAtlas, requestDemoLipidomics, takenTokens } from "../atlas-request";
 import { mergeAwayProblem, mergeDemoVisits, parseDay, reasonProblem, receptionAfterShipment, setDemoVisitDay, DAY_INVALID, MERGE_TRY_AGAIN } from "../visit-fix";
+import { moveDemoPatient } from "../move-patient";
 import { editDemoLabel, type LabelEdit } from "../tube-label-edit";
 import { isCalendarDate, RECORD_NUMBER_HIDDEN, shownPatientTerm, shownTerm } from "../atlas-file-name";
 import { demoOrders } from "../demo";
@@ -693,6 +694,24 @@ export async function editTubeLabel(clientId: string, patientCode: string, visit
   const next = editDemoLabel(state.patients, state.visits, visit.id, edit);
   await writeDemoStudies({ ...state, ...next });
   return edit.code ?? patient.code;
+}
+
+// "Move to another client" (0096, admin.move_patient_to_client; lab Owner or Admin): THAT patient of THAT client, with
+// every tube, to another client, with a reason. The database says why it refuses (samples, a name already there...).
+export async function movePatient(clientId: string, patientCode: string, to: string, reason: string): Promise<void> {
+  const problem = reasonProblem(reason);
+  if (problem) throw new DataError(problem);
+  if (live()) {
+    const db = await admin();
+    const found = await db.from("patient").select("id").eq("client_id", clientId).eq("code", patientCode.trim()).is("archived_at", null).maybeSingle();
+    if (found.error) throw refusal(found.error);
+    const id = (found.data as { id: string } | null)?.id;
+    if (!id) throw new DataError("This patient was not found for this client.");
+    const { error } = await db.rpc("move_patient_to_client", { p_patient: id, p_client: to, p_reason: reason });
+    if (error) throw atlasRefusal(error);
+    return;
+  }
+  await writeDemoStudies(moveDemoPatient(await demoState(), clientId, patientCode, to));
 }
 
 // "Merge into..." (0066, admin.merge_visits; lab writers): the duplicate tube (dropId) is merged into the one that stays
