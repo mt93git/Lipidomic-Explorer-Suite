@@ -1,5 +1,5 @@
 import Link from "@/components/app-link";
-import { printLabelName } from "@/app/(workspace)/receive/label/label-layout";
+import { printLabelName, tubeLabelText } from "@/app/(workspace)/receive/label/label-layout";
 import { AtlasExclusionPanel, type SaveExclusion } from "@/components/atlas-exclusion";
 import { AtlasFileName } from "@/components/atlas-file-name";
 import { AtlasToggle } from "@/components/atlas-toggle";
@@ -8,16 +8,16 @@ import { TubeCommentField, type SaveComment } from "@/components/tube-comment";
 import { TubeLocationField } from "@/components/tube-location";
 import { EditTubeLabel } from "@/components/edit-tube-label";
 import { Spot } from "@/components/spot";
-import { RemoveAtlasRequest, VisitAtlasActions } from "@/components/visit-atlas-actions";
+import { RemoveAtlasRequest, RequestAtlas, RequestLipidomics } from "@/components/visit-atlas-actions";
 import { MergeVisit, SetVisitDay } from "@/components/visit-fix";
 import { atlasLabel } from "@/lib/atlas-file-name";
 import type { PatientField } from "@/lib/clinical-sheet";
-import { fileNameWithheld, isAtlasRequested, requestedForLabel, type Requester } from "@/lib/atlas-request";
+import { fileNameWithheld, isAtlasRequested, partnerText, type Requester } from "@/lib/atlas-request";
 import { formatLabInstant } from "@/lib/lab-time";
 import { donorWithoutDay, NO_DAY_DONOR, tubeComment } from "@/lib/study-intake";
 import { dayHeading, patientTubes, statusLabel, type PatientOverview } from "@/lib/study-view";
 import { offersSetDay } from "@/lib/visit-fix";
-import { conditionsText } from "@/lib/tube-conditions";
+import type { ReactNode } from "react";
 import { LOCATION_UNREAD, locationText } from "@/lib/tube-location";
 import styles from "./study.module.css";
 
@@ -29,6 +29,15 @@ const yesNo = (value: boolean | null | undefined) => value === null || value ===
 // The Atlas's view of the visits' tokens (lib/atlas-status.ts): the status text by visit id, and the page's notice
 // when the Atlas has not read the registry lately.
 export type TimelineAtlas = { statuses: Readonly<Record<string, string>>; notice: string | null };
+
+// One row of the tube card: what it is, its state in words, and its action (at the right; what it opens takes the row).
+function TubeRow({ name, heading, value, children }: { name: string; heading: string; value: ReactNode; children?: ReactNode }) {
+  return <div className={styles.tubeRow} role="group" aria-label={`${name} of ${heading}`}>
+    <span className={styles.rowName}>{name}</span>
+    <div className={styles.rowValue}>{value}</div>
+    {children}
+  </div>;
+}
 
 // One patient of a client (0047): status and the approved clinical fields, then the tubes (visits) by day, each with
 // its Behaviour Atlas code (or why it has none), its requests (0051: what for, who asked, the reception date), its
@@ -75,57 +84,74 @@ export function PatientTimeline({ overview, atlas, requesters = [], saveComment,
           const heading = noDay ? NO_DAY_DONOR : dayHeading(visit.day);
           const requested = isAtlasRequested(visit);
           const lipidomics = Boolean(visit.requestedFor?.includes("lipidomics"));
-          // Step 3 of the prototype plan: a day badge (its visit label under it), then "Received <date>" and the tube's lines.
+          const others = tubes.filter(other => other.visit.id !== visit.id).map(other => ({ id: other.visit.id, heading: tubeName(other.visit) }));
+          const setDay = offersSetDay(patient.code, visit);
+          const ids = { client: overview.clientId, patient: patient.code, visit: visit.id };
+          // The tube card (the project owner, 2026-12-16): the label as it prints, with Edit label and Print label beside
+          // it; then one row per thing, its state in words and its one action; the rare actions behind More actions.
           return <li className={styles.tube} key={visit.id} id={`visit-${visit.id}`}>
             <h3 className={styles.dayBadge} data-pending={visit.day === null && !noDay ? "true" : undefined}>{noDay ? heading : visit.day === null ? <>Day<small> pending</small></> : heading}{visit.label && <small><span className="sr-only"> · </span>{visit.label}</small>}</h3>
             <div className={styles.tubeBody}>
-            <p className={styles.tubeTitle}>{visit.receivedOn ? `Received ${showDay(visit.receivedOn)}` : "Reception date not recorded"}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</p>
+            <div className={styles.tubeHead}>
+              <div className={styles.tubeName}>
+                <p className={`mono ${styles.labelText}`}>{tubeLabelText(patient.code, visit.day, visit.conditions ?? [])}</p>
+                <p className={styles.tubeTitle}>{visit.receivedOn ? `Received ${showDay(visit.receivedOn)}` : "Reception date not recorded"}{visit.collectionTime ? ` · drawn ${visit.collectionTime}` : ""}</p>
+              </div>
+              <EditTubeLabel {...ids} heading={heading} day={visit.day} receivedOn={visit.receivedOn ?? null}
+                conditions={visit.conditions ?? []} tubes={tubes.length} donor={noDay} canRename={canCorrect} />
+              {/* Print label (2026-12-04): the label page opens in a new tab. */}
+              <Link className="button secondary" href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer" aria-label={printLabelName(patient.code, visit.day, visit.receivedOn)}>Print label</Link>
+            </div>
+            {edited === visit.id && <p className="notice" role="status">Label saved. <Link href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer">Print the new label</Link></p>}
             {noDay ? <p className={styles.code}>No day code: a donor&apos;s movies go to the Atlas as a healthy donor.</p> : visit.day === null
               ? <p className={styles.code}>No Atlas code yet: the day is pending.</p>
               : <p className={styles.code} data-error={code.error !== null}>
                 {code.error === null ? <>Atlas code <span className="mono">{code.code}</span></> : <>No Atlas code: {code.error}</>}
               </p>}
-            <dl className={styles.requests} aria-label={`Requests of ${heading}`}>
-              {visit.tubeToken && <div><dt>Token</dt><dd className="mono">{visit.tubeToken}</dd></div>}
-              {Boolean(visit.conditions?.length) && <div><dt>Conditions</dt><dd className={`mono ${styles.wrap}`}>{conditionsText(visit.conditions!)}</dd></div>}
+            {(visit.orderCode || visit.requestedBy) && <dl className={styles.requests} aria-label={`Reception of ${heading}`}>
               {visit.orderCode && <div><dt>Order</dt><dd className="mono">{visit.orderCode}</dd></div>}
-              {/* 0082: where the mother tube is, when it has a place. */}
-              {visit.location && <div><dt>Stored in</dt><dd className={styles.wrap}>{locationText(visit.location)}</dd></div>}
-              {visit.locationUnread && <div><dt>Stored in</dt><dd className={styles.wrap}>{LOCATION_UNREAD}</dd></div>}
-              <div><dt>Requested for</dt><dd className={styles.wrap}>{requestedForLabel(visit.requestedFor, visit.partnerRecipient)}{!requested && visit.requestClearedAt ? " · Atlas request removed" : ""}</dd></div>
               {visit.requestedBy && <div><dt>Asked by</dt><dd className={styles.wrap}>{names.get(visit.requestedBy) ?? "Someone no longer listed"}</dd></div>}
-              {lipidomics && <div><dt>Lipidomics requested</dt><dd className={styles.wrap}>{`${visit.lipidomicsRequestedBy ? names.get(visit.lipidomicsRequestedBy) ?? "Someone no longer listed" : "Someone no longer listed"} · ${visit.lipidomicsRequestedAt ? formatLabInstant(visit.lipidomicsRequestedAt) : "time not recorded"}`}</dd></div>}
-            </dl>
-            {tubeComment(visit)?.comment && <p className={styles.commentNote}>{tubeComment(visit)!.comment}</p>}
-            {edited === visit.id && <p className="notice" role="status">Label saved. <Link href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer">Print the new label</Link></p>}
-            {/* Step 3 of the prototype plan: the tube's actions on one quiet row; each opens under it. */}
+            </dl>}
+            <div className={styles.tubeRows}>
+              <TubeRow name="Atlas" heading={heading} value={<>
+                {requested ? <span className="status-pill" data-tone="ok">Requested</span> : visit.requestClearedAt ? "Request removed" : "Not requested"}
+                {visit.tubeToken && <> <span className="mono">{visit.tubeToken}</span></>}
+                {visit.tubeToken && atlas?.statuses[visit.id] && <small> · {atlas.statuses[visit.id]}</small>}
+              </>}>
+                {!requested && <RequestAtlas {...ids} heading={heading} requestable={atlasLabel(patient.code) !== null} />}
+                {visit.tubeToken && <details className={styles.edit} data-second={!requested || undefined}>
+                  <summary>File name</summary>
+                  <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null} registered={visit.conditions ?? []}
+                    status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />
+                </details>}
+              </TubeRow>
+              <TubeRow name="Lipidomics" heading={heading} value={lipidomics ? <>
+                <span className="status-pill" data-tone="ok">Requested</span> <small>{`${visit.lipidomicsRequestedBy ? names.get(visit.lipidomicsRequestedBy) ?? "Someone no longer listed" : "Someone no longer listed"} · ${visit.lipidomicsRequestedAt ? formatLabInstant(visit.lipidomicsRequestedAt) : "time not recorded"}`}</small>
+              </> : "Not requested"}>
+                {!lipidomics && <RequestLipidomics {...ids} heading={heading} />}
+              </TubeRow>
+              {visit.requestedFor?.includes("partner_centre") && <TubeRow name="Partner centre" heading={heading} value={partnerText(visit.partnerRecipient) ?? "Requested"} />}
+              {/* 0082: where the mother tube is. */}
+              <TubeRow name="Storage" heading={heading} value={visit.locationUnread ? LOCATION_UNREAD : visit.location ? locationText(visit.location) : "No place yet"}>
+                <TubeLocationField {...ids} heading={heading} location={visit.location ?? null} unread={Boolean(visit.locationUnread)} freezers={freezers} />
+              </TubeRow>
+              <TubeRow name="Comment" heading={heading} value={tubeComment(visit)?.comment ? <p className={styles.commentText}>{tubeComment(visit)!.comment}</p> : "None"}>
+                <details className={styles.edit}>
+                  <summary>{tubeComment(visit)?.comment ? "Edit the comment" : "Add a comment"}</summary>
+                  <TubeCommentField {...ids} label="Comments" initial={tubeComment(visit)} names={names} save={saveComment} />
+                </details>
+              </TubeRow>
+            </div>
+            {/* The Atlas exclusion's mark and its earlier marks stay in view; its action waits with the other rare ones (a
+                pending tube dated by hand and a duplicate tube merged, 0066) behind More actions. */}
             <div className={styles.tubeActions}>
-            <details className={styles.edit}>
-              <summary>{tubeComment(visit)?.comment ? "Edit the comment" : "Add a comment"}</summary>
-              <TubeCommentField client={overview.clientId} patient={patient.code} visit={visit.id} label="Comments" initial={tubeComment(visit)} names={names} save={saveComment} />
-            </details>
-            {visit.tubeToken && <details className={styles.edit}>
-              <summary>File name</summary>
-              <AtlasFileName token={visit.tubeToken} patientCode={patient.code} receivedOn={visit.receivedOn ?? null}
-                status={atlas?.statuses[visit.id]} withheld={fileNameWithheld({ requestedFor: visit.requestedFor ?? [] })} />
-            </details>}
-            {/* The Atlas exclusion's mark and its earlier marks stay in view next to the Atlas token; its actions join the
-                tube's other corrections behind the one Edit (P6). */}
-            <AtlasExclusionPanel client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} requested={requested}
+            <AtlasExclusionPanel {...ids} heading={heading} requested={requested}
               history={visit.atlasExclusions ?? []} names={names} save={saveExclusion}
-              quiet={requested ? <RemoveAtlasRequest client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} /> : null}
-              edit={<VisitAtlasActions client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading}
-                requested={requested} receivedOn={visit.receivedOn ?? null} hasToken={Boolean(visit.tubeToken)} requestable={atlasLabel(patient.code) !== null} lipidomics={lipidomics} />} />
-            {/* 0066: a pending tube is dated by hand; a duplicate tube of the same draw is merged into another one. */}
-            <TubeLocationField client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} location={visit.location ?? null} unread={Boolean(visit.locationUnread)} freezers={freezers} />
-            {offersSetDay(patient.code, visit) && <SetVisitDay client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} />}
-            <MergeVisit client={overview.clientId} patient={patient.code} visit={visit.id} heading={tubeName(visit)}
-              others={tubes.filter(other => other.visit.id !== visit.id).map(other => ({ id: other.visit.id, heading: tubeName(other.visit) }))} />
-            {/* 0095: what the label says, corrected after the reception. */}
-            <EditTubeLabel client={overview.clientId} patient={patient.code} visit={visit.id} heading={heading} day={visit.day} receivedOn={visit.receivedOn ?? null}
-              conditions={visit.conditions ?? []} tubes={tubes.length} donor={noDay} canRename={canCorrect} />
-            {/* Print label (2026-12-04): on the tube, not behind Edit; the label page opens in a new tab. */}
-            <Link className={styles.quietLink} href={`/receive/label?visit=${encodeURIComponent(visit.id)}`} target="_blank" rel="noopener noreferrer" aria-label={printLabelName(patient.code, visit.day, visit.receivedOn)}>Print label</Link>
+              quiet={requested ? <RemoveAtlasRequest {...ids} heading={heading} /> : null}
+              edit={others.length || setDay ? <>
+                {setDay && <SetVisitDay {...ids} heading={heading} />}
+                <MergeVisit {...ids} heading={tubeName(visit)} others={others} />
+              </> : null} />
             </div>
             {groups.length === 0
               ? <p className="muted"><small>Tube received{visit.orderCode ? ` with ${visit.orderCode}` : ""} · not split yet.</small></p>

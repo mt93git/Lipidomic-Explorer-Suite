@@ -6,7 +6,7 @@ import type { VisitState } from "@/app/(workspace)/patients/[pseudonym]/visit-ac
 import type { TubeLocation } from "@/lib/tube-location";
 import styles from "./study.module.css";
 
-// "Where it is" on the patient page (0082, risk 15), in the tube's quiet action row as "Set day": the freezer, box and
+// The action of the Storage row on the patient page (0082, risk 15): the freezer, box and
 // position of the mother tube, set or changed (the old place stays in the history), and "Take out of its box" with a
 // reason. freezers: the live freezers (Storage's catalog); none: only the place is shown.
 // unread (0084, ASTR21): the places could not be read: no form (a save could archive a place the page did not show).
@@ -25,7 +25,7 @@ export function TubeLocationField({ client, patient, visit, heading, location, u
   </>;
   if (!freezers.length || unread) return null;
   return <details className={styles.edit} open={shown} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{location ? "Move" : "Where it is"}</summary>
+    <summary>{location ? "Move" : "Set place"}</summary>
     {shown && <>
       <form action={action} className={styles.exclusionForm} aria-label={`Where ${heading} is stored`}>
         {hidden}

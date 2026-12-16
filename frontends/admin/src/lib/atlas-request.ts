@@ -40,10 +40,13 @@ export function receptionProblem(input: RequestInput): string | null {
   return null;
 }
 
+// The partner centre of a request as shown: a recipient stored before a check could catch it (typographic dashes,
+// full-width digits) is never shown.
+export const partnerText = (recipient: string | null | undefined) =>
+  recipient && looksLikeRecordNumber(recipient) ? "recipient hidden: it looks like a record number" : shownRecipient(recipient);
 // "Behaviour Atlas · Partner centre (Synthetic centre)", or "Nothing requested".
 export function requestedForLabel(requestedFor: readonly string[] | undefined, recipient: string | null | undefined): string {
-  // A recipient stored before a check could catch it (typographic dashes, full-width digits) is never shown.
-  const shown = recipient && looksLikeRecordNumber(recipient) ? "recipient hidden: it looks like a record number" : shownRecipient(recipient);
+  const shown = partnerText(recipient);
   const labels = REQUEST_DESTINATIONS.filter(item => requestedFor?.includes(item))
     .map(item => item === PARTNER && shown ? `${destinationLabels[item]} (${shown})` : destinationLabels[item]);
   return labels.length ? labels.join(" · ") : "Nothing requested";

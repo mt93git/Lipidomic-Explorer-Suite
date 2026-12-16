@@ -6,16 +6,18 @@ import styles from "./study.module.css";
 
 // status: the Atlas's status of the token (patient page). withheld: why no file name is offered (lib/atlas-request.ts
 // fileNameWithheld, one rule for Receive a tube and the patient page), so only the token is shown.
-type Props = { token: string; patientCode: string; receivedOn: string | null; status?: string; withheld?: string | null };
+type Props = { token: string; patientCode: string; receivedOn: string | null; status?: string; withheld?: string | null;
+  // The tube's registered conditions (0065): the name starts with them; they can be changed for this movie.
+  registered?: readonly string[] };
 
 // The movie's file name of a visit with an Atlas token (point 6 of docs/integration/admin-atlas-bridge.md):
 // YYYYMMDD_<ID>_<assay>_<conditions>_<token>.nd2 with the position names <Condition>_<n>, and a copy button. The name
 // is offered only when the Atlas's reader would store the same patient; otherwise the page says why and shows only the
 // token (never a full name to copy): anything typed by hand goes before it. No day is ever part of the name.
-export function AtlasFileName({ token, patientCode, receivedOn, status, withheld = null }: Props) {
+export function AtlasFileName({ token, patientCode, receivedOn, status, withheld = null, registered = [] }: Props) {
   const id = useId();
   const [assay, setAssay] = useState<string>(ATLAS_ASSAYS[0]);
-  const [conditions, setConditions] = useState("");
+  const [conditions, setConditions] = useState(registered.join(" "));
   const [copied, setCopied] = useState(false);
   const patient = atlasFileId(patientCode);
   // 0064: un donante guardado a la antigua (D-7) se envía con su etiqueta (Donor-7): una línea lo dice.

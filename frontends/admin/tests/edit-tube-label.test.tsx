@@ -104,10 +104,10 @@ describe("the patient page", () => {
 
   it("shows the conditions and edits them, sending only what changed and previewing the label", async () => {
     render(<PatientTimeline overview={overview()} canCorrect />);
-    expect(within(within(tube()).getByLabelText("Requests of D7")).getByText("Conditions").nextSibling).toHaveTextContent("Vehicle");
+    expect(within(tube()).getByText("SYN-002-D7-Vehicle")).toBeVisible();
     fireEvent.click(within(tube()).getByText("Edit label"));
     const form = await within(tube()).findByRole("form", { name: "Edit the label of D7" }) as HTMLFormElement;
-    expect(within(form).getByText("SYN-002-D7-Vehicle")).toBeInTheDocument();
+    expect(within(form).getByText("SYN-002-D7-Vehicle")).toBeInTheDocument(); // the preview, before any change
     expect(within(form).getByRole("button", { name: "Save the label" })).toBeDisabled();
     fireEvent.change(within(form).getByLabelText("Conditions"), { target: { value: "Vehicle TL0259" } });
     expect(within(form).getByText("SYN-002-D7-Vehicle-TL0259")).toBeInTheDocument();

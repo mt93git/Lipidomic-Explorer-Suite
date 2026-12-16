@@ -213,6 +213,6 @@ describe("ASTR21: a place that could not be read is not \"no place\"", () => {
     const { container } = render(<TubeLocationField client={CEDAR.id} patient="SYN-001" visit="v-1" heading="Day 21" location={null} unread
       freezers={[{ id: F1, name: "Freezer F1" }]} />);
     expect(container.querySelector("form")).toBeNull();
-    expect(screen.queryByText("Where it is")).toBeNull();
+    expect(screen.queryByText("Set place")).toBeNull();
   });
 });

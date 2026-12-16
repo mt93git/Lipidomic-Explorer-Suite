@@ -41,9 +41,6 @@
 .fileFields input, .fileFields select { border: 1px solid var(--field-line); padding: 6px 10px; border-radius: 5px; background: var(--surface); color: var(--ink); font: inherit; font-size: var(--text-sm); }
 .nameLine { margin: 8px 0 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .reason { margin: 8px 0 0; font-size: var(--text-sm); color: var(--warning); }
-.visitForms { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 6px 0; font-size: var(--text-sm); }
-.visitForms form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.visitForms input[type="date"] { border: 1px solid var(--field-line); padding: 4px 8px; border-radius: 5px; font: inherit; font-size: var(--text-xs); }
 .receipt { margin: 12px 0 0; }
 
 /* U2 (2026-12-04): a tube's comment, on the patient page and Receive a tube's finished state; one line growing to three. */
@@ -269,4 +266,32 @@
 .moreFacts > summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--blue); font-weight: 700; font-size: 15px; }
 @media (max-width: 1000px) {
   .receiveGrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The tube card (the project owner, 2026-12-16): the label first with its two buttons, then one row per thing with its
+   action at the right. What an action opens takes the whole row under it, so the button never moves. */
+.tubeHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.tubeName { flex: 1 1 260px; min-width: 0; }
+.labelText { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.tubeHead .tubeTitle { margin: 2px 0 0; font-size: 15px; font-weight: 400; color: var(--muted); }
+.labelPanel { order: 1; flex-basis: 100%; padding: 12px 14px; border-radius: 10px; background: var(--subtle); }
+.tubeRows { margin-top: 10px; border-bottom: 1px solid var(--line); }
+.tubeRow { position: relative; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 0 12px; align-items: center; min-height: 60px; padding: 8px 190px 8px 0; border-top: 1px solid var(--line); font-size: 15px; }
+.rowName { color: var(--muted); }
+.rowValue { min-width: 0; overflow-wrap: anywhere; }
+.rowValue small { color: var(--muted); font-size: var(--text-xs); }
+.commentText { margin: 0; white-space: pre-line; }
+.tubeRow > .edit, .tubeRow > .rowForm { grid-column: 1 / -1; margin: 0 -190px 0 0; }
+.tubeRow > .edit > summary, .rowForm > button { position: absolute; top: 8px; right: 0; min-height: 44px; padding: 8px 14px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); color: var(--blue); font-size: var(--text-sm); font-weight: 700; list-style: none; }
+.tubeRow > .edit > summary::-webkit-details-marker { display: none; }
+.tubeRow > .edit[open] > summary { background: var(--tint); border-color: var(--accent-line); }
+.tubeRow > .edit[open] { padding: 10px 0 4px; }
+/* A removed request with its token: Request has the row's place, File name comes under the state. */
+.tubeRow > .edit[data-second] > summary { position: static; display: inline-flex; margin-top: 6px; }
+.tubeActions > .edit > summary, .tubeActions .exclusion > .edit > summary { margin-top: 4px; }
+@media (max-width: 640px) {
+  .tubeRow { grid-template-columns: minmax(0, 1fr); padding-right: 0; }
+  .tubeRow > .edit, .tubeRow > .rowForm { margin-right: 0; }
+  .tubeRow > .edit > summary, .rowForm > button { position: static; display: inline-flex; margin-top: 6px; }
+  .tubeHead > .button, .tubeHead > button { flex: 1 1 0; }
 }

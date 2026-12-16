@@ -44,11 +44,11 @@ const CEDAR = { id: "example-cedar", name: "Example Cedar" };
 const STAFF = [{ userId: "example-staff", name: "Demo Operator", kind: "lab_staff" as const }];
 const page = async () => (await getPatientOverview(CEDAR, "SYN-002"))!;
 const tubeOf = (heading: string) => screen.getByRole("heading", { name: heading }).closest("li")!;
-// P6 of the visual proposal: a tube's actions wait behind its closed Edit; the person opens it first.
-const editOf = (day: HTMLElement) => within(day).getByText("Edit").closest("details")!;
+// A tube's rare actions wait behind its closed More actions (2026-12-16; "Edit" before); the person opens it first.
+const editOf = (day: HTMLElement) => within(day).getByText("More actions").closest("details")!;
 const openEdit = (day: HTMLElement) => {
   const edit = editOf(day);
-  if (!edit.open) fireEvent.click(within(edit).getByText("Edit"));
+  if (!edit.open) fireEvent.click(within(edit).getByText("More actions"));
   expect(edit).toHaveAttribute("open");
   return day;
 };
@@ -407,32 +407,33 @@ describe("A2. Review fixes of the exclusion", () => {
     expect(css).toMatch(/\n\.exclusionHistory > summary \{[^}]*min-height: 44px;/);
   });
 
-  it("6. the Requested for line and the requesters' names wrap at 390 px", async () => {
+  it("6. the request rows and the requesters' names wrap at 390 px", async () => {
     const base = await page();
     const long = "Synthetic-requester-with-a-very-long-unbroken-name-that-would-widen-the-page";
     const visits = base.visits.map(visit => visit.day !== 7 ? visit : { ...visit, requestedBy: "example-long", partnerRecipient: long,
       requestedFor: ["behaviour_atlas", "lipidomics", "partner_centre"], lipidomicsRequestedBy: "example-long", lipidomicsRequestedAt: "2099-03-09T15:00:00Z" });
     render(<PatientTimeline overview={{ ...base, visits }} requesters={[...STAFF, { userId: "example-long", name: long, kind: "lab_staff" }]} />);
-    const requests = within(tubeOf("D7")).getByLabelText("Requests of D7");
-    for (const term of ["Requested for", "Asked by", "Lipidomics requested"]) {
+    const requests = within(tubeOf("D7")).getByLabelText("Reception of D7");
+    for (const name of ["Lipidomics", "Partner centre"]) expect(within(tubeOf("D7")).getByRole("group", { name: `${name} of D7` })).toHaveTextContent(long);
+    for (const term of ["Asked by"]) {
       const line = within(requests).getByText(term).parentElement!;
       expect(line.querySelector("dd"), term).toHaveClass(styles.wrap);
     }
     const css = readFileSync(resolve(process.cwd(), "src/components/study.module.css"), "utf8");
     expect(css).toMatch(/\n\.wrap \{ overflow-wrap: anywhere; min-width: 0; \}/);
+    expect(css).toMatch(/\n\.rowValue \{ min-width: 0; overflow-wrap: anywhere; \}/);
     expect(css).toMatch(/\n\.requests div \{[^}]*min-width: 0;/);
   });
 });
 
 describe("B. Request for Lipidomics", () => {
-  it("a tube not requested offers Request for Lipidomics; the request shows in Requested for with who and when", async () => {
+  it("a tube not requested offers Request for Lipidomics; the request shows in its row with who and when", async () => {
     const view = render(<PatientTimeline overview={await page()} requesters={STAFF} />);
     const day14 = tubeOf("D14");
     const form = within(day14).getByRole("form", { name: "Lipidomics request of D14" });
-    // Behind the tube's closed Edit with its other corrections (P6).
-    expect(editOf(day14)).not.toHaveAttribute("open");
-    expect(editOf(day14)).toContainElement(form);
-    openEdit(day14);
+    // In view, in the tube's Lipidomics row (2026-12-16).
+    expect(within(day14).getByRole("group", { name: "Lipidomics of D14" })).toContainElement(form);
+    expect(form).toBeVisible();
     expect(within(form).getByRole("button", { name: "Request for Lipidomics" })).toHaveClass("button", "secondary");
     view.unmount();
 
@@ -449,8 +450,7 @@ describe("B. Request for Lipidomics", () => {
 
     render(<PatientTimeline overview={await page()} requesters={STAFF} />);
     const shown = tubeOf("D14");
-    expect(within(shown).getByLabelText("Requests of D14")).toHaveTextContent("Requested forLipidomics");
-    expect(within(shown).getByLabelText("Requests of D14")).toHaveTextContent(/Lipidomics requestedDemo Operator · /);
+    expect(within(shown).getByRole("group", { name: "Lipidomics of D14" })).toHaveTextContent(/Requested Demo Operator · /);
     expect(within(shown).queryByRole("button", { name: "Request for Lipidomics" })).toBeNull();
   });
 

@@ -147,9 +147,9 @@ describe("risk 15: the tube's page", () => {
     expect(await refused(setVisitLocation(CEDAR.id, "SYN-002", visit, { freezerId: F1, box: "MOTHER-2", position: "C3" }))).toBe("That visit is not a visit of this patient.");
   });
 
-  it("the form: Where it is opens the freezer, box and position; a half place is refused before the store", async () => {
+  it("the form: Set place opens the freezer, box and position; a half place is refused before the store", async () => {
     render(<TubeLocationField client={CEDAR.id} patient="SYN-001" visit="v-1" heading="Day 21" location={null} freezers={FREEZERS} />);
-    fireEvent.click(screen.getByText("Where it is"));
+    fireEvent.click(screen.getByText("Set place"));
     const place = await screen.findByRole("form", { name: "Where Day 21 is stored" });
     expect(within(place).getByLabelText("Freezer")).toBeRequired();
     expect(within(place).getByLabelText("Box")).toBeRequired();
