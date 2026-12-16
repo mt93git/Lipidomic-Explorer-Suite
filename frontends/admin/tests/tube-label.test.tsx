@@ -374,7 +374,7 @@ describe("Print label buttons", () => {
     expect(print).toHaveAttribute("href", "/receive/label?visit=v-2");
   });
 
-  it("the patient page: a quiet Print label on each tube, outside Edit, for that tube", () => {
+  it("the patient page: a Print label button on each tube, in view, for that tube", () => {
     const seeded = demoPatientOverview(seedDemoStudies(), { id: "example-cedar", name: "Example Cedar" }, "SYN-002", demoStudyPool())!;
     const extra = [{ id: "label-pending", patientId: seeded.patient.id, day: null, label: null, receivedOn: "2099-03-01", requestedFor: [] },
       { id: "label-before", patientId: seeded.patient.id, day: -5, label: null, receivedOn: "2099-02-20", requestedFor: [] }];
@@ -389,8 +389,8 @@ describe("Print label buttons", () => {
       expect(print[0]).toHaveAttribute("href", `/receive/label?visit=${encodeURIComponent(visit.id)}`);
       expect(print[0]).toHaveAttribute("target", "_blank");
       expect(print[0].getAttribute("rel")?.split(" ")).toContain("noopener");
-      // Step 3 of the prototype plan: a quiet link on the tube's row of actions, not a button.
-      expect(print[0]).not.toHaveClass("button");
+      // 2026-12-16: a button beside the tube's label (a quiet link before).
+      expect(print[0]).toHaveClass("button", "secondary");
       expect(print[0].closest("details")).toBeNull();
       expect(print[0]).toBeVisible();
     }

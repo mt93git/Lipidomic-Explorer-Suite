@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useId, useState } from "react";
 import { editTubeLabelAction } from "@/app/(workspace)/patients/[pseudonym]/visit-fix-actions";
 import type { VisitState } from "@/app/(workspace)/patients/[pseudonym]/visit-action";
 import { tubeLabelText } from "@/app/(workspace)/receive/label/label-layout";
@@ -11,7 +11,7 @@ import { RENAME_ROLE } from "@/lib/tube-label-edit";
 import { parseDay } from "@/lib/visit-fix";
 import styles from "./study.module.css";
 
-// "Edit label" in a tube's action row (0095, admin.edit_tube_label): the patient's name, the day, the reception date and
+// "Edit label", the button beside the tube's label (2026-12-16) (0095, admin.edit_tube_label): the patient's name, the day, the reception date and
 // the conditions, with the label as it will print and a reason. Only a field that changed has a name, so only it is sent.
 // canRename: a lab Owner or Admin (the name is the whole patient's). donor: a donor's tube has no day.
 type Props = { client: string; patient: string; visit: string; heading: string; day: number | null; receivedOn: string | null; conditions: readonly string[];
@@ -21,10 +21,11 @@ export function EditTubeLabel(props: Props) {
   const [state, action, saving] = useActionState<VisitState, FormData>(editTubeLabelAction, {});
   const [open, setOpen] = useState(false);
   const shown = open || Boolean(state.error);
-  return <details className={styles.edit} open={shown} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Edit label</summary>
-    {shown && <LabelForm {...props} action={action} saving={saving} error={state.error} />}
-  </details>;
+  const panel = useId();
+  return <>
+    <button type="button" className="button secondary" aria-expanded={shown} aria-controls={shown ? panel : undefined} onClick={() => setOpen(!open)}>Edit label</button>
+    {shown && <div id={panel} className={styles.labelPanel}><LabelForm {...props} action={action} saving={saving} error={state.error} /></div>}
+  </>;
 }
 
 function LabelForm({ client, patient, visit, heading, day, receivedOn, conditions, tubes, donor, canRename, action, saving, error }: Props & {

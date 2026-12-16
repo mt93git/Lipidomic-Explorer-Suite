@@ -61,9 +61,8 @@ describe("patient page", () => {
     expect(screen.getByRole("status")).toHaveTextContent("The Atlas has not read the registry since Mar 1, 2099, 04:00 EST");
     const draw = screen.getByRole("heading", { name: "D7" }).closest("li")!;
     expect(within(draw).getByText("Received 8 Mar 2099")).toBeVisible();
-    expect(within(draw).getByLabelText("Requests of D7")).toHaveTextContent(/Requested forBehaviour Atlas/);
-    // Step 3 of the prototype plan: the token is in the tube's line; the file name opens under "File name".
-    expect(within(draw).getByLabelText("Requests of D7")).toHaveTextContent("TokenT-B2C4D");
+    // The Atlas row (2026-12-16): requested, the token and its status; the file name opens under "File name".
+    expect(within(draw).getByRole("group", { name: "Atlas of D7" })).toHaveTextContent(/Requested T-B2C4D · 2 movies · 8 positions/);
     fireEvent.click(within(draw).getByText("File name"));
     const file = within(draw).getByRole("group", { name: "File name for T-B2C4D" });
     expect(file).toHaveTextContent("Atlas token T-B2C4D · 2 movies · 8 positions");
@@ -76,12 +75,11 @@ describe("patient page", () => {
     fireEvent.click(within(file).getByRole("button", { name: "Copy file name" }));
     expect(writeText).toHaveBeenCalledWith("20990308_SYN-002_Phago_Vehicle_TL0259_T-B2C4D.nd2");
     expect(await within(file).findByText("Copied")).toBeVisible();
-    // The request can be removed and the reception date corrected; a visit without a token can be requested.
+    // The request can be removed (the reception date is corrected in Edit label); a visit without a token can be requested.
     expect(within(draw).getByRole("button", { name: "Remove the Atlas request" })).toBeEnabled();
-    expect(within(within(draw).getByRole("form", { name: "Reception date of D7" })).getByLabelText("Reception date")).toHaveValue("2099-03-08");
     const day14 = screen.getByRole("heading", { name: "D14" }).closest("li")!;
     expect(within(day14).queryByRole("group", { name: /File name/ })).toBeNull();
-    expect(within(day14).getByLabelText("Requests of D14")).toHaveTextContent("Requested forNothing requested");
+    expect(within(day14).getByRole("group", { name: "Atlas of D14" })).toHaveTextContent("Not requested");
     expect(within(day14).getByRole("button", { name: "Request for the Atlas" })).toBeEnabled();
     // The marked sample no longer carries a movie count: the status is the draw's.
     expect(within(screen.getByRole("form", { name: "Atlas mark of ORD044-S007" })).queryByText(/movie/)).toBeNull();
@@ -97,7 +95,7 @@ describe("patient page", () => {
     const draw = screen.getByRole("heading", { name: "Day pending" }).closest("li")!;
     expect(draw).not.toHaveTextContent(/SYN-001-D0|D0/);
     expect(draw).toHaveTextContent("No Atlas code yet: the day is pending.");
-    expect(within(draw).getByLabelText("Requests of Day pending")).toHaveTextContent("Asked bySomeone no longer listed");
+    expect(within(draw).getByLabelText("Reception of Day pending")).toHaveTextContent("Asked bySomeone no longer listed");
     const file = within(draw).getByRole("group", { name: "File name for T-9XQ4M" });
     expect(file).toHaveTextContent("Not seen by the Atlas yet");
     fireEvent.change(within(file).getByLabelText("Conditions"), { target: { value: "Vehicle" } });
@@ -124,7 +122,7 @@ describe("patient page", () => {
     const visits = base.visits.map(visit => visit.tubeToken ? { ...visit, requestedFor: [], requestClearedAt: "2099-03-09T10:00:00Z" } : visit);
     render(<PatientTimeline overview={{ ...base, visits }} atlas={{ statuses: { [visits.find(visit => visit.tubeToken)!.id]: "Atlas status unavailable" }, notice: null }} />);
     const draw = screen.getByRole("heading", { name: "D7" }).closest("li")!;
-    expect(within(draw).getByLabelText("Requests of D7")).toHaveTextContent("Nothing requested · Atlas request removed");
+    expect(within(draw).getByRole("group", { name: "Atlas of D7" })).toHaveTextContent("Request removed T-B2C4D");
     expect(within(draw).getByRole("group", { name: "File name for T-B2C4D" })).toHaveTextContent("Atlas token T-B2C4D · Atlas status unavailableThe Atlas request was removed: no file name is offered.");
     expect(within(draw).getByRole("button", { name: "Request for the Atlas" })).toBeEnabled();
   });
@@ -168,14 +166,17 @@ describe("patient page: screens review round 2", () => {
   });
 
   // A33: the date field is required on every visit: a correction never empties it.
-  it("A33: the reception date of every visit is required", () => {
+  it("A33: the reception date of a visit that has one is required in Edit label", () => {
     render(<PatientTimeline overview={overview("SYN-002")} />);
-    for (const form of screen.getAllByRole("form", { name: /^Reception date of / })) expect(within(form).getByLabelText("Reception date")).toBeRequired();
+    const day7 = screen.getByRole("heading", { name: "D7" }).closest("li")!;
+    fireEvent.click(within(day7).getByRole("button", { name: "Edit label" }));
+    expect(within(day7).getByLabelText("Date received")).toHaveValue("2099-03-08");
+    expect(within(day7).getByLabelText("Date received")).toBeRequired();
   });
 });
 
 // P6 of the visual proposal (2026-12-04): the tubes lead, the clinical data sit beside them, the Atlas mark is a quiet
-// badge, and the corrections (Atlas request, reception date) wait behind Edit.
+// badge. 2026-12-16: each thing has its own row and action; only the rare actions wait, behind More actions.
 describe("patient page layout (P6)", () => {
   it("puts the tubes first and the clinical data second, in one grid", () => {
     const { container } = render(<PatientTimeline overview={overview("SYN-002")} />);
@@ -183,14 +184,13 @@ describe("patient page layout (P6)", () => {
     expect(regions).toEqual(["Tubes", "Clinical data"]);
     expect(container.firstElementChild).toHaveClass(styles.patientGrid);
   });
-  it("keeps each tube's Atlas request and reception date behind a closed Edit", () => {
+  it("keeps each tube's rare actions behind a closed More actions", () => {
     render(<PatientTimeline overview={overview("SYN-002")} />);
     const day7 = screen.getByRole("heading", { name: "D7" }).closest("li")!;
-    const edit = within(day7).getByText("Edit").closest("details")!;
+    const edit = within(day7).getByText("More actions").closest("details")!;
     expect(edit).not.toHaveAttribute("open");
-    expect(edit).toContainElement(within(day7).getByRole("button", { name: "Correct the date" }));
-    expect(within(day7).getByRole("button", { name: "Correct the date" })).not.toBeVisible();
-    fireEvent.click(within(edit).getByText("Edit"));
+    expect(within(day7).getByRole("button", { name: "Remove the Atlas request" })).not.toBeVisible();
+    fireEvent.click(within(edit).getByText("More actions"));
     expect(edit).toHaveAttribute("open");
   });
   it("shows a marked sample as a quiet green badge, not a filled button", () => {

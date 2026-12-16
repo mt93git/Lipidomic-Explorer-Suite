@@ -18,7 +18,7 @@ type Props = {
   save?: SaveExclusion;
   // Shown under "Exclude from the Atlas" / "Include again" while no step is open: the quiet "Remove the Atlas request".
   quiet?: ReactNode;
-  // The tube's other corrections (P6 of the visual proposal): they share the one closed Edit with this panel's action.
+  // The tube's other rare actions (merge, set day): they share the one closed More actions with this panel's action.
   edit?: ReactNode;
 };
 type Step = "closed" | "note" | "confirm";
@@ -34,7 +34,7 @@ const reasonLabel = (reason: ExclusionReason | null) => reason ? exclusionReason
 // alert) and focus stays where the person is; "already excluded" or "not excluded" shows the stored marks, read again,
 // with the editor closed. save: for tests only (the panel calls the server action). P6 of the visual proposal
 // (2026-12-04): what a person reads (the mark, who and when, Earlier marks) stays in view; what a person does (the
-// steps, the quiet removal) waits behind the tube's closed Edit with its other corrections, opened again by a refusal.
+// steps, the quiet removal) waits behind the tube's closed More actions (2026-12-16; "Edit" before), opened again by a refusal.
 export function AtlasExclusionPanel({ client, patient, visit, heading, requested, history: initial, names, save, quiet, edit }: Props) {
   const id = useId();
   const [history, setHistory] = useState<AtlasExclusion[]>([...initial]);
@@ -119,9 +119,9 @@ export function AtlasExclusionPanel({ client, patient, visit, heading, requested
     }
   }
 
-  const editDetails = (children: ReactNode) => <details ref={editor} className={styles.edit}><summary>Edit</summary>{children}{edit}</details>;
-  // Nothing to show or do: no request and never excluded. The tube's other corrections stay behind Edit.
-  if (!requested && !current) return editDetails(null);
+  const editDetails = (children: ReactNode) => <details ref={editor} className={styles.edit}><summary>More actions</summary>{children}{edit}</details>;
+  // Nothing to show or do: no request and never excluded. The tube's other rare actions stay behind More actions.
+  if (!requested && !current) return edit ? editDetails(null) : null;
   const earlier = earlierExclusions(history);
   const action = excluded ? "Include again" : "Exclude from the Atlas";
 
