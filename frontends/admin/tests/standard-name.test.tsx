@@ -205,12 +205,12 @@ describe("the confirm step", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("Donor-30")} draws={drawsOf("Donor-30")} receive={receive} today="2099-03-22" />);
     expect(screen.getByRole("radio", { name: "Donor" })).toBeChecked();
     readLabel("31");
-    expect(screen.getByText("Donor Donor-31")).toBeVisible();
+    expect(screen.getByText("Donor D-31")).toBeVisible();
     expect(screen.getByText(/^Label text:/)).toHaveTextContent("Label text: 31");
     fireEvent.click(screen.getByRole("button", { name: "Type it" }));
     fireEvent.click(screen.getByRole("radio", { name: "Patient" }));
     readLabel("d 31");
-    expect(screen.getByText("Donor Donor-31")).toBeVisible();
+    expect(screen.getByText("Donor D-31")).toBeVisible();
     expect(screen.getByText("Read as a donor")).toBeVisible();
     // A3-18: a donor's tube has no day, so there is no day to choose.
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
@@ -222,7 +222,7 @@ describe("the confirm step", () => {
     const receive = vi.fn().mockResolvedValue({ ok: true, message: "Patient-31 · day pending", tube: tube({ patient: "Patient-31", storedCode: "Patient-31", patientCreated: false }) });
     render(<ReceiveTube client={CEDAR} orders={[]} patients={patientsOf("Patient-31")} draws={drawsOf("Patient-31")} receive={receive} today="2099-03-22" />);
     readLabel("p31");
-    expect(screen.getByText("Patient Patient-31")).toBeVisible();
+    expect(screen.getByText("Patient P-31")).toBeVisible();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await screen.findByRole("heading", { name: "Tube saved" });

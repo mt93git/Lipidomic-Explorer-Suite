@@ -419,12 +419,12 @@ export function LabelCapture({ onConfirm, suggestDay, spell, choices, whole, var
           <div className={styles.labelRead}>
             <p className="sr-only">Read from the label</p>
             {(() => {
-              // The code large; its kind ("Patient ", "Donor ") is said to screen readers and written in the line under it.
-              const named = formatSampleLabel({ ...review, patient: shown }).replace(/^Patient /, `${kindLabel(readKind)} `);
-              const prefix = `${kindLabel(readKind)} `;
+              // The code large (2026-12-17: "P-31", "D-24", never the word before it); its kind ("Patient", "Donor")
+              // is said to screen readers only, and is written in the line under it.
+              const label = formatSampleLabel({ ...review, patient: shown });
               return <p className={styles.labelCode}>
-                <strong className={`sr-only ${styles.wrap} ${styles.standardName}`}>{named}</strong>
-                <strong className={`${styles.wrap} ${styles.standardName}`} aria-hidden="true">{named.startsWith(prefix) ? named.slice(prefix.length) : named}</strong>
+                <strong className={`sr-only ${styles.wrap} ${styles.standardName}`}>{`${kindLabel(readKind)} ${label}`}</strong>
+                <strong className={`${styles.wrap} ${styles.standardName}`} aria-hidden="true">{label}</strong>
               </p>;
             })()}
             {person && describe && <p className={styles.labelNote}>{describe(person)}</p>}

@@ -46,7 +46,7 @@ describe("label capture", () => {
     expect(screen.getByLabelText("Label text")).toHaveValue("Yale-003-D5");
     typeLabel("Sample: Yale-003-D5");
     expect(screen.getByText(/inside other text/)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Use Patient Yale-003 · Day 5" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use Yale-003 · Day 5" }));
     expect(screen.getByRole("button", { name: /^Confirm( |$)/ })).toBeVisible();
   });
 

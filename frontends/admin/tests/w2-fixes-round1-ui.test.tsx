@@ -31,8 +31,8 @@ describe("ASTR29: P31D05 beside a stored P31D5 and P-31", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={[known("P31D5"), known("P-31")]} draws={[]} receive={receive} today="2099-03-22" />);
     typeLabel("P31D05");
     expect(screen.queryByRole("button", { name: /^Confirm( |$)/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Use Patient P-31 · Day 5" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Use Patient P31D5" }));
+    expect(screen.getByRole("button", { name: "Use P-31 · Day 5" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Use P31D5" }));
     typeConditions();
     fireEvent.click(screen.getByLabelText(/Day pending/));
     fireEvent.click(screen.getByRole("button", { name: /^Confirm P31D5/ }));

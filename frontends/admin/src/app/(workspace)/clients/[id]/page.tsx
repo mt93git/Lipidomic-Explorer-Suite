@@ -10,6 +10,7 @@ import { billingLabels, clientPermissions, getClient, kindLabels, memberRoleLabe
 import { listClientDocuments, type ClientDocument } from "@/lib/data/deliverables";
 import { getPatientRoster } from "@/lib/data/study-intake";
 import { deliverableKinds } from "@/lib/deliverables";
+import { personDisplay } from "@/lib/sample-label";
 import { lastActive, lowerFirst, personLabel, stageTone } from "@/lib/directory";
 import { formatLabDay, formatLabInstant } from "@/lib/lab-time";
 import { plural } from "@/lib/samples";
@@ -108,8 +109,8 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
             ? <>
               <p>{plural(patients.length, "patient")}</p>
               <ul className={`${directory.list} ${styles.latest}`} aria-label="Latest patients">{(received.length ? received : patients).slice(0, PATIENT_LINKS).map(patient => <li className={directory.code} key={patient.code}>
-                {client.archivedAt ? <span className="mono">{patient.code}</span>
-                  : <Link className="mono" href={patientHref(client.id, patient.code)}>{patient.code}</Link>}
+                {client.archivedAt ? <span className="mono">{personDisplay(patient.code)}</span>
+                  : <Link className="mono" href={patientHref(client.id, patient.code)}>{personDisplay(patient.code)}</Link>}
                 {patient.lastReceived && <span className="muted">{showDay(patient.lastReceived)}</span>}</li>)}</ul>
               {!client.archivedAt && <p><Link href={`/patients?client=${encodeURIComponent(client.id)}`}>See all {plural(patients.length, "patient")}</Link></p>}
             </>

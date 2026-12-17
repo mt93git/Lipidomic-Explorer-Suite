@@ -493,7 +493,7 @@ describe("receive a tube: screens review round 2", () => {
     readLabel("SYN-002 extra");
     expect(screen.queryByRole("region", { name: /^Recorded tube/ })).toBeNull();
     expect(screen.queryByRole("group", { name: /^File name for/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "Use Patient SYN-002" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Use SYN-002" })).toBeVisible();
   });
 
   it("A3: a receipt already shown goes away when a label of another patient is suggested", async () => {
