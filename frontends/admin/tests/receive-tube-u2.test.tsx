@@ -201,7 +201,7 @@ describe("2. Patient or Donor first, then a suggested number", () => {
     render(<ReceiveTube client={CEDAR} orders={[]} patients={patients} draws={draws} receive={receive} today="2099-03-22" />);
     expect(screen.getByRole("radio", { name: "Donor" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Use suggested: Donor-25" }));
-    expect(screen.getByText("Donor Donor-25")).toBeVisible();
+    expect(screen.getByText("Donor D-25")).toBeVisible();
     typeConditions();
     fireEvent.click(screen.getByRole("button", { name: /^Confirm( |$)/ }));
     await finished();

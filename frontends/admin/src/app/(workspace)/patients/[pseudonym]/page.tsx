@@ -9,6 +9,7 @@ import { readAtlasStatus } from "@/lib/data/atlas-status";
 import { freezerCatalog } from "@/lib/data/freezers";
 import { getRequesters } from "@/lib/data/study-intake";
 import { getAtlasRegistryLag, getPatientOverview } from "@/lib/data/studies";
+import { personDisplay } from "@/lib/sample-label";
 import { plural } from "@/lib/samples";
 import { requireWorkspace } from "@/lib/session";
 import { kindLabel, patientKind } from "@/lib/study-intake";
@@ -44,13 +45,13 @@ export default async function PatientPage({ params, searchParams }: Props) {
     <div className="page-heading">
       <div>
         <div className="eyebrow"><Link href="/patients">Patients</Link> / <Link href={`/patients?client=${encodeURIComponent(client.id)}`}>{client.name}</Link> / Patient</div>
-        <h1 className={`mono ${styles.wrap}`}>{overview.patient.code}</h1>
+        <h1 className={`mono ${styles.wrap}`}>{personDisplay(overview.patient.code)}</h1>
         <p>{kindLabel(patientKind(overview.patient.code))} · {plural(overview.visits.filter(visit => visit.patientId === overview.patient.id).length, "tube")} · {overview.studies.length ? <>In {overview.studies.map((study, i) => <span key={study.id}>{i > 0 && ", "}<Link className="mono" href={`/studies/${study.code}`}>{study.code}</Link> · {study.title}</span>)}</> : "In no study yet: no sample of its tubes is in an order of a study."}</p>
         {manager && <MovePatient client={client.id} clientName={client.name} patient={overview.patient.code} tubes={overview.visits.filter(visit => visit.patientId === overview.patient.id).length}
           others={session.clients.filter(item => item.id !== client.id).map(item => ({ id: item.id, name: item.name }))} />}
       </div>
       {/* Step 3 of the prototype plan: Receive a tube with this patient already read. */}
-      <div className="heading-actions"><Link className={`button ${styles.wrap}`} href={`/receive?client=${encodeURIComponent(client.id)}&patient=${encodeURIComponent(overview.patient.code)}`}>Receive a tube for {overview.patient.code}</Link></div>
+      <div className="heading-actions"><Link className={`button ${styles.wrap}`} href={`/receive?client=${encodeURIComponent(client.id)}&patient=${encodeURIComponent(overview.patient.code)}`}>Receive a tube for {personDisplay(overview.patient.code)}</Link></div>
     </div>
     <PatientTimeline overview={overview} atlas={atlas} requesters={requesters} canCorrect={manager} freezers={freezers} edited={one(query.edited)} />
   </>;

@@ -216,5 +216,19 @@ export function parsePatientId(text: string, options: { keepCase?: boolean; asWr
 }
 
 export function formatSampleLabel(label: { patient: string; day?: number | null; tube?: number; raw?: string }): string {
-  return `Patient ${label.patient}${label.day === undefined || label.day === null ? "" : ` · Day ${label.day}`}${label.tube === undefined ? "" : ` · Tube ${label.tube}`}`;
+  return `${personDisplay(label.patient)}${label.day === undefined || label.day === null ? "" : ` · Day ${label.day}`}${label.tube === undefined ? "" : ` · Tube ${label.tube}`}`;
+}
+
+// ---------------------------------------------------------------- how a person is shown (2026-12-17)
+
+// The project owner, 2026-12-17: on screen a person is "P-<n>" or "D-<n>", never with the word "Patient" or "Donor"
+// before it. This is what is SHOWN only. The stored code of a donor stays "Donor-<n>" (STANDARD_PREFIX, standardName,
+// admin.person_standard_code in 0061): the Atlas bridge refuses the single letter D on purpose, because the Atlas reads
+// D<n> as one of its own healthy donors (0051, and 0064 for the legacy spellings). Writing, searching and the bridge
+// therefore keep using the stored code; only the text under the user's eyes passes through here.
+// A study's own code (Yale-003, SYN-002) is shown as it is stored, and so is any text that is not a person's ID.
+export const DISPLAY_PREFIX: Record<PatientKind, string> = { patient: "P", donor: "D" };
+export function personDisplay(code: string): string {
+  const read = standardName(code);
+  return read?.kind ? `${DISPLAY_PREFIX[read.kind]}-${read.code.slice(read.code.indexOf("-") + 1)}` : code;
 }

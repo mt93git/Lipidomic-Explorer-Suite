@@ -107,7 +107,7 @@ describe("A3-18: donor tubes are never counted as day pending", () => {
   it("the Patients list shows a donor's tube as with no day, not pending", () => {
     const row = (code: string, kind: string): RosterRow => ({ code, href: `/patients/${code}`, kind, client: CEDAR, days: [], pending: 1, lastReceived: "2099-03-02", status: "Pending clinical", complete: false });
     render(<PatientRoster rows={[row("Donor-6", "Donor"), row("SYN-009", "Patient")]} clients={[CEDAR]} />);
-    const donor = screen.getByRole("link", { name: "Donor-6" }).closest("tr")!;
+    const donor = screen.getByRole("link", { name: "D-6" }).closest("tr")!;
     expect(donor).toHaveTextContent("1 with no day");
     expect(donor).not.toHaveTextContent("pending");
     expect(screen.getByRole("link", { name: "SYN-009" }).closest("tr")).toHaveTextContent("1 pending");
@@ -139,9 +139,9 @@ describe("A3-18: donor tubes are never counted as day pending", () => {
     expect(noDay.map(item => [item.patient.code, item.visits])).toEqual([["Donor-6", 2]]);
     render(<StudyMatrix overview={overview} />);
     expect(screen.getByText("1 visit with day pending", { selector: "strong" })).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Visits with day pending" })).not.toHaveTextContent("Donor-6");
+    expect(screen.getByRole("list", { name: "Visits with day pending" })).not.toHaveTextContent("D-6");
     expect(screen.getByText("2 donor visits with no day", { selector: "summary" })).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "Donor visits with no day" })).toHaveTextContent("Donor-6 · 2 visits, no day (donor)");
+    expect(screen.getByRole("list", { name: "Donor visits with no day" })).toHaveTextContent("D-6 · 2 visits, no day (donor)");
   });
 
   it("the Print label name of a donor's tube says no day, never day pending", () => {

@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "@/components/app-link";
 import directory from "@/components/directory.module.css";
 import { Spot } from "@/components/spot";
-import { personKey, personParts } from "@/lib/sample-label";
+import { personDisplay, personKey, personParts } from "@/lib/sample-label";
 
 // One row of the Patients list, written on the server.
 export type RosterRow = {
@@ -61,7 +61,7 @@ export function PatientRoster({ rows, clients, initialQuery = "" }: { rows: Rost
       <thead><tr><th scope="col">Code</th><th scope="col">Type</th><th scope="col">Client</th><th scope="col">Tubes</th><th scope="col">Last received</th><th scope="col">Clinical</th></tr></thead>
       <tbody>{visible.map(row => <tr key={`${row.client.id}-${row.code}`} className={directory.rowLink}
         onClick={event => { if (!(event.target as HTMLElement).closest("a")) router.push(row.href); }}>
-        <td className={`${directory.mono} ${directory.code}`}><Link href={row.href}>{row.code}</Link><span className={directory.rowMeta}>{row.kind} · {row.client.name} · last {row.lastReceived ?? "not recorded"}</span></td>
+        <td className={`${directory.mono} ${directory.code}`}><Link href={row.href}>{personDisplay(row.code)}</Link><span className={directory.rowMeta}>{row.kind} · {row.client.name} · last {row.lastReceived ?? "not recorded"}</span></td>
         <td>{row.kind}</td>
         <td>{row.client.name}</td>
         <td><span className="day-chips">{row.days.map(day => <span className="day-chip" key={day}>D{day}</span>)}

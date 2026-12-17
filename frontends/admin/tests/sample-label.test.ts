@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSampleLabel, parsePatientId, parseSampleLabel, readSampleLabel } from "@/lib/sample-label";
+import { formatSampleLabel, parsePatientId, parseSampleLabel, personDisplay, readSampleLabel } from "@/lib/sample-label";
 
 describe("sample label reader", () => {
   it.each([
@@ -51,13 +51,40 @@ describe("sample label reader", () => {
   });
 
   it("formats what was read for the confirm step and maps patient IDs with or without a day", () => {
-    expect(formatSampleLabel({ patient: "Yale-003", day: 5, raw: "x" })).toBe("Patient Yale-003 · Day 5");
-    expect(formatSampleLabel({ patient: "Yale-003", day: 5, tube: 2, raw: "x" })).toBe("Patient Yale-003 · Day 5 · Tube 2");
-    expect(formatSampleLabel({ patient: "Yale-012", raw: "x" })).toBe("Patient Yale-012");
-    expect(formatSampleLabel({ patient: "Yale-012", day: null })).toBe("Patient Yale-012");
+    expect(formatSampleLabel({ patient: "Yale-003", day: 5, raw: "x" })).toBe("Yale-003 · Day 5");
+    expect(formatSampleLabel({ patient: "Yale-003", day: 5, tube: 2, raw: "x" })).toBe("Yale-003 · Day 5 · Tube 2");
+    expect(formatSampleLabel({ patient: "Yale-012", raw: "x" })).toBe("Yale-012");
+    expect(formatSampleLabel({ patient: "Yale-012", day: null })).toBe("Yale-012");
+    expect(formatSampleLabel({ patient: "Donor-24", day: 5, raw: "x" })).toBe("D-24 · Day 5");
+    expect(formatSampleLabel({ patient: "P-31", raw: "x" })).toBe("P-31");
     expect(parsePatientId("YALE 003")).toEqual({ patient: "Yale-003" });
     expect(parsePatientId("SYN 002", { keepCase: true })).toEqual({ patient: "SYN-002" });
     expect(parsePatientId("Yale-003-D5")).toEqual({ patient: "Yale-003", day: 5 });
     expect(parsePatientId("Yale 003 notes")).toBeNull();
+  });
+});
+
+// The project owner, 2026-12-17: a person is shown as P-<n> or D-<n>, never with the words "Patient" or "Donor"
+// before it. The STORED code of a donor stays "Donor-<n>": the Atlas bridge refuses the single letter D on purpose
+// (migrations 0051 and 0064), so only what is shown changes.
+describe("how a person is shown", () => {
+  it("shows a donor as D-<n> and leaves every other code as it is stored", () => {
+    expect(personDisplay("Donor-24")).toBe("D-24");
+    expect(personDisplay("Donor-7")).toBe("D-7");
+    expect(personDisplay("P-31")).toBe("P-31");
+    expect(personDisplay("Yale-003")).toBe("Yale-003");
+    expect(personDisplay("SYN-002")).toBe("SYN-002");
+  });
+
+  it("shows a legacy donor spelling the same way, without renaming it", () => {
+    expect(personDisplay("D-7")).toBe("D-7");
+    expect(personDisplay("Donor_008")).toBe("D-8");
+    expect(personDisplay("donor 9")).toBe("D-9");
+    expect(personDisplay("P-031")).toBe("P-31");
+  });
+
+  it("leaves text that is not a person's code untouched", () => {
+    expect(personDisplay("")).toBe("");
+    expect(personDisplay("mouse a")).toBe("mouse a");
   });
 });

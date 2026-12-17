@@ -137,7 +137,7 @@ describe("/patients", () => {
     await patientsPage({ client: "example-harbor" });
     expect(within(bodyRows()[0]).getAllByRole("cell")[1]).toHaveTextContent("Donor");
     fireEvent.change(search(), { target: { value: "donor" } });
-    expect(codes()).toEqual(["Donor-01"]);
+    expect(codes()).toEqual(["D-1"]);
   });
 
   it("the heading counts what is in view and offers Receive a tube as the page's one filled button", async () => {
@@ -202,9 +202,9 @@ describe("/patients", () => {
     await writeDemoStudies({ ...state, patients: [...state.patients, { id: "x-031", clientId: "example-harbor", code: "P-031", status: "pending_clinical", diseaseCategory: null }], visits: state.visits });
     await patientsPage({ client: "example-harbor" });
     fireEvent.change(search(), { target: { value: "P-31" } });
-    expect(codes()).toEqual(["P-031"]);
+    expect(codes()).toEqual(["P-31"]);
     fireEvent.change(search(), { target: { value: "hárbor" } });
-    expect(codes()).toEqual(["P-031"]);
+    expect(codes()).toEqual(["P-31"]);
   });
 
   it("client chips show their counts, and the count of what is shown is announced", async () => {

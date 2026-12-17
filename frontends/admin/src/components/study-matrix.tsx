@@ -1,4 +1,5 @@
 import Link from "@/components/app-link";
+import { personDisplay } from "@/lib/sample-label";
 import { plural } from "@/lib/samples";
 import { coverage, dayHeading, patientHref, statusLabel, visitAtlasCode, type StudyOverview } from "@/lib/study-view";
 import styles from "./study.module.css";
@@ -33,7 +34,7 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
         <table className={`registry-table ${styles.matrix}`} aria-label="Coverage">
         <thead><tr><th scope="col" className="pinned">Patient</th>{days.map(day => <th scope="col" key={day}>{dayHeading(day)}</th>)}</tr></thead>
         <tbody>{rows.map(({ patient, cells }) => <tr key={patient.id}>
-          <th scope="row" className="pinned"><Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link>
+          <th scope="row" className="pinned"><Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{personDisplay(patient.code)}</Link>
             {overview.pseudonyms?.[patient.id] && <span className={styles.pseudonym}><span className="sr-only">Pseudonym </span><span className="mono" title="Pseudonym in this client's published datasets (what the client sees in Nexo)">{overview.pseudonyms[patient.id]}</span></span>}
             <span className={styles.status}>{statusLabel(patient.status)}</span></th>
           {cells.map(cell => <td key={cell.day}>
@@ -41,7 +42,7 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
               ? <span className={styles.noDraw} aria-label="No visit">·</span>
               : cell.samples.length === 0
                 ? <Link className="muted" href={cell.visit.orderCode ? `/sample-registry?order=${cell.visit.orderCode}` : "/sample-registry"}>Tube received · not split yet</Link>
-                : <ul className={styles.chips} aria-label={`${patient.code} ${dayHeading(cell.day)}`}>{cell.samples.map(item => <li key={item.code}>
+                : <ul className={styles.chips} aria-label={`${personDisplay(patient.code)} ${dayHeading(cell.day)}`}>{cell.samples.map(item => <li key={item.code}>
                   <span className={styles.chip} title={`${item.code} · ${item.orderCode}`}>{item.matrix ?? "sample"}
                     {item.atlas && <span className={styles.atlas} role="img" aria-label={`goes to the Atlas as ${visitAtlasCode(overview, item.visitId).code ?? "?"}`} />}
                   </span>
@@ -50,7 +51,7 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
         </tr>)}</tbody>
       </table></div><p className="grid-hint">↔ {plural(days.length, "day")} · Patient stays pinned</p></div>}
     {unsplit > 0 && <p className="muted">{plural(unsplit, "received tube")} not split yet{" · "}
-      {overview.unsplit!.map((item, index) => <span key={item.patient.id}>{index > 0 && ", "}<Link className="mono" href={patientHref(overview.study.clientId, item.patient.code)}>{item.patient.code}</Link></span>)}
+      {overview.unsplit!.map((item, index) => <span key={item.patient.id}>{index > 0 && ", "}<Link className="mono" href={patientHref(overview.study.clientId, item.patient.code)}>{personDisplay(item.patient.code)}</Link></span>)}
     </p>}
     {withoutDay.length > 0 && <details>
       <summary>Samples whose time point has no day ({noDay})</summary>
@@ -61,13 +62,13 @@ export function StudyMatrix({ overview }: { overview: StudyOverview }) {
     {pendingVisits > 0 && <details>
       <summary>{plural(pendingVisits, "visit")} with day pending</summary>
       <ul aria-label="Visits with day pending">{pending.map(({ patient, visits }) => <li key={patient.id}>
-        <Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link> · {plural(visits, "visit")} with day pending
+        <Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{personDisplay(patient.code)}</Link> · {plural(visits, "visit")} with day pending
       </li>)}</ul>
     </details>}
     {donorVisits > 0 && <details>
       <summary>{plural(donorVisits, "donor visit")} with no day</summary>
       <ul aria-label="Donor visits with no day">{donors.map(({ patient, visits }) => <li key={patient.id}>
-        <Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{patient.code}</Link> · {plural(visits, "visit")}, no day (donor)
+        <Link className="mono" href={patientHref(overview.study.clientId, patient.code)}>{personDisplay(patient.code)}</Link> · {plural(visits, "visit")}, no day (donor)
       </li>)}</ul>
     </details>}
   </>;
